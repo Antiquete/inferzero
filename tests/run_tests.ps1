@@ -464,7 +464,8 @@ foreach ($eng in $engines) {
   if (-not (Test-Path -LiteralPath $exe)) { Skip "$tag server smoke test" "$exe not built"; continue }
   if (-not $sm) { Skip "$tag server smoke test" "no 4B, 27B or 35B-A3B model"; continue }
   Write-Host "   model: $sm, port $Port"
-  $srv = Start-Process -FilePath $exe -ArgumentList @("-m", "`"$sm`"", "--port", $Port, "--ctx", "8192", "--alias", "test", "--no-prefix-cache") -PassThru -WindowStyle Hidden
+  $sessionDir = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString("N"))
+  $srv = Start-Process -FilePath $exe -ArgumentList @("-m", "`"$sm`"", "--port", $Port, "--ctx", "8192", "--alias", "test", "--no-prefix-cache", "--session-cache-gb", "1", "--session-dir", "`"$sessionDir`"") -PassThru -WindowStyle Hidden
   try {
     $up = $false
     for ($i = 0; $i -lt $ServerWait -and -not $srv.HasExited; $i++) {
@@ -485,7 +486,14 @@ foreach ($eng in $engines) {
       $fields = $line -split "`t", 2
       $fixtures[$fields[0]] = $fields[1] | ConvertFrom-Json
     }
-    foreach ($name in @("simple", "declared tools", "tools", "no_think")) {
+    $cases = @("simple", "declared tools", "tools", "no_think")
+    if ((Invoke-RestMethod "http://127.0.0.1:$Port/props").vision) {
+      $png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+      $parts = @(@{type="image_url"; image_url=@{url=$png}}, @{type="text"; text="Which color?"})
+      $fixtures["image"] = @{messages=@(@{role="user"; content=$parts})}
+      $cases += "image"
+    }
+    foreach ($name in $cases) {
       $fixture = if ($name -eq "declared tools") { $fixtures["simple"] } else { $fixtures[$name] }
       $chat = @{model="test"; messages=$fixture.messages; max_tokens=1; temperature=0}
       if ($name -eq "declared tools" -or $name -eq "tools") { $chat.tools = $fixtures["tools"].tools }
@@ -501,17 +509,39 @@ foreach ($eng in $engines) {
       Check "$tag $name exact Chat input tokens" ((@($count.PSObject.Properties.Name) -join ",") -eq "input_tokens" -and
           $count.input_tokens -gt 0 -and $count.input_tokens -eq $reply.usage.prompt_tokens)
     }
-    # Repeat the last chat with its prefix still held, around a count of a different conversation.
+    # Save a real conversation, then count a different one with caching disabled.
+    $chat.messages = @(@{role="user"; content=(" x" * 1100)})
     $chat.cache_prompt = $true
     $held = $chat | ConvertTo-Json -Depth 32
-    $warm = Invoke-RestMethod $chatUrl -Method Post -ContentType "application/json" -Body $held
+    $null = Invoke-RestMethod $chatUrl -Method Post -ContentType "application/json" -Body $held
     $sessionsUrl = "http://127.0.0.1:$Port/sessions"
-    $before = Invoke-RestMethod $sessionsUrl | ConvertTo-Json -Compress
+    $saved = Invoke-RestMethod "$sessionsUrl/save" -Method Post
+    # Hold a different, unsaved prefix so restoring the file cannot mask a reset of the live KV.
+    $chat.messages = @(@{role="user"; content=(" sky" * 130)})
+    $held = $chat | ConvertTo-Json -Depth 32
+    $null = Invoke-RestMethod $chatUrl -Method Post -ContentType "application/json" -Body $held
+    $warm = Invoke-RestMethod $chatUrl -Method Post -ContentType "application/json" -Body $held
+    $state = Invoke-RestMethod $sessionsUrl
+    Check "$tag primed a saved session" ($saved.saved -and $state.conversations -gt 0 -and $state.bytes -gt 0)
+    $files = @(Get-ChildItem -LiteralPath $state.dir -Filter '*.arcs')
+    $hashes = @($files | Get-FileHash | ForEach-Object { $_.Hash })
+    $before = $state | ConvertTo-Json -Compress
     $null = Invoke-RestMethod "$chatUrl/input_tokens" -Method Post -ContentType "application/json" -Body '{"cache_prompt":false,"messages":[{"role":"user","content":"Another chat"}]}'
     $after = Invoke-RestMethod $sessionsUrl | ConvertTo-Json -Compress
+    $newHashes = @(Get-ChildItem -LiteralPath $state.dir -Filter '*.arcs' | Get-FileHash | ForEach-Object { $_.Hash })
     $again = Invoke-RestMethod $chatUrl -Method Post -ContentType "application/json" -Body $held
-    Check "$tag sizing preserves the held prefix and sessions" ($before -eq $after -and $warm.timings.cache_n -gt 0 -and
-        $again.timings.cache_n -eq $warm.timings.cache_n)
+    Check "$tag sizing preserves the saved files and held prefix" ($before -eq $after -and $files.Count -gt 0 -and
+        ($hashes -join ',') -eq ($newHashes -join ',') -and $warm.timings.cache_n -ge 128 -and $again.timings.cache_n -eq $warm.timings.cache_n)
+
+    $other = (Invoke-RestMethod "http://127.0.0.1:$Port/v1/models").data | Where-Object { -not $_.loaded } | Select-Object -First 1
+    if ($other) {
+      $body = @{model=$other.id; messages=$fixtures["simple"].messages} | ConvertTo-Json -Depth 8 -Compress
+      foreach ($path in @("/v1/chat/completions/input_tokens", "/v1/messages/count_tokens")) {
+        $r = Raw-Http $Port ("POST $path HTTP/1.1`r`nHost: 127.0.0.1:$Port`r`nContent-Type: application/json`r`nContent-Length: {0}`r`n`r`n{1}" -f [Text.Encoding]::UTF8.GetByteCount($body), $body)
+        Check "$tag $path requires the requested model" ((Status-Line $r) -match "^HTTP/1\.[01] 409")
+      }
+      Check "$tag counting kept the loaded model" ((Invoke-RestMethod "http://127.0.0.1:$Port/health").model -eq "test")
+    } else { Skip "$tag count on another model" "no other model in the catalog" }
 
     $body = '{"messages":[]}'
     $r = Raw-Http $Port ("POST /v1/chat/completions/input_tokens HTTP/1.1`r`nHost: 127.0.0.1:$Port`r`nContent-Type: application/json`r`nContent-Length: {0}`r`n`r`n{1}" -f $body.Length, $body)
@@ -543,7 +573,8 @@ foreach ($eng in $engines) {
     Check "$tag JSON nested 100,000 deep -> 400" ((Status-Line $r) -match "^HTTP/1\.[01] 400") (Status-Line $r)
     Check "$tag /health after the nested JSON" (Health $Port)
   } finally {
-    if (-not $srv.HasExited) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue }
+    if (-not $srv.HasExited) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue; $srv.WaitForExit() }
+    if (Test-Path -LiteralPath $sessionDir) { Remove-Item -LiteralPath $sessionDir -Recurse -Force }
   }
 }
 

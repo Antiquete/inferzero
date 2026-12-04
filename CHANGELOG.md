@@ -1708,6 +1708,8 @@
   - `ARC_REPLAY_WHY=1` now says, for each list recorded after the first step, why (a new shape, a second list, memory
     freed). The exit line counts steps replayed whole, steps with a list recorded, lists, and arguments updated.
 
+- Added `POST /v1/chat/completions/input_tokens` to count the loaded model's Chat Completions input (#108).
+
 - **Fixed: `/v1/models` now says that Qwen4-35B-A3B is experimental**, as `--list-models` already did. The note is on
   the loaded model and on its catalog entries, so the web UI and other clients can show it.
 

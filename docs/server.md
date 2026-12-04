@@ -141,7 +141,7 @@
   `{"input_tokens": N}` for the loaded model's rendered prompt, including message history, tool declarations,
   template options and native image or audio positions. Clients can count prompts longer than the context window.
   Counting does not generate a reply, claim a conversation slot or update the prompt cache. A template error,
-  a prompt that needs a speech transcript, or a multi-pass OCR workflow returns HTTP 400. If Chat would switch to
+  a prompt that needs a speech transcript, or an OCR workflow without a single page that fits returns HTTP 400. If Chat would switch to
   another model, load that model before counting (HTTP 409).
 - Other API formats, on the same models and features (`tools/api_compat.h`):
   - OpenAI `POST /v1/completions` (a raw prompt, no chat template: code completion) and `POST /v1/responses`

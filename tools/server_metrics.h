@@ -112,7 +112,7 @@ inline void aborted(const std::string& model, size_t prompt, size_t cached, size
 }
 // (the handler label: the API's paths as they are, everything else "other", so the series stay few)
 inline std::string handler_of(const std::string& path) {
-  static const char* known[] = {"/v1/chat/completions", "/v1/chat/completions/input_tokens", "/chat/completions", "/v1/completions", "/completions",
+  static const char* known[] = {"/v1/chat/completions", "/chat/completions", "/v1/completions", "/completions",
                                 "/v1/messages", "/messages", "/v1/responses", "/api/chat", "/api/generate",
                                 "/v1/embeddings", "/embeddings", "/v1/models", "/models", "/api/tags",
                                 "/v1/audio/transcriptions", "/health", "/props", "/metrics", "/tokenize",

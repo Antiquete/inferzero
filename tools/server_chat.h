@@ -2,6 +2,23 @@
 // A part of class Server (tools/server.cpp), included inside the class body at the place it was cut from:
 // not a header of its own. Split out of tools/server.cpp unchanged on 2026-10-24 (QUEUE item 11).
 
+  bool prompt_fits(size_t n) const { return n + 64 <= (size_t)eng_.ctx; }
+  // Same wording and error type as llama-server, so that clients recognize a context overflow (Pi then compacts
+  // the conversation and retries). The hybrid DeltaNet state cannot drop old tokens, so there is no server-side
+  // context shift.
+  void overflow(HttpResponse& rs, size_t n, const char* at_least = "") const {
+    Json e = Json::object();
+    e.set("code", 400);
+    e.set("message", std::string("the request exceeds the available context size (prompt ") + at_least + std::to_string(n) +
+                         " tokens, context " + std::to_string(eng_.ctx) + " tokens), try increasing it");
+    e.set("type", "exceed_context_size_error");
+    e.set("n_prompt_tokens", (int)std::min<size_t>(n, INT_MAX));
+    e.set("n_ctx", eng_.ctx);
+    Json r = Json::object();
+    r.set("error", e);
+    return rs.send(400, "application/json", r.dump());
+  }
+
   void chat(const HttpRequest& rq, HttpResponse& rs) {
     const auto t_req = clk::now();  // (the request's arrival: time to first token, end to end)
     Json body;
@@ -150,102 +167,26 @@
         fclose(f);
       }
     }
-    // Same wording and error type as llama-server, so that clients recognize a context overflow (Pi then compacts
-    // the conversation and retries). The hybrid DeltaNet state cannot drop old tokens, so there is no server-side
-    // context shift.
-    auto overflow = [&](size_t n, const char* at_least) {
-      Json e = Json::object();
-      e.set("code", 400);
-      e.set("message", std::string("the request exceeds the available context size (prompt ") + at_least + std::to_string(n) +
-                           " tokens, context " + std::to_string(eng_.ctx) + " tokens), try increasing it");
-      e.set("type", "exceed_context_size_error");
-      e.set("n_prompt_tokens", (int)std::min<size_t>(n, INT_MAX));
-      e.set("n_ctx", eng_.ctx);
-      Json r = Json::object();
-      r.set("error", e);
-      return rs.send(400, "application/json", r.dump());
-    };
     // (no token holds more than max_token_bytes() bytes of text: a prompt longer than ctx such tokens cannot fit,
     //  refused before the tokenizer allocates for it; every prompt that might fit is tokenized as before)
     if (const size_t L = tok_.max_token_bytes(); L && prompt.size() / L > (size_t)eng_.ctx)
-      return overflow(prompt.size() / L, "at least ");
+      return overflow(rs, prompt.size() / L, "at least ");
     std::vector<int> P = input.tokens(tok_);
     // media: the template writes one <|image|> per image part and one <|audio|> per input_audio part; each becomes
     // <|image> / <|audio> + n embedding rows + <image|> / <audio|>. Images are read non-causally, audio causally.
-    struct ImgSpan {
-      size_t start;
-      int n;
-      std::shared_ptr<std::vector<float>> embd;
-      bool causal = false;
-      int gw = 0, gh = 0;  // Qwen images: grid for the M-RoPE positions
-    };
     std::vector<ImgSpan> spans;
-    // the engine lock, taken before the media are encoded: the media cache and the encoders (which share the GPU
-    // queue with the engine) must not run alongside another request (one thread per connection)
     std::unique_lock<std::mutex> lock(mu_, std::defer_lock);
-    {
-      ChatMedia media;
-      try {
-        media = chat_media(messages);
-      } catch (const std::exception& e) {
-        return rs.send(400, "application/json", err(e.what()).dump());
-      }
+    try {
+      auto media = chat_media(messages);
       if (!media.empty()) {
-        acquire(lock);
-        std::vector<int> P2;
-        auto fnv = [](const std::vector<uint8_t>& bytes) {
-          uint64_t h = 1469598103934665603ull;  // FNV-1a of the file bytes
-          for (uint8_t b : bytes) h = (h ^ b) * 1099511628211ull;
-          return h;
-        };
-        try {
-          for (int t : P) {
-            bool is_img;
-            std::vector<uint8_t> bytes;
-            if (!media.take(t, img_tok_, aud_tok_, is_img, bytes)) { P2.push_back(t); continue; }
-            const uint64_t h = fnv(bytes) ^ (is_img ? 0 : 0x5bd1e995ull);
-            auto it = img_cache_.find(h);
-            if (it == img_cache_.end()) {
-              const auto t0 = clk::now();
-              int n = 0, gw = 0, gh = 0;
-              std::shared_ptr<std::vector<float>> e;
-              if (is_img) {
-                const ImageRGB im = img::decode(bytes);
-                e = std::make_shared<std::vector<float>>(qvision_ ? qvision_->encode(im, n, gw, gh) : vision_->encode(im, n));
-                zlog::eprintf("image %dx%d -> %d tokens, encoded in %.0f ms\n", im.w, im.h, n, ms_since(t0));
-              } else {
-                const std::vector<float> s16 = audio::decode_16k(bytes);
-                e = std::make_shared<std::vector<float>>(audio_->encode(s16, n));
-                zlog::eprintf("audio %.1f s -> %d tokens, decoded and encoded in %.0f ms\n", s16.size() / 16000.0, n, ms_since(t0));
-              }
-              if (img_cache_.size() > 64 || img_cache_bytes_ + e->size() * 4 > (512u << 20)) {
-                img_cache_.clear();
-                img_cache_bytes_ = 0;
-              }
-              img_cache_bytes_ += e->size() * 4;
-              it = img_cache_.emplace(h, MediaEmb{e, gw, gh}).first;
-            }
-            const int width = is_img ? (qvision_ ? qvision_->n_out : vision_->out_dim()) : audio_->out_dim();
-            const int n = (int)(it->second.e->size() / width);
-            const int beg = is_img ? img_beg_ : aud_beg_, end = is_img ? img_end_ : aud_end_;
-            if (beg >= 0) P2.push_back(beg);
-            // causal: audio, Qwen images, and every token of E2B / E4B (llama.cpp: "always causal"); the 12B's images
-            // attend to themselves both ways
-            const bool causal = !is_img || qvision_ != nullptr || eng_.hp.n_ple != 0;
-            spans.push_back({P2.size(), n, it->second.e, causal, it->second.gw, it->second.gh});
-            // placeholder id: identical media (encoded to the same token count) match in the prefix cache
-            const int ph = -1 - (int)((h ^ ((uint64_t)n * 0x9e3779b97f4a7c15ull)) & 0x3fffffff);
-            P2.insert(P2.end(), n, ph);
-            if (end >= 0) P2.push_back(end);
-          }
-        } catch (const std::exception& e) {
-          return rs.send(400, "application/json", err(std::string("media: ") + e.what()).dump());
-        }
-        P.swap(P2);
+        acquire(lock);  // the media cache and encoders share the engine's queue
+        expand_media(std::move(media), P, &spans);
       }
+    } catch (const std::exception& e) {
+      return rs.send(400, "application/json", err(std::string("media: ") + e.what()).dump());
     }
     if (P.empty()) return rs.send(400, "application/json", err("the prompt is empty (no tokens)").dump());
-    if ((int)P.size() + 64 > eng_.ctx) return overflow(P.size(), "");
+    if (!prompt_fits(P.size())) return overflow(rs, P.size());
     if (max_tokens <= 0 || (int)P.size() + max_tokens > eng_.ctx) max_tokens = eng_.ctx - (int)P.size();
 
     if (!lock.owns_lock()) acquire(lock);

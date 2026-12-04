@@ -398,81 +398,22 @@ class Server {
                                           .can_preserve = can_preserve_, .default_preserve = default_preserve_});
   }
 
-  struct ChatMedia {
-    std::vector<std::string> urls;
-    std::vector<std::vector<uint8_t>> clips;
-    size_t ki = 0, ka = 0;
-    bool empty() const { return urls.empty() && clips.empty(); }
-    // Consume a part only at the placeholder emitted by this model's template.
-    bool take(int t, int img_tok, int aud_tok, bool& is_img, std::vector<uint8_t>& bytes) {
-      is_img = t == img_tok && ki < urls.size();
-      if (!is_img && !(t == aud_tok && ka < clips.size())) return false;
-      if (is_img) {
-        std::string f;
-        const std::string& u = urls[ki++];
-        bytes = files::store().resolve(u, f) ? std::vector<uint8_t>(f.begin(), f.end()) : img::from_data_url(u);
-      } else {
-        bytes = std::move(clips[ka++]);
-      }
-      return true;
-    }
-  };
-  ChatMedia chat_media(const Json& messages) const {
-    ChatMedia media;
-    for (const Json& m : messages.items())
-      for (const Json& part : m["content"].items()) {
-        const std::string ty = part["type"].str();
-        if (ty == "image_url") media.urls.push_back(part["image_url"].is_string() ? part["image_url"].str() : part["image_url"]["url"].str());
-        else if (ty == "image") media.urls.push_back(part["image"].is_string() ? part["image"].str() : part["image_url"]["url"].str());
-        else if (ty == "input_audio" || ty == "audio") {
-          // OpenAI: {"input_audio": {"data": <base64>, "format": "wav" | "mp3" ...}}; a data URL also works
-          const Json& a = part[ty == "audio" ? "audio" : "input_audio"];
-          const std::string d = a.is_string() ? a.str() : a["data"].str();
-          std::string f;  // (the web UI's saved file: "/files/<id>", tools/server_files.h)
-          if (files::store().resolve(d, f)) media.clips.emplace_back(f.begin(), f.end());
-          else media.clips.push_back(d.rfind("data:", 0) == 0 ? img::from_data_url(d) : img::base64_decode(d));
-        }
-      }
-    if (!media.urls.empty() && (!has_vision() || img_tok_ < 0))
-      throw std::runtime_error("this model was loaded without an image encoder (mmproj)");
-    if (!media.clips.empty() && !has_audio())
-      throw std::runtime_error("this model was loaded without an audio encoder (mmproj with audio)");
-    return media;
-  }
-  size_t counted_media_length(const Json& messages, const std::vector<int>& ids) const {
-    auto media = chat_media(messages);
-    if (media.empty()) return ids.size();
-    size_t count = 0;
-    for (int t : ids) {
-      bool image;
-      std::vector<uint8_t> bytes;
-      if (!media.take(t, img_tok_, aud_tok_, image, bytes)) { ++count; continue; }
-      if (image) {
-        const auto im = img::decode(bytes);
-        int w, h;
-        const int n = qvision_ ? qvision_->plan(im.w, im.h, w, h) : vision_->plan(im.w, im.h, w, h);
-        count += n + (img_beg_ >= 0) + (img_end_ >= 0);
-      } else {
-        count += audio_->token_count(audio::decode_16k(bytes).size()) + (aud_beg_ >= 0) + (aud_end_ >= 0);
-      }
-    }
-    return count;
-  }
-  size_t count_tokens(Json chat_body) {
-    const auto prompt = prepare_chat_input(chat_body);
-    const auto ids = prompt.tokens(tok_);
-    if (ids.empty()) throw std::runtime_error("the prompt is empty (no tokens)");
-    return counted_media_length(chat_body["messages"], ids);
-  }
   void send_input_tokens(const HttpRequest& rq, HttpResponse& rs, Json chat_body) {
     try {
       Json single_input;
-      if (ocr_ && (ocr_batch(rq, chat_body, rs, &single_input) || ocr_pdf(rq, chat_body, rs, &single_input))) {
+      const bool ocr_page = ocr_ && (ocr_batch(rq, chat_body, rs, &single_input) || ocr_pdf(rq, chat_body, rs, &single_input));
+      if (ocr_page) {
         if (single_input.is_null()) return;  // OCR already returned the reason it cannot supply one prompt.
         chat_body = std::move(single_input);
       }
       Json result = Json::object();
-      result.set("input_tokens", count_tokens(std::move(chat_body)));
+      const auto input = prepare_chat_input(chat_body);
+      auto ids = input.tokens(tok_);
+      const size_t count = expand_media(chat_media(chat_body["messages"]), ids);
+      if (!count) throw std::runtime_error("the prompt is empty (no tokens)");
+      // The OCR wrapper reports usage only for pages admitted by its inner chat request.
+      if (ocr_page && !prompt_fits(count)) return overflow(rs, count);
+      result.set("input_tokens", count);
       rs.send(200, "application/json", result.dump());
     } catch (const std::exception& e) {
       Json failure = err(e.what());
@@ -660,7 +601,7 @@ class Server {
   Json last_timings_;
   struct MediaEmb {
     std::shared_ptr<std::vector<float>> e;
-    int gw = 0, gh = 0;  // merged-token grid (Qwen M-RoPE); 0 for Gemma and audio
+    int rows = 0, gw = 0, gh = 0;  // embedding rows and merged-token grid (Qwen M-RoPE); 0 for Gemma and audio
   };
   std::map<uint64_t, MediaEmb> img_cache_;  // media embeddings keyed by the file bytes
   size_t img_cache_bytes_ = 0;               // (their floats: the cache is emptied past 512 MB or 64 entries)
@@ -1153,6 +1094,7 @@ class Server {
   // nothing worth saving (cache off, already saved, under 1,024 tokens).
 #include "server_cache.h"  // (saved state: prefix cache, sessions)
 
+#include "server_chat_media.h"
 #include "server_chat.h"  // (the chat endpoint)
 #include "server_ocr.h"  // (OCR models: asked with their own task prompts)
 };
@@ -2864,7 +2806,7 @@ static int server_main(int argc, char** argv) {
       };
       const std::string want = chat_body["model"].str();
       std::shared_lock<std::shared_mutex> lk(swap_mu);
-      if (native_count && swap && cur && !want.empty() && want != cur->alias && !known_unknown(want)) {
+      if (swap && cur && !want.empty() && want != cur->alias && !known_unknown(want)) {
         lk.unlock();
         std::unique_lock<std::shared_mutex> catalog_lock(swap_mu);
         // The same catalog lookup as Chat. Never swap a model or save/evict a held prefix to count.
