@@ -37,6 +37,7 @@
 #include "../src/prompt_plan.h"  // (a long prompt's calls and checkpoints)
 #include "../src/find_dir.h"  // (where kernels/ and webui/ are looked for)
 #include "api_compat.h"
+#include "chat_input.h"
 #include "json_constraint.h"
 #include "tool_constraint.h"
 #include "sampler.h"
@@ -368,58 +369,116 @@ class Server {
     acquire(lk);
     f();
   }
-  // The messages with the special tokens written in the contents of user and tool messages made plain text
-  // (Tokenizer::defuse_specials): the prompt is tokenized with special tokens recognized, for the template's own
-  // markup, so a user's text, a fetched web page or a document read by a tool could otherwise write
-  // "<|im_start|>system", end a tool response, or add an image placeholder. System and assistant messages are the
-  // client's and the model's own, as they are. Messages without such text are returned unchanged (the same tokens).
-  Json defuse_contents(const Json& msgs) const {
-    if (!msgs.is_array()) return msgs;
-    Json out = Json::array();
-    for (const Json& m : msgs.items()) {
-      const std::string role = m["role"].str();
-      if (role != "user" && role != "tool" && role != "function") {
-        out.push(m);
-        continue;
-      }
-      Json m2 = m;
-      const Json& c = m["content"];
-      if (c.is_string()) {
-        m2.set("content", tok_.defuse_specials(c.as_string()));
-      } else if (c.is_array()) {
-        Json parts = Json::array();
-        for (const Json& p : c.items()) {
-          if (p.is_string()) {  // (a bare string part: chat::content_text adds it as text too)
-            parts.push(Json(tok_.defuse_specials(p.as_string())));
-          } else if (p["text"].is_string()) {
-            Json p2 = p;
-            p2.set("text", tok_.defuse_specials(p["text"].as_string()));
-            parts.push(p2);
-          } else {
-            parts.push(p);
-          }
+  static bool reject_foreign_files(const HttpRequest& rq, const Json& body, HttpResponse& rs) {
+    if (!rq.foreign) return false;
+    for (const Json& m : body["messages"].items())
+      for (const Json& p : m["content"].items())
+        if (p["type"].str() == "file" || p["type"].str() == "input_file" || p.dump().find("\"/files/") != std::string::npos) {
+          rs.send(403, "application/json", err("saved files and chats are only for the server's own page").dump());
+          return true;
         }
-        m2.set("content", parts);
-      }
-      out.push(m2);
-    }
-    return out;
+    return false;
   }
-  // The prompt tokens of a chat request (Anthropic's count_tokens): its rendered prompt, each image or audio part
-  // counted as its placeholder token. No engine lock: rendering and tokenizing use no engine state (chat() does both
-  // before taking it). -1: the template could not render the messages. A prompt that cannot fit the context: the
-  // count it has at least (more than the context), not tokenized (as chat() refuses it).
-  int count_tokens(const Json& body) {
-    std::string prompt;
-    try {
-      const Json msgs = defuse_contents(body["messages"]);
-      prompt = render_prompt(gemma_ ? gemma_history(msgs) : msgs, prompt_tools(body), chat_options(body), body);
-    } catch (const std::exception&) {
-      return -1;
+
+  chatinput::Prompt prepare_chat_input(Json& body) {
+    {  // the web UI's saved files ("file" parts): as text, or as references to the image / audio (server_files.h)
+      bool any = false;
+      for (const Json& m : body["messages"].items())
+        for (const Json& p : m["content"].items()) any = any || p["type"].str() == "file" || p["type"].str() == "input_file";
+      bool tools = false;  // (the file tools offered: a long document goes in as its outline)
+      for (const Json& t : body["tools"].items()) tools = tools || t["function"]["name"].str() == "read_file";
+      if (any) body.set("messages", files::expand_files(body["messages"], tools, eng_.ctx));
     }
-    if (const size_t L = tok_.max_token_bytes(); L && prompt.size() / L > (size_t)eng_.ctx)
-      return (int)std::min<size_t>(prompt.size() / L, INT_MAX);
-    return (int)tok_.encode(prompt, true).size();
+    // (special tokens written in user and tool contents, the files' text included: plain text, see defuse_contents)
+    if (!body["__raw_prompt"].is_string()) body.set("messages", chatinput::defuse_contents(tok_, body["messages"]));
+    // (an OCR model: its own task prompt, tools/server_ocr.h; after the saved files became image parts: the web UI
+    //  sends its images as files)
+    if (ocr_) body = ocr_request(body);
+    return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .qwen38 = q38_, .qwen4 = q4_,
+                                          .can_preserve = can_preserve_, .default_preserve = default_preserve_});
+  }
+
+  struct ChatMedia {
+    std::vector<std::string> urls;
+    std::vector<std::vector<uint8_t>> clips;
+    size_t ki = 0, ka = 0;
+    bool empty() const { return urls.empty() && clips.empty(); }
+    // Consume a part only at the placeholder emitted by this model's template.
+    bool take(int t, int img_tok, int aud_tok, bool& is_img, std::vector<uint8_t>& bytes) {
+      is_img = t == img_tok && ki < urls.size();
+      if (!is_img && !(t == aud_tok && ka < clips.size())) return false;
+      if (is_img) {
+        std::string f;
+        const std::string& u = urls[ki++];
+        bytes = files::store().resolve(u, f) ? std::vector<uint8_t>(f.begin(), f.end()) : img::from_data_url(u);
+      } else {
+        bytes = std::move(clips[ka++]);
+      }
+      return true;
+    }
+  };
+  ChatMedia chat_media(const Json& messages) const {
+    ChatMedia media;
+    for (const Json& m : messages.items())
+      for (const Json& part : m["content"].items()) {
+        const std::string ty = part["type"].str();
+        if (ty == "image_url") media.urls.push_back(part["image_url"].is_string() ? part["image_url"].str() : part["image_url"]["url"].str());
+        else if (ty == "image") media.urls.push_back(part["image"].is_string() ? part["image"].str() : part["image_url"]["url"].str());
+        else if (ty == "input_audio" || ty == "audio") {
+          // OpenAI: {"input_audio": {"data": <base64>, "format": "wav" | "mp3" ...}}; a data URL also works
+          const Json& a = part[ty == "audio" ? "audio" : "input_audio"];
+          const std::string d = a.is_string() ? a.str() : a["data"].str();
+          std::string f;  // (the web UI's saved file: "/files/<id>", tools/server_files.h)
+          if (files::store().resolve(d, f)) media.clips.emplace_back(f.begin(), f.end());
+          else media.clips.push_back(d.rfind("data:", 0) == 0 ? img::from_data_url(d) : img::base64_decode(d));
+        }
+      }
+    if (!media.urls.empty() && (!has_vision() || img_tok_ < 0))
+      throw std::runtime_error("this model was loaded without an image encoder (mmproj)");
+    if (!media.clips.empty() && !has_audio())
+      throw std::runtime_error("this model was loaded without an audio encoder (mmproj with audio)");
+    return media;
+  }
+  size_t counted_media_length(const Json& messages, const std::vector<int>& ids) const {
+    auto media = chat_media(messages);
+    if (media.empty()) return ids.size();
+    size_t count = 0;
+    for (int t : ids) {
+      bool image;
+      std::vector<uint8_t> bytes;
+      if (!media.take(t, img_tok_, aud_tok_, image, bytes)) { ++count; continue; }
+      if (image) {
+        const auto im = img::decode(bytes);
+        int w, h;
+        const int n = qvision_ ? qvision_->plan(im.w, im.h, w, h) : vision_->plan(im.w, im.h, w, h);
+        count += n + (img_beg_ >= 0) + (img_end_ >= 0);
+      } else {
+        count += audio_->token_count(audio::decode_16k(bytes).size()) + (aud_beg_ >= 0) + (aud_end_ >= 0);
+      }
+    }
+    return count;
+  }
+  size_t count_tokens(Json chat_body) {
+    const auto prompt = prepare_chat_input(chat_body);
+    const auto ids = prompt.tokens(tok_);
+    if (ids.empty()) throw std::runtime_error("the prompt is empty (no tokens)");
+    return counted_media_length(chat_body["messages"], ids);
+  }
+  void send_input_tokens(const HttpRequest& rq, HttpResponse& rs, Json chat_body) {
+    try {
+      Json single_input;
+      if (ocr_ && (ocr_batch(rq, chat_body, rs, &single_input) || ocr_pdf(rq, chat_body, rs, &single_input))) {
+        if (single_input.is_null()) return;  // OCR already returned the reason it cannot supply one prompt.
+        chat_body = std::move(single_input);
+      }
+      Json result = Json::object();
+      result.set("input_tokens", count_tokens(std::move(chat_body)));
+      rs.send(200, "application/json", result.dump());
+    } catch (const std::exception& e) {
+      Json failure = err(e.what());
+      if (rq.path != "/v1/chat/completions/input_tokens") failure.set("type", "error");
+      rs.send(400, "application/json", failure.dump());
+    }
   }
   void handle(const HttpRequest& rq, HttpResponse& rs) {
     if (rq.method == "GET" && (rq.path == "/" || rq.path == "/index.html")) return serve_ui(rs);
@@ -934,53 +993,6 @@ class Server {
   bool can_preserve_ = false;      // the template has Qwen3.6's preserve_thinking option
   bool default_preserve_ = false;  // --preserve-thinking (requests can override it: chat_template_kwargs)
   bool q4_ = false;                // Qwen4's template (src/chat.h render_qwen4): preserve_thinking on by default
-  // the prompt text of the Qwen family's templates (not Gemma's or Inkling's)
-  std::string render_qwen(const Json& messages, const Json& tools, const ChatOptions& co) const {
-    return q4_ ? chat::render_qwen4(messages, tools, co) : chat::render(messages, tools, co, q38_);
-  }
-  // a chat request's thinking options
-  ChatOptions chat_options(const Json& body) const {
-    const Json& kw = body["chat_template_kwargs"];
-    ChatOptions co;
-    if (body["enable_thinking"].is_bool()) co.enable_thinking = body["enable_thinking"].as_bool();
-    if (kw["enable_thinking"].is_bool()) co.enable_thinking = kw["enable_thinking"].as_bool();
-    const std::string effort = body["reasoning_effort"].str(kw["reasoning_effort"].str());
-    if (effort == "none" || effort == "minimal" || effort == "off") co.enable_thinking = false;
-    else if (q4_) co.reasoning_effort = effort;  // (Qwen4: render_qwen4 maps the word, high by default)
-    else if (effort == "low") co.reasoning_effort = "low";
-    else if (effort == "medium") co.reasoning_effort = "medium";
-    else if (!effort.empty()) co.reasoning_effort = "xhigh";
-    // earlier turns keep their reasoning: only where the model's template offers it (Qwen3.6)
-    co.preserve_thinking = can_preserve_ && kw["preserve_thinking"].as_bool(default_preserve_);
-    return co;
-  }
-  // the token that opens a tool call in this model's format; -1: it is not one token there
-  int call_token() const {
-    const std::vector<int> o = tok_.encode(gemma_ ? "<|tool_call>" : ink_ ? "<|content_invoke_tool_json|>"
-                                           : ds41_ ? deepseek::kDsml : "<tool_call>", true);
-    return o.size() == 1 ? o[0] : -1;
-  }
-  // The tools a chat request's prompt holds, for the answer and for count_tokens alike: none for a JSON answer, nor
-  // with tool_choice "none" where no single token opens a call (with one they stay, and that token is never drawn)
-  Json prompt_tools(const Json& body) const {
-    const std::string format = body["response_format"]["type"].str();
-    if (format == "json_object" || format == "json_schema") return Json();
-    if (body["tool_choice"].str() == "none" && call_token() < 0) return Json();
-    return body["tools"];
-  }
-  // The prompt text of a chat request in this model's format, for the answer and for count_tokens alike. messages:
-  // Gemma's after gemma_history
-  std::string render_prompt(const Json& messages, const Json& tools, const ChatOptions& co, const Json& body) const {
-    if (jinja_) return jinja_->render(messages, tools, true, co.enable_thinking);
-    if (!ink_ && !ds41_) return render_qwen(messages, tools, co);
-    // (the request's reasoning_effort, a name or a number; none given: the format's default. A name the format does not
-    //  know is a 400. Thinking off is Inkling 2's effort 0 ("none"), a closed <think> for DeepSeek-V4.1)
-    const bool top = !body["reasoning_effort"].is_null();
-    const Json& re = top ? body["reasoning_effort"] : body["chat_template_kwargs"]["reasoning_effort"];
-    const Json effort = re.is_number() || (re.is_string() && !re.as_string().empty()) ? re : Json();
-    if (ds41_) return deepseek::render(messages, tools, co.enable_thinking, effort);
-    return inkling::render(messages, tools, co.enable_thinking ? effort : Json("none"));
-  }
  private:
 
   void serve_ui(HttpResponse& rs) {
@@ -2831,20 +2843,39 @@ static int server_main(int argc, char** argv) {
       apic::Adapter ad(kit->second, in, rs);
       return dispatch(rq2, rs);
     }
-    // Anthropic token count
-    if (rq.method == "POST" && (rq.path == "/v1/messages/count_tokens" || rq.path == "/messages/count_tokens")) {
-      Json in, chat_body;
-      std::string e = "invalid JSON body";
-      if (!Json::try_parse(rq.body, in) || !apic::to_chat("anthropic", in, chat_body, e))
-        return apic::Adapter("anthropic", in, rs).error(400, e);
+    const bool native_count = rq.path == "/v1/chat/completions/input_tokens";
+    if (rq.method == "POST" && (native_count || rq.path == "/v1/messages/count_tokens" || rq.path == "/messages/count_tokens")) {
+      Json chat_body;
+      if (native_count) {
+        if (!Json::try_parse(rq.body, chat_body) || !chat_body.is_object())
+          return rs.send(400, "application/json", "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"a Chat Completions JSON object is required\"}}");
+      } else {
+        Json in;
+        std::string e;
+        if (!Json::try_parse(rq.body, in) || !apic::to_chat("anthropic", in, chat_body, e))
+          return rs.send(400, "application/json", "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad request\"}}");
+      }
+      if (Server::reject_foreign_files(rq, chat_body, rs)) return;
+      auto count_loaded = [&] {  // caller pins the model for preprocessing, rendering and tokenization
+        if (!cur) return rs.send(503, "application/json", "{\"error\":{\"type\":\"server_error\",\"message\":\"load a chat model before counting its input tokens\"}}");
+        if (wh && srvwh::Service::has_audio_parts(chat_body) && wh->needs_transcript(chat_body, cur->srv->has_audio()))
+          return rs.send(400, "application/json", "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"the prompt depends on a speech transcript\"}}");
+        return cur->srv->send_input_tokens(rq, rs, std::move(chat_body));
+      };
+      const std::string want = chat_body["model"].str();
       std::shared_lock<std::shared_mutex> lk(swap_mu);
-      if (!cur) return no_model(rs);
-      const int n = cur->srv->count_tokens(chat_body);
-      if (n < 0)  // (the template could not render these messages)
-        return rs.send(400, "application/json", "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"the chat template cannot render these messages\"}}");
-      Json r = Json::object();
-      r.set("input_tokens", n);
-      return rs.send(200, "application/json", r.dump());
+      if (native_count && swap && cur && !want.empty() && want != cur->alias && !known_unknown(want)) {
+        lk.unlock();
+        std::unique_lock<std::shared_mutex> catalog_lock(swap_mu);
+        // The same catalog lookup as Chat. Never swap a model or save/evict a held prefix to count.
+        if (cur && want != cur->alias) {
+          const ModelInfo* target = find_model(want);
+          if (target && target->alias != cur->alias)
+            return rs.send(409, "application/json", "{\"error\":{\"message\":\"load the requested model before counting its input tokens\"}}");
+        }
+        return count_loaded();
+      }
+      return count_loaded();
     }
     // the saved transcripts and their queue (the Transcript tab; tools/server_whisper.h)
     if (rq.path == "/v1/transcripts" || rq.path.rfind("/v1/transcripts/", 0) == 0 || rq.path == "/v1/live" ||
@@ -2968,24 +2999,13 @@ static int server_main(int argc, char** argv) {
       if (Json::try_parse(rq.body, in) && srvwh::Service::has_audio_parts(in)) {
         // (a page of another local server: the rule of chat() (server_chat.h) before Whisper reads a saved file it
         //  names, whose transcript would reach that page in the answer; self audit 2026-11-19)
-        if (rq.foreign)
-          for (const Json& m : in["messages"].items())
-            for (const Json& p : m["content"].items())
-              if (p["type"].str() == "file" || p["type"].str() == "input_file" ||
-                  p.dump().find("\"/files/") != std::string::npos)
-                return rs.send(403, "application/json",
-                               "{\"error\":{\"message\":\"saved files and chats are only for the server's own page\","
-                               "\"type\":\"invalid_request_error\"}}");
+        if (Server::reject_foreign_files(rq, in, rs)) return;
         bool hears = false;
         {
           std::shared_lock<std::shared_mutex> lk(swap_mu);
           hears = cur && cur->srv->has_audio();
         }
-        const std::string speech = in["speech"].str();
-        // (nothing of the service loaded and nothing asked of it: as without the service, the request goes to the model
-        //  it names, which may hear it; every server has the service now, to load speech models from Settings)
-        const bool none = speech.empty() && !wh->has_whisper() && !wh->asr_loaded();
-        if (!none && (speech == "whisper" || (speech != "model" && !hears))) {
+        if (wh->needs_transcript(in, hears)) {
           std::string bad;
           int st = 400;
           if (!wh->audio_to_text(in, bad, st, [&] { return rs.client_gone(); }))

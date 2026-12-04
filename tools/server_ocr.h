@@ -48,7 +48,7 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
   //   (read_file). A new file never takes an existing one's place: "name (2).md" then; append (the web UI's "lanjut"
   //   turns): the named file goes on. Every answer ends with the file it went to ("[OCR: ... added to F]" /
   //   "[OCR: saved to F]", F "PATH; in this chat's files as NAME" for a folder of the user's).
-  bool ocr_pdf(const HttpRequest& rq, const Json& body, HttpResponse& rs) {
+  bool ocr_pdf(const HttpRequest& rq, const Json& body, HttpResponse& rs, Json* single_input = nullptr) {
     const Json& msgs = body["messages"];
     int last = -1;
     for (int i = 0; i < (int)msgs.size(); ++i)
@@ -114,6 +114,13 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
     }
     first = std::max(1, first);
     const int n = std::min(pages, upto ? upto : first + kOcrMaxPages - 1);
+    if (single_input) {
+      if (first != n) return no_single_ocr_prompt(rs);
+      const std::string url = ocr_page_url(doc, first, err);
+      if (url.empty()) rs.send(400, "application/json", Server::err("the page could not be rendered: " + err).dump());
+      else *single_input = ocr_image_body(url, task);
+      return true;
+    }
     const bool stream = body["stream"].as_bool(false);
     const std::string id = "chatcmpl-arc" + std::to_string(++counter_);
     const long long created = (long long)time(nullptr);
@@ -158,12 +165,12 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
         if (!rs.sse_event(chunk(id, created, d, Json()).dump())) return true;
         sent = piece.size();
       }
-      const std::string png = doc.render(p, 150, err);
-      if (png.empty()) {
+      const std::string url = ocr_page_url(doc, p, err);
+      if (url.empty()) {
         piece += "[the page could not be rendered: " + err + "]";
       } else {
         std::string text;
-        if (ocr_image(rq, rs, "data:image/png;base64," + apic::base64_encode(png), task, tally, text)) {
+        if (ocr_image(rq, rs, url, task, tally, text)) {
           piece += text;
         } else {
           failed = "page " + std::to_string(p) + ": " + text;
@@ -490,9 +497,15 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
                          : m.md.string() + (!m.ref.empty() ? "; in the project as " + m.ref
                                             : m.md_chat.empty() ? "" : "; in this chat's files as " + m.md_chat.filename().string());
   }
-  // One image read by the model (url: a data URL or /files/<id>) with the task's words, through chat(): its text, or
-  // false and why. Its tokens and timings go into t.
-  bool ocr_image(const HttpRequest& rq, HttpResponse& outer, const std::string& image_url, const std::string& task, OcrTally& t, std::string& text) {
+  static bool no_single_ocr_prompt(HttpResponse& rs) {
+    rs.send(400, "application/json", err("this OCR workflow has no single chat prompt to count").dump());
+    return true;
+  }
+  static std::string ocr_page_url(pdfr::Pdf& doc, int page, std::string& err) {
+    const std::string png = doc.render(page, 150, err);
+    return png.empty() ? "" : "data:image/png;base64," + apic::base64_encode(png);
+  }
+  static Json ocr_image_body(const std::string& image_url, const std::string& task) {
     Json url = Json::object(), img = Json::object(), txt = Json::object(), content = Json::array(), msg = Json::object(),
          one = Json::array(), req = Json::object();
     url.set("url", image_url);
@@ -507,8 +520,12 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
     one.push(msg);
     req.set("messages", one);
     req.set("stream", false);
+    return req;
+  }
+  // One image read by the model, with the task's words, through chat().
+  bool ocr_image(const HttpRequest& rq, HttpResponse& outer, const std::string& image_url, const std::string& task, OcrTally& t, std::string& text) {
     HttpRequest rq2 = rq;
-    rq2.body = req.dump();
+    rq2.body = ocr_image_body(image_url, task).dump();
     HttpResponse r2(plat::kNoSocket);
     int st = 0;
     std::string out;
@@ -543,7 +560,7 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
   //   "ocr_save" {name, folder, append, per_file}: as ocr_pdf's. per_file false: one .md (name, default "<the first
   //   file's name> and N more.md"), each file under "# NAME" in it; true: one .md per file, "<its name>.md" (name not
   //   read), and append goes on with the file in progress, the one the last "added to F" note named.
-  bool ocr_batch(const HttpRequest& rq, const Json& body, HttpResponse& rs) {
+  bool ocr_batch(const HttpRequest& rq, const Json& body, HttpResponse& rs, Json* single_input = nullptr) {
     const Json& msgs = body["messages"];
     int last = -1;
     for (int i = 0; i < (int)msgs.size(); ++i)
@@ -644,6 +661,24 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
       }
     }
     const Json& sv = body["ocr_save"];
+    auto image_url = [&](Item& it, int page, std::string& why) -> std::string {
+      if (it.pdf) return ocr_page_url(it.doc, page, why);
+      if (it.info.id.rfind("project:", 0) != 0) return "/files/" + it.info.id;
+      std::string bytes;
+      std::error_code ec;
+      if (std::filesystem::file_size(std::filesystem::path(it.info.path), ec) > kOcrMaxImageBytes || ec) why = "the image is larger than 64 MB";
+      else if (files::Store::read(it.info.path, bytes)) return "data:" + ocr_image_mime(it.info.name) + ";base64," + apic::base64_encode(bytes);
+      else why = "the file cannot be read";
+      return "";
+    };
+    if (single_input) {
+      if (fk != nf - 1 || fp != items[fk].pages) return no_single_ocr_prompt(rs);
+      std::string why = items[fk].err;
+      const std::string url = why.empty() ? image_url(items[fk], fp, why) : "";
+      if (url.empty()) rs.send(400, "application/json", err("cannot prepare OCR input: " + why).dump());
+      else *single_input = ocr_image_body(url, task);
+      return true;
+    }
     const bool saving = sv.as_bool(false) || sv.is_object(), per_file = sv["per_file"].as_bool(false);
     OcrDirs dirs;
     OcrMd md;  // (the .md written now: the merged one, or the file in progress's)
@@ -736,19 +771,10 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
         }
         std::string text, err;
         bool ok = false;
-        if (it.pdf) {
-          const std::string png = it.doc.render(p, 150, err);
-          if (png.empty()) text = "[the page could not be rendered: " + err + "]", ok = true;
-          else ok = ocr_image(rq, rs, "data:image/png;base64," + apic::base64_encode(png), task, tally, text);
-        } else if (it.info.id.rfind("project:", 0) == 0) {  // (a project's file: its bytes, it has no /files/ address)
-          std::string bytes;
-          std::error_code ec;
-          if (std::filesystem::file_size(std::filesystem::path(it.info.path), ec) > kOcrMaxImageBytes || ec) text = "the image is larger than 64 MB";
-          else if (files::Store::read(it.info.path, bytes)) ok = ocr_image(rq, rs, "data:" + ocr_image_mime(it.info.name) + ";base64," + apic::base64_encode(bytes), task, tally, text);
-          else text = "the file cannot be read";
-        } else {
-          ok = ocr_image(rq, rs, "/files/" + it.info.id, task, tally, text);
-        }
+        const std::string url = image_url(it, p, err);
+        if (!url.empty()) ok = ocr_image(rq, rs, url, task, tally, text);
+        else if (it.pdf) text = "[the page could not be rendered: " + err + "]", ok = true;
+        else text = err;
         if (!ok) {
           failed = "file " + std::to_string(k + 1) + (it.pdf ? ", page " + std::to_string(p) : "") + ": " + text;
           text = "[" + failed + "]";

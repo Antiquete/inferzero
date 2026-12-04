@@ -201,6 +201,7 @@ if ((Get-Command git -ErrorAction Ignore) -and (git rev-parse -q --verify origin
 }
 Unit "HTTP parser (malformed requests)" .\bin\test_http.exe @() "test_http: all passed"
 Unit "API compatibility" .\bin\test_api_compat.exe @() "all passed"
+if (Have $Model4B) { Unit "Chat input tokens against reference prompts" .\bin\test_chat_input.exe @($Model4B) "all passed" }
 Unit "web tools (HTML to text, result parsing, address filter)" .\bin\test_web_tools.exe @() "test_web_tools: all passed"
 Unit "web download (names, limits, the file store)" .\bin\test_web_download.exe @() "test_web_download: all passed"
 if (Test-Path .\bin\test_chat_store.exe) { Unit "chat folders and the terminal tool" .\bin\test_chat_store.exe @() "test_chat_store: all passed" }
@@ -475,6 +476,57 @@ foreach ($eng in $engines) {
     $o = Run-Exe powershell @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_tools.ps1", "http://127.0.0.1:$Port")
     Check "$tag API tool call" ($o -match "turn 1: finish=tool_calls")
     Check "$tag API prefix reuse" ($o -match "cache_n=([1-9]\d*)")
+
+    # Compare with the next real Chat response on this isolated server. Sizing also runs with
+    # streaming and cache controls set, while the previously held generation remains observable.
+    $chatUrl = "http://127.0.0.1:$Port/v1/chat/completions"
+    $fixtures = @{}
+    foreach ($line in Get-Content -Encoding UTF8 tests\chat_golden\render.cases) {
+      $fields = $line -split "`t", 2
+      $fixtures[$fields[0]] = $fields[1] | ConvertFrom-Json
+    }
+    foreach ($name in @("simple", "declared tools", "tools", "no_think")) {
+      $fixture = if ($name -eq "declared tools") { $fixtures["simple"] } else { $fixtures[$name] }
+      $chat = @{model="test"; messages=$fixture.messages; max_tokens=1; temperature=0}
+      if ($name -eq "declared tools" -or $name -eq "tools") { $chat.tools = $fixtures["tools"].tools }
+      if ($name -eq "no_think") { $chat.chat_template_kwargs = @{enable_thinking=$false} }
+      $before = (Invoke-RestMethod "http://127.0.0.1:$Port/props").stats | ConvertTo-Json -Depth 16 -Compress
+      $chat.stream = $true
+      $chat.cache_prompt = $false
+      $count = Invoke-RestMethod "$chatUrl/input_tokens" -Method Post -ContentType "application/json" -Body ($chat | ConvertTo-Json -Depth 32)
+      $after = (Invoke-RestMethod "http://127.0.0.1:$Port/props").stats | ConvertTo-Json -Depth 16 -Compress
+      Check "$tag $name sizing preserves generation state" ($before -eq $after)
+      $chat.stream = $false
+      $reply = Invoke-RestMethod $chatUrl -Method Post -ContentType "application/json" -Body ($chat | ConvertTo-Json -Depth 32)
+      Check "$tag $name exact Chat input tokens" ((@($count.PSObject.Properties.Name) -join ",") -eq "input_tokens" -and
+          $count.input_tokens -gt 0 -and $count.input_tokens -eq $reply.usage.prompt_tokens)
+    }
+    # Repeat the last chat with its prefix still held, around a count of a different conversation.
+    $chat.cache_prompt = $true
+    $held = $chat | ConvertTo-Json -Depth 32
+    $warm = Invoke-RestMethod $chatUrl -Method Post -ContentType "application/json" -Body $held
+    $sessionsUrl = "http://127.0.0.1:$Port/sessions"
+    $before = Invoke-RestMethod $sessionsUrl | ConvertTo-Json -Compress
+    $null = Invoke-RestMethod "$chatUrl/input_tokens" -Method Post -ContentType "application/json" -Body '{"cache_prompt":false,"messages":[{"role":"user","content":"Another chat"}]}'
+    $after = Invoke-RestMethod $sessionsUrl | ConvertTo-Json -Compress
+    $again = Invoke-RestMethod $chatUrl -Method Post -ContentType "application/json" -Body $held
+    Check "$tag sizing preserves the held prefix and sessions" ($before -eq $after -and $warm.timings.cache_n -gt 0 -and
+        $again.timings.cache_n -eq $warm.timings.cache_n)
+
+    $body = '{"messages":[]}'
+    $r = Raw-Http $Port ("POST /v1/chat/completions/input_tokens HTTP/1.1`r`nHost: 127.0.0.1:$Port`r`nContent-Type: application/json`r`nContent-Length: {0}`r`n`r`n{1}" -f $body.Length, $body)
+    Check "$tag unrenderable Chat input -> 400" ((Status-Line $r) -match "^HTTP/1\.[01] 400" -and $r -match "messages required")
+
+    # The Qwen smoke models tokenize each repeated " x" as one token. Calibrate the template
+    # overhead on a short input, then count a prompt far beyond the server's 8192-token context.
+    $counts = foreach ($n in @(4, 500000)) {
+      $long = @{model="test"; messages=@(@{role="user"; content=(" x" * $n)})}
+      (Invoke-RestMethod "$chatUrl/input_tokens" -Method Post -ContentType "application/json" -Body ($long | ConvertTo-Json -Depth 8)).input_tokens
+    }
+    Check "$tag exact count beyond model context" (($counts[1] - $counts[0]) -eq (500000 - 4))
+    $body = '{"speech":"whisper","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AA==","format":"wav"}}]}]}'
+    $r = Raw-Http $Port ("POST /v1/chat/completions/input_tokens HTTP/1.1`r`nHost: 127.0.0.1:$Port`r`nContent-Type: application/json`r`nContent-Length: {0}`r`n`r`n{1}" -f $body.Length, $body)
+    Check "$tag transcript-dependent prompt -> 400" ((Status-Line $r) -match "^HTTP/1\.[01] 400" -and $r -match "transcript")
 
     $body = '{"model":"test","prompt":"","max_tokens":4}'
     $r = Raw-Http $Port ("POST /v1/completions HTTP/1.1`r`nHost: 127.0.0.1`r`nContent-Type: application/json`r`nContent-Length: {0}`r`n`r`n{1}" -f [System.Text.Encoding]::UTF8.GetByteCount($body), $body)

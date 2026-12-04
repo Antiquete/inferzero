@@ -2,70 +2,28 @@
 // A part of class Server (tools/server.cpp), included inside the class body at the place it was cut from:
 // not a header of its own. Split out of tools/server.cpp unchanged on 2026-10-24 (QUEUE item 11).
 
-  // Gemma 4: the messages as the template gets them: an assistant message with tool calls without its reasoning (see
-  // chat(); count_tokens renders the same)
-  static Json gemma_history(const Json& messages) {
-    Json out = Json::array();
-    for (const Json& m : messages.items()) {
-      if (m["role"].str() == "assistant" && m["tool_calls"].is_array() && m["tool_calls"].size() &&
-          (m.has("reasoning_content") || m.has("reasoning") || m.has("thinking"))) {
-        Json c = Json::object();
-        for (const auto& [k, v] : m.entries())
-          if (k != "reasoning_content" && k != "reasoning" && k != "thinking") c.set(k, v);
-        out.push(c);
-      } else {
-        out.push(m);
-      }
-    }
-    return out;
-  }
   void chat(const HttpRequest& rq, HttpResponse& rs) {
     const auto t_req = clk::now();  // (the request's arrival: time to first token, end to end)
     Json body;
     if (!Json::try_parse(rq.body, body)) return rs.send(400, "application/json", err("invalid JSON body").dump());
-    // (a page of another local server: no "file" parts (chat:<id>, transcript:<id>, a saved file) and no /files/
-    //  references, which would paste the user's chats and files into a prompt whose answer that page reads; the
-    //  foreign_ok rule says such pages never reach them, audit 2026-11-18)
-    if (rq.foreign)
-      for (const Json& m : body["messages"].items())
-        for (const Json& p : m["content"].items())
-          if (p["type"].str() == "file" || p["type"].str() == "input_file" || p.dump().find("\"/files/") != std::string::npos)
-            return rs.send(403, "application/json", err("saved files and chats are only for the server's own page").dump());
+    if (reject_foreign_files(rq, body, rs)) return;
     if (ocr_ && ocr_batch(rq, body, rs)) return;  // (several images / PDFs at once: file by file, tools/server_ocr.h)
     if (ocr_ && ocr_pdf(rq, body, rs)) return;  // (an OCR model and a PDF: page by page, tools/server_ocr.h)
     // (/metrics: in the server, waiting until past claim_slot; after the OCR batches, which call chat() per page: each
     //  page is a request of its own, the batch not one more that would wait for ever, audit 2026-11-12)
     const zmet::Inflight inflight_m;
-    {  // the web UI's saved files ("file" parts): as text, or as references to the image / audio (server_files.h)
-      bool any = false;
-      for (const Json& m : body["messages"].items())
-        for (const Json& p : m["content"].items()) any = any || p["type"].str() == "file" || p["type"].str() == "input_file";
-      bool tools = false;  // (the file tools offered: a long document goes in as its outline)
-      for (const Json& t : body["tools"].items()) tools = tools || t["function"]["name"].str() == "read_file";
-      if (any) body.set("messages", files::expand_files(body["messages"], tools, eng_.ctx));
+    chatinput::Prompt input;
+    try {
+      input = prepare_chat_input(body);
+    } catch (const std::exception& e) {
+      return rs.send(400, "application/json", err(e.what()).dump());
     }
-    // (special tokens written in user and tool contents, the files' text included: plain text, see defuse_contents)
-    if (!body["__raw_prompt"].is_string()) body.set("messages", defuse_contents(body["messages"]));
-    // (an OCR model: its own task prompt, tools/server_ocr.h; after the saved files became image parts: the web UI
-    //  sends its images as files)
-    if (ocr_) body = ocr_request(body);
     const Json& messages = body["messages"];
-    if (!messages.is_array() || messages.size() == 0) return rs.send(400, "application/json", err("messages required").dump());
     const std::string folder = prompt_folder(messages);  // Pi: the project folder (its system-prompt cache)
-    Json tools = body["tools"];
-    // tool_choice "none": the tools stay in the prompt (it is the same as the turns before, so the prompt cache holds:
-    // the web UI's last answer after its tool rounds processed the whole chat again without them), and the call's
-    // open marker is never drawn (no_call_tok, below)
+    const Json no_tools;
+    const Json& offered = input.offer_tools ? body["tools"] : no_tools;
     const bool no_calls = body["tool_choice"].str() == "none";
-    int no_call_tok = -1, no_call_tok2 = -1;  // (no_call_tok2: Inkling 2's call as text, which parse() takes too)
-    if (no_calls) tools = prompt_tools(body);
-    if (no_calls && tools.is_array() && tools.size()) {
-      no_call_tok = call_token();
-      if (ink_) {
-        const int t2 = tok_.token("<|content_invoke_tool_text|>");
-        if (t2 >= 0) no_call_tok2 = t2;
-      }
-    }
+    const int no_call_tok = input.no_call_tok, no_call_tok2 = input.no_call_tok2;
     // tool_choice "required" / a named function: the answer starts with a tool call (to that function)
     std::string force_tool;
     bool force_tool_on = false;
@@ -74,13 +32,13 @@
       std::string fname = tc["function"]["name"].str(tc["name"].str());
       // (a name that is not one of the tools: no call to it can pass the constraint, and every token scanned the
       //  whole vocabulary, the engine held, to the end of the context: audit 2026-11-18. Then any tool, as "required")
-      if (!fname.empty() && tools.is_array()) {
+      if (!fname.empty() && offered.is_array()) {
         bool known = false;
-        for (const Json& t : tools.items()) known = known || t["function"]["name"].str(t["name"].str()) == fname;
+        for (const Json& t : offered.items()) known = known || t["function"]["name"].str(t["name"].str()) == fname;
         if (!known) fname.clear();
       }
       // (Inkling 2: not forced yet; its call is a message of its own, src/chat_inkling.h)
-      if (!ink_ && tools.is_array() && tools.size() && (tc.str() == "required" || !fname.empty() ||
+      if (!ink_ && offered.is_array() && offered.size() && (tc.str() == "required" || !fname.empty() ||
                                               !tc["function"]["name"].str(tc["name"].str()).empty())) {
         force_tool_on = true;
         force_tool = gemma_ ? "<|tool_call>call:" + (fname.empty() ? std::string() : fname + "{")
@@ -105,17 +63,15 @@
         }
         jc = std::make_unique<jcon::Checker>(sch.is_object() ? sch : Json::object(), false);
       }
-      if (jc) tools = prompt_tools(body);  // (structured answers, no tool calls: none)
     }
     // tool calls (Gemma 4 and Qwen formats): while a call is open, only tokens that keep it well formed and fitting
     // its tool's schema (tools/tool_constraint.h; ARC_TOOL_CONSTRAINT=0 turns it off)
     std::unique_ptr<tcon::ToolCon> tcc;
     {
       const char* e = getenv("ARC_TOOL_CONSTRAINT");
-      if (tools.is_array() && tools.size() && !no_calls && !(e && std::string(e) == "0")) {
-        if (gemma_) tcc = std::make_unique<tcon::GemmaCall>(tools);
-        // (Inkling 2, DeepSeek-V4.1: no constraint yet)
-        else if (!ink_ && !ds41_) tcc = std::make_unique<tcon::QwenCall>(tools);
+      if (input.constrain_tools && offered.is_array() && offered.size() && !no_calls && !(e && std::string(e) == "0")) {
+        if (gemma_) tcc = std::make_unique<tcon::GemmaCall>(offered);
+        else if (!ink_ && !ds41_) tcc = std::make_unique<tcon::QwenCall>(offered);  // (Inkling 2: no constraint yet)
         if (tcc && tcc->empty()) tcc.reset();
       }
       // (a tool's parameters keep what cannot be enforced, format "uri" and the like, since harnesses send them: not
@@ -123,7 +79,7 @@
       if (tcc) {
         std::string skipped;
         int n = 0;
-        for (const Json& t : tools.items()) {
+        for (const Json& t : offered.items()) {
           const Json& f = t["function"].is_object() ? t["function"] : t;
           if (!f["parameters"].is_object()) continue;
           std::vector<std::string> all;
@@ -134,7 +90,7 @@
         if (n) LOG_WRN("tool schemas: %d keyword(s) not enforced in the calls' arguments: %s%s\n", n, skipped.c_str(), n > 8 ? "; ..." : "");
       }
     }
-    ChatOptions co = chat_options(body);
+    const ChatOptions& co = input.options;
     SamplingParams sp = defaults_;
     if (body["temperature"].is_number()) sp.temperature = (float)body["temperature"].as_number();
     if (body["top_p"].is_number()) sp.top_p = (float)body["top_p"].as_number();
@@ -181,23 +137,8 @@
     const int top_lp = (int)body["top_logprobs"].as_clamped(0, 0, 20);
     const bool usage_in_stream = body["stream_options"]["include_usage"].as_bool(false);
 
-    // Gemma 4: an assistant message with tool calls goes in without its reasoning. The template keeps that reasoning
-    // while the turn's tool rounds go on and drops it once the user writes again, so the next turn's prompt differed
-    // right before the tool results: a 20K-token result processed again for a one-line question (E4B: 38 s). Without
-    // it every turn renders the same; a tool round only goes back over the reasoning just generated (rewind)
-    const Json gmsgs = gemma_ ? gemma_history(messages) : Json();
-    const Json& rmsgs = gemma_ ? gmsgs : messages;  // (the messages the template renders)
-    std::string prompt;
-    const bool raw_prompt = body["__raw_prompt"].is_string();  // (api_compat: the prompt text as it is)
-    if (raw_prompt) {
-      tools = Json();
-      co.enable_thinking = false;
-    }
-    try {
-      prompt = raw_prompt ? body["__raw_prompt"].str() : render_prompt(rmsgs, tools, co, body);
-    } catch (const std::exception& e) {
-      return rs.send(400, "application/json", err(e.what()).dump());
-    }
+    const Json& tools = input.render_tools ? offered : no_tools;
+    const std::string& prompt = input.text;
     // ARC_DUMP_PROMPT=file: every rendered prompt appended to the file (to see where a turn's prompt differs from the
     // last one, which decides how much of the cache is reused)
     if (const char* df = getenv("ARC_DUMP_PROMPT")) {
@@ -228,7 +169,7 @@
     //  refused before the tokenizer allocates for it; every prompt that might fit is tokenized as before)
     if (const size_t L = tok_.max_token_bytes(); L && prompt.size() / L > (size_t)eng_.ctx)
       return overflow(prompt.size() / L, "at least ");
-    std::vector<int> P = tok_.encode(prompt, true);
+    std::vector<int> P = input.tokens(tok_);
     // media: the template writes one <|image|> per image part and one <|audio|> per input_audio part; each becomes
     // <|image> / <|audio> + n embedding rows + <image|> / <audio|>. Images are read non-causally, audio causally.
     struct ImgSpan {
@@ -243,34 +184,15 @@
     // queue with the engine) must not run alongside another request (one thread per connection)
     std::unique_lock<std::mutex> lock(mu_, std::defer_lock);
     {
-      std::vector<std::string> urls;
-      std::vector<std::vector<uint8_t>> clips;
+      ChatMedia media;
       try {
-        for (const Json& m : messages.items())
-          for (const Json& part : m["content"].items()) {
-            const std::string ty = part["type"].str();
-            if (ty == "image_url") urls.push_back(part["image_url"].is_string() ? part["image_url"].str() : part["image_url"]["url"].str());
-            else if (ty == "image") urls.push_back(part["image"].is_string() ? part["image"].str() : part["image_url"]["url"].str());
-            else if (ty == "input_audio" || ty == "audio") {
-              // OpenAI: {"input_audio": {"data": <base64>, "format": "wav" | "mp3" ...}}; a data URL also works
-              const Json& a = part[ty == "audio" ? "audio" : "input_audio"];
-              const std::string d = a.is_string() ? a.str() : a["data"].str();
-              std::string f;  // (the web UI's saved file: "/files/<id>", tools/server_files.h)
-              if (files::store().resolve(d, f)) clips.emplace_back(f.begin(), f.end());
-              else clips.push_back(d.rfind("data:", 0) == 0 ? img::from_data_url(d) : img::base64_decode(d));
-            }
-          }
+        media = chat_media(messages);
       } catch (const std::exception& e) {
-        return rs.send(400, "application/json", err(std::string("media: ") + e.what()).dump());
+        return rs.send(400, "application/json", err(e.what()).dump());
       }
-      if (!urls.empty() && (!has_vision() || img_tok_ < 0))
-        return rs.send(400, "application/json", err("this model was loaded without an image encoder (mmproj)").dump());
-      if (!clips.empty() && (!audio_ || aud_tok_ < 0))
-        return rs.send(400, "application/json", err("this model was loaded without an audio encoder (mmproj with audio)").dump());
-      if (!urls.empty() || !clips.empty()) {
+      if (!media.empty()) {
         acquire(lock);
         std::vector<int> P2;
-        size_t ki = 0, ka = 0;
         auto fnv = [](const std::vector<uint8_t>& bytes) {
           uint64_t h = 1469598103934665603ull;  // FNV-1a of the file bytes
           for (uint8_t b : bytes) h = (h ^ b) * 1099511628211ull;
@@ -278,16 +200,9 @@
         };
         try {
           for (int t : P) {
-            const bool is_img = t == img_tok_ && ki < urls.size(), is_aud = t == aud_tok_ && ka < clips.size();
-            if (!is_img && !is_aud) { P2.push_back(t); continue; }
+            bool is_img;
             std::vector<uint8_t> bytes;
-            if (is_img) {
-              std::string f;
-              const std::string& u = urls[ki++];
-              bytes = files::store().resolve(u, f) ? std::vector<uint8_t>(f.begin(), f.end()) : img::from_data_url(u);
-            } else {
-              bytes = std::move(clips[ka++]);
-            }
+            if (!media.take(t, img_tok_, aud_tok_, is_img, bytes)) { P2.push_back(t); continue; }
             const uint64_t h = fnv(bytes) ^ (is_img ? 0 : 0x5bd1e995ull);
             auto it = img_cache_.find(h);
             if (it == img_cache_.end()) {

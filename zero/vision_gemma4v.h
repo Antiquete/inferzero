@@ -80,7 +80,7 @@ class VisionGemma4V : public GemmaImageEncoder {
   }
 
   // Tokens an image of this size becomes, and the resized size (multiples of 48 pixels).
-  int plan(int w, int h, int& W, int& H) const {
+  int plan(int w, int h, int& W, int& H) const override {
     const int unit = patch * pool;
     const int64_t px = (int64_t)unit * unit;
     img::fit_size(w, h, unit, (int64_t)min_tokens * px, (int64_t)max_tokens * px, W, H);

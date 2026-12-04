@@ -248,7 +248,7 @@ class HttpServer {
   // sessions, slots, remote access), and the rest run as a foreign page's requests (no saved files, chats or projects)
   bool api_only = false;
   static bool api_path(const std::string& p) {
-    static const char* const ok[] = {"/health", "/props", "/v1/models", "/v1/chat/completions", "/v1/completions",
+    static const char* const ok[] = {"/health", "/props", "/v1/models", "/v1/chat/completions", "/v1/chat/completions/input_tokens", "/v1/completions",
                                      "/v1/embeddings", "/v1/messages", "/v1/messages/count_tokens", "/v1/responses",
                                      "/v1/audio/transcriptions", "/v1/audio/translations"};
     for (const char* k : ok)
@@ -399,7 +399,7 @@ class HttpServer {
     const std::string m = rq.method == "OPTIONS" ? rq.header("access-control-request-method") : rq.method;
     if (m == "GET" || m == "HEAD") return true;
     if (m != "POST") return false;
-    static const char* const gen[] = {"/v1/chat/completions", "/chat/completions", "/v1/completions", "/completions",
+    static const char* const gen[] = {"/v1/chat/completions", "/v1/chat/completions/input_tokens", "/chat/completions", "/v1/completions", "/completions",
                                       "/v1/messages", "/messages", "/v1/messages/count_tokens", "/messages/count_tokens",
                                       "/v1/responses", "/responses", "/api/chat", "/api/generate", "/api/show",
                                       "/tokenize", "/v1/audio/transcriptions", "/v1/audio/translations"};

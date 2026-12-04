@@ -137,6 +137,12 @@
   a JSON format together with `tools` gets a 400, unless `tool_choice` is `none` (until 2026-12-16 the tools were
   dropped without a word); `tool_choice` `none` / `auto` / `required` / a named function (the answer starts with a
   call).
+- `POST /v1/chat/completions/input_tokens` accepts the same JSON body as Chat Completions. It returns
+  `{"input_tokens": N}` for the loaded model's rendered prompt, including message history, tool declarations,
+  template options and native image or audio positions. Clients can count prompts longer than the context window.
+  Counting does not generate a reply, claim a conversation slot or update the prompt cache. A template error,
+  a prompt that needs a speech transcript, or a multi-pass OCR workflow returns HTTP 400. If Chat would switch to
+  another model, load that model before counting (HTTP 409).
 - Other API formats, on the same models and features (`tools/api_compat.h`):
   - OpenAI `POST /v1/completions` (a raw prompt, no chat template: code completion) and `POST /v1/responses`
     (Responses API: input items, function calls and their outputs, reasoning, streamed events).
