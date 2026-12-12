@@ -2,6 +2,9 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **Inkling 2 on an A770: prompts about 3x as fast where the start-up check keeps DP4a** (300 -> 954 tok/s at 4,096
+  tokens, 25.3 -> 27.2 generated, an owner's card with the switches set by hand, #125). Its six defaults for Alchemist
+  cards were off there; now the kind of card turns them on. The B-series' four follow the same rule.
 - **Mixture-of-experts models, passes of 2-8 rows (`--mtp`, several conversations) and prompt chunks under ~35 tokens:
   the experts' launches no longer cover more tiles than there can be** (4 rows: 32, not 40). The same output bit for
   bit; no speed change on a 125H, discrete cards not measured.
