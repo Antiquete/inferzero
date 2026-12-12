@@ -2,6 +2,13 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **`serverz`: the first answers after a start are no longer slowed by the drafting kernels' first use.** Every start
+  now runs each drafting pass once, not only the first one after an update: the laptop's Qwen4 `--mtp`, first answer
+  16.3 -> 17.5 tok/s, for ~2 s more start time. And a `runz --mtp` run before the server no longer makes it skip its
+  own warm-up, which left 7 kernels to compile in the middle of a later answer (#122).
+- **`runz` speeds are a little higher because the measuring changed, not the engine:** the kernels are loaded before the
+  timed run. Short `--mtp` runs read ~6 % low before (Qwen4, 128 tokens: 18.2 -> 19.3 tok/s); plain generation reads the
+  same, a 74-token prompt faster. Compare only numbers from the same version.
 - **`serverz --mtp`: the first answers after a start no longer lose their drafting.** The server drafts only while that
   is faster, and one slow first step (11.5 s on a Pro B70) made drafting look 30 times slower than it is: it stayed off
   for 256 steps of the next answer, a code chat at 128.5 instead of 152.8 tok/s (#122). Slow first steps don't count
