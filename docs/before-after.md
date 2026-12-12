@@ -80,6 +80,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, Inkling 2: four bit-identical decode and prompt changes** (`zero/kernels/ops_inkling.cl`,
+  `zero/engine_inkling.h`). An A770, Inkling 2 Mini GSQ-RCO IQ3_S, the code prompt, `runz --n 64 --dump-logits`:
+  the logits file identical after each (sha1 681c5923...); 4,096 tokens of `docs/*.md` + 8 generated identical too
+  (24fc5e54...). Generation `--bench-pp 512 --n 128`, tok/s; kernels from `--prof-gen`, ms a 128 tokens:
+
+  | change | before | after |
+  |---|---|---|
+  | `ink_mix` in two launches, `ink_mix_sums` + `ink_mix_out` (`ARC_INK_MIX2`, T <= 8) | 28.35 | 31.55 |
+  | `ink_mm_f32_sg` loads 16 steps ahead (`wv[16]`, `xv[16]`, a tail loop) | 31.55 | 36.95 |
+  | `ink_ctrl_fused` loads 16 steps ahead (`fv` / `gv` / `xv[16]`), each sum in the same order | 38.23 | 40.09 |
+
+  `ink_ctrl_fused` 256.9 -> 119.4 ms. The prompt attention `ink_attn_pp` loads its keys 2 at a time (`IAP_KB`):
+  `runz --bench-pp 16384 --prof`, `ink_attn` 16.35 -> 9.1 s, pp16384 ~600 -> ~745 tok/s, pp4096 954 -> 1,001
+  (`IAP_KB` 3: 10.1 s, 4: 10.7, 8: 12.5). Memory: `ink_mixs_`, 80 floats. Launches: +1 a mixer call on discrete
+  GPUs.
+
 - **2026-12-13, Inkling 2: the decode attention's merge in a launch of its own, on every GPU; a fix for `--dspark` on an
   A770** (skipzx-lab, PR #170, #125; `ink_attn_merge` in `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`):
   - Before: the last work-group of a (row, KV head) merged the key chunks inside `ink_attn_dec`, after a counter. One

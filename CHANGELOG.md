@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-13, after 2026.12.13.01 (unreleased)
+
+- **Inkling 2: faster generation and long prompts on discrete cards, the same output bit for bit.** An A770,
+  Inkling 2 Mini GSQ IQ3_S: plain generation 28.4 -> 40.1 tok/s; prompts of 4,096 tokens 954 -> 1,001 tok/s, of
+  16,384 ~600 -> ~745. The loop mixer's sums in two launches with a work-group each (`ARC_INK_MIX2`, on for
+  discrete GPUs; =0 off, =1 on iGPUs too), and the f32 products, the loop controllers and the prompt attention
+  load their inputs ahead of their sums, in the same order (every GPU).
+
 ## 2026-12-13: released as 2026.12.13.01
 
 - **Inkling 2 with `--dspark`: the text is now the same as without drafting on an A770 too** (found and fixed by

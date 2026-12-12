@@ -72,6 +72,7 @@
   cl_mem ink_cur_ = nullptr, ink_in_[3] = {nullptr, nullptr, nullptr}, ink_q_ = nullptr, ink_k0_ = nullptr, ink_v0_ = nullptr;
   cl_mem ink_kc_ = nullptr, ink_vc_ = nullptr, ink_r_ = nullptr, ink_s_ = nullptr, ink_g_ = nullptr, ink_kd_ = nullptr;
   cl_mem ink_vd_ = nullptr, ink_att_ = nullptr, ink_ao_ = nullptr, ink_tmp_ = nullptr, ink_xm_ = nullptr, ink_mix_ = nullptr;
+  cl_mem ink_mixs_ = nullptr;  // (ink_mix_sums' sums, ink_mix)
   cl_mem ink_msgs_ = nullptr, ink_cg_ = nullptr, ink_lo_ = nullptr, ink_gain_ = nullptr, ink_fgt_ = nullptr;
   cl_mem ink_rl_ = nullptr, ink_ids_ = nullptr, ink_w_ = nullptr, ink_gu_ = nullptr, ink_act_ = nullptr, ink_de_ = nullptr;
   cl_mem ink_mo_ = nullptr, ink_blocks_ = nullptr, ink_bank_ = nullptr, ink_bank_out_ = nullptr, ink_prelude_ = nullptr;
@@ -543,6 +544,7 @@
     ink_kd_ = f((size_t)k.nc * hp.n_head_kv); ink_vd_ = f((size_t)k.nc * hp.n_head_kv);
     ink_ao_ = f(E); ink_tmp_ = f(std::max(E, KG)); ink_xm_ = f(E); ink_mo_ = f(E);
     ink_mix_ = f(3 * (size_t)E);
+    ink_mixs_ = f(5 * 16);  // (ink_mix_sums: up to 16 states + 4 queries x 16 a row)
     ink_msgs_ = f(4 * (size_t)E);
     ink_cg_ = f(2 * (size_t)E);
     ink_lo_ = f(std::max(k.rank, 1));
@@ -807,9 +809,29 @@
   // (sep: 0 out as [T][nq][E]; 1 query j into outs[j]; 2 the one query into outs[0..2], ops_inkling.cl)
   void ink_mix(cl_mem blocks, int nb, cl_mem cur, cl_mem q, int nq, cl_mem out, int T, int sep = 0,
                cl_mem out1 = nullptr, cl_mem out2 = nullptr) {
-    cl_kernel kk = ink_k("ink_mix");
     int64_t bs = (int64_t)max_chunk * hp.n_embd;
     int E = hp.n_embd, sp = sep;
+    // (2026-12-12: a few rows in two launches, ink_mix_sums / ink_mix_out (ops_inkling.cl): the same values bit for
+    //  bit. Discrete cards, up to 8 rows; ARC_INK_MIX2=0 off, =1 on iGPUs too)
+    static const int mix2_env = getenv("ARC_INK_MIX2") ? atoi(getenv("ARC_INK_MIX2")) : -1;
+    if (T <= 8 && (mix2_env > 0 || (mix2_env < 0 && !zrt::integrated()))) {
+      static bool said = false;
+      if (!said) said = true, zlog::eprintf("inferzero: Inkling 2: the mix of up to 8 rows in two launches, a "
+                                            "work-group a sum (%s; ARC_INK_MIX2=0 off)\n",
+                                            mix2_env > 0 ? "ARC_INK_MIX2=1" : "discrete GPUs");
+      const int S = nb + 1, R = S + nq * S;
+      cl_kernel ks = ink_k("ink_mix_sums");
+      set_args(ks, 0, blocks ? blocks : ink_dummy_, nb, bs, cur, q, nq, E, ink_mixs_);
+      size_t gws[2] = {(size_t)R * 256, (size_t)T}, lws[2] = {256, 1};
+      run("ink_mix_sums", ks, 2, gws, lws);
+      cl_kernel ko = ink_k("ink_mix_out");
+      set_args(ko, 0, blocks ? blocks : ink_dummy_, nb, bs, cur, nq, out, E, out1 ? out1 : ink_dummy_,
+               out2 ? out2 : ink_dummy_, sp, ink_mixs_);
+      size_t gwo[2] = {((size_t)E + 255) / 256 * 256, (size_t)T}, lwo[2] = {256, 1};
+      run("ink_mix_out", ko, 2, gwo, lwo);
+      return;
+    }
+    cl_kernel kk = ink_k("ink_mix");
     set_args(kk, 0, blocks ? blocks : ink_dummy_, nb, bs, cur, q, nq, out, E, out1 ? out1 : ink_dummy_,
              out2 ? out2 : ink_dummy_, sp);
     ink_rung("ink_mix", kk, T, 256);
