@@ -149,6 +149,10 @@ That property is what every speed change is held to:
     `--mtp`, an image in the prompt, two slots, a simulated 2-GPU split, and after cancels, retries and edits.
   - A split whose GPUs land on both sides of the limit goes chunk by chunk on all of them (forced in a test build).
   - The cost: a cancel inside a segment loses up to 8,192 tokens of work instead of a chunk.
+  - Cards that hold every expert, `runz`, 2026.12.12.02, a prompt of ~18,910 tokens, chunk 4,096, layer by layer / chunk
+    by chunk, fast and precise: a Pro B60 of Andr010-lang 2,159 / 2,154 and 1,094 / 1,094 tok/s, one of skipzx-lab
+    2,109 / 2,108 and 1,229 / 1,228 (#121), WitcherWanderer's Pro B70 3,013 / 3,006 and 1,770 / 1,765 (#122). The output
+    equal in both orders.
 
 - **2026-12-12, a one-GPU run on the best-linked of alike cards (#162)** (`ClRt::link_order`, `zero/clrt.h`)
   - Before: the driver's first card. After: with `ARC_GPU_ORDER` not set, the first of the order a split already
