@@ -2,6 +2,15 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **`serverz` reads the kernels and web UI of its own release, not the ones in the folder it was started in.** The
+  default `zero/kernels` (and `webui`) was looked for in the current folder first, so a server of one release started
+  in another's folder ran that folder's kernels. On three Pro B50 cards in a Linux container, a 2026.12.12.02 `serverz`
+  started in a 2026.12.11.02 folder logged "these kernels are not the ones next to this program" and then restarted
+  forever on `zeKernelCreate(rope_table_q) failed 0x78000011`, a kernel only the newer release has. Now the folder
+  next to the program comes first (`bin/../zero/kernels`, then `bin/zero/kernels`, as in the packages and the build),
+  the current folder last, so a build run from a checkout's root still works. The program's place is the running
+  file's (`/proc/self/exe`), not `argv[0]`, which is a bare name when found through `PATH`. `--kernels` and `--webui`
+  are used as given. `tests/test_find_dir.cpp` checks the order. (catduckgnaf)
 - **Qwen4 and Flash Next: a gap closed in how their mixer kernel hands results between work-groups.** The last
   work-group quantizes what the others wrote, but only one thread of each released its writes to the whole GPU; now
   every one does. The same pattern gave Inkling 2 wrong `--dspark` text on an A770 (#125); for these two models no
