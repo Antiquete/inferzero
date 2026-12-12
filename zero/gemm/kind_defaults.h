@@ -327,13 +327,16 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  precise, generation +1.6 %. Precise: ARC_MOE_GR_GU=4 + ARC_MOE_RL_DN=4; fast: ARC_MOE_RL_GU=4 + ARC_MOE_RL_DN=4,
   //  not GR_GU=4, whose one-pass form spilled at 128 registers there. One token only (GR_GU's switch also sets the
   //  prompt tiles' rows; this default does not). Bit for bit on the laptop (docs/before-after.md 2026-12-10). The kind
-  //  holds the B580 / B570 / Pro B50 / B65 / B70 too, their owners asked to confirm.
-  //  The fast gate / up by the thread count since 2026-12-12: with R 4 a token's launch is 1,024 sub-groups, 0.8 of a
+  //  B60 / B70 measured; the B50 is confirmed by #124: hw_threads() multiplies the device's EUs by threads per EU,
+  //  so 128 EUs at 8 threads per EU gives 1,024. The B570's 1,152 threads fall below the threshold, but it is not
+  //  measured. The precise-mode forms use 4 from 1,280 threads up; unknown thread counts keep the old behavior.
+  //  The fast gate / up by thread count since 2026-12-12: with R 4 a token's launch is 1,024 sub-groups, 0.8 of a
   //  B60's 1,280 threads and 0.5 of a B70's 2,048. Qwen4 UD-Q4_K_XL, moe_gateup over 128 tokens, R 4 against R 1: a
   //  B60 177.7 / 201.6 ms (skipzx-lab, #122), a B70 238 / 168 ms, and 174 / 163 on UD-IQ4_XS (WitcherWanderer, #122).
   //  So R 4 for every type up to 1,280 threads; above, only for the codebook types, as before: unmeasured there)
   if (k == Kind::Xe2HPG) {
-    d.moe_hc_rl_dn = 4, d.moe_hc_gr_gu_2p = 4, d.moe_hc_rl_gu_1p = 4;
+    const int precise_rows = threads <= 0 || threads >= 1280 ? 4 : 0;
+    d.moe_hc_rl_dn = precise_rows, d.moe_hc_gr_gu_2p = precise_rows, d.moe_hc_rl_gu_1p = 4;
     d.moe_hc_rl_gu_any = threads > 0 && threads <= 1280;
   }
   // (Alchemist, 2026-12-12, the 27B GSQ IQ3_S tg128, A B B A, #125: 22.80 -> 23.06 tok/s (lact-lab, Windows), 22.52 ->
