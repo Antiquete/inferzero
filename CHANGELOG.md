@@ -2,6 +2,14 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **`serverz --mtp`: the first answers after a start no longer lose their drafting.** The server drafts only while that
+  is faster, and one slow first step (11.5 s on a Pro B70) made drafting look 30 times slower than it is: it stayed off
+  for 256 steps of the next answer, a code chat at 128.5 instead of 152.8 tok/s (#122). Slow first steps don't count
+  any more. With one conversation slot, a new conversation now also starts with drafting on; before, a text that
+  drafted badly left it off for the next one. The answers are the same.
+- **`serverz --mtp` / `--dspark`: a short stretch of refused drafts no longer turns drafting off for 256 steps.** After a
+  small loss (up to 15 %) drafting is tried again after 32 steps, not 256; the wait still doubles while it keeps losing.
+  Inkling 2 on an A770 lost 6-20 % that way (#125).
 - **Inkling 2 on an A770: prompts about 3x as fast where the start-up check keeps DP4a** (300 -> 954 tok/s at 4,096
   tokens, 25.3 -> 27.2 generated, an owner's card with the switches set by hand, #125). Its six defaults for Alchemist
   cards were off there; now the kind of card turns them on. The B-series' four follow the same rule.
