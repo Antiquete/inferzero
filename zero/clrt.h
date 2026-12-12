@@ -2263,7 +2263,9 @@ struct ClRt {
     const std::string key = gpuorder::key(ver, g);
     std::vector<int> o;
     if (gpuorder::load(file, key, n, o)) {
-      zlog::eprintf("inferzero: GPU order %s, from the host links timed before (%s)\n", gpuorder::join(o).c_str(), file.c_str());
+      const std::string file_text = plat::path_utf8(file);
+      zlog::eprintf("inferzero: GPU order %s, from the host links timed before (%s)\n", gpuorder::join(o).c_str(),
+                    file_text.c_str());
     } else {
       if (!time_host_links(drv, all, g)) { LOG_WRN("inferzero: the GPUs' host links could not be timed: the driver's order\n"); return; }
       o = gpuorder::rank(g);
@@ -2274,7 +2276,8 @@ struct ClRt {
         note += b;
       }
       zlog::eprintf("inferzero: GPU order %s, from the host links (%s)\n", gpuorder::join(o).c_str(), note.c_str());
-      if (!gpuorder::save(file, key, o, note)) LOG_WRN("inferzero: cannot write %s: the links are timed again next start\n", file.c_str());
+      if (!gpuorder::save(file, key, o, note))
+        LOG_WRN("inferzero: cannot write %s: the links are timed again next start\n", plat::path_utf8(file).c_str());
     }
     bool same = true;  // (the driver's own order: nothing to change)
     for (size_t k = 0; k < o.size(); ++k) same = same && o[k] == (int)k;
