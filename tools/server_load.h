@@ -647,15 +647,16 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   if (so.prefix_cache && saveable) {  // %USERPROFILE%\.inferzero\prefix\<model>-<size>[<layout>]
     std::error_code ec;
     const std::filesystem::path mp(model);
-    srv.open_prefix_cache(app_dir() + ARC_DATA "prefix/" + mp.stem().string() + "-" +
-                          std::to_string(std::filesystem::file_size(mp, ec)) + layout, so.prefix_gb);
+    srv.open_prefix_cache(plat::path_utf8(app_dir() / "zero" / "prefix" /
+                                              (mp.stem().string() + "-" +
+                          std::to_string(std::filesystem::file_size(mp, ec)) + layout)), so.prefix_gb);
   }
   if (so.sess_gb > 0 && saveable) {
     // saved conversations of this model file: %USERPROFILE%\.inferzero\sessions\<model>-<size>
     std::error_code ec;
     const std::filesystem::path mp(model);
     std::string dir = so.sess_dir;
-    if (dir.empty()) dir = app_dir() + ARC_DATA "sessions";
+    if (dir.empty()) dir = plat::path_utf8(app_dir() / "zero");
     srv.open_sessions(dir + "/" + mp.stem().string() + "-" + std::to_string(std::filesystem::file_size(mp, ec)) + layout,
                       so.sess_gb);
   }

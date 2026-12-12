@@ -1911,7 +1911,7 @@ static int server_main(int argc, char** argv) {
     //  model a client taking the first entry then loads)
     std::string last;
     if (!cur) {  // (written by zero-server: a UTF-8 BOM, CRLF; the catalog's Hugging Face paths mix / and \)
-      std::ifstream f(app_dir() + "/last-model.txt");
+      std::ifstream f(app_dir() / "last-model.txt");
       std::getline(f, last);
       if (last.rfind("\xEF\xBB\xBF", 0) == 0) last.erase(0, 3);
       while (!last.empty() && (last.back() == '\r' || last.back() == ' ')) last.pop_back();
@@ -3053,7 +3053,7 @@ static int server_main(int argc, char** argv) {
             zlog::eprintf("switched to %s in %.1f s\n", m->alias.c_str(), ms_since(t0) / 1000);
             // (zero-pi starts with this model next time; not for the transcript service's Gemma 4 E4B requests, which
             //  carry "x-arc-speech: 1" (tools/server_speech.h attach_e4b): the user did not choose that model)
-            if (rq.header("x-arc-speech").empty()) std::ofstream(app_dir() + "/last-model.txt") << m->path << "\n";
+            if (rq.header("x-arc-speech").empty()) std::ofstream(app_dir() / "last-model.txt") << m->path << "\n";
           } catch (const std::exception& e) {
             zlog::eprintf("could not load %s: %s; %s\n", m->path.c_str(), e.what(),
                     prev_path.empty() ? "no model was loaded before it" : ("loading " + prev_alias + " again").c_str());

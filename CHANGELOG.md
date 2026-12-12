@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13, after 2026.12.13.01 (unreleased)
+
+- **Wide paths for the kernel cache, logs and GPU-hang marker (#131, item 7).**
+  `app_dir()` now returns a filesystem path, keeping these Windows paths wide through file operations.
+  Linux keeps the same paths and file names. A CPU-only test creates the cache, log and marker under UTF-8 data.
+  (catduckgnaf)
+
 ## 2026-12-13: released as 2026.12.13.01
 
 - **Inkling 2 with `--dspark`: the text is now the same as without drafting on an A770 too** (found and fixed by

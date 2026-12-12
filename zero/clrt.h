@@ -2059,7 +2059,8 @@ inline cl_int clReleaseCommandQueue(cl_command_queue) { return CL_SUCCESS; }
 inline cl_int clReleaseContext(cl_context) { return CL_SUCCESS; }
 
 struct ClRt {
-  std::string device_id, cache_dir;
+  std::string device_id;
+  std::filesystem::path cache_dir;
   bool sg8 = true;  // (sub-groups of 8 lanes: Xe-LPG yes; Xe2 / Xe3 (Lunar Lake, Battlemage, Panther Lake) only 16 / 32)
   bool soft_fail = false;  // (a failed compile, module or kernel creation throws instead of ending the process: XMX check)
   // (the rebuild on spill: each distinct source of a 128-register program, kept once, zrt::spill_rebuild_on)
@@ -2182,8 +2183,8 @@ struct ClRt {
       if (getenv("ARC_NO_XMX") && atoi(getenv("ARC_NO_XMX")) != 0) xmx = false;
     }
     if (!getenv("ARC_NO_KCACHE")) {  // (a folder per driver, swept once per process: src/kcache.h)
-      cache_dir = kcache_dir(app_dir() + PLAT_SEP "kernels", drv);
-      kcache_sweep(app_dir() + PLAT_SEP "kernels", cache_dir);
+      cache_dir = kcache_dir(app_dir() / "kernels", drv);
+      kcache_sweep(app_dir() / "kernels", cache_dir);
     }
     return true;
   }
@@ -2258,7 +2259,7 @@ struct ClRt {
       dp.stype = ZE_STYPE_DRIVER_PROPERTIES;
       if (zeDriverGetProperties(drv, &dp) == ZE_RESULT_SUCCESS) snprintf(ver, sizeof ver, "%u", dp.driverVersion);
     }
-    const std::string file = app_dir() + PLAT_SEP "gpu_order.txt";
+    const std::filesystem::path file = app_dir() / "gpu_order.txt";
     const std::string key = gpuorder::key(ver, g);
     std::vector<int> o;
     if (gpuorder::load(file, key, n, o)) {
@@ -2628,12 +2629,12 @@ struct ClRt {
       Beat() { g_kernel_builds.fetch_add(1, std::memory_order_relaxed); }
       ~Beat() { g_kernel_builds.fetch_add(1, std::memory_order_relaxed); }
     } beat;
-    std::string path;
+    std::filesystem::path path;
     std::vector<uint8_t> bin;
     if (!cache_dir.empty()) {
       char hex[17];
       snprintf(hex, sizeof(hex), "%016llx", (unsigned long long)fnv1a(src + "\x01" + opts + "\x01" + device_id));
-      path = cache_dir + PLAT_SEP + hex + ".bin";
+      path = cache_dir / (std::string(hex) + ".bin");
       // (ARC_KLIST=1: which cached binary holds which options, for reading its assembly: ocloc disasm)
       static const bool klist = getenv("ARC_KLIST") && atoi(getenv("ARC_KLIST")) != 0;
       if (klist) zlog::eprintf("kernel binary %s.bin: %s\n", hex, opts.c_str());
@@ -2674,7 +2675,7 @@ struct ClRt {
       if (!path.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(cache_dir, ec);
-        const std::string tmp = kcache_tmp(path);  // (this process's own: two compiling the same kernel mixed one file)
+        const std::filesystem::path tmp = kcache_tmp(path);
         bool ok = false;
         {
           std::ofstream o(tmp, std::ios::binary);
