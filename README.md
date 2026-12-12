@@ -82,24 +82,26 @@ One setup per block: open the one you want. Speeds are in tokens a second. Every
 **[the results page](https://rizagp.github.io/inferzero/results.html)**.
 
 <details open>
-<summary><b>Core Ultra 5 125H laptop</b>: every model (2026-11-09)</summary>
+<summary><b>Core Ultra 5 125H laptop</b>: every model (2026-12-12, release 2026.12.12.02)</summary>
 
 32 GB LPDDR5x-6400 shared by the CPU and the iGPU, Windows 11. Prompt (pp) with the wait for the first token in
 brackets; generation (tg) over 256 tokens, plain and with the model's drafters; KL against an f32 reference on 480
-tokens (0 = identical; every model is held under 0.015).
+tokens (0 = identical; every model is held under 0.015). Every number marked * is from 2026-11-09, not measured again.
 
-| Model | pp 8K (wait) | pp 32K (wait) | pp 131K (wait) | tg | tg with drafting | KL vs f32 |
+| Model | pp 8K (wait) | pp 32K (wait) | pp 131K (wait)* | tg | tg with drafting | KL vs f32* |
 |---|---|---|---|---|---|---|
-| Qwen3.6 35B-A3B (MoE, experts on the SSD) | 851 (9.6 s) | 637 (51 s) | 324 (6.7 min) | 21.6 | 38.1 (MTP + DFlash2) | 0.0040 |
-| Qwen3.8 Flash Next (MoE, 52 GB of experts on the SSD) | 205 (40 s) | 174 (3.1 min) | 146 (15 min) | 6.3 | 7.6 (DFlash2) | 0.0117 |
-| Qwen3.8 27B (dense) | 135 (61 s) | 125 (4.4 min) | 81 (27 min) | 5.1 | 12.9 (MTP + DFlash2) | 0.0005 |
-| Gemma 4 26B-A4B (MoE) | 232 (35 s) | 124 (4.4 min) | 44 (50 min) | 19.8 | – | 0.0048 |
-| Qwen3.5 9B | 487 (17 s) | 435 (75 s) | 278 (7.8 min) | 11.8 | 21.6 (MTP) | 0.0014 |
-| Gemma 4 E4B | 707 (12 s) | 494 (66 s) | 222 (9.8 min) | 19.1 | 41.8 (drafter) | 0.0027 |
-| Qwen3.5 4B | 896 (9.2 s) | 705 (47 s) | 366 (6.0 min) | 21.0 | 35.8 (MTP) | 0.0010 |
+| Qwen4 35B-A3B UD-IQ4_XS, `--fast` (MoE, experimental) | 455 (18 s) | 387 (85 s) | – | 19.2 | 30.9 (MTP) | – |
+| Qwen4 35B-A3B UD-IQ4_XS, precise (the default) | 243 (34 s) | 186 (2.9 min) | – | 17.8 | 23.2 (MTP) | – |
+| Qwen3.6 35B-A3B (MoE, experts on the SSD) | 745 (11 s) | 590 (56 s) | 324 (6.7 min) | 22.1 | 39.7 (DFlash2) | 0.0040 |
+| Qwen3.8 Flash Next (MoE, 52 GB of experts on the SSD) | 205 (40 s)* | 174 (3.1 min)* | 146 (15 min) | 6.3* | 7.6 (DFlash2)* | 0.0117 |
+| Qwen3.8 27B (dense) | 140 (59 s) | 123 (4.4 min) | 81 (27 min) | 5.0 | 14.0 (DFlash2) | 0.0005 |
+| Gemma 4 26B-A4B (MoE) | 232 (35 s)* | 124 (4.4 min)* | 44 (50 min) | 19.8* | – | 0.0048 |
+| Qwen3.5 9B | 424 (19 s) | 371 (88 s) | 278 (7.8 min) | 10.7 | 20.3 (MTP) | 0.0014 |
+| Gemma 4 E4B | 707 (12 s)* | 494 (66 s)* | 222 (9.8 min) | 19.1* | 41.8 (drafter)* | 0.0027 |
+| Qwen3.5 4B | 944 (8.7 s) | 747 (44 s) | 366 (6.0 min) | 21.2 | 35.9 (MTP) | 0.0010 |
 
-Flash Next's row is its fast mode. Its default since 2026-11-22 is the precise mode (KL 0.0033), whose prompts run
-at about 60 % of that speed.
+Flash Next's row is its fast mode. Its default since 2026-11-22 is the precise mode (KL 0.0033), whose prompts ran at
+about 60 % of that speed then (74.8 tok/s at 3.5K); later speedups of that mode are not measured on this laptop.
 
 </details>
 
@@ -152,7 +154,7 @@ Precise mode (the default) / fast mode (`--fast`). Generation after a 512-token 
 | Arc B390 (Core Ultra X7 358H), Windows, UD-IQ3_XXS | 462-470 / – | 21.4 / – | 2026.12.05.02 |
 | Arc 140V (Core Ultra 7 258V), Windows, UD-IQ4_XS | 277-283 / 559-583 | 21.7-23.4 / 24.9-26.1 | 2026.12.09.08 |
 | Arc 140T (Core Ultra 9 285H), Linux, UD-Q4_K_XL | 291-296 / 562-567 | 16.3-16.7 / 18.4 | 2026.12.09.08 / 12-11 |
-| Core Ultra 5 125H, Windows, UD-IQ4_XS | 277-281 / 481-487 | 17.5-17.7 / 19.3-19.5 | 2026.12.09.07 |
+| Core Ultra 5 125H, Windows, UD-IQ4_XS | 253-261 / 483 | 17.1 / 18.6 | 2026.12.12.02 |
 
 </details>
 

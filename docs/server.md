@@ -176,6 +176,15 @@
   automatic RAM tier for a MoE model's experts is that much smaller, and the budget is capped to the RAM left after
   the load less 2 GiB, as the load's line "prompt checkpoints: up to X GiB of host RAM" says. The request's log line
   says how many it holds.
+- Long prompts of a Mixture-of-Experts model (Qwen4, the 35B-A3B, Flash Next) go **layer by layer** when the GPU's
+  expert cache has room for at most half of the experts, in segments of up to 8,192 tokens (16,384 on the 35B): the
+  experts that are not on the GPU are read once a segment, not once a chunk. The same output bit for bit, and
+  checkpoints at the same places. The load says the order and why in one line, `long prompts: ...`.
+  - With several conversation slots (`--slots`), one chunk at a time as before: a segment would hold up the others.
+  - A cancelled request loses the segment it stopped. The same prompt sent again then goes chunk by chunk until it is
+    finished, so a client that times out and retries gets there.
+  - `ARC_PROMPT_LAYERS=0` turns it off; `=1` turns it on at any cache share and with several slots. Gemma 4, Inkling 2,
+    DeepSeek-V4.1 and `--split layer` always go chunk by chunk.
 - The NPU next to the GPU (`--npu on|off|force`, default off): the Intel AI Boost NPU computes part of each prompt
   chunk's matrix products while the GPU computes the rest, through Level Zero alone (Qwen3.8 27B and Gemma 4 12B;
   generation unchanged). Where it pays off, how it is turned on and off, and the results:

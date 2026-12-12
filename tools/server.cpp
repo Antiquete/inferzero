@@ -33,6 +33,7 @@
 #include "../src/http.h"
 #include "../src/draft_guard.h"  // (--mtp: a slot drafts only while that is faster)
 #include "../src/full_speed.h"
+#include "../src/prompt_plan.h"  // (a long prompt's calls and checkpoints)
 #include "api_compat.h"
 #include "json_constraint.h"
 #include "tool_constraint.h"
@@ -277,6 +278,16 @@ static double prompt_ckpt_gb() {
     return e ? std::clamp(atof(e), 0.0, 1024.0) : 1.0;
   }();
   return g;
+}
+
+// ARC_PROMPT_LAYERS: long prompts of a model with streamed experts chunk by chunk (0) or layer by layer (1); unset (2):
+// by the share of the experts the cache holds, with one conversation slot (zero/engine_prompt.h)
+static int prompt_layers_env() {
+  static const int v = [] {
+    const char* e = getenv("ARC_PROMPT_LAYERS");
+    return e && *e ? (atoi(e) != 0 ? 1 : 0) : 2;
+  }();
+  return v;
 }
 
 class Server {
@@ -610,6 +621,7 @@ class Server {
   };
   static constexpr double kNewCredit = 10000;  // ms
   std::vector<SlotSrv> slots_;
+  prompt_plan::Lost lost_;  // (prompts that lost a segment to a cancel: chat(), src/prompt_plan.h)
   int cur_slot_ = 0;
   uint64_t slot_clock_ = 0, turns_ = 0;
   std::condition_variable slot_cv_, turn_cv_;
@@ -1145,6 +1157,7 @@ static int server_main(int argc, char** argv) {
   double whisper_max_min = 180;
   ServeOpts so;
   so.eo.ctx = 40960;
+  so.eo.prompt_layers = prompt_layers_env();
   // A bad option value is a message, not an uncaught std::stoi exception (which aborted the process).
   auto to_int = [](const std::string& opt, const std::string& s) {
     try {

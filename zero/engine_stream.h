@@ -327,7 +327,8 @@
   // cache is sized (--expert-cache-gb / -pct, ARC_XCACHE_GB, automatic) is held to it, and a load where not even one
   // layer's experts fit stops with the figures. Linux iGPUs only (Windows' share is pageable and stays as it was);
   // ARC_IGPU_RAM_CHECK=0 turns it off.
-  uint64_t igpu_cache_ram_check(uint64_t want) {
+  // (say: false for a size only asked about, expert_cache_share: no line, no refusal)
+  uint64_t igpu_cache_ram_check(uint64_t want, [[maybe_unused]] bool say = true) {
 #ifdef _WIN32
     return want;
 #else
@@ -341,6 +342,7 @@
                             opt.stream_reserve;
     const uint64_t room = igpu::cache_room(ram, at_load, now, gpu_bytes, beside);
     if (room == 0 || want <= room) return want;
+    if (!say) return room;
     const uint64_t least = xc_->min_bytes();
     if (room < least) {
       char s[600];
@@ -358,7 +360,15 @@
     return room;
 #endif
   }
-  void size_expert_cache() {
+  // the share of the experts the cache, sized now, has slots for (asked before the segments' buffer: engine_prompt.h)
+  double expert_cache_share() {
+    const size_t room = xroom_;
+    const double share = xc_->share_of(std::max(expert_cache_want(false), xc_->min_bytes()));
+    xroom_ = room;
+    return share;
+  }
+  // the expert cache's bytes with what is allocated now (say: its lines on stderr)
+  uint64_t expert_cache_want(bool say) {
     const double GiB = 1073741824.0;
     const uint64_t all = xc_->all_bytes();
     uint64_t want;
@@ -409,11 +419,17 @@
         wnote = s;
         want = std::min(want, room);
       }
-      zlog::eprintf("inferzero: memory limit %.2f GiB (GPU share %.2f - %.1f for the driver), model + buffers %.2f GiB%s\n",
-              limit / GiB, share / GiB, driver_slack() / GiB, used / GiB, wnote.c_str());
+      if (say)
+        zlog::eprintf("inferzero: memory limit %.2f GiB (GPU share %.2f - %.1f for the driver), model + buffers %.2f GiB%s\n",
+                limit / GiB, share / GiB, driver_slack() / GiB, used / GiB, wnote.c_str());
     }
     want = std::min(want, all);  // (a layer split's stage: all_bytes() counts its own layers' experts, open_experts)
-    want = igpu_cache_ram_check(want);
+    return igpu_cache_ram_check(want, say);
+  }
+  void size_expert_cache() {
+    const double GiB = 1073741824.0;
+    const uint64_t all = xc_->all_bytes();
+    uint64_t want = expert_cache_want(true);
     // at least one layer's worth of slots per pool (the experts of a few verification tokens must fit)
     want = std::max<uint64_t>(want, xc_->min_bytes());
     xc_->set_cache(want);
