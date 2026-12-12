@@ -23,7 +23,7 @@ Environment variables, read once per process (the one-GPU switches: [xe2-tuning.
 
 | Switch | Default | What it does |
 |---|---|---|
-| `ARC_GPU_ORDER=a,b,...` | from the host links (2026-12-02, #113) | the GPUs in this order, by their numbers in the driver's list (`1,2,0`; `0,1,2` keeps the driver's). One number picks a one-GPU run's card (`1`). Not set, on alike discrete cards: the GPUs are ordered by their copies to and from host memory, timed once at the start (16 MiB each way, the best of 3), so GPU 0, which does the most, is the best-linked card. A split orders the cards it takes; a one-GPU run takes the best-linked of all (since 2026-12-12, #162) and says which. Cards timed while another program used them can rank wrong: delete `gpu_order.txt` to time again. Unlike cards keep the driver's order. Links within 15 % of the best keep the driver's order. The order is kept in `gpu_order.txt` in the data folder until the driver or the GPUs change; the start line says it ("GPU order 1,2,0, from the host links"). In the launchers: `zero-server start -GpuOrder 1,2,0`, the Windows launcher's Advanced > GPU order, `zero-launcher.sh --gpu-order 1,2,0` |
+| `ARC_GPU_ORDER=a,b,...` | from the host links (2026-12-02, #113) | the GPUs in this order, by their numbers in the driver's list (`1,2,0`; `0,1,2` keeps the driver's). One number picks a one-GPU run's card (`1`). Not set, on alike discrete cards: the GPUs are ordered by their copies to and from host memory, timed once at the start (16 MiB each way, the best of 3), so GPU 0, which does the most, is the best-linked card. A split orders the cards it takes; a one-GPU run takes the best-linked of all (since 2026-12-12, #162) and says which. Cards timed while another program used them can rank wrong: delete `gpu_order.txt` to time again. Unlike cards keep the driver's order. Links within 15 % of the best keep the driver's order. The order is kept in `gpu_order.txt` in the data folder until the driver or the GPUs change; the start line says it ("GPU order 1,2,0, from the host links"). In the launchers: `zero-server start -GpuOrder 1,2,0`, the Windows launcher's Advanced > GPU order, `zero-launcher.sh --gpu-order 1,2,0`; or choose the cards: `zero-launcher.sh --main-gpu 1 --gpus 0,2` (`zero-server start -MainGpu 1 -Gpus 0,2`) is `--gpus 3` with `ARC_GPU_ORDER=1,0,2` ("Choosing the cards" below) |
 | `ARC_TP_SIM=1` | off | every shard on GPU 0, on its compute queues in turn: correctness only, not speed ("Accuracy" below) |
 | `ARC_TP_SUM=f32`, `ARC_TP_RS_MIN=N` | the f16 reduce-scatter from 64 rows | the one-step f32 sum for prompts too; the rows from which the reduce-scatter runs |
 | `ARC_TP_P2P=0` / `1` | by the links timed at load, where the driver reports peer access | the sums through host memory always / directly whenever there is peer access ("Sums straight between GPUs") |
@@ -40,6 +40,28 @@ Environment variables, read once per process (the one-GPU switches: [xe2-tuning.
 | `ARC_XRAM_GB=N` / `0` | up to 32 GiB per GPU, 128 GiB in all | experts kept in RAM ("Experts in RAM") |
 | `ARC_TP_PARALLEL_LOAD=1`, `ARC_TP_LINKS_SIM=1` | off | the shards loaded together; the links timed under `ARC_TP_SIM` (tests) |
 | `ARC_TP_HANG`, `ARC_TP_OOM`, `ARC_TP_F16_LIMIT`, `ARC_FAKE_OOM` | off | failsafe tests ("When a GPU hangs") |
+
+## Choosing the cards (`--main-gpu`, `--gpus a,b`)
+
+The launchers write the choice of cards into `--gpus` and `ARC_GPU_ORDER` (first = main = GPU 0 of the split, then the
+rest in the order given), so you can pick the main card and tick the others in any order. The cards are numbered as
+`ARC_GPU_ORDER` and `--gpu-order` number them: by the driver's list, from 0.
+
+| Launcher | Choice | Written as |
+|---|---|---|
+| `zero-launcher.sh --main-gpu 1 --gpus 0,2` | main card 1, then 0 and 2 | `--gpus 3`, `ARC_GPU_ORDER=1,0,2` |
+| `zero-launcher.sh --gpus 2,0` | cards 2 and 0, in that order | `--gpus 2`, `ARC_GPU_ORDER=2,0` |
+| `zero-launcher.sh --main-gpu 2` | one GPU, card 2 | `ARC_GPU_ORDER=2` (as `--gpu-order 2`) |
+| `zero-launcher.sh --gpus 3` | as before: three cards | `--gpus 3`, the order from the links |
+
+- `--main-gpu N` is put first, and taken out of the `--gpus` list if it is there; if it is not, it is added first.
+- A list has two cards or more, no card twice. A card the system does not show is refused with a message (the
+  Intel GPUs found, from `lspci` on Linux and Windows' display adapters; not checked when `ZE_AFFINITY_MASK` is set).
+- `--main-gpu` / `--gpus a,b` and `--gpu-order` together are refused: they set the same order. `--gpus N` (a count) and
+  `--gpu-order` work as before.
+- Windows: `zero-server start -MainGpu 1 -Gpus 0,2` (the launcher window's own GPU order field, Advanced, is the same
+  `-GpuOrder`). The Windows side is untested on hardware.
+- Measuring each card and proposing the main card and the shares (#131 item 3, 0b) follows.
 
 ## Two ways to split: by tensors or by layers (`--split`, 2026-11-21)
 

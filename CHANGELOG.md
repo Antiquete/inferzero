@@ -2,6 +2,14 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **Choose the main GPU and the other cards by hand: `zero-launcher.sh --main-gpu N --gpus a,b` (#131, item 3).** The
+  main card (GPU 0 of the split, the one that does the most) is the one you name, the others follow in the order you give
+  them. The launcher writes it as `--gpus` and `ARC_GPU_ORDER` (first = main), the same numbers `--gpu-order` uses;
+  `--gpus 3` alone, `--gpu-order` and every older start are unchanged. Bad input is refused with a message: a card the
+  system does not show, a card twice, a main card with `--gpu-order`. On Windows, `zero-server start -MainGpu N -Gpus a,b`
+  does the same (not run on hardware). Next: measuring each card to propose the main card and the shares (0b).
+  (catduckgnaf)
+
 - **Qwen4 and Flash Next: a gap closed in how their mixer kernel hands results between work-groups.** The last
   work-group quantizes what the others wrote, but only one thread of each released its writes to the whole GPU; now
   every one does. The same pattern gave Inkling 2 wrong `--dspark` text on an A770 (#125); for these two models no
