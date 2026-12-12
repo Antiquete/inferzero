@@ -2,6 +2,10 @@
 
 ## 2026-12-13: released as 2026.12.13.01
 
+- **B-series precise-mode expert forms are limited to cards with 1,280 hardware threads or more.** `moe_hc_gr_gu_2p`
+  and `moe_hc_rl_dn` stay at 0 below that; the fast-mode `moe_hc_rl_gu_1p` is unchanged. This restores the Pro B50's
+  previous forms after the 3.3 % precise-mode regression on #124. The B570 is below the threshold and is not measured.
+
 - **Inkling 2 with `--dspark`: the text is now the same as without drafting on an A770 too** (found and fixed by
   skipzx-lab, #125). There, checking several drafted tokens at once could miss part of the attention's results, so the
   text changed from run to run. Their merge is now a launch of its own, on every GPU. It is also faster where it was

@@ -49,6 +49,12 @@ start-time checks, the speed check included; one that failed runs as a GPU witho
 | `ARC_GEMM_2D` / `_PF` | on where the driver offers them | the same | the same | the same | – |
 | MTP drafts a step (the 27B, not a switch) | 3 (1,280 GPU threads or fewer: 4, since 2026-11-21; a Data Center GPU Max: 5 since 2026-11-23, hibagus's Max 1550 +7.5 %) | 7 | 7 | 7 | 7 |
 
+For Qwen4 and Flash Next's one-token experts, precise mode uses the two-pass gate / up form and down row groups of 4
+only at 1,280 hardware threads and above (`moe_hc_gr_gu_2p`, `moe_hc_rl_dn`). The Pro B50 passes 1,024 by
+`hw_threads()`'s device-property product (128 EUs × 8 threads per EU); the B570's 1,152 falls below the threshold,
+but it is not measured. `moe_hc_rl_gu_1p` remains 4 for fast mode at every count. See
+[#124](https://github.com/rizagp/inferzero/issues/124#issuecomment-7658866758) for the B50 measurements.
+
 ## Data Center GPU Max (Xe-HPC) defaults (2026-11-21)
 
 A Data Center GPU Max (Ponte Vecchio, device IDs 0x0BD0-0x0BDB) takes the B-series column above, with these
