@@ -2,6 +2,10 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **Qwen4's prompts on Xe-LPG laptops (Core Ultra 100 H) are back to their speed before 2026-12-11**: 288 -> 294 tok/s
+  on a 4K prompt in precise mode. The attention's work-group setting that made generation faster also applied to
+  prompts, where it is slower. Alchemist cards had it too since 2026-12-11 (its effect there is not measured). Same
+  output bit for bit.
 - **Qwen4 and Flash Next: a gap closed in how their mixer kernel hands results between work-groups.** The last
   work-group quantizes what the others wrote, but only one thread of each released its writes to the whole GPU; now
   every one does. The same pattern gave Inkling 2 wrong `--dspark` text on an A770 (#125); for these two models no
