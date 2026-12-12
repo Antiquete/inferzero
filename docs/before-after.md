@@ -80,6 +80,29 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, Inkling 2: the decode attention's merge in a launch of its own, on every GPU; a fix for `--dspark` on an
+  A770** (skipzx-lab, PR #170, #125; `ink_attn_merge` in `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`):
+  - Before: the last work-group of a (row, KV head) merged the key chunks inside `ink_attn_dec`, after a counter. One
+    work-item alone released to the device, so parts written by other threads could be missed. Now `ink_attn_dec` writes
+    its parts and ends, and `ink_attn_merge` merges them, one work-item an output, the same sums in the same order, 8
+    chunks read ahead. The counter form, its buffer and its fences are gone; no switch.
+  - The A770 (skipzx-lab, Inkling GSQ IQ3_S with its DSpark file, 1,000 tokens): two `--dspark` runs left plain at rows
+    427 / 497 before; three with the new merge equal plain bit for bit. `ink_attn_dec` over 128 tokens after 512: 434.4
+    -> 261.3 ms, + 51.3 for `ink_attn_merge`.
+  - The laptop (Core Ultra 5 125H), Inkling 2 Mini UD-IQ4_XS, interleaved, two runs each, before / after (timed while
+    the new merge was still behind a switch):
+
+    | | before | after |
+    |---|---|---|
+    | tg128 after 512 (`--prof-gen`), tok/s | 11.52 / 11.51 | 11.80 / 11.81 |
+    | tg128 after 4,096, tok/s | 10.39 / 10.41 | 10.88 / 10.89 |
+    | `ink_attn_dec` + `ink_attn_merge`, ms | 1,176 / 1,175 | 931 + 56 / 931 + 56 |
+
+    pp4096 ~200 tok/s either way.
+  - Not measured: the B-series, the B390, the 140T, Lunar Lake.
+  - Logits on the laptop equal to main's bit for bit over 300 tokens, plain and `--dspark`. Spills, ocloc 26.40: 0
+    scratch messages in both kernels on dg2-g10, mtl-h, arl-h, bmg-g21 and ptl-h.
+  - Launches a token: 1,387 -> 1,435 (one a layer visit). Memory: a 256-byte counter buffer fewer.
 - **2026-12-13, `attn_fa`'s `fz` default only for passes of 1-8 rows; prompt chunks back to 16** (the plan's `fa_fz_pp`,
   `zero/gemm/attn_plan.h`; `zero/engine_qwen.h`):
   - A regression since b006b4bc (2026-12-11, Xe-LPG's `fz` 16 -> 1, measured on generation only): the prompt's
