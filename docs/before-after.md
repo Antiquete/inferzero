@@ -939,6 +939,14 @@ That property is what every speed change is held to:
     much as those that commit four; the greedy 35B-A3B went off, 18-20 tok/s), a decision after 12 drafted steps at
     a 3 % margin (its first answer went off at 21.0-21.4), probes of 3 steps every 32 (the 27B 3-5 % slower).
 
+- **2026-12-12, the B-series precise-mode expert forms by thread count (#124)** (`zero/gemm/kind_defaults.h`): the Pro B50
+  passes 1,024 threads by `hw_threads()`'s device-property product (128 EUs × 8 threads per EU), so its
+  `moe_hc_gr_gu_2p` and `moe_hc_rl_dn` return to 0; both stay 4 from 1,280 threads up. The fast-mode
+  `moe_hc_rl_gu_1p` remains 4. The B570's 1,152 threads also fall below the threshold, but it is not measured.
+  - Catduckgnaf's three-B50 A B B A tables on Linux, driver 26.44, Qwen4-35B-A3B-UD-IQ4_XS, are in
+    [the #124 comment](https://github.com/rizagp/inferzero/issues/124#issuecomment-7657363700): precise-mode generation
+    fell 3.3 % on .05 versus .04, and forcing the three old expert forms restored the speed; fast mode was unchanged.
+
 - **2026-12-10, the B-series' one-token experts on the HC models (#121)** (`zero/gemm/kind_defaults.h`
   moe_hc_rl_dn / moe_hc_gr_gu_2p / moe_hc_rl_gu_1p, read in `zero/gemm/strategies/expert.h` plan_experts; Qwen4 and
   Flash Next only, one token only):
