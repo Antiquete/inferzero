@@ -743,7 +743,8 @@ static std::string ctx_key(const std::string& model, const EngineOptions& eo) {
          // (the GPU memory kept free, in MiB: a row worked out with another margin is not this plan's. The laptop's 27B
          //  got a row of the old plan back, "kept free 1.17" and "left -0.59", #117 review, 2026-12-01)
          "|k" + std::to_string((long long)(Engine::driver_slack() / 1048576.0)) +
-         (eo.prompt_layers >= 0 ? "|pl" + std::to_string(eo.prompt_layers) : std::string()) +  // (the segments' buffer)
+         (eo.prompt_layers < 0 ? std::string() :
+          "|pl" + std::to_string(eo.prompt_layers) + (eo.slots > 1 ? "s" : "")) +  // (the segments' buffer)
          "|m31";  // engine memory layout version (m31: the server's segment buffer only where it is used,
                   // 2026-12-12; m30: a row holds the resident W8 bytes the launchers show, 2026-12-02;
                   // m29: --fit auto, the default: the faster form when it leaves at least

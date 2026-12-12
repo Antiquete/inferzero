@@ -17,11 +17,11 @@ cancelled segment cannot repeat forever (section 4). Built on `feat/server-promp
 1. The server's prompt loop (`feed_tokens`, `tools/server_chat.h`) asks before every call how many tokens it may have:
    a segment where layer by layer is wanted, else one chunk. `src/prompt_plan.h` cuts the calls; it runs on the host only
    and has a test of its own (`tests/test_prompt_plan.cpp`).
-2. On by default for a model with streamed experts whose cache has no slot for some of them. **Capacity decides**, not
-   what is loaded at that moment, so a first and a second request run alike. Chosen once after the load and logged in one
-   line: `long prompts: layer by layer, segments of up to 8192 tokens (the expert cache does not hold every expert)`.
-   `ARC_PROMPT_LAYERS=0/1` turns it off or on everywhere.
-3. One chunk at a time as before: while another conversation is running, on a layer split, and for Inkling 2,
+2. On by itself with one conversation slot (`--slots 1`) and an expert cache with room for at most half of the model's
+   experts. **Capacity decides**, not what is loaded at that moment, so a first and a second request run alike. Chosen
+   once after the load and logged in one line: `long prompts: layer by layer, segments of up to 8192 tokens (the expert
+   cache has room for 26 % of the experts, the limit is 50 %)`. `ARC_PROMPT_LAYERS=0/1` turns it off or on everywhere.
+3. One chunk at a time as before: with several slots, above that share, on a layer split, and for Inkling 2,
    DeepSeek-V4.1 and Gemma 4. Gemma 4's sliding-window rings no longer hold the rows before a segment once it has run, so
    a cancel inside one would drop the whole conversation.
 4. No extra GPU memory: the server already made the segment's buffer and never used it. Where the server stays
@@ -45,24 +45,28 @@ cancelled segment cannot repeat forever (section 4). Built on `feat/server-promp
 
 ## 2. When it is used
 
-| Case | Measured | Proposal |
+| Case | Measured | Now |
 |---|---|---|
-| Experts partly in RAM or on the SSD, B580 | +14 to +94 % (above) | on |
-| The same on the laptop (125H), Qwen4 fast, 88 % cached, 25,357 tokens, chunk 4,096 | 386 / 394 -> 388 / 383 tok/s: no difference | on, with the rule above |
-| The same, precise, 81 % cached, 16,384 tokens (2026-12-11) | 180.4 -> 183.5 tok/s, within the drift | on |
+| Two B580s, 38 and 42 % of the experts in the cache | +14 to +94 % (above) | on |
+| The laptop's server, Qwen4 fast, a 4 GB cache (26 %), 13,801 tokens, chunk 2,048 | 40.7 -> 35.9 s a request | on |
+| The same, the automatic cache (about 90 %) | 34.5 -> 34.9 s: 1-2 % slower | off |
+| The same, precise | 66.7 -> 64.2 s (one pair) | off: the limit does not look at the mode |
+| `runz` on the laptop, Qwen4 fast, 88 %, 25,357 tokens, chunk 4,096 | 386 / 394 -> 388 / 383 tok/s: no difference | off |
 | All experts cached, the laptop, 35B, 25,357 tokens, chunk 4,096 | 605 / 596 -> 628 / 626 tok/s: +4.4 % | off until a B60 or B70 measures it |
-| All experts cached, B60 / B70 | not measured | off |
 
-- The laptop runs are A B B A after a warm run, with the same logits in every run (35B 00F5D9EFD357BA4B, Qwen4 fast
+- **The limit is 50 %** (`kLayersShare`, `zero/engine_prompt.h`). Nothing between 42 and 87 % is measured, so it is
+  next to the shares that gain. The B580s' shares are from their owners' logs of 2026-12-06 and 07, not from the runs
+  with both orders. The share decides, not the kind of GPU: the laptop gains with a small cache too.
+- The laptop's `runz` runs are A B B A after a warm run, with the same logits in every run (35B 00F5D9EFD357BA4B, Qwen4 fast
   9D8610F8BC269038).
 - With every expert cached, no expert read is saved; what remains is that each matrix is decoded once a segment instead
   of once a chunk.
-- "All cached" is a slot for every expert, counted from the cache's own pools. On a tensor split every shard must hold
-  all of its part for the split to count as cached.
+- The share is counted from the slots the cache's pools would have, before the buffer is made. On a tensor split each
+  shard decides for itself, and the split goes layer by layer only when every shard can. Equal cards land on the same
+  side; cards with different memory may not, and then a shard keeps a buffer it does not use.
 - **Under two whole chunks a call stays one chunk.** A short second chunk reads most of the first one's experts again in
   either order, and a cancel would lose more.
-- A cache that shrinks later (out of GPU memory) does not change the order: a card that held every expert has no buffer
-  to change to, and one that did not goes layer by layer already.
+- A cache that shrinks later (out of GPU memory) does not change the order: the buffer is there or it is not.
 
 ## 3. The segment and its memory
 
@@ -84,12 +88,10 @@ context, rounded down to whole chunks. The buffer holds one more chunk.
   chunk by chunk, since the first published version (2026.11.06 and the builds before it). Flash Next and the 35B since
   then, Qwen4 since it was added. Inkling 2's was found and removed on 2026-12-02. `runz` does use it.
 - **Given back where it is not used:** the server tells the engine at load that its calls are never longer than a chunk,
-  and `lm_stream_alloc()` then makes no buffer. That covers the switch off, a layer split, Gemma 4, and a card that holds
-  every expert. For the last one the buffer is made last, just before the cache: if all experts fit without it, no buffer
-  and chunk by chunk; else the buffer, the cache from what is left, and layer by layer. `--ctx auto` counts the buffer
-  for such a card, so the room goes to the cache.
-- A tensor split keeps the buffer even when every shard holds its experts: the shards size their caches one by one and
-  must take the same path.
+  and `lm_stream_alloc()` then makes no buffer. That covers the switch off, several slots, a layer split, Gemma 4, and a
+  cache above the limit. For the last one the buffer is made last, just before the cache: the share is worked out
+  without it, then either no buffer and chunk by chunk, or the buffer, the cache from what is left, and layer by layer.
+  `--ctx auto` counts the buffer either way, so the room goes to the cache.
 - What it is worth: Qwen4's 0.39-0.47 GiB are 2-3 % of its 16.8 GiB of experts (UD-IQ4_XS). On a card that streams, the
   buffer is worth far more as a segment (section 2) than as cache.
 - Longer segments would read even fewer experts but take room from the cache. Not part of this change.
@@ -148,10 +150,10 @@ context, rounded down to whole chunks. The buffer holds one more chunk.
 
 - `take_turns` runs between calls, so a running answer would stand still for a whole segment: 15-18 s on the faster
   B580, over 90 s on the slower, against 4-8 s and ~48 s today.
-- So the piece is chosen before every call: **one chunk while any other slot is busy, a segment otherwise.** Both start
-  at chunk boundaries, so switching between them does not change the output.
-- What remains: a request that arrives during a segment waits for its end. Stopping the segment for it would throw the
-  work away. With `--slots 1` nothing changes, as a second request waits for the whole first one anyway.
+- **So several slots go chunk by chunk** unless `ARC_PROMPT_LAYERS=1`. A request that arrives during a segment waits for
+  its end: on the laptop its first token came after 18.9 s instead of 2.6 s.
+- With `ARC_PROMPT_LAYERS=1` the piece is chosen before every call: one chunk while any other slot is busy, a segment
+  otherwise. Both start at chunk boundaries, so switching between them does not change the output.
 - Just-in-time weights with several slots take pieces of 8,192 today whether another slot runs or not. The same function
   would serve them; their rule stays as it is.
 
@@ -193,3 +195,19 @@ context, rounded down to whole chunks. The buffer holds one more chunk.
    cache or context, where they are not.
 9. **Owners:** the 22,777-token prompt through the server on a B580, off and on. On a B60 or B70 with every expert
    cached, `runz` in both orders, which decides the second half of section 2.
+
+## Next: DeepSeek-V4.1 (not built)
+
+On B60s, 4,096-token prompts with `ARC_DS_LM=4096` ran at 165 / 153 / 186 tok/s on 2 / 3 / 4 cards, against
+102 / 83 / 99 chunk by chunk, with the same logits (#131, 2026-12-12). It costs 0.71 GiB a card of the expert cache.
+The order of work, after this change is merged:
+
+1. **A cancel keeps the finished chunks** (today it resets the conversation): `keep_block` saves what `ds_save` does,
+   `cancel_block` restores it with `ds_load`. Where that also runs chunk by chunk, every prompt pays for the copy: its
+   ms and MB at the real window size are measured first.
+2. **The server's segments, and the default for B-series cards with streamed experts**, in `runz` and the server
+   together.
+3. **Checkpoints as dense as today.** DeepSeek has them (`snapshot_host`), but `CkptGather` returns at once for a model
+   without recurrent states, so those inside a segment would be missing. Either its parts are gathered layer by layer
+   (the window ring after the chunk, the pending rows, the Engram history) and compared byte for byte on the tiny model,
+   or a segment ends where the next checkpoint is due. If neither is good enough, the server stays chunk by chunk.

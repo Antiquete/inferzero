@@ -7,8 +7,13 @@
   // (EngineOptions::prompt_layers): chunk by chunk the experts that are not cached are read again for every chunk,
   // layer by layer once a segment. Not Gemma 4's (a cancel inside a segment needs sliding-window rows its rings no
   // longer hold, and would drop the conversation), not Inkling 2's or DeepSeek-V4.1's (passes of their own), not a
-  // layer split (its stages run one after the other inside a call, where a cancel waits for all of them)
+  // layer split (its stages run one after the other inside a call, where a cancel waits for all of them). With several
+  // conversation slots only when asked for: a request that arrives during a segment waits for its end (the laptop's
+  // Qwen4: 18.9 s to its first token, 2.6 s chunk by chunk)
   bool prompt_order_choice() const {
+    return (opt.slots <= 1 || opt.prompt_layers == 1) && prompt_order_model();
+  }
+  bool prompt_order_model() const {
     return stream_ && w8_resident && !hp.swa_rings && !hp.n_ple && !hp.inkling && !hp.ds41 && opt.pp_size <= 1;
   }
   // tokens a call of the server's prompt loop may have: a segment, or one chunk. Chosen once after the load: an expert
@@ -17,20 +22,27 @@
     return opt.prompt_layers > 0 && !by_chunk_ && prompt_order_choice() && !x_views_.empty() ? lm_seg_ : max_chunk;
   }
   int prompt_seg_len() const { return x_views_.empty() ? max_chunk : lm_seg_; }  // (forward's own, whoever calls)
-  // every streamed expert has a slot in the cache: its capacity, not what is loaded now
-  bool experts_all_fit() const { return xc_ && xc_->holds_all(); }
-  // (a tensor split, whose shards size their caches each on its own: the server asks them all once they are loaded)
+  // (a tensor split, whose shards size their caches each on its own: chunk by chunk when one of them made no buffer;
+  //  the server asks them all once they are loaded. With shares on both sides of the limit the others keep a buffer
+  //  they do not use, 0.14-0.59 GiB: accepted, as equal cards land on the same side)
+  bool prompt_segments() const { return prompt_seg() > max_chunk; }
   void prompt_by_chunk() { by_chunk_ = true; }
   // the choice in words, for the server's line after the load (empty: a model it does not concern)
   std::string prompt_order_note() const {
     if (opt.prompt_layers < 0 || !stream_ || !w8_resident) return std::string();
     const int s = prompt_seg();
+    char held[96] = "";
+    if (lm_share_ >= 0)
+      snprintf(held, sizeof held, "the expert cache has room for %.0f %% of the experts, the limit is %.0f %%",
+               100 * lm_share_, 100 * kLayersShare);
     if (s > max_chunk)
       return "layer by layer, segments of up to " + std::to_string(s) + " tokens (" +
-             (opt.prompt_layers == 1 ? "ARC_PROMPT_LAYERS=1" : "the expert cache does not hold every expert") + ")";
+             (opt.prompt_layers == 1 ? "ARC_PROMPT_LAYERS=1" : held) + ")";
     const char* why = opt.prompt_layers == 0      ? "ARC_PROMPT_LAYERS=0"
-                      : !prompt_order_choice()    ? "the only order for this model or split"
-                      : by_chunk_                 ? "the expert cache holds every expert"
+                      : !prompt_order_model()     ? "the only order for this model or split"
+                      : !prompt_order_choice()    ? "--slots: a segment would hold up the other conversations"
+                      : lm_off_                   ? held
+                      : by_chunk_                 ? "another GPU of the split holds enough of its experts"
                                                   : "the context is no longer than a chunk";
     return "chunk by chunk, " + std::to_string(max_chunk) + " tokens (" + why + ")";
   }
@@ -69,12 +81,18 @@
   }
 
  private:
-  bool by_chunk_ = false;  // (no segments: every expert fits)
+  // The largest share of the experts in the cache at which prompts go layer by layer by themselves: the fewer are
+  // cached, the more are read again for every chunk. Measured on Qwen4: the laptop at 26 % takes 35.9 s instead of
+  // 40.7, at ~90 % 34.9 instead of 34.5 (2026-12-12); two B580s gain 14-94 % (#123, 2026-12-11; their shares, 38
+  // and 42 %, are from their logs of the week before). Nothing between 42 and 87 % is measured: the limit is next to
+  // the gains
+  static constexpr double kLayersShare = 0.5;
+  double lm_share_ = -1;   // (this GPU's share, where it decides)
+  bool by_chunk_ = false;  // (no segments)
   bool lm_off_ = false;    // (and their buffer is not made, which left the experts their room)
-  // the buffer waits for the expert cache's size (size_expert_cache): a card that holds every expert without it makes
-  // none
+  // the buffer waits for the expert cache's size (size_expert_cache): above the limit none is made
   bool lm_late() const {
-    return opt.prompt_layers == 2 && prompt_order_choice() && !tp_on() && xc_ != nullptr && !opt.dry;
+    return opt.prompt_layers == 2 && prompt_order_choice() && xc_ != nullptr && !opt.dry;
   }
   // the residual stream of a layer-major segment (+ one chunk of padding rows) and its per-chunk views
   void alloc_lm_stream() {

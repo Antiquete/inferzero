@@ -280,7 +280,7 @@ static double prompt_ckpt_gb() {
 }
 
 // ARC_PROMPT_LAYERS: long prompts of a model with streamed experts chunk by chunk (0) or layer by layer (1); unset (2):
-// layer by layer unless the expert cache holds every expert (zero/engine_prompt.h)
+// by the share of the experts the cache holds, with one conversation slot (zero/engine_prompt.h)
 static int prompt_layers_env() {
   static const int v = [] {
     const char* e = getenv("ARC_PROMPT_LAYERS");

@@ -327,7 +327,7 @@
   // cache is sized (--expert-cache-gb / -pct, ARC_XCACHE_GB, automatic) is held to it, and a load where not even one
   // layer's experts fit stops with the figures. Linux iGPUs only (Windows' share is pageable and stays as it was);
   // ARC_IGPU_RAM_CHECK=0 turns it off.
-  // (say: false for a size only asked about, expert_cache_would_hold_all: no line, no refusal)
+  // (say: false for a size only asked about, expert_cache_share: no line, no refusal)
   uint64_t igpu_cache_ram_check(uint64_t want, [[maybe_unused]] bool say = true) {
 #ifdef _WIN32
     return want;
@@ -360,12 +360,12 @@
     return room;
 #endif
   }
-  // whether the cache, sized now, has a slot for every expert (the segments' buffer is not made yet: engine_prompt.h)
-  bool expert_cache_would_hold_all() {
+  // the share of the experts the cache, sized now, has slots for (asked before the segments' buffer: engine_prompt.h)
+  double expert_cache_share() {
     const size_t room = xroom_;
-    const bool all = xc_->would_hold_all(std::max(expert_cache_want(false), xc_->min_bytes()));
+    const double share = xc_->share_of(std::max(expert_cache_want(false), xc_->min_bytes()));
     xroom_ = room;
-    return all;
+    return share;
   }
   // the expert cache's bytes with what is allocated now (say: its lines on stderr)
   uint64_t expert_cache_want(bool say) {

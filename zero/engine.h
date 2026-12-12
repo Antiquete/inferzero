@@ -163,8 +163,8 @@ struct EngineOptions {
   // capped at load to the RAM left (zero/engine_slots.h)
   double ckpt_gb = 0;
   // Long prompts of a model with streamed experts in the server (zero/engine_prompt.h): -1 not the server (runz and the
-  // tools give the whole prompt in one call: layer by layer), 0 chunk by chunk, 1 layer by layer, 2 layer by layer
-  // unless the expert cache holds every expert (the server's default; its ARC_PROMPT_LAYERS=0/1)
+  // tools give the whole prompt in one call: layer by layer), 0 chunk by chunk, 1 layer by layer, 2 by the
+  // share of the experts the cache holds, with one conversation slot (the server's default; its ARC_PROMPT_LAYERS=0/1)
   int prompt_layers = -1;
   int slots = 1;  // conversations held at once (server --slots): each further one its own KV caches and states
   // the NPU next to the GPU for prompt chunks (zero/npu/engine_npu.h, --npu): 0 off, 1 on where it pays off (the Qwen3.8
@@ -989,8 +989,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (opt.slots > 1) add_slots(opt.slots);  // (before the expert cache takes what is left)
     w8_part_auto();  // (ARC_W8_PARTIAL_GB=auto: resident W8 in the room the context left, engine_load.h)
     if (xc_) {
-      if (lm_late()) {  // (the segments' buffer, unless the cache holds every expert without it)
-        by_chunk_ = lm_off_ = expert_cache_would_hold_all();
+      if (lm_late()) {  // (the segments' buffer, where the cache without it holds few enough of the experts)
+        lm_share_ = expert_cache_share();
+        by_chunk_ = lm_off_ = lm_share_ > kLayersShare;
         const size_t g0 = gpu_bytes;
         if (!lm_off_) alloc_lm_stream();
         mem_bufs_ += gpu_bytes - g0;
