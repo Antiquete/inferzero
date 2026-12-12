@@ -80,6 +80,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, `attn_fa`'s `fz` default only for passes of 1-8 rows; prompt chunks back to 16** (the plan's `fa_fz_pp`,
+  `zero/gemm/attn_plan.h`; `zero/engine_qwen.h`):
+  - A regression since b006b4bc (2026-12-11, Xe-LPG's `fz` 16 -> 1, measured on generation only): the prompt's
+    `attn_fa` took the same value. Found by timing 2026.12.09.07 against main, then a bisect over 7 builds.
+  - The laptop (Core Ultra 5 125H), Qwen4 35B-A3B UD-IQ4_XS, precise, pp4096, `--prof`, main / fix interleaved, three
+    runs each: `attention` 2,221 / 2,212 / 2,219 -> 1,949 / 1,956 / 1,935 ms (-12 %), `gemm_qkv` 1,327 -> 1,328; the
+    prompt (the last of each run's three) 287.8 / 288.2 / 288.2 -> 293.6 / 293.8 / 294.1 tok/s (+1.9 %).
+  - Alchemist (the A770) has had the same default since 3f012f02 (2026-12-11), so its prompts were affected too; not
+    measured there, before or after. The other kinds' default is 16: unchanged.
+  - A hand-set `ARC_ATTN_PLAN=fz=N` still applies to every pass. One-token passes unchanged.
+  - Logits equal to main's bit for bit, a ~1,000-token prompt + 64 tokens: precise and fast, plain and `--mtp`.
+  - The same comparison on the 9B UD-Q4_K_XL, pp8192: 554 tok/s on both builds. The rest of the gap seen on Qwen4 since
+    2026.12.09.07 (277-281 then, 253-261 on 12-12) is this laptop's state: one build read 253 and 295 in one series,
+    with the same expert hits and SSD reads; the cause of that drift is not known.
 - **2026-12-12, merges by the last work-group: every sub-group releases its writes; on Xe-LPG the HC mixers'
   quantization is a launch of its own** (`hc_up1` -DHC_UPQ, `gdn_recur` -DGNORM_EPI, the qkv GEMV's GDN_EPI in
   `zero/kernels/`; `xe2_hc_upq`, `zero/xe2/engine_xe2.h`; #125):
