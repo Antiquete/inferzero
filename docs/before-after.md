@@ -80,21 +80,34 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
-- **2026-12-13, Inkling 2: four bit-identical decode and prompt changes** (`zero/kernels/ops_inkling.cl`,
-  `zero/engine_inkling.h`). An A770, Inkling 2 Mini GSQ-RCO IQ3_S, the code prompt, `runz --n 64 --dump-logits`:
-  the logits file identical after each (sha1 681c5923...); 4,096 tokens of `docs/*.md` + 8 generated identical too
-  (24fc5e54...). Generation `--bench-pp 512 --n 128`, tok/s; kernels from `--prof-gen`, ms a 128 tokens:
+- **2026-12-13, Inkling 2: inputs loaded ahead in three kernels, the depth mix in two launches** (skipzx-lab, #171;
+  `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Every GPU, the same output bit for bit:
+  1. `ink_mix` for up to 8 rows is `ink_mix_sums` (a work-group a sum and row) + `ink_mix_out` (norms, softmax, the
+     mix). It was one work-group a row. Prompt chunks keep `ink_mix`.
+  2. `ink_mm_f32_sg` and `ink_ctrl_fused` load 16 steps' inputs before their multiply-adds, each sum in its order.
+  3. `ink_attn_pp`, the prompt attention, loads the K / V rows of 2 keys at a time (`IAP_KB`).
 
-  | change | before | after |
-  |---|---|---|
-  | `ink_mix` in two launches, `ink_mix_sums` + `ink_mix_out` (`ARC_INK_MIX2`, T <= 8) | 28.35 | 31.55 |
-  | `ink_mm_f32_sg` loads 16 steps ahead (`wv[16]`, `xv[16]`, a tail loop) | 31.55 | 36.95 |
-  | `ink_ctrl_fused` loads 16 steps ahead (`fv` / `gv` / `xv[16]`), each sum in the same order | 38.23 | 40.09 |
+  The laptop (Core Ultra 5 125H), Inkling 2 Mini UD-IQ4_XS, the runs in turns; the A770 (its owner's numbers), GSQ-RCO
+  IQ3_S. Kernel times from `--prof-gen` / `--prof`:
 
-  `ink_ctrl_fused` 256.9 -> 119.4 ms. The prompt attention `ink_attn_pp` loads its keys 2 at a time (`IAP_KB`):
-  `runz --bench-pp 16384 --prof`, `ink_attn` 16.35 -> 9.1 s, pp16384 ~600 -> ~745 tok/s, pp4096 954 -> 1,001
-  (`IAP_KB` 3: 10.1 s, 4: 10.7, 8: 12.5). Memory: `ink_mixs_`, 80 floats. Launches: +1 a mixer call on discrete
-  GPUs.
+  | | 125H before | 125H after | A770 before | A770 after |
+  |---|---|---|---|---|
+  | tg128 after 512, tok/s | 11.80 / 11.81 / 11.80 | 13.00 / 13.03 | 28.4 | 40.1 |
+  | ... without 1. | | 12.47 / 12.47 | | |
+  | pp512, tok/s | 138.5 / 138.8 | 143.1-143.5 | | |
+  | pp4096, tok/s | 200.0 / 199.1 | 254.4 / 252.4 | 954 | 1,001 |
+  | pp16384, tok/s (one run each on the 125H) | 108.2 | 196.1 | ~600 | ~745 |
+  | the mix, ms over tg128 | 712 | 154 + 120 | | |
+  | `ink_ctrl_fused`, ms over tg128 | 498 | 357 | 257 | 119 |
+  | the prompt attention at 16K, s | 99.8 | 35.8 | 16.35 | 9.1 |
+
+  - On the A770, `IAP_KB` 3 / 4 / 8 were slower than 2 at 16K (10.1 / 10.7 / 12.5 s). On the 125H only 2 was run.
+  - Bit for bit on the laptop against the release before: 300 tokens plain and with `--dspark`, and 32 tokens after a
+    long prompt (`docs/architecture.md`, 18 KB). On the A770: three prompts, the longest 4,096 tokens.
+  - No register spills on Alchemist, Xe-LPG, the Arc 140T, the B-series and Xe3 (ocloc 26.40).
+  - Memory: 2.5 KB for the sums. Launches: 120 more a token (two for one, at each mix), the launch budget's row raised
+    on purpose.
+  - Not measured: the B-series, a B390, an Arc 140T.
 
 - **2026-12-13, Inkling 2: the decode attention's merge in a launch of its own, on every GPU; a fix for `--dspark` on an
   A770** (skipzx-lab, PR #170, #125; `ink_attn_merge` in `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`):

@@ -2,11 +2,11 @@
 
 ## 2026-12-13, after 2026.12.13.01 (unreleased)
 
-- **Inkling 2: faster generation and long prompts on discrete cards, the same output bit for bit.** An A770,
-  Inkling 2 Mini GSQ IQ3_S: plain generation 28.4 -> 40.1 tok/s; prompts of 4,096 tokens 954 -> 1,001 tok/s, of
-  16,384 ~600 -> ~745. The loop mixer's sums in two launches with a work-group each (`ARC_INK_MIX2`, on for
-  discrete GPUs; =0 off, =1 on iGPUs too), and the f32 products, the loop controllers and the prompt attention
-  load their inputs ahead of their sums, in the same order (every GPU).
+- **Inkling 2: faster generation and much faster long prompts, the same output bit for bit** (skipzx-lab, #171). On an
+  A770: generation 28.4 -> 40.1 tok/s, a 4K prompt 954 -> 1,001, a 16K prompt ~600 -> ~745. On a Core Ultra 5 125H
+  laptop: generation 11.8 -> 13.0 tok/s, a 4K prompt 200 -> 254, a 16K prompt 108 -> 196. Several kernels now read
+  their inputs ahead of their sums, and one step that kept a single GPU core busy is spread over many. Every GPU gets
+  it; the B-series, the B390 and the Arc 140T are not measured yet.
 
 ## 2026-12-13: released as 2026.12.13.01
 
