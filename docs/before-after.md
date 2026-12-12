@@ -108,6 +108,36 @@ That property is what every speed change is held to:
   - Memory: 2.5 KB for the sums. Launches: 120 more a token (two for one, at each mix), the launch budget's row raised
     on purpose.
   - Not measured: the B-series, a B390, an Arc 140T.
+- **2026-12-13, the B-series' precise one-token expert forms only from 1,280 threads up** (catduckgnaf, PR #177, #124;
+  `moe_hc_gr_gu_2p`, `moe_hc_rl_dn` in `zero/gemm/kind_defaults.h`): below that 0 again, as before 2026.12.10.05. A Pro
+  B50 has 1,024 threads (128 EUs of 8), a B570 1,152 (not measured), a B60 1,280, a B70 2,048.
+  - Three Pro B50s, Linux, Qwen4 UD-IQ4_XS, `--gpus 3 --bench-pp 512 --n 128`, 2026.12.10.04 / .05 / .05 / .04, precise:
+    44.62 / 43.26 / 43.22 / 44.79 tok/s. `.05` with the old forms by switch: 44.60 / 44.50. `moe_gateup` +35 % and
+    `moe_down` +55 % on two of the three cards; why not on the third is not known.
+  - The fast mode: equal within 0.8 % in both forms. Its own gate / up form (`moe_hc_rl_gu_1p`) stays.
+  - The change itself was not run on a card: it picks the values the switches set above. Host tests only.
+- **2026-12-13, the 35B's prompt on the laptop: not slower than in November; no code changed.** The README read
+  851 tok/s at 8K on 2026-11-09 and 745 on 2026-12-12 (637 and 590 at 32K). Qwen3.6 35B-A3B UD-IQ4_XS, Core Ultra 5
+  125H, `--bench-pp N --n 1 --prof`, every expert in the GPU's cache, the last of 3 passes of each run; November's
+  build is 2026.11.09.7, today's 2026.12.13.01:
+
+  | Prompt, chunk | 2026.11.09.7 | 2026.12.13.01 |
+  |---|---|---|
+  | 8K, 4,096 (today's default), series 1 | 857-861 | 865-872 |
+  | 8K, 4,096, series 2 | not run | 871 / 872 / 875 |
+  | 8K, 8,192 (November's default), series 2 | 905 / 974 | 900 / 975 / 986 |
+  | 32K, 4,096 | not run | 676 / 678 |
+  | 32K, 8,192 | not run | 720 / 738 |
+
+  - Series 1 is 6 runs of each build in turns. The first one of each is left out: 767 and 753, slow in both builds,
+    cause unknown. No kernel is slower in the new build: `moe_gateup` 1,725 against 1,723-1,770 ms, `gdn_conv`
+    254-259 -> 231-235 ms.
+  - `moe_gateup` in 256 registers (`ARC_MOE_Q2F_GRF=256`) reads the same as the default's 128: 865-871 tok/s, its
+    first run (826) left out.
+  - The chunk of 4,096, the default since 2026-11-20, costs 3-12 % at 8K and 6-9 % at 32K against 8,192 here.
+  - An earlier series, with a text search using the CPU beside it, read 706-763 tok/s (today's build at 4,096), with
+    `moe_gateup` at 1,828-2,453 ms. So a busy CPU alone can make the gap the README showed; what ran beside
+    the README's series of 2026-12-12 is not known.
 
 - **2026-12-13, Inkling 2: the decode attention's merge in a launch of its own, on every GPU; a fix for `--dspark` on an
   A770** (skipzx-lab, PR #170, #125; `ink_attn_merge` in `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`):

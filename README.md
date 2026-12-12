@@ -86,13 +86,14 @@ One setup per block: open the one you want. Speeds are in tokens a second. Every
 
 32 GB LPDDR5x-6400 shared by the CPU and the iGPU, Windows 11. Prompt (pp) with the wait for the first token in
 brackets; generation (tg) over 256 tokens, plain and with the model's drafters; KL against an f32 reference on 480
-tokens (0 = identical; every model is held under 0.015). Every number marked * is from 2026-11-09, not measured again.
+tokens (0 = identical; every model is held under 0.015). Every number marked * is from 2026-11-09, not measured again;
+† from 2026-12-13, release 2026.12.13.01.
 
 | Model | pp 8K (wait) | pp 32K (wait) | pp 131K (wait)* | tg | tg with drafting | KL vs f32* |
 |---|---|---|---|---|---|---|
 | Qwen4 35B-A3B UD-IQ4_XS, `--fast` (MoE, experimental) | 455 (18 s) | 387 (85 s) | – | 19.2 | 30.9 (MTP) | – |
 | Qwen4 35B-A3B UD-IQ4_XS, precise (the default) | 243 (34 s) | 186 (2.9 min) | – | 17.8 | 23.2 (MTP) | – |
-| Qwen3.6 35B-A3B (MoE, experts on the SSD) | 745 (11 s) | 590 (56 s) | 324 (6.7 min) | 22.1 | 39.7 (DFlash2) | 0.0040 |
+| Qwen3.6 35B-A3B (MoE, experts on the SSD) | 872 (9.4 s)† | 679 (48 s)† | 324 (6.7 min) | 22.1 | 39.7 (DFlash2) | 0.0040 |
 | Qwen3.8 Flash Next (MoE, 52 GB of experts on the SSD) | 205 (40 s)* | 174 (3.1 min)* | 146 (15 min) | 6.3* | 7.6 (DFlash2)* | 0.0117 |
 | Qwen3.8 27B (dense) | 140 (59 s) | 123 (4.4 min) | 81 (27 min) | 5.0 | 14.0 (DFlash2) | 0.0005 |
 | Gemma 4 26B-A4B (MoE) | 232 (35 s)* | 124 (4.4 min)* | 44 (50 min) | 19.8* | – | 0.0048 |

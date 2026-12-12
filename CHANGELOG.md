@@ -7,6 +7,9 @@
   laptop: generation 11.8 -> 13.0 tok/s, a 4K prompt 200 -> 254, a 16K prompt 108 -> 196. Several kernels now read
   their inputs ahead of their sums, and one step that kept a single GPU core busy is spread over many. Every GPU gets
   it; the B-series, the B390 and the Arc 140T are not measured yet.
+- **Arc Pro B50: Qwen4 and Flash Next generate as fast as before 2026.12.10.05 again in the precise mode** (about 3.3 %
+  on three cards; measured and fixed by catduckgnaf, #124). That release's expert setting suits a B60's 1,280 threads
+  or more; smaller B-series cards are back on the earlier one. The B570 is among them and not measured.
 
 ## 2026-12-13: released as 2026.12.13.01
 
