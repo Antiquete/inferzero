@@ -108,6 +108,7 @@ That property is what every speed change is held to:
   - Memory: 2.5 KB for the sums. Launches: 120 more a token (two for one, at each mix), the launch budget's row raised
     on purpose.
   - Not measured: the B-series, a B390, an Arc 140T.
+
 - **2026-12-13, the B-series' precise one-token expert forms only from 1,280 threads up** (catduckgnaf, PR #177, #124;
   `moe_hc_gr_gu_2p`, `moe_hc_rl_dn` in `zero/gemm/kind_defaults.h`): below that 0 again, as before 2026.12.10.05. A Pro
   B50 has 1,024 threads (128 EUs of 8), a B570 1,152 (not measured), a B60 1,280, a B70 2,048.
