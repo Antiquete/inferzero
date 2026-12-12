@@ -1588,8 +1588,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         }
         // (the MTP block over 2 .. max_drafts + 1 rows: its rows of the accepted drafts and the next token. With
         //  verify_done(0) here it only ever ran on 1 row, and a head in a file of its own (Flash Next's Q8_0
-        //  mtp-*.gguf, its own experts) compiled its 2-8 row kernels in the first real generation: a Pro B70, 11 kernels, drafting
-        //  18 s of a 20 s, 96-token answer (4.8 tok/s, 52.8 once built); issue #27, 2026-11-19)
+        //  mtp-*.gguf, its own experts) compiled its 2-8 row kernels in the first real generation: a Pro B70, 11 kernels,
+        //  drafting 18 s of a 20 s, 96-token answer (4.8 tok/s, 52.8 once built); issue #27, 2026-11-19)
         if (pos + 2 < ctx) mtp_draft(tok, 1);
       } else if (copy_on() && !hp.gemma) {
         // (copy drafting without a drafter (--copy-draft alone, #127): its verification passes of 2 .. max_drafts + 1
