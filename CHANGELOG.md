@@ -1,10 +1,12 @@
 # Changelog
 
-## 2026-12-13: released as 2026.12.13.01
+## 2026-12-13, after 2026.12.13.01 (unreleased)
 
-- **B-series precise-mode expert forms are limited to cards with 1,280 hardware threads or more.** `moe_hc_gr_gu_2p`
-  and `moe_hc_rl_dn` stay at 0 below that; the fast-mode `moe_hc_rl_gu_1p` is unchanged. This restores the Pro B50's
-  previous forms after the 3.3 % precise-mode regression on #124. The B570 is below the threshold and is not measured.
+- **Arc Pro B50: Qwen4 and Flash Next generate as fast as before 2026.12.10.05 again in the precise mode** (about 3.3 %
+  on three cards; measured and fixed by catduckgnaf, #124). That release's expert setting suits a B60's 1,280 threads
+  or more; smaller B-series cards are back on the earlier one. The B570 is among them and not measured.
+
+## 2026-12-13: released as 2026.12.13.01
 
 - **Inkling 2 with `--dspark`: the text is now the same as without drafting on an A770 too** (found and fixed by
   skipzx-lab, #125). There, checking several drafted tokens at once could miss part of the attention's results, so the

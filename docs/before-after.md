@@ -80,6 +80,14 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, the B-series' precise one-token expert forms only from 1,280 threads up** (catduckgnaf, PR #177, #124;
+  `moe_hc_gr_gu_2p`, `moe_hc_rl_dn` in `zero/gemm/kind_defaults.h`): below that 0 again, as before 2026.12.10.05. A Pro
+  B50 has 1,024 threads (128 EUs of 8), a B570 1,152 (not measured), a B60 1,280, a B70 2,048.
+  - Three Pro B50s, Linux, Qwen4 UD-IQ4_XS, `--gpus 3 --bench-pp 512 --n 128`, 2026.12.10.04 / .05 / .05 / .04, precise:
+    44.62 / 43.26 / 43.22 / 44.79 tok/s. `.05` with the old forms by switch: 44.60 / 44.50. `moe_gateup` +35 % and
+    `moe_down` +55 % on two of the three cards; why not on the third is not known.
+  - The fast mode: equal within 0.8 % in both forms. Its own gate / up form (`moe_hc_rl_gu_1p`) stays.
+  - The change itself was not run on a card: it picks the values the switches set above. Host tests only.
 - **2026-12-13, the 35B's prompt on the laptop: not slower than in November; no code changed.** The README read
   851 tok/s at 8K on 2026-11-09 and 745 on 2026-12-12 (637 and 590 at 32K). Qwen3.6 35B-A3B UD-IQ4_XS, Core Ultra 5
   125H, `--bench-pp N --n 1 --prof`, every expert in the GPU's cache, the last of 3 passes of each run; November's
@@ -938,14 +946,6 @@ That property is what every speed change is held to:
   - Tried first and dropped: the average of each step's ms per token (steps whose drafts were all refused weighed as
     much as those that commit four; the greedy 35B-A3B went off, 18-20 tok/s), a decision after 12 drafted steps at
     a 3 % margin (its first answer went off at 21.0-21.4), probes of 3 steps every 32 (the 27B 3-5 % slower).
-
-- **2026-12-12, the B-series precise-mode expert forms by thread count (#124)** (`zero/gemm/kind_defaults.h`): the Pro B50
-  passes 1,024 threads by `hw_threads()`'s device-property product (128 EUs × 8 threads per EU), so its
-  `moe_hc_gr_gu_2p` and `moe_hc_rl_dn` return to 0; both stay 4 from 1,280 threads up. The fast-mode
-  `moe_hc_rl_gu_1p` remains 4. The B570's 1,152 threads also fall below the threshold, but it is not measured.
-  - Catduckgnaf's three-B50 A B B A tables on Linux, driver 26.44, Qwen4-35B-A3B-UD-IQ4_XS, are in
-    [the #124 comment](https://github.com/rizagp/inferzero/issues/124#issuecomment-7657363700): precise-mode generation
-    fell 3.3 % on .05 versus .04, and forcing the three old expert forms restored the speed; fast mode was unchanged.
 
 - **2026-12-10, the B-series' one-token experts on the HC models (#121)** (`zero/gemm/kind_defaults.h`
   moe_hc_rl_dn / moe_hc_gr_gu_2p / moe_hc_rl_gu_1p, read in `zero/gemm/strategies/expert.h` plan_experts; Qwen4 and
