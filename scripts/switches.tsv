@@ -203,7 +203,7 @@ ARC_HC_LFUSE	a model's own path: Flash Next	yes	kind	the default since 2026-12-0
 ARC_HC_Q8EXACT	a model's own path: Flash Next	yes	kind	registry row
 ARC_HC_RINV	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_UPQSG / HC_UPN (bit for bit; Xe-LPG, a B580 and a B390 faster); =0 off
 ARC_HC_UPN	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_UPQSG / HC_RINV (bit for bit, single tokens; Xe-LPG, a B580 and a B390 faster); =0 off
-ARC_HC_UPQ	a model's own path: Flash Next	yes	kind	off by default on Xe-LPG since 2026-12-12 (a launch of its own, faster there), on elsewhere; bit for bit
+ARC_HC_UPQ	a model's own path: Flash Next	yes	kind	off on Xe-LPG since 2026-12-12 (a launch of its own, faster there), else on; bit for bit
 ARC_HC_UPQSG	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_UPN / HC_RINV (bit for bit; Xe-LPG, a B580 and a B390 faster); =0 off
 ARC_HC_W8	a model's own path: Flash Next	yes	kind	the default on the B-series, Xe3-LPG, Xe-LPG and the 140T since 2026-12-08, Lunar Lake since 2026-12-09, Alchemist since 2026-12-10 (DP4a, KL-checked; a 140V +5.6 % precise pp4096; an A770 +4.7 %, +18.7 % with MOE_Q2_GEMM, #125; a B580's mixers 4x faster, two 125Hs +9-10 % precise pp4096, a 140T +10.9 % with MOE_Q2_GEMM and vb), =0 off; opt-in elsewhere
 ARC_HCF_NB	a model's own path: Flash Next	yes	kind	catalog + tuner

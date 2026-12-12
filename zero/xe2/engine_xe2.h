@@ -87,9 +87,9 @@
   bool xe2_h8n_form2(int hb) const { return hb >= 1024 && (cl_.sg8 || h8_dp4a_); }
   // ---- the HC mixers' block input (Qwen4, Flash Next; 1-8 rows) quantized by a launch of its own on Xe-LPG (Meteor
   // Lake, Arrow Lake-S), 2026-12-12; inside hc_up1 (-DHC_UPQ) on the other kinds. The fused form's last work-group
-  // reads what the others wrote, so it needs fences and a counter; with every sub-group's release (#125) it is slower
-  // here than the separate launch: docs/before-after.md, 2026-12-12. Bit for bit either way. The other kinds keep the fused
-  // form until an owner measures it: the separate one adds two launches a layer. ARC_HC_UPQ=0 / 1 sets it on any GPU
+  // reads what the others wrote, so it needs fences and a counter, and the separate launch is faster here
+  // (docs/before-after.md, 2026-12-12). Bit for bit either way. The other kinds keep the fused form until an owner
+  // measures it: the separate one adds two launches a layer. ARC_HC_UPQ=0 / 1 sets it on any GPU
   bool xe2_hc_upq() const {
     static const int e = getenv("ARC_HC_UPQ") ? (atoi(getenv("ARC_HC_UPQ")) != 0 ? 1 : 0) : -1;
     return e >= 0 ? e == 1 : gemm_kind() != gemm::Kind::XeLPG;
