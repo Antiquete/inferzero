@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-12, merges by the last work-group: every sub-group releases its writes; on Xe-LPG the HC mixers'
+  quantization is a launch of its own** (`hc_up1` -DHC_UPQ, `gdn_recur` -DGNORM_EPI, the qkv GEMV's GDN_EPI in
+  `zero/kernels/`; `xe2_hc_upq`, `zero/xe2/engine_xe2.h`; #125):
+  - Before: after the work-group's barrier, work-item 0 alone released to the device. ocloc 26.40, dg2-g10, `hc_up1`:
+    one thread issues `fence.ugm.evict.tile`, the others only `fence.ugm.none.group`. After: every thread issues it
+    before the barrier. The merging group's threads all had the acquire already. 0 scratch messages.
+  - No wrong output is known from these three; Inkling's `ink_attn_dec` has the same form and failed on an A770.
+  - The laptop (Core Ultra 5 125H), Qwen4 35B-A3B UD-IQ4_XS, precise, 200 tokens, tok/s, interleaved, two runs each:
+
+    | | before | every sub-group releases | the separate launch (the default on Xe-LPG) |
+    |---|---|---|---|
+    | plain | 17.28 / 17.64 | 17.38 / 17.48 | 17.85 / 17.67 |
+    | `--mtp` | 20.50 / 21.08 | 20.61 / 20.95 | 21.33 / 21.33 |
+
+    An earlier A B B A, plain: 17.82 / 17.85 before, 17.60 / 17.64 with the releases, 17.96 / 17.97 separate.
+  - Launches a token on Xe-LPG: 774 -> 856. The other kinds keep the fused form, with the releases; not measured there.
+  - Logits of both forms equal to main's bit for bit over 200 tokens: precise and fast, plain and `--mtp`; the two
+    opt-in forms, precise, plain; two conversations batched give each one's own text. Spill scan: 169 forms, 0 spill.
+    Flash Next itself was not run (its file is not on the laptop).
 - **2026-12-12, the warm-up runs the drafting passes at every start, and its marker names what ran** (`warm_up_once`,
   `zero/engine.h`; `zero/runz.cpp`; #122). The laptop (Core Ultra 5 125H), Qwen4 35B-A3B UD-IQ4_XS, 2026.12.12.02
   against the change; the same answers, greedy and at temperature 0.7, on one GPU and on a simulated split:

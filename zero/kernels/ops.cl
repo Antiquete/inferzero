@@ -1031,6 +1031,8 @@ __kernel void gdn_recur(__global const float* x, int C, __global const float* ab
   // as well. Not H8's rows (gated_norm_h8r: the host's rule)
   {
     const int li = get_local_id(0), L = li & 15, sbk = get_group_id(0) * 64 / 256, K = nv * 128;
+    // (every sub-group's release before the barrier: ops_flashnext.cl, hc_up1 HC_UPQ)
+    atomic_work_item_fence(CLK_GLOBAL_MEM_FENCE, memory_order_release, memory_scope_device);
     barrier(CLK_GLOBAL_MEM_FENCE | CLK_LOCAL_MEM_FENCE);  // (this work-group's o values written)
     if (li == 0) {
       atomic_work_item_fence(CLK_GLOBAL_MEM_FENCE, memory_order_release, memory_scope_device);

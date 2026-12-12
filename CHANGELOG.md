@@ -2,6 +2,12 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **Qwen4 and Flash Next: a gap closed in how their mixer kernel hands results between work-groups.** The last
+  work-group quantizes what the others wrote, but only one thread of each released its writes to the whole GPU; now
+  every one does. The same pattern gave Inkling 2 wrong `--dspark` text on an A770 (#125); for these two models no
+  wrong output has been reported. The results are the same bit for bit.
+- **Qwen4 and Flash Next on Xe-LPG laptops (Core Ultra 100 H): that step is a launch of its own again**, without the
+  pattern and a little faster: Qwen4 17.5 -> 17.8 tok/s, with `--mtp` 20.8 -> 21.3. `ARC_HC_UPQ=0 / 1` sets it anywhere.
 - **`serverz`: the first answers after a start are no longer slowed by the drafting kernels' first use.** Every start
   now runs each drafting pass once, not only the first one after an update: the laptop's Qwen4 `--mtp`, first answer
   16.3 -> 17.5 tok/s, for ~2 s more start time. And a `runz --mtp` run before the server no longer makes it skip its
