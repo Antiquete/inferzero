@@ -2,6 +2,13 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **Inkling 2 on discrete cards: drafting (`--dspark`) and several conversations at once now give the same output
+  as plain generation.** With several rows in one launch, the decode attention's last work-group could merge chunk
+  results it did not see yet, so the logits changed from run to run (#125: an A770, first differing token at a
+  different place in each run). The merge now runs in a launch of its own; `ARC_INK_ATTN_MERGE=0` brings back the
+  old merge, `=1` uses the new one on integrated GPUs too. Plain generation: the same output bit for bit, slightly
+  faster (an A770: `ink_attn_dec` 434 -> 261 + 51 ms a 128 tokens).
+
 - **`serverz`: the first answers after a start are no longer slowed by the drafting kernels' first use.** Every start
   now runs each drafting pass once, not only the first one after an update: the laptop's Qwen4 `--mtp`, first answer
   16.3 -> 17.5 tok/s, for ~2 s more start time. And a `runz --mtp` run before the server no longer makes it skip its

@@ -80,6 +80,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-12, Inkling 2: `ink_attn_dec`'s merge in a launch of its own, `ARC_INK_ATTN_MERGE` (on for discrete
+  GPUs; a fix, #125)** (`ink_attn_merge` in `zero/kernels/ops_inkling.cl`, `ink_attn_dec` built `-DIAD_SEPM=1`;
+  `zero/engine_inkling.h`):
+  - Before: the last work-group of a (row, KV head) merged the chunks after a counter and a device-scope release /
+    acquire made by one work-item; the other work-items' parts were not covered. With several rows a launch
+    (`--dspark` verification) the logits differed from run to run on an A770. After: `ink_attn_dec` writes its parts
+    and ends; `ink_attn_merge` merges with a work-item an output, each output's chunks in the same order with the same
+    sums (read 8 chunks ahead, `IAD_MB`; the in-kernel merge reads ahead the same way).
+  - An A770, Inkling GSQ IQ3_S with its DSpark file, the code prompt, `--n 1000 --dump-logits`: with the old merge
+    two `--dspark` runs differed from plain from rows 427 / 497 (and from each other); with the new one three
+    `--dspark` runs equal plain bit for bit (cmp: EOF only, the plain file has one row more).
+  - Plain generation: the `--dump-logits` file identical with and without it. tg128 at 512: `ink_attn_dec` 434.4 ->
+    261.3 + 51.3 (`ink_attn_merge`) ms a 128 tokens.
+  - Launches: +1 a layer visit on discrete cards (48 a token on Inkling 2 Mini). Memory: none.
+
 - **2026-12-12, the warm-up runs the drafting passes at every start, and its marker names what ran** (`warm_up_once`,
   `zero/engine.h`; `zero/runz.cpp`; #122). The laptop (Core Ultra 5 125H), Qwen4 35B-A3B UD-IQ4_XS, 2026.12.12.02
   against the change; the same answers, greedy and at temperature 0.7, on one GPU and on a simulated split:
