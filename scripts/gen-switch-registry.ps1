@@ -209,6 +209,7 @@ $overrides["QSA_FX16_WG"] = "stays with ARC_QSA_FX16: its work-group (token grou
 $overrides["HC_W8"] = "the default on the B-series, Xe3-LPG, Xe-LPG and the 140T since 2026-12-08, Lunar Lake since 2026-12-09, Alchemist since 2026-12-10 (DP4a, KL-checked; a 140V +5.6 % precise pp4096; an A770 +4.7 %, +18.7 % with MOE_Q2_GEMM, #125; a B580's mixers 4x faster, two 125Hs +9-10 % precise pp4096, a 140T +10.9 % with MOE_Q2_GEMM and vb), =0 off; opt-in elsewhere"
 $overrides["MOE_Q2_GEMM"] = "on for Xe-LPG and the 140T, Alchemist since 2026-12-10 (KL as moe_rg's; an A770 +12.6 % precise pp4096, +18.7 % with HC_W8, #125): Qwen4 precise mode's long chunks' gate / up through decode + GEMM, two passes on one decode; K-quant gate / up and every down stay on moe_rg; =0 off, =1 on other kinds"
 $overrides["MOE_RG_XMX"] = "the default on the B-series since 2026-12-08 where moe_rg runs anyway (bit for bit; a B60 +4.5 % precise pp4096), =0 off; in place of decode + GEMM only with =1 (a B70 slower so, 2026-11-17)"
+$overrides["INK_ATTN_MERGE"] = "on for discrete cards since 2026-12-12 (a fix, #125; an A770 faster), else off; bit for bit"
 $overrides["HC_UPQ"] = "off on Xe-LPG since 2026-12-12 (a launch of its own, faster there), else on; bit for bit"
 $overrides["HC_UPQSG"] = "the default since 2026-12-07 with HC_UPN / HC_RINV (bit for bit; Xe-LPG, a B580 and a B390 faster); =0 off"
 $overrides["HC_UPN"] = "the default since 2026-12-07 with HC_UPQSG / HC_RINV (bit for bit, single tokens; Xe-LPG, a B580 and a B390 faster); =0 off"

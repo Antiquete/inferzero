@@ -1028,18 +1028,14 @@
     //  8 spills (2,656 bytes) and is slower. =1 a key at a time as before)
     static const int kb_env = getenv("ARC_INK_ATTN_DEC_KB") ? std::clamp(atoi(getenv("ARC_INK_ATTN_DEC_KB")), 1, 8) : 4;
     const int sg = ink_attn_dec_sg();
-    // (ARC_INK_ATTN_MERGE, 2026-12-12: the chunks' merge in a launch of its own, ops_inkling.cl ink_attn_merge, a
-    //  work-item an output: the same values bit for bit, no counter or fences. On discrete GPUs, =0 off, =1 on iGPUs)
-    static const int sepm_env = getenv("ARC_INK_ATTN_MERGE") ? atoi(getenv("ARC_INK_ATTN_MERGE")) : -1;
-    const bool sepm = sepm_env > 0 || (sepm_env < 0 && !zrt::integrated());
+    const bool sepm = ink_attn_sepm();  // (the chunks' merge in a launch of its own, ink_attn_merge)
     if (!ink_adk_) {
       ink_adk_ = kernel("ops", "-DINK_LS=256 -DINK_D=" + std::to_string(hp.head_dim) + " -DINK_EXT=1024 -DIAD_G=" +
                              std::to_string(G) + " -DIAD_KB=" + std::to_string(kb_env) + " -DIAD_SG=" +
                              std::to_string(sg) + " -DIAD_SEPM=" + (sepm ? "1" : "0"),
                          "ink_attn_dec");
       if (sepm && first_for_device("ink_attn_merge"))
-        zlog::eprintf("inferzero: Inkling 2: the decode attention's merge in a launch of its own (%s; "
-                      "ARC_INK_ATTN_MERGE=0 off)\n", sepm_env > 0 ? "ARC_INK_ATTN_MERGE=1" : "discrete GPUs");
+        LOG_INF("inferzero: Inkling 2: the decode attention's merge in a launch of its own (ARC_INK_ATTN_MERGE=0 off)\n");
     }
     int EX = ext, NR = nrel, HH = H, HK = HKV, P0 = p0, W = win, CP = cap, CK = ck, NCH = nch;
     cl_kernel kk = ink_adk_;
@@ -1061,7 +1057,7 @@
     if (sepm) {
       cl_kernel km = ink_k("ink_attn_merge");
       int n = T * H * hp.head_dim;
-      set_args(km, 0, parts, ink_g_, ink_att_, HH, NCH, n);
+      set_args(km, 0, parts, ink_g_, ink_att_, NCH, n);
       ink_run1("ink_attn_merge", km, (size_t)n);
     }
   }
