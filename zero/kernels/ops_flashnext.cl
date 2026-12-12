@@ -1234,6 +1234,10 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
     for (int r = 0; r < HC_RT; ++r) mixed[(size_t)r * E + i] = m[r] / (float)HC;
 #ifdef HC_UPQ
   __local int last;
+  // (every sub-group releases its own values to the device, then the barrier. Work-item 0's release alone, below, need
+  //  not cover the other hardware threads' writes: on an A770 Inkling's merge of this form read parts not yet there and
+  //  its text changed from run to run; #125, 2026-12-12)
+  atomic_work_item_fence(CLK_GLOBAL_MEM_FENCE, memory_order_release, memory_scope_device);
   barrier(CLK_GLOBAL_MEM_FENCE | CLK_LOCAL_MEM_FENCE);  // (this work-group's values written)
   const int sb = get_group_id(0) / 16;                  // (16 values a work-group, 256 a superblock)
   // (device-scope release before the count and acquire after it: mem_fence and the barrier order memory within one

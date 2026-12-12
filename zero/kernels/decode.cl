@@ -1249,6 +1249,8 @@ __kernel void amax_probe(__global const float* v, int n, __global ulong* amax) {
 #define GDN_EPI                                                                                         \
   __local int gdn_last;                                                                                 \
   {                                                                                                     \
+    /* (every sub-group's release before the barrier: ops_flashnext.cl, hc_up1 HC_UPQ) */               \
+    atomic_work_item_fence(CLK_GLOBAL_MEM_FENCE, memory_order_release, memory_scope_device);            \
     barrier(CLK_GLOBAL_MEM_FENCE | CLK_LOCAL_MEM_FENCE);                                                \
     const int rw = get_num_sub_groups() * GROWS, wr0 = (int)get_group_id(0) * rw;                      \
     if (rw % 128 == 0) {                                                                                \
