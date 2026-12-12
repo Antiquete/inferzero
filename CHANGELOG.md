@@ -5,6 +5,12 @@
 - **Inkling 2 on an A770: prompts about 3x as fast where the start-up check keeps DP4a** (300 -> 954 tok/s at 4,096
   tokens, 25.3 -> 27.2 generated, an owner's card with the switches set by hand, #125). Its six defaults for Alchemist
   cards were off there; now the kind of card turns them on. The B-series' four follow the same rule.
+- **The server reads long prompts of Mixture-of-Experts models layer by layer when at most half of the experts fit in
+  the GPU's cache**, so each missing expert is read once for up to 8,192 tokens, not once a chunk. The same output bit
+  for bit. On a laptop with a 4 GB cache, a 13,800-token prompt on Qwen4: 40.7 -> 35.9 s. `runz` did this already: on
+  two B580s it gained 14-94 %. With `--slots` above 1 nothing changes. `ARC_PROMPT_LAYERS=0/1`: off, or on everywhere.
+- **Where prompts go chunk by chunk, the server no longer makes a 0.14-0.59 GiB buffer it never used**: the room goes to
+  the expert cache or the context.
 - **Mixture-of-experts models, passes of 2-8 rows (`--mtp`, several conversations) and prompt chunks under ~35 tokens:
   the experts' launches no longer cover more tiles than there can be** (4 rows: 32, not 40). The same output bit for
   bit; no speed change on a 125H, discrete cards not measured.

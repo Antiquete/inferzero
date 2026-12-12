@@ -538,6 +538,17 @@ struct XCache {
     pins_.push_back({l, base, rec});
     set_pin_row(pins_.back());
   }
+  // the share of this GPU's experts that pools of `bytes` would have slots for (1: every expert)
+  double share_of(uint64_t bytes) const {
+    const xpools::Plan G = xpools::choose(lrec, nloc(), bytes);
+    int64_t have = 0, all = 0;
+    for (size_t p = 0; p < G.n.size(); ++p) {
+      const int64_t want = (int64_t)G.layers[p] * nloc();
+      have += std::min<int64_t>(G.n[p], want);
+      all += want;
+    }
+    return all > 0 ? (double)have / (double)all : 1.0;
+  }
   int slots() const { int n = 0; for (auto& P : pools) n += P.n; return n; }
 
   // (a slot not in the list is left alone: before issue #134 its prev of -1 set the head to its next (-1), and its next

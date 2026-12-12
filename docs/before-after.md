@@ -113,6 +113,26 @@ That property is what every speed change is held to:
     `ARC_ROPE_TAB=0` / `1` still force it), with its 2 MB. Not measured: the A750 and smaller, and every B-series card
     but the Pro B60. The iGPUs stay off.
 
+- **2026-12-12, the server's long prompts layer by layer where the expert cache is small, bit for bit**
+  (`zero/engine_prompt.h`, `tools/server_chat.h`, `ARC_PROMPT_LAYERS`). By itself with one slot and room for at most
+  50 % of the experts. Laptop (125H), `serverz`, Qwen4 35B-A3B UD-IQ4_XS, 13,801 tokens and 12 generated, chunk 2,048,
+  no cached prefix; seconds a request, three requests after an untimed one, a new server for every group:
+
+  | Mode, expert cache | Chunk by chunk | Layer by layer | Order |
+  |---|---|---|---|
+  | fast, 4 GB (26 %) | 40.8 40.7 40.7 / 40.7 40.7 40.8 | 35.9 35.9 35.9 / 35.9 35.9 35.9 | B A A B |
+  | fast, automatic (~90 %) | 34.6 34.5 34.5 / 34.5 34.5 34.5 | 34.9 34.9 34.9 / 35.2 35.3 34.6 | B A A B |
+  | precise, automatic | 66.6 66.6 66.8 | 64.0 64.5 64.1 | B A |
+
+  - The longest time between two looks at the client, so the slowest answer to a cancel: 6.5 -> 1.1 s at 4 GB,
+    5.1 -> 0.6 s at the automatic size.
+  - Two B580s with `runz` (#123, 22,777 tokens): precise 256 / 397 -> 453 / 448 and 43.1 / 43.1 -> 83.8 / 82.9 tok/s,
+    fast 463 / 464 -> 540 / 536 and 47.7 / 45.7 -> 89.8 / 88.3. Not measured in the server on a discrete card.
+  - The same text and log-probabilities in both orders: Qwen4 in both modes, precise with `--mtp`, the 35B with
+    `--mtp`, an image in the prompt, two slots, a simulated 2-GPU split, and after cancels, retries and edits.
+  - A split whose GPUs land on both sides of the limit goes chunk by chunk on all of them (forced in a test build).
+  - The cost: a cancel inside a segment loses up to 8,192 tokens of work instead of a chunk.
+
 - **2026-12-12, a one-GPU run on the best-linked of alike cards (#162)** (`ClRt::link_order`, `zero/clrt.h`)
   - Before: the driver's first card. After: with `ARC_GPU_ORDER` not set, the first of the order a split already
     used (`gpu_order.txt`); unlike cards, iGPUs and links within 15 % keep the driver's first.
