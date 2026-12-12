@@ -80,6 +80,11 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-12, Inkling 2's defaults on discrete cards by the kind of card, not by the XMX speed check** (`ink_alch`,
+  `ink_bseries`, `zero/xe2/engine_xe2.h`; #125). An A770 whose check chose DP4a (2.6-2.9 ms against 4.6) ran without
+  its kind's six defaults. skipzx-lab's A770, Linux, 2026.12.12.02, GSQ IQ3_S, `--bench-pp 4096 --n 128`, the six unset
+  / set to 1 by hand: prompt 300 / 954 tok/s, generation 25.3 / 27.2. The default itself is not yet run on a card with
+  this change. Where the check picks XMX, and on integrated GPUs, nothing changes.
 - **2026-12-11, the Qwen attention's rotary angles once a pass, `ARC_ROPE_TAB=1` (opt-in)** (`rope_table_q` and
   `attn_prep` -DROPE_TAB in `zero/kernels/ops_attn.cl`, `zero/engine_qwen.h` `qrope_table`):
   - Before: every attention layer's `attn_prep` computed cos / sin / pow of the same positions. After: one launch a pass
