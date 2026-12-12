@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-13, after 2026.12.13.02 (unreleased)
+
+- **MoE models: experts held in RAM read by the GPU directly (`ARC_XHOST=1`, opt-in), the same output bit for bit.** Where
+  the GPU's expert cache cannot hold every expert but RAM can, a token no longer waits at each MoE layer to read which
+  experts it chose: an expert not on the card is read from its pinned RAM copy over PCIe, and the ones a token used move
+  onto the card between tokens. An A770, Inkling 2 Mini GSQ IQ3_S at `--ctx 131072` (72 % of the experts cached):
+  generation after a 4K prompt 34.1 -> 38.7 tok/s. A B60 with its cache forced as small: no change. It pins the whole
+  expert file in RAM (Inkling 9.6 GiB, Qwen3.6 35B UD-IQ4_XS 14.7 GiB): use it with `ARC_XRAM_GB` at least that size and
+  `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1` (skipzx-lab).
+
 ## 2026-12-13: released as 2026.12.13.02
 
 - **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in

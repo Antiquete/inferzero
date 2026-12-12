@@ -80,6 +80,41 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, the GPU reads off-card experts from the RAM tier, no routing waits (`ARC_XHOST=1`)** (`zero/xcache.h`
+  `all_in` / `xhost_note`, the load fill's complement, `fill()`'s victim address; `zero/engine_stream.h`
+  `xhost_record` / `xhost_token_start`; `zero/engine_moe.h`). An A770, Inkling 2 Mini GSQ-RCO IQ3_S, `--ctx 131072`
+  (expert cache 6.92 of 9.63 GiB, 72 %), with `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1 ARC_XRAM_GB=11` (measured on
+  2026-12-12 on skipzx-lab's branch with #180's changes, the same switch's code):
+
+  | run | before | after |
+  |---|---|---|
+  | `--bench-pp 4096 --n 256`, tg256 tok/s | 34.14 | 38.73 |
+  | the same, median step | 29.0 ms | 25.4 ms |
+  | 4,096 tokens + 64, `generation` tok/s | 27.76 | 29.25 |
+  | the code prompt + 512, `generation` tok/s | 30.07 | 31.41 |
+
+  Logits identical: 4,096 tokens + 64 (bf7b5397...), the code prompt + 512 (a53cc824...), and that run with
+  `--dspark` equal to plain up to its end; `serverz` at temperature 0, three turns (a reused prefix among them), the
+  same messages. The frozen form (the tier's addresses, no moves onto the card) was slower: 16.3 tok/s, the same
+  off-card experts read over PCIe each token. Cost: the whole expert file pinned in RAM (9.6 GiB here), a
+  `zrt::sync()` at each token's start, one 100-byte copy a layer visit. Full-cache reference (`--ctx 40960`): 24.4 ms.
+
+  On a B60 (24 GB, every expert fits; the cache forced small with `ARC_XCACHE_GB`, the tier as above), `--bench-pp 4096
+  --n 256`, A B B A (A: unset, B: `ARC_XHOST=1`), the A770 running a sweep on its own card meanwhile:
+
+  | model, cache | A | B | B | A |
+  |---|---|---|---|---|
+  | Inkling 2 Mini GSQ-RCO IQ3_S, 6.92 of 9.63 GiB (72 %), median step | 20.4 ms | 20.3 ms | 20.4 ms | 20.4 ms |
+  | Qwen3.6 35B-A3B UD-IQ4_XS, 10.0 of 14.7 GiB (68 %), median step | 11.9 ms | 11.1 ms | 11.1 ms | 11.0 ms |
+
+  No change on the B60 (the first Qwen run's median is up by a 409 ms miss stall): its routing reads, 0.2-0.3 ms each,
+  overlap the GPU's queued work, while on the A770 the GPU sat idle in them (29.0 ms a step at 72 % cached against
+  24.4 ms with every expert cached). Logits identical on the B60 too: Inkling 4,096 tokens + 64 (bf7b5397..., the same
+  as the A770's), Qwen3.6 a code question + 64 (0d16b4d8...).
+  - Memory: the RAM tier holds the whole expert file, pinned while the model is loaded: Inkling 9.6 GiB
+    (`ARC_XRAM_GB=11`), Qwen3.6 UD-IQ4_XS 14.7 GiB (`ARC_XRAM_GB=18`); plus 256 visits x (1 + 3 x the experts a token) ints of host
+    memory for the expert lists (25 KB at 8 experts a token). With a tier smaller than the expert file the switch changes nothing.
+
 - **2026-12-13, `attn_fa`'s prompt chunks past 4,096 keys at `fz` 1 again on Xe-LPG** (`KindAttn::fa_fz_from`,
   `AttnPlan::fa_fz_of`, `zero/gemm/`):
   - A regression in release 2026.12.13.01 (44529256, every prompt chunk at `fz` 16), which was timed on Qwen4 at 4K
