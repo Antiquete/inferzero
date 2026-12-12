@@ -53,7 +53,7 @@ For Qwen4 and Flash Next's one-token experts, precise mode uses the two-pass gat
 only at 1,280 hardware threads and above (`moe_hc_gr_gu_2p`, `moe_hc_rl_dn`). The Pro B50 passes 1,024 by
 `hw_threads()`'s device-property product (128 EUs × 8 threads per EU); the B570's 1,152 falls below the threshold,
 but it is not measured. `moe_hc_rl_gu_1p` remains 4 for fast mode at every count. See
-[#124](https://github.com/rizagp/inferzero/issues/124#issuecomment-7658866758) for the B50 measurements.
+[#124](https://github.com/rizagp/inferzero/issues/124#issuecomment-7657363700) for the B50 measurements.
 
 ## Data Center GPU Max (Xe-HPC) defaults (2026-11-21)
 

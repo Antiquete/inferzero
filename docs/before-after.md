@@ -921,7 +921,7 @@ That property is what every speed change is held to:
   `moe_hc_gr_gu_2p` and `moe_hc_rl_dn` return to 0; both stay 4 from 1,280 threads up. The fast-mode
   `moe_hc_rl_gu_1p` remains 4. The B570's 1,152 threads also fall below the threshold, but it is not measured.
   - Catduckgnaf's three-B50 A B B A tables on Linux, driver 26.44, Qwen4-35B-A3B-UD-IQ4_XS, are in
-    [the #124 comment](https://github.com/rizagp/inferzero/issues/124#issuecomment-7658866758): precise-mode generation
+    [the #124 comment](https://github.com/rizagp/inferzero/issues/124#issuecomment-7657363700): precise-mode generation
     fell 3.3 % on .05 versus .04, and forcing the three old expert forms restored the speed; fast mode was unchanged.
 
 - **2026-12-10, the B-series' one-token experts on the HC models (#121)** (`zero/gemm/kind_defaults.h`
