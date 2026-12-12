@@ -9,8 +9,7 @@ static int fails = 0;
 struct Run {
   int drafted = 0, plain = 0, went_off = 0;
 };
-// n tokens: a drafted step d_ms for the tokens toks names in turn, as toks says, a
-// plain one p_ms for 1
+// n tokens: a drafted step takes d_ms and commits toks's counts in turn, a plain one takes p_ms and commits 1
 static Run answer(DraftGuard& g, int n, double d_ms, double p_ms, const int (&toks)[4]) {
   Run r;
   for (int done = 0, k = 0; done < n;) {
