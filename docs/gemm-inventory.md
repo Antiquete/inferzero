@@ -151,8 +151,10 @@ Every row is the Xe-LPG kind only. On every other kind each form is "unproven: p
 | `ink_ctrl_fused` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 2-8 | - | controller | - | ink_ctrl_fused | Ink short |
 | `ink_ctrl_fused` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | chunk | - | controller | - | ink_ctrl_fused | Ink base |
 | `ink_mask_logits` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 1 | - | - | - | ink_mask_logits | Ink base short |
-| `ink_mix` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 1 | - | - | - | ink_mix | Ink base short |
-| `ink_mix` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 2-8 | - | - | - | ink_mix | Ink short |
+| `ink_mix_sums` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 1 | - | - | - | ink_mix | Ink base short |
+| `ink_mix_out` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 1 | - | - | - | ink_mix | Ink base short |
+| `ink_mix_sums` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 2-8 | - | - | - | ink_mix | Ink short |
+| `ink_mix_out` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 2-8 | - | - | - | ink_mix | Ink short |
 | `ink_mix` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | chunk | - | - | - | ink_mix | Ink base |
 | `ink_mm_f32_sg` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 1 | - | - | - | ink_router ink_sink | Ink base short |
 | `ink_mm_f32_sg` | `-DINK_LS=n -DINK_D=n -DINK_EXT=n` | 2-8 | - | - | - | ink_router ink_sink | Ink short |

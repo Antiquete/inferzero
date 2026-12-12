@@ -80,6 +80,35 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, Inkling 2: inputs loaded ahead in three kernels, the depth mix in two launches** (skipzx-lab, #171;
+  `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Every GPU, the same output bit for bit:
+  1. `ink_mix` for up to 8 rows is `ink_mix_sums` (a work-group a sum and row) + `ink_mix_out` (norms, softmax, the
+     mix). It was one work-group a row. Prompt chunks keep `ink_mix`.
+  2. `ink_mm_f32_sg` and `ink_ctrl_fused` load 16 steps' inputs before their multiply-adds, each sum in its order.
+  3. `ink_attn_pp`, the prompt attention, loads the K / V rows of 2 keys at a time (`IAP_KB`).
+
+  The laptop (Core Ultra 5 125H), Inkling 2 Mini UD-IQ4_XS, the runs in turns; the A770 (its owner's numbers), GSQ-RCO
+  IQ3_S. Kernel times from `--prof-gen` / `--prof`:
+
+  | | 125H before | 125H after | A770 before | A770 after |
+  |---|---|---|---|---|
+  | tg128 after 512, tok/s | 11.80 / 11.81 / 11.80 | 13.00 / 13.03 | 28.4 | 40.1 |
+  | ... without 1. | | 12.47 / 12.47 | | |
+  | pp512, tok/s | 138.5 / 138.8 | 143.1-143.5 | | |
+  | pp4096, tok/s | 200.0 / 199.1 | 254.4 / 252.4 | 954 | 1,001 |
+  | pp16384, tok/s (one run each on the 125H) | 108.2 | 196.1 | ~600 | ~745 |
+  | the mix, ms over tg128 | 712 | 154 + 120 | | |
+  | `ink_ctrl_fused`, ms over tg128 | 498 | 357 | 257 | 119 |
+  | the prompt attention at 16K, s | 99.8 | 35.8 | 16.35 | 9.1 |
+
+  - On the A770, `IAP_KB` 3 / 4 / 8 were slower than 2 at 16K (10.1 / 10.7 / 12.5 s). On the 125H only 2 was run.
+  - Bit for bit on the laptop against the release before: 300 tokens plain and with `--dspark`, and 32 tokens after a
+    long prompt (`docs/architecture.md`, 18 KB). On the A770: three prompts, the longest 4,096 tokens.
+  - No register spills on Alchemist, Xe-LPG, the Arc 140T, the B-series and Xe3 (ocloc 26.40).
+  - Memory: 2.5 KB for the sums. Launches: 120 more a token (two for one, at each mix), the launch budget's row raised
+    on purpose.
+  - Not measured: the B-series, a B390, an Arc 140T.
+
 - **2026-12-13, the B-series' precise one-token expert forms only from 1,280 threads up** (catduckgnaf, PR #177, #124;
   `moe_hc_gr_gu_2p`, `moe_hc_rl_dn` in `zero/gemm/kind_defaults.h`): below that 0 again, as before 2026.12.10.05. A Pro
   B50 has 1,024 threads (128 EUs of 8), a B570 1,152 (not measured), a B60 1,280, a B70 2,048.
