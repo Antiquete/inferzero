@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-12, the server's check of whether drafting pays: slow first steps not counted, a short wait after a small
+  loss** (`src/draft_guard.h`, `tools/server.cpp`; #122, #125):
+  - Before: one first step of 11.5 s (a Pro B70, the code chat with `--mtp`) turned drafting off for 256 steps of the
+    next answer: 128.5 tok/s, 152.8 without that. Any loss above 5 % over 24 steps cost 256 steps too.
+  - After: the first 8 drafted steps after a load and up to two outliers of the last 24 are left out. A loss of up to
+    15 % waits 32 steps, a larger one 256; both double while the loss lasts, up to 4,096.
+  - The laptop (Core Ultra 5 125H), Inkling 2 Mini UD-IQ4_XS `--dspark`, one code question asked twice, greedy, 2,217
+    tokens each; generation, first / second request:
+
+    | | plain | always drafting (`ARC_MTP_AUTO=0`) | after |
+    |---|---|---|---|
+    | tok/s | 10.80 / 10.94 | 13.64 / 13.68 | 13.71 / 13.74 |
+    | drafting off, times | - | - | 5 / 3 |
+
+    All six answers are the same text. Before (256 steps) was not run on this question; the host test
+    (`tests/test_draft_guard.cpp`) covers the rule: 24 steps at 5.5 % or 8 % more, then code: off once. Not yet run
+    with this change on the B70 or the A770.
 - **2026-12-11, the Qwen attention's rotary angles once a pass, `ARC_ROPE_TAB=1` (opt-in)** (`rope_table_q` and
   `attn_prep` -DROPE_TAB in `zero/kernels/ops_attn.cl`, `zero/engine_qwen.h` `qrope_table`):
   - Before: every attention layer's `attn_prep` computed cos / sin / pow of the same positions. After: one launch a pass

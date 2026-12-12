@@ -2,6 +2,14 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **`serverz --mtp`: the first answers after a start no longer lose their drafting.** The server drafts only while that
+  is faster, and one slow first step (11.5 s on a Pro B70) made drafting look 30 times slower than it is: it stayed off
+  for 256 steps of the next answer, a code chat at 128.5 instead of 152.8 tok/s (#122). Slow first steps don't count
+  any more. With one conversation slot, a new conversation now also starts with drafting on; before, a text that
+  drafted badly left it off for the next one. The answers are the same.
+- **`serverz --mtp` / `--dspark`: a short stretch of refused drafts no longer turns drafting off for 256 steps.** After a
+  small loss (up to 15 %) drafting is tried again after 32 steps, not 256; the wait still doubles while it keeps losing.
+  Inkling 2 on an A770 lost 6-20 % that way (#125).
 - **Mixture-of-experts models, passes of 2-8 rows (`--mtp`, several conversations) and prompt chunks under ~35 tokens:
   the experts' launches no longer cover more tiles than there can be** (4 rows: 32, not 40). The same output bit for
   bit; no speed change on a 125H, discrete cards not measured.
