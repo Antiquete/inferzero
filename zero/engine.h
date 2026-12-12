@@ -162,6 +162,10 @@ struct EngineOptions {
   // runz none). A model with recurrent layers plans it: the automatic RAM tier leaves it free, and ckpt_cap() is it
   // capped at load to the RAM left (zero/engine_slots.h)
   double ckpt_gb = 0;
+  // Long prompts of a model with streamed experts in the server (zero/engine_prompt.h): -1 not the server (runz and the
+  // tools give the whole prompt in one call: layer by layer), 0 chunk by chunk, 1 layer by layer, 2 by the
+  // share of the experts the cache holds, with one conversation slot (the server's default; its ARC_PROMPT_LAYERS=0/1)
+  int prompt_layers = -1;
   int slots = 1;  // conversations held at once (server --slots): each further one its own KV caches and states
   // the NPU next to the GPU for prompt chunks (zero/npu/engine_npu.h, --npu): 0 off, 1 on where it pays off (the Qwen3.8
   // 27B), 2 forced on every Qwen model; -1: the ARC_NPU environment variable (unset: off)
@@ -984,7 +988,16 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     if (opt.slots > 1) add_slots(opt.slots);  // (before the expert cache takes what is left)
     w8_part_auto();  // (ARC_W8_PARTIAL_GB=auto: resident W8 in the room the context left, engine_load.h)
-    if (xc_) size_expert_cache();
+    if (xc_) {
+      if (lm_late()) {  // (the segments' buffer, where the cache without it holds few enough of the experts)
+        lm_share_ = expert_cache_share();
+        by_chunk_ = lm_off_ = lm_share_ > kLayersShare;
+        const size_t g0 = gpu_bytes;
+        if (!lm_off_) alloc_lm_stream();
+        mem_bufs_ += gpu_bytes - g0;
+      }
+      size_expert_cache();
+    }
     buffers_placement_check();  // (the model's own large buffers in system memory? #93, engine_stream.h)
     // (--ctx auto: room for an expert cache of 90 % of the experts, as far as what the weights and buffers leave
     //  allows with 128K tokens of context (32K until 18 Oct), or at least 3/4 of it. The context took the memory
@@ -1148,7 +1161,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (has_ple()) ple_refresh();  // (read back only when the host's pair may be stale, ple_known_)
     struct DflCommit { Engine& e; int p0; ~DflCommit() { if (e.dfl_) e.dfl_commit_prompt(p0); } } dfl_commit{*this, pos};
     if (dfl_) dfl_window(pos, n);
-    if (lm_prompts() && n > max_chunk && !hp.n_ple && !hp.inkling && (!hp.ds41 || ds_lm_on())) {
+    struct CkDone { std::vector<int>& w; ~CkDone() { w.clear(); } } ck_done{ck_want_};  // (ckpt_inside: this call only)
+    if (lm_prompts() && !x_views_.empty() && n > max_chunk && !hp.n_ple && !hp.inkling && (!hp.ds41 || ds_lm_on())) {
       // layer-major in segments of up to lm_seg_ tokens (each matrix is decoded once per segment)
       prog_total_ = n;
       for (int s0 = 0; s0 < n; s0 += lm_seg_) {
@@ -1231,6 +1245,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // so each matrix is decoded once per prompt instead of once per chunk. The residual stream of all chunks lives
   // in x_all_ (x_ points at the current chunk's view).
   const std::vector<float>& forward_layer_major(const int* tokens, int n) {
+    // (the server may load without the segment's buffer, lm_stream_alloc: such a call writes nothing)
+    if (x_views_.empty() || n > lm_seg_)
+      throw std::runtime_error("forward_layer_major: " + std::to_string(n) + " tokens, the segment's buffer holds " +
+                               std::to_string(x_views_.empty() ? 0 : lm_seg_));
     deferred_ = false;
     ring_guard(n);  // (each layer writes the whole span: see forward)
     const int pos0 = pos, nch = (n + max_chunk - 1) / max_chunk;
@@ -1289,6 +1307,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     // (ARC_HC_LFUSE: no combine left to the next layer here, where the other chunks' rows run between)
     struct NoLfuse { bool& s; int& p; ~NoLfuse() { s = true; p = -1; } } no_lfuse{hc_lfuse_seq_, hc_pend_ld_};
     hc_lfuse_seq_ = nch <= 1;
+    CkptGather ck(*this, pos0, n);  // (the prompt checkpoints inside this segment, zero/engine_prompt.h)
     for (size_t li = 0; li < layers_.size(); ++li) {
       Layer& L = layers_[li];
       for (int c = 0; c < nch; ++c) {
@@ -1303,7 +1322,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         }
         tpo_chunk(c);
         run_layer(L, cur_T_, chunk_Mp(c));
+        ck.after_layer(L, c);
       }
+      ck.layer_done();
       if (progress) {
         const int total = prog_total_ ? prog_total_ : n;
         progress(prog_base_ + (int)((double)n * (li + 1) / layers_.size()), total);
@@ -1327,11 +1348,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       static const std::vector<float> none;
       return none;
     }
-    if (mtp_block_)
-      for (int c = 0; c < nch; ++c) {
-        x_ = x_views_[c];
-        mtp_prefill(tokens + (size_t)c * max_chunk, chunk_T(c), chunk_Mp(c), pos0 + c * max_chunk);
-      }
+    for (int c = 0; c < nch; ++c) {
+      x_ = x_views_[c];
+      if (mtp_block_) mtp_prefill(tokens + (size_t)c * max_chunk, chunk_T(c), chunk_Mp(c), pos0 + c * max_chunk);
+      ck.after_mtp(c);
+    }
+    ck.finish(tokens, pos0);
     x_ = x_views_[nch - 1];
     cur_T_ = chunk_T(nch - 1);
     x_rows_ = cur_T_;
@@ -1769,6 +1791,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 
 #include "engine_slots.h"  // (sizing the context)
 #include "engine_sessions.h"  // (saved conversations)
+#include "engine_prompt.h"    // (long prompts layer by layer in the server)
 #include "engine_setup.h"  // (setup)
 #include "engine_load.h"  // (the kernels the forward passes use)
 #include "engine_stream.h"  // (expert streaming)

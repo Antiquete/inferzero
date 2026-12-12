@@ -332,6 +332,7 @@ inline constexpr std::string_view kArcSwitches[] = {
     "ARC_PROF_W8TYPE",
     "ARC_PROMPT_CKPT_GB",
     "ARC_PROMPT_GRF",
+    "ARC_PROMPT_LAYERS",
     "ARC_PROMPT_WARM",
     "ARC_Q3_KF32",
     "ARC_Q3_Q2",
