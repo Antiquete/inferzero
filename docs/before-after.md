@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-12, the server's check of whether drafting pays: slow first steps not counted, a short wait after a small
+  loss** (`src/draft_guard.h`, `tools/server.cpp`; #122, #125):
+  - Before: one first step of 11.5 s (a Pro B70, the code chat with `--mtp`) turned drafting off for 256 steps of the
+    next answer: 128.5 tok/s, 152.8 without that. Any loss above 5 % over 24 steps cost 256 steps too.
+  - After: the first 8 drafted steps after a load and up to two outliers of the last 24 are left out. A loss of up to
+    15 % waits 32 steps, a larger one 256; both double while the loss lasts, up to 4,096.
+  - The laptop (Core Ultra 5 125H), Inkling 2 Mini UD-IQ4_XS `--dspark`, one code question asked twice, greedy, 2,217
+    tokens each; generation, first / second request:
+
+    | | plain | always drafting (`ARC_MTP_AUTO=0`) | after |
+    |---|---|---|---|
+    | tok/s | 10.80 / 10.94 | 13.64 / 13.68 | 13.71 / 13.74 |
+    | drafting off, times | - | - | 5 / 3 |
+
+    All six answers are the same text. Before (256 steps) was not run on this question; the host test
+    (`tests/test_draft_guard.cpp`) covers the rule: 24 steps at 5.5 % or 8 % more, then code: off once. Not yet run
+    with this change on the B70 or the A770.
 - **2026-12-12, Inkling 2's defaults on discrete cards by the kind of card, not by the XMX speed check** (`ink_alch`,
   `ink_bseries`, `zero/xe2/engine_xe2.h`; #125). An A770 whose check chose DP4a (2.6-2.9 ms against 4.6) ran without
   its kind's six defaults. skipzx-lab's A770, Linux, 2026.12.12.02, GSQ IQ3_S, `--bench-pp 4096 --n 128`, the six unset
@@ -132,6 +149,10 @@ That property is what every speed change is held to:
     `--mtp`, an image in the prompt, two slots, a simulated 2-GPU split, and after cancels, retries and edits.
   - A split whose GPUs land on both sides of the limit goes chunk by chunk on all of them (forced in a test build).
   - The cost: a cancel inside a segment loses up to 8,192 tokens of work instead of a chunk.
+  - Cards that hold every expert, `runz`, 2026.12.12.02, a prompt of ~18,910 tokens, chunk 4,096, layer by layer / chunk
+    by chunk, fast and precise: a Pro B60 of Andr010-lang 2,159 / 2,154 and 1,094 / 1,094 tok/s, one of skipzx-lab
+    2,109 / 2,108 and 1,229 / 1,228 (#121), WitcherWanderer's Pro B70 3,013 / 3,006 and 1,770 / 1,765 (#122). The output
+    equal in both orders.
 
 - **2026-12-12, a one-GPU run on the best-linked of alike cards (#162)** (`ClRt::link_order`, `zero/clrt.h`)
   - Before: the driver's first card. After: with `ARC_GPU_ORDER` not set, the first of the order a split already
