@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-12, after 2026.12.12.02 (unreleased)
+## 2026-12-13: released as 2026.12.13.01
 
 - **Inkling 2 with `--dspark`: the text is now the same as without drafting on an A770 too** (found and fixed by
   skipzx-lab, #125). There, checking several drafted tokens at once could miss part of the attention's results, so the
