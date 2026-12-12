@@ -53,6 +53,9 @@ request reads like the rest of the engine. When a file does something differentl
   - a kernel whose local memory is laid out per sub-group gets an explicit size.
 - **Barriers in the same control flow for every work-item:** never inside a branch some work-items skip. A hung
   kernel on an iGPU freezes the screen (lessons, section 12).
+- **A work-group that reads what other work-groups wrote in the same launch** (the last one to finish merges the parts):
+  every sub-group issues a device-scope release fence before the barrier and the count, not work-item 0 alone, or the
+  merge is a launch of its own. With work-item 0 alone Inkling's drafted text changed from run to run on an A770 (#125).
 - **No register spills on any GPU family, as each family's driver counts them.** The engine's warning ("kernel X
   spills N bytes per thread") is the driver's own count, and it is the gate: the laptop's driver for Xe-LPG, the kit's
   spill scan from contributors for the others. ocloc's offline count is only a first filter: its compiler and options
