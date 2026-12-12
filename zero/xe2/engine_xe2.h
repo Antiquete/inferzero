@@ -55,14 +55,6 @@
   bool ink_bseries() const { return hp.inkling && !cl_.sg8 && cl_.xmx && !zrt::integrated(); }  // (as ink_alch)
   // (the four switches above on: either discrete kind)
   bool ink_disc4() const { return ink_alch() || ink_bseries(); }
-  // ---- Inkling 2's decode attention: its chunks merged by a launch of its own (ops_inkling.cl ink_attn_merge) on
-  // discrete cards, 2026-12-12, inside ink_attn_dec by its last work-group on iGPUs: an A770 whose last work-group read
-  // parts not yet visible to it gave other --dspark logits than plain generation (skipzx-lab, #125), and the launch is
-  // faster there. Bit for bit. ARC_INK_ATTN_MERGE=0 / 1 sets it on any GPU
-  bool ink_attn_sepm() const {
-    static const int e = getenv("ARC_INK_ATTN_MERGE") ? (atoi(getenv("ARC_INK_ATTN_MERGE")) != 0 ? 1 : 0) : -1;
-    return e >= 0 ? e == 1 : !zrt::integrated();
-  }
   const char* ink_kind() const { return ink_alch() ? "Alchemist" : ink_bseries() ? "B-series" : "an integrated GPU"; }
   // ---- H8 + 4 column groups by default on discrete cards with 16-lane XMX, for the Qwen dense models (issue #4,
   // 2026-11-08, a Pro B60, 27B, package d980970: 512 tokens 615 -> 677 tok/s, 4K 766 -> 1,024, 16K 706 -> 937; KL

@@ -948,12 +948,12 @@
     CL_CHECK(clEnqueueReadBuffer(cl_.queue, b, CL_TRUE, 0, n * 4, v.data(), 0, nullptr, nullptr));
     if (FILE* f = fopen(fn.c_str(), "wb")) { fwrite(v.data(), 4, n, f); fclose(f); }
   }
-  // (ARC_INK_ATTN_DEC, 2026-11-24: ink_attn's decode form in one launch, ops_inkling.cl ink_attn_dec, for up to 8 rows
+  // (ARC_INK_ATTN_DEC, 2026-11-24: ink_attn's decode form, ops_inkling.cl ink_attn_dec, for up to 8 rows
   //  (a token, DSpark's 8-row verification): the keys in chunks over many work-groups, one a KV head serving its query
-  //  heads, each with the bias of its own distances, the last of a (row, KV head) merging the chunks (a counter in
-  //  ink_acnt_, back to 0 after each launch). skipzx-lab's B60 (#45): ink_attn 37.6 % of generation's GPU time, 24
-  //  work-groups a token. Another order of sums than ink_attn: KL-checked, not bit for bit. One launch a layer visit, as
-  //  ink_attn (the user's goal: under 600 launches a token). A start line says it is on)
+  //  heads, each with the bias of its own distances; ink_attn_merge, a launch of its own since 2026-12-13 (#125),
+  //  merges the chunks. skipzx-lab's B60 (#45): ink_attn 37.6 % of generation's GPU time, 24 work-groups a token.
+  //  Another order of sums than ink_attn: KL-checked, not bit for bit. Two launches a layer visit. A start line says
+  //  it is on)
   //  (128 registers, the default, the user's: one sub-group a query head, ~34 live floats a lane; built -DIAD_G = H /
   //   HKV. Its buffers made once at load, ink_attn_dec_alloc: no allocation in the forward, so no mem_gen change)
   // (on by default on an integrated GPU, 2026-12-01: the laptop's 125H, Inkling 2 Mini UD-IQ4_XS, generation after a
@@ -962,7 +962,7 @@
   //  =0 off)
   // (on every GPU kind since 2026-12-02: Alchemist (two A770s, #117) and B-series (a Pro B70, tg128 17.3 -> 39.6 alone),
   //  engine_xe2.h)
-  cl_mem ink_apart_ = nullptr, ink_acnt_ = nullptr;
+  cl_mem ink_apart_ = nullptr;
   cl_kernel ink_adk_ = nullptr;
   static int ink_attn_dec_env() {  // (-1 unset, 0 off, 1 on)
     static const int v = getenv("ARC_INK_ATTN_DEC") ? (atoi(getenv("ARC_INK_ATTN_DEC")) != 0 ? 1 : 0) : -1;
@@ -989,8 +989,6 @@
     ink_apart_ = buf(pb * (ink_attn_pp() ? 2 : 1));
     if (ink_attn_pp())  // (the two halves, used by turns)
       for (int i = 0; i < 2; ++i) ink_apart_h_[i] = ink_sub(ink_apart_, pb * (size_t)i, pb);
-    ink_acnt_ = buf((size_t)8 * HKV * 4);
-    fill(ink_acnt_, (size_t)8 * HKV * 4);
   }
   // (ARC_INK_ATTN_DEC_PP=1, a test, 2026-11-24, after skipzx-lab's KL max (#45): the parts in two halves used by turns,
   //  so a launch never writes the lines the previous visit's merge read (a stale L1 line, if that is the bug; the
@@ -1028,21 +1026,15 @@
     //  8 spills (2,656 bytes) and is slower. =1 a key at a time as before)
     static const int kb_env = getenv("ARC_INK_ATTN_DEC_KB") ? std::clamp(atoi(getenv("ARC_INK_ATTN_DEC_KB")), 1, 8) : 4;
     const int sg = ink_attn_dec_sg();
-    const bool sepm = ink_attn_sepm();  // (the chunks' merge in a launch of its own, ink_attn_merge)
-    if (!ink_adk_) {
+    if (!ink_adk_)
       ink_adk_ = kernel("ops", "-DINK_LS=256 -DINK_D=" + std::to_string(hp.head_dim) + " -DINK_EXT=1024 -DIAD_G=" +
-                             std::to_string(G) + " -DIAD_KB=" + std::to_string(kb_env) + " -DIAD_SG=" +
-                             std::to_string(sg) + " -DIAD_SEPM=" + (sepm ? "1" : "0"),
+                             std::to_string(G) + " -DIAD_KB=" + std::to_string(kb_env) + " -DIAD_SG=" + std::to_string(sg),
                          "ink_attn_dec");
-      if (sepm && first_for_device("ink_attn_merge"))
-        LOG_INF("inferzero: Inkling 2: the decode attention's merge in a launch of its own (ARC_INK_ATTN_MERGE=0 off)\n");
-    }
     int EX = ext, NR = nrel, HH = H, HK = HKV, P0 = p0, W = win, CP = cap, CK = ck, NCH = nch;
     cl_kernel kk = ink_adk_;
     cl_mem parts = ink_apart_;
     if (ink_apart_h_[0]) parts = ink_apart_h_[ink_apart_turn_], ink_apart_turn_ ^= 1;  // (ARC_INK_ATTN_DEC_PP=1)
-    set_args(kk, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.rel_bias, EX, NR, ink_att_, HH, HK, P0, W, CP, CK, NCH,
-             parts, ink_acnt_);
+    set_args(kk, 0, ink_q_, ink_r_, ink_s_, S.kc, S.vc, L.rel_bias, EX, NR, HH, HK, P0, W, CP, CK, NCH, parts);
     // (an explicit local size: the kernel's sub-groups are laid out per query head, AGENTS.md's rule)
     size_t g[2] = {(size_t)sg * G * nch, (size_t)T * HKV}, l[2] = {(size_t)sg * G, 1};
     {  // (--prof's bytes, logging only: ink_attn's count (each kv head's half K and V of the positions in range, the
@@ -1054,12 +1046,11 @@
                    2ull * T * H * nch * (D + 2) * 4);
     }
     run("ink_attn_dec", kk, 2, g, l);
-    if (sepm) {
-      cl_kernel km = ink_k("ink_attn_merge");
-      int n = T * H * hp.head_dim;
-      set_args(km, 0, parts, ink_g_, ink_att_, NCH, n);
-      ink_run1("ink_attn_merge", km, (size_t)n);
-    }
+    // (the chunks' merge in a launch of its own, #125)
+    cl_kernel km = ink_k("ink_attn_merge");
+    int n = T * H * hp.head_dim;
+    set_args(km, 0, parts, ink_g_, ink_att_, NCH, n);
+    ink_run1("ink_attn_merge", km, (size_t)n);
   }
   void ink_layer(int slot, int T, int Mp, bool msgs, int& nb) {
     const InkSlot& S = inks_[slot];

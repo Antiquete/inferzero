@@ -2,6 +2,11 @@
 
 ## 2026-12-12, after 2026.12.12.02 (unreleased)
 
+- **Inkling 2 with `--dspark`: the text is now the same as without drafting on an A770 too** (found and fixed by
+  skipzx-lab, #125). There, checking several drafted tokens at once could miss part of the attention's results, so the
+  text changed from run to run. Their merge is now a launch of its own, on every GPU. It is also faster where it was
+  measured: generation +2.5 % after a 512-token prompt and +4.7 % after 4K on a 125H; on the A770 the decode attention
+  434 -> 312 ms over 128 tokens. Other GPUs are not measured yet. Plain generation gives the same output bit for bit.
 - **Qwen4's prompts on Xe-LPG laptops (Core Ultra 100 H) are back to their speed before 2026-12-11**: 288 -> 294 tok/s
   on a 4K prompt in precise mode. The attention's work-group setting that made generation faster also applied to
   prompts, where it is slower. Alchemist cards had it too since 2026-12-11 (its effect there is not measured). Same

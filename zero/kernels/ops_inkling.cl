@@ -719,11 +719,9 @@ __kernel void ink_attn_qb(__global const float* q, __global const float* r, __gl
 // head: its IAD_G = H / HKV query heads one sub-group each (16 lanes along D, 8 values a lane), every sub-group walking
 // all the chunk's keys in order (the same K / V rows read by the G sub-groups, the second and third from L1), the dot
 // by sub_group_reduce_add, an online softmax; the bias of only the distances the chunk's keys have (inside ext; past
-// it the table's 0), built once by the work-group; each sub-group's chunk partial m / z / acc straight to part. The
-// last work-group of a (row, KV head) to finish (a counter, as ops_flashnext.cl's hc_up1 HC_UPQ: device-scope release
-// before it, acquire after) merges the chunks in order from the zero sink logit (m 0, z 1), divides and applies the
-// sigmoid gate, as ink_attn ends, and sets the counter back to 0. The same scores and softmax; another order of sums:
-// KL-checked, not bit for bit.
+// it the table's 0), built once by the work-group; each sub-group's chunk partial m / z / acc straight to part;
+// ink_attn_merge, the next launch, merges the chunks. The same scores and softmax; another order of sums: KL-checked,
+// not bit for bit.
 // Registers, 128 GRF (the user: "I want it to fit GRF 128"): per lane q 8, acc 8, the K and V words 8 + 8, m and z:
 // ~34 live floats, ~68 registers on Xe-HPG's 32-byte ones (a SIMD16 float is 2), ~34 on Xe2's; nothing private
 // indexed at run time. Local: the bias, IAD_G x 1,025 floats (12.3 KB for 3 heads). Run and KL-checked on the laptop's
@@ -741,44 +739,16 @@ __kernel void ink_attn_qb(__global const float* q, __global const float* r, __gl
 #ifndef IAD_MB
 #define IAD_MB 8  // (the merge's chunks read ahead)
 #endif
-#ifndef IAD_SEPM
-#define IAD_SEPM 0  // (1: ink_attn_dec leaves the merge to ink_attn_merge)
-#endif
 #define IAD_V (INK_D / IAD_SG)  // (values of D a lane: 8 at 16 lanes, 4 at 32)
 // part[((t H + h) nch + c) (INK_D + 2) + ...]: chunk c's m, z, then acc[INK_D] (unnormalized), for its keys lo + c ck ..
-// min(pos, lo + (c + 1) ck - 1); an empty chunk m -inf, z 0. cnt[t HKV + kvh]: the chunks done, 0 between launches.
-// One output's chunks merged, normalized (before its gate): pp its (row, head)'s first chunk, dd its value. The chunks in
-// order; their m / z / acc read IAD_MB chunks ahead, as one chunk's loads at a time (~nch x 8 waits a work-item) were
-// most of the launch on an A770 (#125)
-inline float iad_merge(__global const float* pp, int dd, int nch) {
-  float mm = 0.0f, zz = 1.0f, aa = 0.0f;  // (the zero sink logit)
-  for (int c0 = 0; c0 < nch; c0 += IAD_MB, pp += IAD_MB * (INK_D + 2)) {
-    float mv[IAD_MB], zv[IAD_MB], av[IAD_MB];
-#pragma unroll
-    for (int j = 0; j < IAD_MB; ++j)
-      if (c0 + j < nch) {
-        __global const float* pj = pp + j * (INK_D + 2);
-        mv[j] = pj[0], zv[j] = pj[1], av[j] = pj[2 + dd];
-      }
-#pragma unroll
-    for (int j = 0; j < IAD_MB; ++j) {
-      if (c0 + j >= nch || zv[j] == 0.0f) continue;  // (past the last chunk; an empty chunk)
-      const float zc = zv[j], mc = mv[j], mn = fmax(mm, mc), a = exp(mm - mn), b = exp(mc - mn);
-      zz = zz * a + zc * b;
-      aa = aa * a + av[j] * b;
-      mm = mn;
-    }
-  }
-  return aa / zz;
-}
+// min(pos, lo + (c + 1) ck - 1); an empty chunk m -inf, z 0.
 // grid (IAD_SG IAD_G nch, T HKV), local (IAD_SG IAD_G, 1): sub-group g the KV head's query head g
 __attribute__((intel_reqd_sub_group_size(IAD_SG)))
 __kernel void ink_attn_dec(__global const float* q, __global const float* r, __global const float* sink,
-                           __global const float* gate, __global const half* kc, __global const half* vc,
-                           __global const float* bias, int ext, int NREL, __global float* out, int H, int HKV, int pos0,
-                           int window, int cap, int ck, int nch, __global float* part, __global int* cnt) {
+                           __global const half* kc, __global const half* vc, __global const float* bias, int ext,
+                           int NREL, int H, int HKV, int pos0, int window, int cap, int ck, int nch,
+                           __global float* part) {
   __local float ltab[IAD_G][INK_EXT + 1];  // (the bias at this chunk's distances, from d_lo: at most ext of them)
-  __local int last;
   const int c = get_group_id(0), tk = get_group_id(1), t = tk / HKV, kvh = tk % HKV;
   const int g = get_sub_group_id(), lane = get_sub_group_local_id(), lid = get_local_id(0), nl = get_local_size(0);
   const int h = kvh * IAD_G + g;
@@ -903,39 +873,37 @@ __kernel void ink_attn_dec(__global const float* q, __global const float* r, __g
 #pragma unroll
     for (int i = 0; i < IAD_V; ++i) pp[2 + lane * IAD_V + i] = acc[i];
   }
-#if IAD_SEPM
-  // (ARC_INK_ATTN_MERGE: ink_attn_merge merges in a launch of its own; no counter, no fences)
 }
-#else
-  // (the last of the (row, KV head)'s nch work-groups merges them all. Every sub-group releases its own writes to the
-  //  device: the barrier orders them for this work-group only, so the merging one could miss a part, #125)
-  atomic_work_item_fence(CLK_GLOBAL_MEM_FENCE, memory_order_release, memory_scope_device);
-  barrier(CLK_GLOBAL_MEM_FENCE | CLK_LOCAL_MEM_FENCE);  // (this work-group's parts written)
-  if (lid == 0) {
-    atomic_work_item_fence(CLK_GLOBAL_MEM_FENCE, memory_order_release, memory_scope_device);
-    last = atomic_inc(&cnt[tk]) == nch - 1;
-  }
-  barrier(CLK_LOCAL_MEM_FENCE);
-  if (!last) return;  // (uniform: the same local value for the whole work-group)
-  atomic_work_item_fence(CLK_GLOBAL_MEM_FENCE, memory_order_acquire, memory_scope_device);
-  for (int idx = lid; idx < IAD_G * INK_D; idx += nl) {
-    const int gg = idx / INK_D, dd = idx % INK_D, hh = kvh * IAD_G + gg;
-    const size_t th = (size_t)t * H + hh, o = th * INK_D + dd;
-    out[o] = iad_merge(part + th * nch * (INK_D + 2), dd, nch) * ink_sigmoid(gate[o]);
-  }
-  if (lid == 0) cnt[tk] = 0;  // (for the next launch)
-}
-#endif  // IAD_SEPM
-// (ARC_INK_ATTN_MERGE, 2026-12-12: ink_attn_dec's merge in a launch of its own, a work-item an output (t, h, d) instead
-//  of the last work-group's 48 for 384: each output's chunks in the same order with the same sums as that merge, so the
-//  same values bit for bit; no counter or device-scope fences. The launch boundary makes the parts visible.
-//  grid T x H x INK_D, any local size)
+// ink_attn_dec's chunks merged, a launch of its own after it: one work-item an output (t, h, d), each output's chunks
+// in order from the zero sink logit (m 0, z 1), divided, then the sigmoid gate, as ink_attn ends. Until 2026-12-13 the
+// last work-group of a (row, KV head) to finish merged inside ink_attn_dec, by a counter; on an A770 it could miss
+// parts other threads wrote (#125). The chunks' m / z / acc are read IAD_MB chunks ahead: one chunk's loads at a time,
+// ~nch x 8 waits a work-item, were most of the launch on that A770. grid T x H x INK_D, any local size
 __kernel void ink_attn_merge(__global const float* part, __global const float* gate, __global float* out, int nch,
                              int n) {
   const int o = get_global_id(0);
   if (o >= n) return;
-  const size_t th = o / INK_D;  // (t H + h)
-  out[o] = iad_merge(part + th * nch * (INK_D + 2), o % INK_D, nch) * ink_sigmoid(gate[o]);
+  const int dd = o % INK_D;
+  float mm = 0.0f, zz = 1.0f, aa = 0.0f;  // (the zero sink logit)
+  __global const float* pp = part + (size_t)(o / INK_D) * nch * (INK_D + 2);
+  for (int c0 = 0; c0 < nch; c0 += IAD_MB, pp += IAD_MB * (INK_D + 2)) {
+    float mv[IAD_MB], zv[IAD_MB], av[IAD_MB];
+#pragma unroll
+    for (int j = 0; j < IAD_MB; ++j)
+      if (c0 + j < nch) {
+        __global const float* pj = pp + j * (INK_D + 2);
+        mv[j] = pj[0], zv[j] = pj[1], av[j] = pj[2 + dd];
+      }
+#pragma unroll
+    for (int j = 0; j < IAD_MB; ++j) {
+      if (c0 + j >= nch || zv[j] == 0.0f) continue;  // (past the last chunk; an empty chunk)
+      const float zc = zv[j], mc = mv[j], mn = fmax(mm, mc), a = exp(mm - mn), b = exp(mc - mn);
+      zz = zz * a + zc * b;
+      aa = aa * a + av[j] * b;
+      mm = mn;
+    }
+  }
+  out[o] = aa / zz * ink_sigmoid(gate[o]);
 }
 #endif  // INK_D == 128
 
