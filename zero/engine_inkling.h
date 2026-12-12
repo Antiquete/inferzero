@@ -932,7 +932,8 @@
       if (tile && T > 8 && KR <= 64) {
         cl_kernel kt = ink_k("ink_ctrl_fused_t");
         set_args(kt, 0, x, L.ctrl_forget[c].f, L.ctrl_gain[c].f, ink_lo_, ink_msgs_, moff, mst, EE, KR, TT);
-        size_t gws[2] = {((size_t)E + 15) / 16 * 16, ((size_t)T + 15) / 16 * 16}, lws[2] = {16, 16};
+        // (each work-item 2 outputs x 8 rows: ICT_RE / ICT_RT in ops_inkling.cl)
+        size_t gws[2] = {((size_t)E + 31) / 32 * 16, ((size_t)T + 127) / 128 * 16}, lws[2] = {16, 16};
         run("ink_ctrl_fused", kt, 2, gws, lws);  // (the same profile name: --prof compares them directly)
         return;
       }
@@ -1042,7 +1043,11 @@
     //  IAD_KB), the same sums in the same order: bit for bit at 1 / 2 / 4 / 8. Default 4: the laptop's 125H, Inkling 2
     //  Mini UD-IQ4_XS, ink_attn_dec a token 1 -> 4: after 512 11.5 -> 8.5-8.9 ms, 4,096 29.2 -> 19.7, 16,384 45.0 -> 32.1;
     //  8 spills (2,656 bytes) and is slower. =1 a key at a time as before)
-    static const int kb_env = getenv("ARC_INK_ATTN_DEC_KB") ? std::clamp(atoi(getenv("ARC_INK_ATTN_DEC_KB")), 1, 8) : 4;
+    // (Alchemist 3, 2026-12-12: an A770, Inkling 2 Mini GSQ IQ3_S, --prof-gen, 4 / 3 alternated twice: after 512
+    //  ink_attn_dec 263.1 / 263.5 -> 231.3 / 231.3 ms a 128 tokens, after 16,384 767 / 806 -> 675 / 498 (Strata busy
+    //  on the other card: noisy); 6 spills 1,216 bytes. The logits identical, the code prompt and 4,096 tokens + 64)
+    static const int kb_set = getenv("ARC_INK_ATTN_DEC_KB") ? std::clamp(atoi(getenv("ARC_INK_ATTN_DEC_KB")), 1, 8) : 0;
+    const int kb_env = kb_set ? kb_set : ink_alch() ? 3 : 4;
     const int sg = ink_attn_dec_sg();
     if (!ink_adk_)
       ink_adk_ = kernel("ops", "-DINK_LS=256 -DINK_D=" + std::to_string(hp.head_dim) + " -DINK_EXT=1024 -DIAD_G=" +

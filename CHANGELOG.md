@@ -2,6 +2,12 @@
 
 ## 2026-12-13, after 2026.12.13.01 (unreleased)
 
+- **Inkling 2 on Alchemist (A770, A750, A580, A380): generation ~5 % and prompts ~4-6 % faster, the same output
+  bit for bit.** An A770, Inkling 2 Mini GSQ IQ3_S: plain generation 40.0 -> 41.7 tok/s, prompts of 512 tokens 858 ->
+  ~907, of 4,096 ~1,000 -> ~1,035. The one-token GEMVs read a window ahead (`ARC_GEMV_DB=0` off) and the decode
+  attention loads its keys three at a time (`ARC_INK_ATTN_DEC_KB=4` as before), both on Alchemist only; the loop
+  controllers' prompt step computes 16 outputs a work-item (every GPU).
+
 - **Inkling 2: faster generation and much faster long prompts, the same output bit for bit** (skipzx-lab, #171). On an
   A770: generation 28.4 -> 40.1 tok/s, a 4K prompt 954 -> 1,001, a 16K prompt ~600 -> ~745. On a Core Ultra 5 125H
   laptop: generation 11.8 -> 13.0 tok/s, a 4K prompt 200 -> 254, a 16K prompt 108 -> 196. Several kernels now read

@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, Inkling 2: three more bit-identical changes, two of them for Alchemist** (an A770, Inkling 2 Mini
+  GSQ-RCO IQ3_S; each checked with `--dump-logits` on the code prompt, 681c5923..., and on 4,096 tokens of
+  `docs/*.md` + 8 or 64 generated, 24fc5e54...):
+  - **The one-token GEMV reads a window ahead on Alchemist** (`zero/gemm/strategies/gemv.h`, `gemv_pf_kind`:
+    `-DGEMV_DB` for `ink_alch()`; the 8-lane cards had no reads ahead, and other models there keep none).
+    `--bench-pp 512 --n 128 --prof-gen`, `ARC_GEMV_DB=0` / `=1` alternated twice: 40.00 / 40.09 -> 41.39 / 41.37
+    tok/s; `ink_ctrl_down` 178 -> 169, `lm_head` 126 -> 114 ms a 128 tokens. `ARC_GEMV_PF=1` 40.36;
+    `ARC_GEMV_DEEP=4` / `8` 39.17 / 38.09 (they spill at 128 registers there).
+  - **The decode attention loads its keys 3 at a time on Alchemist** (`zero/engine_inkling.h`, `IAD_KB` 4 -> 3 for
+    `ink_alch()`). 4 / 3 alternated twice: after 512, `ink_attn_dec` 263.1 / 263.5 -> 231.3 / 231.3 ms a 128
+    tokens; after 16,384, 767 / 806 -> 675 / 498 (another job on the machine: noisy). 2 is slower, 6 spills.
+  - **The prompt's controller `ink_ctrl_fused_t` register-blocked, 8 rows x 2 outputs a work-item**
+    (`zero/kernels/ops_inkling.cl`, `ICT_RT` / `ICT_RE`; every GPU where the tiled form is on). A k step's local
+    values loaded once for 16 pairs, each output's sums in the same order. `--bench-pp 4096 --prof`, the controller
+    a pass: 351 -> 167 ms (2 x 2 213, 4 x 2 243, 4 x 4 181, 8 x 1 322). pp4096 ~1,000 -> ~1,035 tok/s, pp512 858 ->
+    ~907. Local memory 12.5 -> 49.9 KB a work-group. Not run on an integrated GPU.
+
 - **2026-12-13, Inkling 2: inputs loaded ahead in three kernels, the depth mix in two launches** (skipzx-lab, #171;
   `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Every GPU, the same output bit for bit:
   1. `ink_mix` for up to 8 rows is `ink_mix_sums` (a work-group a sum and row) + `ink_mix_out` (norms, softmax, the
