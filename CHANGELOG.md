@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-13, after 2026.12.13.02 (unreleased)
+## 2026-12-14: released as 2026.12.14.01
 
 - **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
   tok/s, a 4K prompt 1,006 -> 1,052. On a Core Ultra 5 125H laptop: a 512-token prompt 143.5 -> 147.6 tok/s, 4K
