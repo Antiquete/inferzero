@@ -94,6 +94,28 @@ That property is what every speed change is held to:
     on the GPU (`moe_big_chunk_model`): WitcherWanderer's Pro B70, 16K prompt 3,154 -> 3,344 tok/s (+6.0 %), every
     expert cached in both, 1.19 GiB more. Precise mode: not timed, 4,096.
 
+- **2026-12-13, the n-gram table's rows (Qwen4, Flash Next; DeepSeek-V4.1's Engram) read in as one list, the next
+  chunk's ahead (#123):** `ple_rows` took each row from the mapped GGUF, a page fault each where the text was new:
+  `--bench-pp` and any repeated text never show it.
+  - Two Arc B580s, Linux, NVMe, 14,899 tokens (Andr010-lang, #123), before: PLE rows 48,980 ms and 247.6 tok/s cold,
+    203 ms and 1,600 tok/s warm. After: not measured yet.
+  - The laptop (125H), Qwen4 UD-IQ4_XS precise, four texts of 27 KB (9,400-11,700 tokens) from our
+    docs, `runz --text-file --n 64`, PLE rows in ms, the first run of a text and the next one (RAM nearly full: some rows had left it again by a later run):
+
+    | Text | Before: cold / again | After: cold / again |
+    |---|---|---|
+    | 1 | 2,467 / 116 | 582 (after both) |
+    | 2 | 2,042 (after both) | 1,454 / 173 |
+    | 3 | - | 714 / 825 |
+    | 4 | 2,277 / 123 | - |
+
+  - Random rows of the table alone (16 a token, 4,096 tokens, no GPU): 25 us a row faulted in with every core, 8 in one
+    list; the list costs 20-35 ms where everything is in memory.
+  - `Engine::ple_read_ahead`: the next chunk's or segment's rows on a thread while the GPU works; the server, which
+    feeds a resident model chunk by chunk, says what follows (`prompt_more`). Linux: MADV_WILLNEED a row, and
+    MADV_RANDOM on the table, so a fault reads its page and not 128 KB.
+  - Bit for bit: 65 rows of logits after texts 1 and 2, the same SHA-256 before and after.
+
 - **2026-12-13, from the owners' runs on 2026.12.13.02: the one-token GEMV's window ahead on Alchemist's dense models;
   the fused HC quantization, `tile_probe` and a wrong start line removed:**
   1. `GpuDefaults::gemv_pf` is 1 (`-DGEMV_DB`) for dense models on Alchemist (`zero/gemm/kind_defaults.h`). An A770
@@ -144,6 +166,8 @@ That property is what every speed change is held to:
   | 1 + 2 | 74.1 % | 3.77 | 21.87 | 69.4 % | 2.47 | 17.26 |
 
   - The same 200 tokens in all eight runs as plain of their prompt.
+  - The fast mode (`ARC_FN_PRECISE=0`), plain -> 1 + 2: code 18.83 -> 24.17 tok/s (3.85 tokens a pass), prose 17.55 ->
+    20.83 (2.22); the same tokens as plain.
   - The tok/s are single runs on a laptop, so the tokens a pass decided. Not measured on a discrete card.
 
 - **2026-12-13, Inkling 2: the prompt's controller register-blocked; on Alchemist the GEMV's window ahead and 3 keys at
