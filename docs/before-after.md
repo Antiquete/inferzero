@@ -91,7 +91,7 @@ That property is what every speed change is held to:
     at both chunks (UD-IQ4_XS, 17,177 tokens + 32 generated, the laptop). Precise mode: not timed, 4,096.
   - Tried, not a default: `ARC_BATCH=0` for MoE models on Alchemist under Linux. Two A770s gained (Qwen4 +10-19 %, the
     3.6 35B +14-16 %), a third fell from ~35 to 2.02 tok/s on Qwen4 UD-Q4_K_XL (casteng, #125; the GPU busy 49 of 494
-    ms a token), and an A750 lost 45 % (hakangit). The two that gained run the `xe` driver, the two that lost `i915`.
+    ms a token), and an A750 from 66.6 to 46.0 (-31 %, hakangit). The two that gained run the `xe` driver, the two that lost `i915`.
     64 stays for now, `ARC_BATCH=0` is a switch.
 
 - **2026-12-13, the n-gram table's rows (Qwen4, Flash Next; DeepSeek-V4.1's Engram) read in as one list, the next
