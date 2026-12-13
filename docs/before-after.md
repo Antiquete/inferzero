@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, the HC mixers' quantization in a launch of its own on every GPU; `hc_down1` in one wave on a B70**
+  (Qwen4 / Flash Next, passes of 1-8 rows; `xe2_hc_upq` in `zero/xe2/engine_xe2.h`, `hc_down_wave` in
+  `zero/gemm/kind_defaults.h`). Measured by their owners with the switches, not yet as defaults:
+
+  | Qwen4, tg128 tok/s | before | after |
+  |---|---|---|
+  | Pro B60, precise (`ARC_HC_UPQ` not set / 0, A B B A, Q2_K_XL, after 4K; skipzx-lab, #121) | 63.45 / 63.05 | 67.29 / 67.08 |
+  | ... fast | 76.81 / 76.88 | 82.51 / 82.65 |
+  | Pro B70, fast, 256 tokens (`ARC_HC_DOWN_WAVE` not set / 1, UD-Q4_K_XL; WitcherWanderer, #122) | 100.42 / 100.47 | 101.35 / 101.54 / 101.48 |
+
+  - The B60's median step: 15.1 -> 14.2 ms precise, 12.8-12.9 -> 11.9 ms fast; its prompt speed is the same. The
+    laptop has had the separate launch since 2026-12-12 (+1.7 % plain, +2.6 % drafted).
+  - `hc_down_wave` is on for the B-series above 1,280 hardware threads only. `ARC_HC_UPQ=1` (the fused form) stays
+    until a B70 and an A770 have measured the separate launch.
+  - Cost: two launches a layer more where the fused form was the default.
+  - Not measured: the A770, B580, B50, B390, 140T and 140V; for the quantization the B70 too.
+
 - **2026-12-13, Inkling 2: inputs loaded ahead in three kernels, the depth mix in two launches** (skipzx-lab, #171;
   `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Every GPU, the same output bit for bit:
   1. `ink_mix` for up to 8 rows is `ink_mix_sums` (a work-group a sum and row) + `ink_mix_out` (norms, softmax, the
