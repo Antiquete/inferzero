@@ -681,6 +681,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     for (void* p : host_ptrs_) zrt::mem_free(zrt::C(), p);
     host_ptrs_.clear();
     xt_lists_h_ = xt_tab_h_ = nullptr;
+    xh_host_ = nullptr, xh_tiles_ = nullptr, xh_il_.clear();  // (ARC_XHOST's lists, engine_stream.h)
     xcpu_in_ = nullptr;
     xcpu_y_ = nullptr;
     for (NwStage* s : {&nw_x_, &nw_ple_tok_, &nw_ple_emb_, &nw_ple_st_}) *s = NwStage{};  // (their staging: host_ptrs_)

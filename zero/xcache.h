@@ -321,7 +321,6 @@ struct XCache {
     static const bool v = getenv("ARC_XHOST") && atoi(getenv("ARC_XHOST")) != 0;
     return v;
   }
-  int host_n = 0;
   // (ARC_XHOST: layer l's experts ids[0..n) used by the token before, its routing read without a wait: the cached
   //  ones to the LRU front, the others copied into slots in the background (fill: from the tier, every expert there))
   void xhost_note(int l, const int* ids, size_t n) {
@@ -336,7 +335,7 @@ struct XCache {
       else miss.push_back(e);
     }
     if (!miss.empty()) fill(l, miss.data(), miss.size());
-  }  // (ARC_XHOST: the experts all_in() last pointed at the RAM tier)
+  }
   bool all_in() {
     all_in_ok = false;
     // (a prefetch still writing slots: the usual path. Once joined, no barrier is owed for its copies, a cancelled
@@ -351,14 +350,12 @@ struct XCache {
       for (int e = lo_; e < hi_; ++e)
         if (where[(size_t)l * NE + e] < 0 && !(host && st.ram_src(l, e))) return false;
     }
-    host_n = 0;
     for (int l = 0; l < NL; ++l) {
       if (pool_of[l] < 0) continue;
       const Pool& P = pools[pool_of[l]];
       for (int e = lo_; e < hi_; ++e) {
         const int s = where[(size_t)l * NE + e];
         xaddr[(size_t)l * NE + e] = s >= 0 ? (uint64_t)P.addr[s] : (uint64_t)st.ram_src(l, e);
-        host_n += s < 0;
       }
     }
     all_in_ok = true;

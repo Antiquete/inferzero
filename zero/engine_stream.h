@@ -616,7 +616,9 @@
     if (!xh_tiles_) {
       xh_stride_ = 1 + 3 * NU;
       xh_host_ = (int*)zrt::host_alloc((size_t)kXhVisits * xh_stride_ * 4);
+      host_ptrs_.push_back(xh_host_);  // (both freed by release_all)
       xh_tiles_ = zrt::wrap(xh_host_, (size_t)kXhVisits * xh_stride_ * 4);
+      mems_.push_back(xh_tiles_);
     }
     CL_CHECK(clEnqueueCopyBuffer(cl_.queue, mtiles_, xh_tiles_, 0, xh_il_.size() * xh_stride_ * 4, xh_stride_ * 4, 0,
                                  nullptr, nullptr));
