@@ -2,6 +2,17 @@
 
 ## 2026-12-13, after 2026.12.13.01 (unreleased)
 
+- **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in
+  the precise mode (the default).** They are back to their earlier speed: on a Core Ultra 5 125H, a 32K prompt
+  157-164 -> 197 tok/s, 16K 193 -> 208-214, 8K 232-242 -> 252. That release's faster setting for 4K prompts stays for a
+  prompt's first 4,096 tokens. The output is the same bit for bit, and the fast mode was not affected. The A770 got
+  the same setting in that release; its long prompts are not measured.
+- **Qwen4 and Flash Next generate about 7 % faster on a Pro B60** (Qwen4: precise 63.3 -> 67.2 tok/s, fast 76.8 ->
+  82.6; measured by skipzx-lab, #121), with the same output bit for bit. One step of their mixers is a launch of its
+  own on every GPU now, as it already was on Core Ultra 100 H laptops. The other cards are not measured yet;
+  `ARC_HC_UPQ=1` brings the old form back.
+- **Pro B70: about 1 % more on Qwen4 and Flash Next** (100.4 -> 101.5 tok/s in fast mode, WitcherWanderer, #122): the
+  mixers' first step now fits the card's 2,048 threads in one go. On B-series cards with more than 1,280 threads only.
 - **Inkling 2: faster generation and much faster long prompts, the same output bit for bit** (skipzx-lab, #171). On an
   A770: generation 28.4 -> 40.1 tok/s, a 4K prompt 954 -> 1,001, a 16K prompt ~600 -> ~745. On a Core Ultra 5 125H
   laptop: generation 11.8 -> 13.0 tok/s, a 4K prompt 200 -> 254, a 16K prompt 108 -> 196. Several kernels now read

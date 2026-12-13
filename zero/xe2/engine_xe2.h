@@ -85,14 +85,14 @@
   // Lake (16-lane sub-groups only) keep form 0, which does not spill there and takes ~20 % fewer instructions; blocks
   // of 512 keep form 0 everywhere. ARC_H8N_FORM=0 / 1 / 2 sets the form on any GPU
   bool xe2_h8n_form2(int hb) const { return hb >= 1024 && (cl_.sg8 || h8_dp4a_); }
-  // ---- the HC mixers' block input (Qwen4, Flash Next; 1-8 rows) quantized by a launch of its own on Xe-LPG (Meteor
-  // Lake, Arrow Lake-S), 2026-12-12; inside hc_up1 (-DHC_UPQ) on the other kinds. The fused form's last work-group
-  // reads what the others wrote, so it needs fences and a counter, and the separate launch is faster here
-  // (docs/before-after.md, 2026-12-12). Bit for bit either way. The other kinds keep the fused form until an owner
-  // measures it: the separate one adds two launches a layer. ARC_HC_UPQ=0 / 1 sets it on any GPU
+  // ---- the HC mixers' block input (Qwen4, Flash Next; 1-8 rows) quantized by a launch of its own on every kind
+  // since 2026-12-13 (Xe-LPG since 2026-12-12). Inside hc_up1 (-DHC_UPQ) the last work-group reads what the
+  // others wrote, so it needs fences and a counter: slower on the laptop (1.7 % plain, 2.6 % drafted) and on a B60
+  // (7 %, #121). Bit for bit either way. ARC_HC_UPQ=1: the fused form, kept until a B70 and an A770 have measured
+  // the separate one
   bool xe2_hc_upq() const {
-    static const int e = getenv("ARC_HC_UPQ") ? (atoi(getenv("ARC_HC_UPQ")) != 0 ? 1 : 0) : -1;
-    return e >= 0 ? e == 1 : gemm_kind() != gemm::Kind::XeLPG;
+    static const bool on = getenv("ARC_HC_UPQ") && atoi(getenv("ARC_HC_UPQ")) != 0;
+    return on;
   }
   // ---- attn_fx with the query read again each span (-DFX_QRE, ARC_ATTN_FX_QRE), 2026-12-04: off on every kind until
   // a B60 / B70 A B B A on Windows. The Windows drivers spill the default form 2.2-2.5 KB a thread on the B60, B70 and
