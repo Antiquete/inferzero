@@ -860,9 +860,12 @@
       mtp_row_exchange(r == 0);  // (GPU 0's row to every shard, a barrier each side)
       if (r != 0) {
         if (hp.hc) {
+          const int saved_T = cur_T_;
+          cur_T_ = 1;
           CL_CHECK(clEnqueueWriteBuffer(cl_.queue, hco_, CL_TRUE, 0, (size_t)E * 4, mtp_row_scratch_.data(), 0, nullptr, nullptr));
           quant_rows(hco_, E, 16, 1, 1);
           linear("lm_head", lm_head_, 16, logits_, n_logits(), 0, 0, true);
+          cur_T_ = saved_T;
         } else {
           CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, W4, mtp_row_scratch_.data(), 0, nullptr, nullptr));
           head_rows(0, 1, shnorm_, nullptr);
