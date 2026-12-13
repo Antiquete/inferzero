@@ -45,6 +45,7 @@ ARC_DEBUG_JSON	logs, profiles and the KL tools	no	docs	stays hidden: test / log 
 ARC_DEBUG_TOOLFIX	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_DFL_GAPMAX	drafting	no	none	registry row
 ARC_DFL_MIN	drafting	no	docs	registry row
+ARC_DFL_MIX	drafting	no	docs	registry row
 ARC_DFL_P	drafting	no	docs	registry row
 ARC_DIST_KEEP	packaging and setup	no	docs	stays hidden: packaging
 ARC_DRIVER_RESERVE_GB	memory and the memory plan	no	kind,userdoc	stays: a user option

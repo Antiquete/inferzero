@@ -270,8 +270,8 @@
       clFinish(cl_.queue);
     }
     has_mtp = dfl_ = true;
-    zlog::eprintf("DFlash2 drafter: %d layers, block %d%s, %zu target layers, %s\n", nl, dfl_B_, dfl_causal_ ? " (causal)" : "",
-                  dfl_tl_.size(), path.c_str());
+    zlog::eprintf("DFlash2 drafter: %d layers, block %d%s, %zu target layers, %s\n", nl, dfl_B_,
+                  dfl_causal_ ? " (causal)" : "", dfl_tl_.size(), path.c_str());
   }
   void dfl_buffers() {
     const int E = hp.n_embd, M = max_chunk;
@@ -299,16 +299,26 @@
     dfl_cap_base_ = p0 + (dfl_cap_lo_ - p0) / max_chunk * max_chunk;
     dfl_cap_end_ = p0 + n;
   }
-  // after a target layer: its rows' contribution to fc (the chunk at `pos`, when it overlaps the window)
-  void dfl_capture(Layer& L, int T, int Mp) {
-    const auto it = std::find(dfl_tl_.begin(), dfl_tl_.end(), L.il);
+  // what the drafter reads of a model with several residual streams: the next layer's attention input, the model's own
+  // learned mix of them (Qwen4), or their mean after the target layer (Flash Next, where the mix is not measured;
+  // ARC_DFL_MIX=1 / 0 sets either). Qwen4 precise, 200 tokens of code / prose, tokens a pass: the mean 2.41 / 1.94, the
+  // mix 3.77 / 2.47 (2026-12-13). The model's last layer has no next one: its mean
+  bool dfl_mixed(int il) const {
+    static const char* const e = getenv("ARC_DFL_MIX");
+    return (e ? atoi(e) != 0 : hp.qwen4) && hp.hc && il + 1 < hp.n_layer;
+  }
+  // after target layer il: its rows' contribution to fc (the chunk at `pos`, when it overlaps the window).
+  // mixed: hco_ holds the next layer's attention input, else the layer's output is read
+  void dfl_capture(int il, int T, int Mp, bool mixed = false) {
+    const auto it = std::find(dfl_tl_.begin(), dfl_tl_.end(), il);
+    if (it != dfl_tl_.end() && mixed != dfl_mixed(il)) return;  // (taken at the other place)
     if (it == dfl_tl_.end() || pos + T <= dfl_cap_lo_ || pos < dfl_cap_base_) return;
     const int v = (pos - dfl_cap_base_) / max_chunk, li = (int)(it - dfl_tl_.begin());
     if (v >= (int)dfl_acc_.size()) return;
     // (a prompt in passes of 8 rows, see forward: each pass at its rows of the chunk's accumulator)
     const int r = pos - dfl_cap_base_ - v * max_chunk;
     const int a32 = act32_for(false);
-    if (hp.hc) hc_mean(T);
+    if (hp.hc && !mixed) hc_mean(T);
     quant_rows(hp.hc ? hco_ : x_, hp.n_embd, Mp, T, a32);
     linear("dfl_fc", dfl_fc_[li], Mp, from(dfl_acc_[v], (size_t)r * hp.n_embd * 4), hp.n_embd, 0, li > 0 ? 1 : 0, a32);
   }

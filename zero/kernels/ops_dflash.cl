@@ -35,7 +35,8 @@ __kernel void dfl_kv_store(__global const float* k, __global const float* v, int
 }
 // Block attention: query row i (position start + i) of head h over the context keys at positions > start + i - win
 // (ring of R positions) and every block key, or with causal the block's keys 0 .. i (the drafter's is_causal).
-// q [rows][NH * QD], kb / vb [rows][NKV * QD] (k normed + rotated), out [rows][NH * QD]. grid (QD, rows * NH), local (QD, 1).
+// q [rows][NH * QD], kb / vb [rows][NKV * QD] (k normed + rotated), out [rows][NH * QD]. grid (QD, rows * NH), local
+// (QD, 1).
 __kernel void dfl_attn(__global const float* q, __global const float* kb, __global const float* vb,
                        __global const float* rk, __global const float* rv, int R, int start, int rows, int win, int NH,
                        int NKV, __global float* out, int causal) {

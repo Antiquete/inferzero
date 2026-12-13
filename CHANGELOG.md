@@ -20,6 +20,12 @@
   (phases X and K) and `xw_peak --all` dropped such forms untimed; the fastest wins now, with its spill printed beside
   the time. A sweep from before this may have missed a faster form on your card.
 
+- **Qwen4 with its DFlash2 drafter (`--dflash`) generates faster, with the same text.** The drafter was not used the way
+  it was trained. Its guesses are now right more often: on a Core Ultra 5 125H laptop, 2.22 -> 3.77 tokens a step on a
+  code prompt and 1.75 -> 2.47 on prose (one prompt each, 200 tokens). Where drafting lost to plain generation on that
+  prose prompt (13.1 against 15.8 tok/s), it now wins (17.3). Discrete cards are not measured. Other models' drafters
+  work as before.
+
 - **The log's "kernel ... spills N bytes per thread" line is information now, not a warning.** It only says that a GPU
   kernel keeps some values in memory. The answers are right, and that form can be the fastest one for your card, so
   there is nothing to do or report. A form that spills may now be a default where cards measure it faster.

@@ -2305,6 +2305,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       hc_pend_ld_ = -1;
       hc_mix(L.hc_norm[0], L.hc_down[0], L.hc_up[0], T, Mp, act32_for(false), 0,
              L.il == hp.ple_layer ? -1 : 2 * L.il - 1, cmb0);
+      if (dfl_) dfl_capture(L.il - 1, T, Mp, true);  // (quantized again for fc: the same rows, aq_ unchanged)
       if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
       else layer_attn(L, T, Mp);
       // (ARC_HC_CFUSE: one row's combine done inside the FFN mixer right after it, hc_mix's cmb_ld; not with the debug
@@ -2336,7 +2337,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       }
       hc_combine(L.hc_down[1].N, T, 2 * L.il + 1);
       if (dbg_rows) dbg_row(T - 1);
-      if (dfl_) dfl_capture(L, T, Mp);
+      if (dfl_) dfl_capture(L.il, T, Mp);
       return;
     }
     if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
@@ -2346,7 +2347,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (hp.moe) layer_moe(L, T, Mp);
     else layer_ffn(L, T, Mp);
     if (dbg_rows) dbg_row(T - 1);
-    if (dfl_) dfl_capture(L, T, Mp);
+    if (dfl_) dfl_capture(L.il, T, Mp);
   }
   // (debug: the residual stream's row r after each half of every layer, to compare two decode paths)
  public:
