@@ -80,6 +80,27 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, `attn_fa`'s prompt chunks past 4,096 keys at `fz` 1 again on Xe-LPG** (`KindAttn::fa_fz_from`,
+  `AttnPlan::fa_fz_of`, `zero/gemm/`):
+  - A regression in release 2026.12.13.01 (44529256, every prompt chunk at `fz` 16), which was timed on Qwen4 at 4K
+    only. Found while measuring the README's rows: 32K read 147 tok/s against 186 on 2026.12.12.02.
+  - The laptop (Core Ultra 5 125H), Qwen4 35B-A3B UD-IQ4_XS, `--bench-pp N --n 1 --prof`, one pass a run, A B B A
+    (A: main, B: the fix):
+
+    | precise, prompt | tok/s, main | the fix | `attention` s, main | the fix |
+    |---|---|---|---|---|
+    | 4,096 | 264 / 290 | 290 / 291 | 1.95 / 1.97 | 1.94 / 1.95 |
+    | 8,192 | 232 / 242 | 251 / 252 | 9.76 / 9.79 | 8.48 / 8.47 |
+    | 16,384 | (174) / 193 | 208 / 214 | 36.0 / 36.1 | 26.5 / 26.5 |
+    | 32,768 | 157 / 164 | 197 / 197 | 103.8 / 101.6 | 68.3 / 68.3 |
+
+    The 174 overlapped with a build. Before the fix, `fz` 16 / 1 on every chunk: 4K 1.93 / 2.24 s, 8K 9.8 / 8.8, so
+    the first chunk is faster at 16 and the later ones at 1. Chunks that end between 2,048 and 4,096 keys, and the
+    first chunk at other chunk sizes, were not timed.
+  - `--fast`: `attention` equal within 1 % at 4K, 8K, 16K and 32K (it does not run `attn_fa` for prompts).
+  - Logits equal to main's bit for bit, a 45 KB prompt + 64 tokens: precise and fast, plain and `--mtp`.
+  - Alchemist (the A770) keeps 16 for every prompt chunk: its long prompts are not measured at either value, and a 32K
+    prompt at `fz` 1 once ended in a GPU hang (2026-12-11 below). The other kinds' `fz` is 16: unchanged.
 - **2026-12-13, Inkling 2: inputs loaded ahead in three kernels, the depth mix in two launches** (skipzx-lab, #171;
   `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Every GPU, the same output bit for bit:
   1. `ink_mix` for up to 8 rows is `ink_mix_sums` (a work-group a sum and row) + `ink_mix_out` (norms, softmax, the

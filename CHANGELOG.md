@@ -2,6 +2,11 @@
 
 ## 2026-12-13, after 2026.12.13.01 (unreleased)
 
+- **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in
+  the precise mode (the default).** They are back to their earlier speed: on a Core Ultra 5 125H, a 32K prompt
+  157-164 -> 197 tok/s, 16K 193 -> 208-214, 8K 232-242 -> 252. That release's faster setting for 4K prompts stays for a
+  prompt's first 4,096 tokens. The output is the same bit for bit, and the fast mode was not affected. The A770 got
+  the same setting in that release; its long prompts are not measured.
 - **Inkling 2: faster generation and much faster long prompts, the same output bit for bit** (skipzx-lab, #171). On an
   A770: generation 28.4 -> 40.1 tok/s, a 4K prompt 954 -> 1,001, a 16K prompt ~600 -> ~745. On a Core Ultra 5 125H
   laptop: generation 11.8 -> 13.0 tok/s, a 4K prompt 200 -> 254, a 16K prompt 108 -> 196. Several kernels now read
