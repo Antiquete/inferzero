@@ -189,8 +189,7 @@ $presetKeys = @("Model", "Ctx", "Chunk", "SessionCacheGb", "Port", "NoMtp", "Vis
   "NoPrecise", "Fast", "SplitLayer", "TensorSplit", "Opt", "NoOpt", "DefaultOpt", "ExpertRamGb", "ExpertCacheGb",
   "ExpertCachePct", "MtpModel", "Mmproj", "Alias", "NoWebTools", "NoTerminal", "NoWebui", "LogFile", "LogVerbosity", "Whisper", "WhisperDevice", "Asr", "WhisperMaxMinutes", "AsrSlots", "MtpDrafts", "DFlash", "DriverReserveGb",
   "ThinkBudget", "ImageMinTokens", "ImageMaxTokens", "BudgetGb", "AttnF32", "PreserveThinking", "NoPrefixCache",
-  "PrefixCacheGb", "NoSwap", "ListenHost", "SessionDir", "Drafter", "DSpark", "GpuOrder")
-$presetKeys += "MainGpu"  # (#131 item 3)
+  "PrefixCacheGb", "NoSwap", "ListenHost", "SessionDir", "Drafter", "DSpark", "GpuOrder", "MainGpu")
 function Preset-Path([string]$n) {
   $n = "$n".Trim()
   if ($n -notmatch '^[\w][\w .-]{0,63}$') { throw "-Preset: a name of letters, digits, spaces, dots and dashes (got '$n')" }
@@ -1317,7 +1316,6 @@ if ($drafterPick -and $drafterPick -ne "dspark" -and $m -ne $none -and $m.mtp) {
 # a restart (another model, other options) keeps the running server's slots unless -Slots is given: zero-pi on
 # another model dropped them (and the second Pi / client then waited for the only slot)
 if (-not $PSBoundParameters.ContainsKey("Slots") -and $st -and (Get-StateFlags $st) -match "--slots (\d+)") { $Slots = [int]$Matches[1] }
-# (-Gpus: kept the same way; -Gpus 1 goes back to one GPU)
 # -Gpus a,b,c / -MainGpu N (#131 item 3): the cards by hand, written as the count (--gpus) and ARC_GPU_ORDER, the same
 # rule as zero-launcher.sh: the main card first, the others as given, -MainGpu leaves the list; a list is 2 cards
 # or more
@@ -1332,6 +1330,7 @@ if ($Gpus -is [array] -or "$Gpus" -match ',') {
 if ("$Gpus" -notmatch '^\d+$') { throw "-Gpus: a number, or the cards by number (e.g. 1,0,2; got $Gpus)" }
 $Gpus = [int]$Gpus
 if (-not $PSBoundParameters.ContainsKey("Gpus") -and $st -and (Get-StateFlags $st) -match "--gpus (\d+)") { $Gpus = [int]$Matches[1] }
+# (-Gpus: kept the same way; -Gpus 1 goes back to one GPU)
 if ($Gpus -lt 0 -or $Gpus -gt 64) { throw "-Gpus: expected 1 to 64 (got $Gpus)" }
 if ($MainGpu -lt -1 -or $MainGpu -gt 99) { throw "-MainGpu: a card's number, as -GpuOrder's (e.g. 1; got $MainGpu)" }
 if ($gpuList -or $MainGpu -ge 0) {
@@ -1486,9 +1485,8 @@ if ($TensorSplit) { $extra += @("--tensor-split", $TensorSplit) }
 $extraKey = "$($extra -join ' ')|think $ThinkBudget$(if ($optFx.envs.Count) { '|env ' + (($optFx.envs.Keys | ForEach-Object { "$_=$($optFx.envs[$_])" }) -join ' ') })"
 # (compared with the running server's only when given: zero-pi's plain start keeps a server started with other options)
 $extraGiven = @("MtpDrafts", "DFlash", "DSpark", "DriverReserveGb", "ThinkBudget", "ImageMinTokens", "ImageMaxTokens", "BudgetGb", "AttnF32", "PreserveThinking", "NoPrefixCache",
-  "PrefixCacheGb", "NoSwap", "ListenHost", "SessionDir", "Slots", "Gpus", "NoStream", "Npu", "Precise", "NoPrecise", "Fast", "SplitLayer", "TensorSplit", "GpuOrder", "Whisper", "WhisperDevice", "Asr", "AsrSlots", "WhisperMaxMinutes", "Opt", "NoOpt", "DefaultOpt", "ExpertRamGb", "ExpertCacheGb", "ExpertCachePct", "MtpModel", "Mmproj", "Alias", "NoWebTools", "NoTerminal", "NoWebui",
+  "PrefixCacheGb", "NoSwap", "ListenHost", "SessionDir", "Slots", "Gpus", "NoStream", "Npu", "Precise", "NoPrecise", "Fast", "SplitLayer", "TensorSplit", "GpuOrder", "MainGpu", "Whisper", "WhisperDevice", "Asr", "AsrSlots", "WhisperMaxMinutes", "Opt", "NoOpt", "DefaultOpt", "ExpertRamGb", "ExpertCacheGb", "ExpertCachePct", "MtpModel", "Mmproj", "Alias", "NoWebTools", "NoTerminal", "NoWebui",
   "LogFile", "LogVerbosity" | Where-Object { $PSBoundParameters.ContainsKey($_) }).Count -gt 0
-$extraGiven = $extraGiven -or $PSBoundParameters.ContainsKey("MainGpu")  # (#131 item 3)
 # the running server is kept unless an option given now differs from what it runs with (empty / 0 = not given)
 $same = $running -eq $m.alias -and (-not $Ctx -or ($st -and "$($st.ctx)" -eq $ctxArg)) -and
   ($Chunk -eq 0 -or ($st -and "$($st.chunk)" -eq "$Chunk")) -and (-not $PSBoundParameters.ContainsKey("SessionCacheGb") -or ($st -and "$($st.sess)" -eq "$SessionCacheGb")) -and
