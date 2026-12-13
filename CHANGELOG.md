@@ -16,11 +16,9 @@
 - **Removed: the `tile_probe` tool.** It lost the GPU on a Pro B70 (#122). It answered its question before that.
 - With `--mtp`, the start no longer prints "drafts from 0 of the ... tokens": the whole vocabulary is used.
 
-- **Arc A770 and the other A-series cards under Linux with the `xe` driver: MoE models generate faster**, the same
-  output: Qwen4 +10-19 %, the Qwen3.6 35B +14-16 %, Inkling 2 +4 % (two A770s, #125). Their work is no longer sent in
-  recorded lists; dense models, Windows and the `i915` driver keep them. `ARC_BATCH=64` brings them back.
-- **The same cards: long prompts of Qwen4 and Flash Next in precise mode are a little faster**, the same output bit
-  for bit: 16K +3.0 %, 32K +6.7 % (jinjnjn, #125).
+- **Arc A770 and the other A-series cards: long prompts of Qwen4 and Flash Next in precise mode are a little faster**,
+  the same output bit for bit: 16K +3.0 %, 32K +6.7 % under Linux (jinjnjn, #125), 32K about +7.7 % under Windows
+  (lact-lab).
 - **Qwen4 in fast mode reads prompts in chunks of 8,192 tokens** where that costs no context and keeps every expert on
   the GPU (`--ctx auto`): a 16K prompt +6 % on a Pro B70 (WitcherWanderer, #122), with 1.19 GiB more GPU memory used.
   `ARC_MOE_BIG_CHUNK=0` keeps 4,096. Precise mode keeps 4,096 until someone has timed it.

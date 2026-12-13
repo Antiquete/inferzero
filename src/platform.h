@@ -65,19 +65,6 @@ inline void* dl_open(const char* win_name, const char* linux_name) {
   return dlopen(linux_name, RTLD_NOW | RTLD_LOCAL);
 #endif
 }
-// The kernel driver of the PCI device at this address ("0000:03:00.0"), as sysfs links it: "xe" or "i915" for an Intel
-// GPU under Linux; "" when not known (no address, no sysfs in a container), and on Windows
-inline std::string pci_driver(const char* address) {
-#ifdef _WIN32
-  (void)address;
-  return "";
-#else
-  if (!address || !address[0]) return "";
-  std::error_code ec;
-  const auto link = std::filesystem::read_symlink(std::string("/sys/bus/pci/devices/") + address + "/driver", ec);
-  return ec ? "" : link.filename().string();
-#endif
-}
 // A library this process has loaded already: nullptr when it is not loaded (on Windows no new reference; on Linux
 // RTLD_NOLOAD adds one, never closed: the library stays loaded for the process anyway)
 inline void* dl_loaded(const char* win_name, const char* linux_name) {

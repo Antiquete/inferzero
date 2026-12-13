@@ -219,7 +219,6 @@ struct Dev {
   ze_command_list_handle_t rec = nullptr;
   // (this GPU's own ARC_BATCH default, from its own kind: tiered placement P0, 2026-11-20; -1 until known)
   int batch_def = -1;
-  int batch_kind = -1;  // (batch_def as the GPU's kind alone gives it, before batch_for_model; -1 until a model loads)
   // (a GPU of another Level Zero driver than GPU 0's, a layer split's stage (#57: a B60 and an A770 on two drivers):
   //  that driver's context, which its memory, modules, lists and events are made in; null: the shared ctx)
   ze_context_handle_t zctx = nullptr;
@@ -482,20 +481,6 @@ inline int batch_default_for(ze_device_handle_t dev) {
   for (uint32_t i = 0; i < cp.numSubGroupSizes && i < ZE_SUBGROUPSIZE_COUNT; ++i) sg8 = sg8 || cp.subGroupSizes[i] == 8;
   if (getenv("ARC_NO_SG8") && atoi(getenv("ARC_NO_SG8")) != 0) sg8 = false;
   return batch_default_kind(p.deviceId, (p.flags & 1u) != 0, sg8);  // (flags bit 0: integrated)
-}
-// This thread's GPU's default for the model it loads (Engine::init; not a dry run, which may size another model while
-// one serves): a MoE model on Alchemist under Linux with the xe driver is not batched. Two A770s, both xe (#125,
-// 2026-12-13), generation at 0 against 64: Qwen4 GSQ +19 %, the 3.6 35B +14-16 %, Qwen4 Q4_K_XL +9.8 %, Inkling 2
-// +3.7 %. Dense models keep 64 (the 27B -1.4 % at 0), so do Windows (the 27B -40.8 %), i915 (#72) and a GPU whose
-// driver is not known. Set at every load, so a dense model after a MoE one in the same server is batched again
-inline void batch_for_model(bool moe) {
-  Dev& d = D();
-  if (d.batch_kind < 0) d.batch_kind = std::max(0, d.batch_def);
-  const bool off = moe && d.batch_kind > 0 && kind_for(d.dev) == gemm::Kind::XeHPG && plat::pci_driver(d.pci) == "xe";
-  d.batch_def = off ? 0 : d.batch_kind;
-  if (off && batch_env() < 0)
-    zlog::eprintf("inferzero: GPU %d: kernels sent one by one, not in lists (a MoE model, Alchemist, the xe driver; "
-                  "ARC_BATCH=64: in lists)\n", d.index);
 }
 struct BatchFns {
   struct ListDesc { ze_structure_type_t stype; const void* pNext; uint32_t ordinal, flags; };
@@ -2611,8 +2596,7 @@ struct ClRt {
         if (d->integ < 0) d->integ = zeDeviceGetProperties(d->dev, &dp) == 0 && (dp.flags & 1u) ? 1 : 0;
       }
       // (its own ARC_BATCH default, P0; a simulated shard is GPU 0 again: GPU 0's)
-      d->batch_def = sim ? std::max(zrt::dev0.batch_kind, zrt::dev0.batch_def) : zrt::batch_default_for(d->dev);
-      if (d->batch_def < 0) d->batch_def = 0;
+      d->batch_def = sim ? std::max(0, zrt::dev0.batch_def) : zrt::batch_default_for(d->dev);
       // (a GPU of another driver: ARC_BATCH's list append only where the loader exports it, as batch_fns otherwise
       //  takes its address from GPU 0's driver, which another driver's lists must not be given)
       if (d->zctx) {
