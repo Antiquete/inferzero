@@ -180,8 +180,10 @@ That property is what every speed change is held to:
     first run (826) left out.
   - The chunk of 4,096, the default since 2026-11-20, costs 3-12 % at 8K and 6-9 % at 32K against 8,192 here.
   - An earlier series, with a text search using the CPU beside it, read 706-763 tok/s (today's build at 4,096), with
-    `moe_gateup` at 1,828-2,453 ms. So a busy CPU alone can make the gap the README showed; what ran beside
-    the README's series of 2026-12-12 is not known.
+    `moe_gateup` at 1,828-2,453 ms. Corrected the same day: a busy CPU does not explain the gap the README showed.
+    The laptop has a fast and a slow state with the same build, and the slow one also comes with a quiet CPU: the 8K
+    prompt at 4,096 read 737-767 tok/s that morning, `gdn_recur` 1,090 ms against 575 in the fast state and `gdn_conv`
+    407 against 235, the other kernels 1-25 % slower. The cause is not known. The table above is from the fast state.
 
 - **2026-12-13, Inkling 2: the decode attention's merge in a launch of its own, on every GPU; a fix for `--dspark` on an
   A770** (skipzx-lab, PR #170, #125; `ink_attn_merge` in `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`):
