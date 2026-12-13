@@ -32,6 +32,9 @@
   code prompt and 1.75 -> 2.47 on prose (one prompt each, 200 tokens). Where drafting lost to plain generation on that
   prose prompt (13.1 against 15.8 tok/s), it now wins (17.3). Discrete cards are not measured. Other models' drafters
   work as before.
+- **The server finds Qwen4's DFlash2 drafter in the Hugging Face cache.** Its config does not say which depth of model
+  it is for, so it was passed over. It is listed as the model's `-df` entry (or `--draft dflash`). The model's own entry
+  drafts with the MTP block as before, until a discrete card has timed the two.
 
 - **Qwen4 and Flash Next: new text starts faster.** For every token they look up 16 rows of a ~11 GB table in the model
   file, and a text the computer had not seen since its start read them from the SSD one by one: 49 s of a 15,000-token
