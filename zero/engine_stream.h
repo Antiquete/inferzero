@@ -1060,9 +1060,12 @@
       }
       L.router_bf16 = buf(bf.size() * 2, bf.data());
     }
-    const GgufTensor& tg = f_.get(p + "ffn_gate_shexp.weight");
-    const GgufTensor& tu = f_.get(p + "ffn_up_shexp.weight");
     const int Fs = hp.n_ff_shexp, NRP = rgu_rows();
+    if (tp_sh_split_ && Fs == 0) {
+      L.router = make_weight(GGML_Q8_0, q8.data(), q8.size(), NR, E, weight_role(p + "ffn_gate_inp.weight"));
+    } else {
+    const GgufTensor& tg = T(p + "ffn_gate_shexp.weight");
+    const GgufTensor& tu = T(p + "ffn_up_shexp.weight");
     if (tg.type == GGML_Q8_0 && tu.type == GGML_Q8_0 && E % 256 == 0 && tg.nelements() == (uint64_t)Fs * E &&
         tu.nelements() == (uint64_t)Fs * E && !(w8_resident && !hp.moe)) {
       // router + shared-expert gate + up rows in one Q8_0 buffer: single tokens run one GEMV over all of them
@@ -1115,6 +1118,7 @@
     }
     L.down_sh = load_w_pad(p + "ffn_down_shexp.weight", E);
     if (L.gate_sh.N != Fs || L.down_sh.K != Fs) throw std::runtime_error("unexpected shared expert shape");
+    }
     const char* names[3] = {"gate", "up", "down"};
     const uint64_t per_expert = (uint64_t)hp.n_ff_exp * E;  // weights of one expert matrix
     if (hp.moe_std) {

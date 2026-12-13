@@ -715,7 +715,7 @@
   // A matrix with its rows padded to Np rows of zeros and, for a type of small blocks (32 / 64: Q8_0, IQ4_NL, Q2_0)
   // whose K is not whole superblocks, its columns to padded_k(K) (zero blocks): Flash Next's 640-wide shared expert as 768 (the extra outputs are 0).
   GpuWeight load_w_pad(const std::string& name, int Np) {
-    const GgufTensor& t = mat(f_.get(name));
+    const GgufTensor& t = mat(T(name));
     const int K = (int)t.dims[0], N = (int)t.dims[1];
     // (more rows than the model's dimension: the padded copy below has room for Np rows only)
     if (N > Np) throw std::runtime_error("unexpected tensor shape: " + name + " has " + std::to_string(N) + " rows, the model " + std::to_string(Np));

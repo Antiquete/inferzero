@@ -2,6 +2,8 @@
 
 ## 2026-12-13, after 2026.12.13.02 (unreleased)
 
+- **Opt-in shared-expert column split across tensor-parallel GPUs (`ARC_TP_SH_SPLIT=1`).** Shared experts at least 512 columns wide and divisible by 256 are partitioned in 256-column tiles and added inside the existing MoE combine sum; widths such as Flash Next's 640 stay whole. This is experimental and has not yet been measured on B50s.
+
 - **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
   tok/s, a 4K prompt 1,006 -> 1,052. On a Core Ultra 5 125H laptop: a 512-token prompt 143.5 -> 147.6 tok/s, 4K
   254 -> 269, 16K 197 -> 206; generation unchanged. One prompt step now does its sums in larger blocks, on every GPU;

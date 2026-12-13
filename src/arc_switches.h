@@ -385,6 +385,7 @@ inline constexpr std::string_view kArcSwitches[] = {
     "ARC_TP_PIPE_PIECES",
     "ARC_TP_RG_GU",
     "ARC_TP_RS_MIN",
+    "ARC_TP_SH_SPLIT",
     "ARC_TP_SIM",
     "ARC_TP_STAGE_PRE",
     "ARC_TP_SUM",
