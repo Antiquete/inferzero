@@ -92,7 +92,8 @@ That property is what every speed change is held to:
     bits.
   - **Qwen4's fast mode, prompt chunks 4,096 -> 8,192 under `--ctx auto`** where that costs no context and no expert
     on the GPU (`moe_big_chunk_model`): WitcherWanderer's Pro B70, 16K prompt 3,154 -> 3,344 tok/s (+6.0 %), every
-    expert cached in both, 1.19 GiB more. Precise mode: not timed, 4,096.
+    expert cached in both, 1.19 GiB more. The same bits at both chunks (UD-IQ4_XS, 17,177 tokens + 32 generated, the
+    laptop). Precise mode: not timed, 4,096.
 
 - **2026-12-13, the n-gram table's rows (Qwen4, Flash Next; DeepSeek-V4.1's Engram) read in as one list, the next
   chunk's ahead (#123):** `ple_rows` took each row from the mapped GGUF, a page fault each where the text was new:
