@@ -455,35 +455,7 @@
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
       if (wide_rows(T)) run_rows_wide("swiglu_quant", k_swiglu_, Fs, T);
       else run("swiglu_quant", k_swiglu_, 2, gws, lws);
-      const char* dump = getenv("ARC_TP_SH_DUMP");
-      static std::set<int> dumped_layers;
-      const bool dump_layer = dump && *dump && T > 8 && q2_ && q2mm_ && !hp.ds41 && dumped_layers.insert(L.il).second;
-      auto dump_buffer = [&](const std::string& name, cl_mem mem, size_t bytes, size_t offset = 0) {
-        if (!dump_layer) return;
-        std::error_code ec;
-        const auto dir = std::filesystem::path(dump) / ("rank" + std::to_string(opt.tp_rank));
-        std::filesystem::create_directories(dir, ec);
-        if (ec) throw std::runtime_error("ARC_TP_SH_DUMP: cannot create " + dir.string() + ": " + ec.message());
-        std::vector<uint8_t> data(bytes);
-        CL_CHECK(clEnqueueReadBuffer(cl_.queue, mem, CL_TRUE, offset, bytes, data.data(), 0, nullptr, nullptr));
-        std::ofstream out(dir / ("layer" + std::to_string(L.il) + "_" + name + ".bin"), std::ios::binary);
-        if (!out || !out.write(reinterpret_cast<const char*>(data.data()), (std::streamsize)data.size()))
-          throw std::runtime_error("ARC_TP_SH_DUMP: cannot write layer " + std::to_string(L.il) + " " + name);
-      };
-      if (dump_layer) {
-        // Record padded row capacity so the GPU's strided Q2 scales and residual quantization remain inspectable.
-        const size_t rows = (size_t)Mp;
-        dump_buffer("shared_gate_up_f32", gu, rows * 2 * Fs * sizeof(float));
-        dump_buffer("activation_i8", aq_, rows * Fs);
-        dump_buffer("activation_scales_f32", asc_, rows * (Fs / 32) * sizeof(float));
-        dump_buffer("activation_absum_u16", absum_, rows * (Fs / 16) * sizeof(uint16_t));
-        dump_buffer("activation_residual_i8", aq_, rows * Fs, q2_aq_);
-        dump_buffer("activation_residual_scales_f32", asc_, rows * (Fs / 32) * sizeof(float), q2_sc_);
-        dump_buffer("activation_residual_absum_u16", absum_, rows * (Fs / 16) * sizeof(uint16_t), q2_ab_);
-        dump_buffer("shared_gate_f32", sgate_, (size_t)Mp * sizeof(float));
-      }
       linear("gemm_down_sh", L.down_sh, Mp, msh_, E, 0, 0, true);
-      dump_buffer("shared_output_f32", msh_, (size_t)Mp * E * sizeof(float));
     }
     experts("moe_down", ep, ex.dn, [&] {
       if (ex.dn == gemm::Route::ExpertRg) {
@@ -500,21 +472,7 @@
     if (!xmiss.empty()) experts("moe_cpu", gemm::Route::ExpertCpu, [&] { xcpu_run(L, xmiss, Mp, q2f && xcpu_q2()); });
     if (tp_moe()) {
       tp_moe_combine(T);  // (this GPU's experts + the shared expert on GPU 0, summed over the GPUs)
-      const char* dump = getenv("ARC_TP_SH_DUMP");
-      static std::set<int> dumped_combined_layers;
-      if (dump && *dump && T > 8 && q2_ && q2mm_ && !hp.ds41 && dumped_combined_layers.insert(L.il).second) {
-        std::error_code ec;
-        const auto dir = std::filesystem::path(dump) / ("rank" + std::to_string(opt.tp_rank));
-        std::filesystem::create_directories(dir, ec);
-        if (ec) throw std::runtime_error("ARC_TP_SH_DUMP: cannot create " + dir.string() + ": " + ec.message());
-        std::vector<float> combined((size_t)T * E);
-        CL_CHECK(clEnqueueReadBuffer(cl_.queue, x_, CL_TRUE, 0, combined.size() * sizeof(float), combined.data(), 0, nullptr, nullptr));
-        std::ofstream out(dir / ("layer" + std::to_string(L.il) + "_combined_output_f32.bin"), std::ios::binary);
-        if (!out || !out.write(reinterpret_cast<const char*>(combined.data()), (std::streamsize)(combined.size() * sizeof(float))))
-          throw std::runtime_error("ARC_TP_SH_DUMP: cannot write combined output for layer " + std::to_string(L.il));
-      }
-    }  // (this GPU's experts + the shared expert on GPU 0, summed over the GPUs)
- else if (ink && ink_defer_combine_) {
+    } else if (ink && ink_defer_combine_) {
       // (Inkling, one token, I2 step 1: ink_layer sums my_ with its FFN conv and residual in one launch, ink_moe_out)
     } else {
       cl_kernel k = kernel("moe", defs, "moe_combine");
