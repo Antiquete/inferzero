@@ -9,6 +9,22 @@
   254 -> 269, 16K 197 -> 206; generation unchanged. One prompt step now does its sums in larger blocks, on every GPU;
   on Alchemist cards (A770, A750, A580, A380) two generation steps also read their inputs ahead in better portions.
   The B-series, the B390 and the Arc 140T are not measured.
+- **Arc A770 and the other A-series cards: the dense Qwen models generate a little faster**, the same output bit for
+  bit: the Qwen3.5 9B 53.8 -> 55.5 tok/s, the Qwen3.8 27B about 1 % (measured by lact-lab, #125). The cards now read a
+  step's weights ahead, as the B-series do. `ARC_GEMV_DB=0` turns it off.
+- **Removed: `ARC_HC_UPQ` and `ARC_HC_UPQSG`**, the older form of Qwen4's mixers. Its replacement, the default since
+  2026.12.13.02, is now measured faster on a Pro B60 and a Pro B70 (about 7 %) and three Pro B50s (3.6 %), and equal
+  on an A770.
+- **Removed: the `tile_probe` tool.** It lost the GPU on a Pro B70 (#122). It answered its question before that.
+- With `--mtp`, the start no longer prints "drafts from 0 of the ... tokens": the whole vocabulary is used.
+
+- **The tuning sweeps time every kernel form now, those that keep values in memory ("spill") too.** `bench/gpu_sweep`
+  (phases X and K) and `xw_peak --all` dropped such forms untimed; the fastest wins now, with its spill printed beside
+  the time. A sweep from before this may have missed a faster form on your card.
+
+- **The log's "kernel ... spills N bytes per thread" line is information now, not a warning.** It only says that a GPU
+  kernel keeps some values in memory. The answers are right, and that form can be the fastest one for your card, so
+  there is nothing to do or report. A form that spills may now be a default where cards measure it faster.
 
 ## 2026-12-13: released as 2026.12.13.02
 
