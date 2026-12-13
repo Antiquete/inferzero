@@ -1257,16 +1257,16 @@ static int auto_ctx_tokens(const std::string& model, bool mtp, bool vision) {
 }
 
 // (a model's ctx for the list: as a split over gpus GPUs where it can be split, counted as server_load.h's split load
-//  counts it (no MTP block or drafter, no image encoder: a split runs without them yet; the speech reserve kept), so
+//  counts it (no MTP block or drafter; enc, the image encoder's and speech's reserve, kept as on one GPU), so
 //  the list's row and the server's are one; else as on one GPU, which is what the server then loads)
-static AutoCtx list_ctx(const std::string& path, const EngineOptions& eo, size_t enc, size_t speech, int gpus) {
+static AutoCtx list_ctx(const std::string& path, const EngineOptions& eo, size_t enc, int gpus) {
   const CtxListing listing;
   if (gpus > 1) {
     EngineOptions s = eo;
     s.tp_size = gpus, s.tp_rank = 0;
     s.mtp = false, s.dflash.clear(), s.mtp_block = EngineOptions().mtp_block;
     try {
-      AutoCtx a = auto_ctx(path, s, false, speech);
+      AutoCtx a = auto_ctx(path, s, false, enc);
       if (a.ctx <= 0) a.ctx = 4096;  // (as server_load.h: the floor, the split's own load decides)
       return a;
     } catch (const std::exception&) {}
@@ -1406,11 +1406,11 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
     if (m.supported)
       try {
         const size_t enc = (m.vision ? encoder_reserve(m.path, "", 0) : 0) + speech;
-        a = list_ctx(m.path, eo, enc, speech, gpus);
+        a = list_ctx(m.path, eo, enc, gpus);
         // (the drafter only where it leaves kDflashMinCtx tokens of context: the server drops it there too)
         if (!eo.dflash.empty() && eo.mtp_block && a.ctx < kDflashMinCtx) {
           eo.dflash.clear();
-          a = list_ctx(m.path, eo, enc, speech, gpus);
+          a = list_ctx(m.path, eo, enc, gpus);
           j.set("dflash", false);
         }
       } catch (const std::exception&) {}
@@ -1430,7 +1430,7 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
       if (!m.shortcut.empty()) x.set("short", m.shortcut + v.suffix);
       int vc = 0;
       try {
-        vc = list_ctx(m.path, ve, (m.vision ? encoder_reserve(m.path, "", 0) : 0) + speech, speech, gpus).ctx;
+        vc = list_ctx(m.path, ve, (m.vision ? encoder_reserve(m.path, "", 0) : 0) + speech, gpus).ctx;
       } catch (const std::exception&) {}
       x.set("ctx", vc);
       vs.push(x);
