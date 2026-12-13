@@ -111,6 +111,7 @@
   GpuWeight dfl_hproj_;
   cl_mem dfl_hnorm_ = nullptr, dfl_norm_ = nullptr;
   std::vector<int> dfl_tl_;
+  bool dfl_causal_ = false;   // (the drafter's is_causal: a block row reads the block rows up to its own)
   int dfl_B_ = 8, dfl_K_ = 2, dfl_G_ = 16, dfl_mask_ = 0, dfl_topk_ = 16, dfl_rank_ = 256, dfl_win_ = 2048, dfl_R_ = 4096;
   int dfl_nh_ = 32, dfl_nkv_ = 8, dfl_F_ = 0, dfl_cap_lo_ = 0, dfl_cap_base_ = 0, dfl_cap_end_ = 0;
   float dfl_theta_ = 1e7f, dfl_eps_ = 1e-6f;
@@ -217,6 +218,7 @@
     dfl_nkv_ = (int)cfg["num_key_value_heads"].as_int();
     dfl_F_ = (int)cfg["intermediate_size"].as_int();
     dfl_win_ = (int)cfg["sliding_window"].as_int(2048);
+    dfl_causal_ = cfg["is_causal"].as_bool(false);
     dfl_eps_ = (float)cfg["rms_norm_eps"].as_number(1e-6);
     dfl_theta_ = (float)cfg["rope_parameters"]["rope_theta"].as_number(1e7);
     if (dfl_B_ < 2 || dfl_B_ > 8 || dfl_K_ != 2 || E % dfl_G_ || dfl_F_ % 256 || dfl_win_ < 1 || dfl_win_ + 64 > dfl_R_ || dfl_tl_.empty() ||
@@ -268,7 +270,8 @@
       clFinish(cl_.queue);
     }
     has_mtp = dfl_ = true;
-    zlog::eprintf("DFlash2 drafter: %d layers, block %d, %zu target layers, %s\n", nl, dfl_B_, dfl_tl_.size(), path.c_str());
+    zlog::eprintf("DFlash2 drafter: %d layers, block %d%s, %zu target layers, %s\n", nl, dfl_B_, dfl_causal_ ? " (causal)" : "",
+                  dfl_tl_.size(), path.c_str());
   }
   void dfl_buffers() {
     const int E = hp.n_embd, M = max_chunk;
@@ -451,11 +454,12 @@
       {
         cl_kernel k = kernel("ops", "", "dfl_attn");
         int R = dfl_R_, st = start, rows = B, win = dfl_win_, nh = dfl_nh_, nkv = dfl_nkv_;
+        int causal = dfl_causal_ ? 1 : 0;
         if (win - 1 + rows > 4096 + 64)  // (dfl_attn keeps up to win - 1 context + rows scores in local memory)
           throw std::runtime_error("dfl_attn: window " + std::to_string(win) + " + " + std::to_string(rows) + " rows exceed its 4160 scores");
         if (win - 1 > R)  // (the context ring holds R positions: an older one would already be overwritten)
           throw std::runtime_error("dfl_attn: window " + std::to_string(win) + " is longer than the context ring (" + std::to_string(R) + ")");
-        set_args(k, 0, dfl_q_, dfl_k_, dfl_v_, D.rk, D.rv, R, st, rows, win, nh, nkv, dfl_o_);
+        set_args(k, 0, dfl_q_, dfl_k_, dfl_v_, D.rk, D.rv, R, st, rows, win, nh, nkv, dfl_o_, causal);
         size_t gws[2] = {128, (size_t)B * dfl_nh_}, lws[2] = {128, 1};
         run("dfl", k, 2, gws, lws);
       }
