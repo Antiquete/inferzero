@@ -29,6 +29,13 @@
   it is for, so it was passed over. It is listed as the model's `-df` entry (or `--draft dflash`). The model's own entry
   drafts with the MTP block as before, until a discrete card has timed the two.
 
+- **Qwen4 and Flash Next: new text starts faster.** For every token they look up 16 rows of a ~11 GB table in the model
+  file, and a text the computer had not seen since its start read them from the SSD one by one: 49 s of a 15,000-token
+  prompt on two Arc B580s under Linux (Andr010-lang, #123). They are now asked for all at once, and the next part's
+  while the GPU works. On a Core Ultra 5 125H laptop a 10,000-token text's lookups took 2.0-2.5 s before and 0.6-1.5
+  after. Repeated text was never slow, so benchmarks did not show it. DeepSeek-V4.1's table is read the same way now,
+  not measured. The output is the same bit for bit.
+
 - **The log's "kernel ... spills N bytes per thread" line is information now, not a warning.** It only says that a GPU
   kernel keeps some values in memory. The answers are right, and that form can be the fastest one for your card, so
   there is nothing to do or report. A form that spills may now be a default where cards measure it faster.
