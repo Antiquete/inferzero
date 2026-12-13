@@ -2,6 +2,11 @@
 
 ## 2026-12-13, after 2026.12.13.02 (unreleased)
 
+- **Images on a model split over several GPUs (`--gpus N`, also with `--split layer`): Qwen4, Qwen3.5 / 3.6 / 3.8 and
+  Flash Next** (asked for in #103). Until now a split left the `mmproj` out and read text only. The image encoder loads
+  on GPU 0, so that card has a little less room: `--ctx auto` counts it, and `--mmproj -` leaves it out. Checked with
+  Qwen4, the Qwen3.6 35B and the Qwen3.5 4B on 2 and 3 simulated GPUs against one; not yet on real cards. DeepSeek-V4.1
+  and Gemma 4 do not read images on a split yet.
 - **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
   tok/s, a 4K prompt 1,006 -> 1,052. On a Core Ultra 5 125H laptop: a 512-token prompt 143.5 -> 147.6 tok/s, 4K
   254 -> 269, 16K 197 -> 206; generation unchanged. One prompt step now does its sums in larger blocks, on every GPU;

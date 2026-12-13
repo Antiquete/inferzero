@@ -108,7 +108,7 @@ between two GPUs per chunk or token.
   `serverz --slots 2` and saved states. Two A770s, one on a PCIe 3.0 x4 slot: generation 16.9 tok/s with the tensor
   split, 42.0 with the layer split (the contributor's numbers).
 - **Not yet:**
-  - saved prompts and sessions in the server (as with the tensor split), images;
+  - saved prompts and sessions in the server (as with the tensor split);
   - MTP drafting, Gemma and DeepSeek;
   - a `--ctx` above the largest that fits, with host RAM as the second tier (the experts first, then dense weights);
     CPU experts per stage by its cache share or link (QUEUE, the layer split's memory plan);
@@ -751,7 +751,14 @@ at once, and their logits are joined into shard 0's, so the server sees the whol
 is one pointer test (logits bit-identical to the build before). A request's cancel (the web UI's stop) is asked on
 shard 0 and its answer shared, so every shard stops at the same point.
 
-Not with `--gpus` yet: DFlash2 (MTP works on the tensor split since 2026-12-10), images, the prompt and session caches on disk, the warm-up.
+Not with `--gpus` yet: DFlash2 (MTP works on the tensor split since 2026-12-10), the prompt and session caches on disk, the warm-up.
+
+**Images (since 2026-12-13, Qwen3.5 / 3.6 / 3.8, Flash Next and Qwen4):** the `mmproj` loads on GPU 0 alone, shard 0's
+or, with `--split layer`, the last stage's, and `--ctx auto` keeps its room there. One picture is encoded there, once;
+its rows go into the prompt through host memory as on one GPU: on the tensor split every shard gets them, on the layer
+split the first stage. `--mmproj -` leaves the encoder out. Nothing in this is a model's own: an encoder that
+runs on one GPU runs on a split as soon as its text model does. `bin\vision_testz MODEL MMPROJ IMAGE --gpus N
+[--split layer] [--inline]` compares a split with one GPU (`ARC_VIS_LM`, `ARC_VIS_LM_FORCE`; `ARC_TP_SIM=1` on one).
 
 **The sums in pieces by default (2026-11-12):** measured faster on every machine that ran it (27B 4K prompt: 2 Pro
 B60s 1,298.9 -> 1,368.8 tok/s, 4 Pro B60s 1,629.6 -> 1,734.0; a 27B IQ4_XS 32K prompt over two Arcs, the second
@@ -958,8 +965,8 @@ and 2: the parts of a sum are added in another order, and the second token is a 
   both GPUs work at once. Generation would run the GPUs one after the other: about one GPU's speed, against the tensor
   split's two. So the engine would choose it at load, from the links timed above, only when the link is too slow.
 
-- The launcher (a choice of which GPUs), and with `serverz --gpus`: DFlash2, images, the prompt and session
-  caches on disk.
+- The launcher (a choice of which GPUs), and with `serverz --gpus`: DFlash2, the prompt and session caches
+  on disk.
 - MoE models: Gemma 4 26B; the 35B and Flash Next are split and measured over B60s (above).
 - Fewer host round trips per sum: **built 2026-11-18 for generation's sums, opt-in `ARC_TP_EVSUM=1`** (each GPU
   waits on every GPU's copy event, no host wait or barrier per sum; bit-identical under `ARC_TP_SIM`; two real GPUs to

@@ -556,7 +556,8 @@ Options for start / restart:
   -Gpus <N>                      split the model over N GPUs (2-64, 1 = one GPU; Qwen3.5 / 3.6 / 3.8 dense, 35B-A3B,
                                  Flash Next, DeepSeek-V4.1): each GPU holds 1 / N of the weights and the KV, the
                                  context is sized for that share (docs/multi-gpu.md). Gemma 4 runs on one GPU. A
-                                 split has no MTP / DFlash2 drafting, images or saved conversations yet. Kept on a
+                                 split has no DFlash2 drafting or saved conversations yet, and MTP on the tensor
+                                 split only; images: Qwen and Flash Next. Kept on a
                                  restart and a model switch, like -Slots
   -SplitLayer                    with -Gpus: each GPU a range of the layers (serverz --split layer), for a model one
                                  card cannot hold (Qwen dense and the 35B-A3B; not Flash Next, Gemma or DeepSeek)
@@ -1473,7 +1474,7 @@ function Get-Estimate {
   $keep = if ($DriverReserveGb -ge 0) { $DriverReserveGb * 1GB } else { [double]$mm.keep_free }
   $freeGpu = [double]$mm.device - $keep
   $gp = [math]::Max(1, $Gpus)  # (split: about 1 / N of the weights, snapshots and context per GPU; the list counts one)
-  $fixed = [double]$mm.weights / $gp + $mm.buffers + $mm.snapshots / $gp + $(if ($gp -gt 1) { 0 } else { [double]$mm.mtp + $mm.encoders })  # (a split runs without MTP and images)
+  $fixed = [double]$mm.weights / $gp + $mm.buffers + $mm.snapshots / $gp + $(if ($gp -gt 1) { 0 } else { [double]$mm.mtp }) + $mm.encoders  # (a split: the image encoder whole on GPU 0, the MTP block not counted)
   if ($dspPath) { $fixed += [double](Get-Item -LiteralPath $dspPath).Length }  # (Inkling 2's DSpark drafter: its file's size, ~0.4 GB; the list does not count it)
   $speech = if ($Whisper -and $Whisper -ne "off") { 8GB } elseif ($Asr -and $Asr -ne "off") { 3.7GB } else { 0 }
   $o = [ordered]@{ device = [double]$mm.device; driver_reserve = $keep; fixed = $fixed; speech = $speech; ctx = $ctxArg; slots = [math]::Max(1, $Slots) }

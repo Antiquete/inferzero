@@ -392,7 +392,7 @@ ARC_VGDEFS	the prompt GEMMs	yes	docs	retire
 ARC_VIS_CTX	tests	no	none	stays hidden: test / log / profile
 ARC_VIS_EMB	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_LM	tests	no	userdoc	stays: a documented diagnostic
-ARC_VIS_LM_FORCE	tests	no	none	stays hidden: test / log / profile
+ARC_VIS_LM_FORCE	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_STATE	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_TEXT	tests	no	none	stays hidden: test / log / profile
 ARC_VIT_F32	the encoders (vision, audio, speech)	yes	docs	registry row
