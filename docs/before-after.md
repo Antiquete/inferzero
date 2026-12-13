@@ -133,6 +133,29 @@ That property is what every speed change is held to:
     `--mtp`, the Qwen3.6 35B UD-IQ4_XS with `--mtp`, and the 9B and the 27B with `ARC_GEMV_DB=1` against without.
   - `hc_up1` from both sources on random inputs (`bench/hc_up1_check`): 8 of 8 runs identical.
 
+- **2026-12-13, DFlash2 on Qwen4: the drafter's `is_causal` read, and the model's own mix of its residual streams as
+  the drafter's input** (`zero/engine_drafters.h`, `dfl_attn`):
+  1. A drafter whose config.json says `is_causal: true` (incoai/Qwen4-35B-A3B-DFlash2) reads its block's rows up to
+     its own; before, every row read the whole block. Files without the flag or with `false` (the 27B's, the 3.6
+     35B's, Flash Next's) are not changed.
+  2. Its features are the next layer's attention input (`hc_mix`'s output: the streams mixed with the model's learned
+     weights), not the streams' mean after the target layer. Default on Qwen4; Flash Next keeps the mean, not measured
+     there. `ARC_DFL_MIX=1` / `0` sets either. The idea: B-Line's docs/drafting.md (Apache-2.0); no code from it.
+
+  Qwen4 UD-IQ4_XS, the precise mode, `--n 200`, a 125H laptop, one run each, the 12-11 prompts:
+
+  | | accepted, code | tokens a pass | tok/s | accepted, prose | tokens a pass | tok/s |
+  |---|---|---|---|---|---|---|
+  | plain | - | 1 | 15.83 | - | 1 | 15.78 |
+  | before | 62.5 % | 2.22 | 14.41 | 51.8 % | 1.75 | 13.09 |
+  | 1 | 65.7 % | 2.41 | 16.94 | 60.4 % | 1.94 | 14.69 |
+  | 1 + 2 | 74.1 % | 3.77 | 21.87 | 69.4 % | 2.47 | 17.26 |
+
+  - The same 200 tokens in all eight runs as plain of their prompt.
+  - The fast mode (`ARC_FN_PRECISE=0`), plain -> 1 + 2: code 18.83 -> 24.17 tok/s (3.85 tokens a pass), prose 17.55 ->
+    20.83 (2.22); the same tokens as plain.
+  - The tok/s are single runs on a laptop, so the tokens a pass decided. Not measured on a discrete card.
+
 - **2026-12-13, Inkling 2: the prompt's controller register-blocked; on Alchemist the GEMV's window ahead and 3 keys at
   a time** (skipzx-lab, PR #180). The same output bit for bit:
   1. `ink_ctrl_fused_t` (`zero/kernels/ops_inkling.cl`): each work-item computes 8 rows x 2 outputs (`ICT_RT`,

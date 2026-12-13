@@ -111,6 +111,7 @@
   GpuWeight dfl_hproj_;
   cl_mem dfl_hnorm_ = nullptr, dfl_norm_ = nullptr;
   std::vector<int> dfl_tl_;
+  bool dfl_causal_ = false;   // (the drafter's is_causal: a block row reads the block rows up to its own)
   int dfl_B_ = 8, dfl_K_ = 2, dfl_G_ = 16, dfl_mask_ = 0, dfl_topk_ = 16, dfl_rank_ = 256, dfl_win_ = 2048, dfl_R_ = 4096;
   int dfl_nh_ = 32, dfl_nkv_ = 8, dfl_F_ = 0, dfl_cap_lo_ = 0, dfl_cap_base_ = 0, dfl_cap_end_ = 0;
   float dfl_theta_ = 1e7f, dfl_eps_ = 1e-6f;
@@ -217,6 +218,7 @@
     dfl_nkv_ = (int)cfg["num_key_value_heads"].as_int();
     dfl_F_ = (int)cfg["intermediate_size"].as_int();
     dfl_win_ = (int)cfg["sliding_window"].as_int(2048);
+    dfl_causal_ = cfg["is_causal"].as_bool(false);
     dfl_eps_ = (float)cfg["rms_norm_eps"].as_number(1e-6);
     dfl_theta_ = (float)cfg["rope_parameters"]["rope_theta"].as_number(1e7);
     if (dfl_B_ < 2 || dfl_B_ > 8 || dfl_K_ != 2 || E % dfl_G_ || dfl_F_ % 256 || dfl_win_ < 1 || dfl_win_ + 64 > dfl_R_ || dfl_tl_.empty() ||
@@ -268,7 +270,8 @@
       clFinish(cl_.queue);
     }
     has_mtp = dfl_ = true;
-    zlog::eprintf("DFlash2 drafter: %d layers, block %d, %zu target layers, %s\n", nl, dfl_B_, dfl_tl_.size(), path.c_str());
+    zlog::eprintf("DFlash2 drafter: %d layers, block %d%s, %zu target layers, %s\n", nl, dfl_B_,
+                  dfl_causal_ ? " (causal)" : "", dfl_tl_.size(), path.c_str());
   }
   void dfl_buffers() {
     const int E = hp.n_embd, M = max_chunk;
@@ -296,16 +299,26 @@
     dfl_cap_base_ = p0 + (dfl_cap_lo_ - p0) / max_chunk * max_chunk;
     dfl_cap_end_ = p0 + n;
   }
-  // after a target layer: its rows' contribution to fc (the chunk at `pos`, when it overlaps the window)
-  void dfl_capture(Layer& L, int T, int Mp) {
-    const auto it = std::find(dfl_tl_.begin(), dfl_tl_.end(), L.il);
+  // what the drafter reads of a model with several residual streams: the next layer's attention input, the model's own
+  // learned mix of them (Qwen4), or their mean after the target layer (Flash Next, where the mix is not measured;
+  // ARC_DFL_MIX=1 / 0 sets either). Qwen4 precise, 200 tokens of code / prose, tokens a pass: the mean 2.41 / 1.94, the
+  // mix 3.77 / 2.47 (2026-12-13). The model's last layer has no next one: its mean
+  bool dfl_mixed(int il) const {
+    static const char* const e = getenv("ARC_DFL_MIX");
+    return (e ? atoi(e) != 0 : hp.qwen4) && hp.hc && il + 1 < hp.n_layer;
+  }
+  // after target layer il: its rows' contribution to fc (the chunk at `pos`, when it overlaps the window).
+  // mixed: hco_ holds the next layer's attention input, else the layer's output is read
+  void dfl_capture(int il, int T, int Mp, bool mixed = false) {
+    const auto it = std::find(dfl_tl_.begin(), dfl_tl_.end(), il);
+    if (it != dfl_tl_.end() && mixed != dfl_mixed(il)) return;  // (taken at the other place)
     if (it == dfl_tl_.end() || pos + T <= dfl_cap_lo_ || pos < dfl_cap_base_) return;
     const int v = (pos - dfl_cap_base_) / max_chunk, li = (int)(it - dfl_tl_.begin());
     if (v >= (int)dfl_acc_.size()) return;
     // (a prompt in passes of 8 rows, see forward: each pass at its rows of the chunk's accumulator)
     const int r = pos - dfl_cap_base_ - v * max_chunk;
     const int a32 = act32_for(false);
-    if (hp.hc) hc_mean(T);
+    if (hp.hc && !mixed) hc_mean(T);
     quant_rows(hp.hc ? hco_ : x_, hp.n_embd, Mp, T, a32);
     linear("dfl_fc", dfl_fc_[li], Mp, from(dfl_acc_[v], (size_t)r * hp.n_embd * 4), hp.n_embd, 0, li > 0 ? 1 : 0, a32);
   }
@@ -451,11 +464,12 @@
       {
         cl_kernel k = kernel("ops", "", "dfl_attn");
         int R = dfl_R_, st = start, rows = B, win = dfl_win_, nh = dfl_nh_, nkv = dfl_nkv_;
+        int causal = dfl_causal_ ? 1 : 0;
         if (win - 1 + rows > 4096 + 64)  // (dfl_attn keeps up to win - 1 context + rows scores in local memory)
           throw std::runtime_error("dfl_attn: window " + std::to_string(win) + " + " + std::to_string(rows) + " rows exceed its 4160 scores");
         if (win - 1 > R)  // (the context ring holds R positions: an older one would already be overwritten)
           throw std::runtime_error("dfl_attn: window " + std::to_string(win) + " is longer than the context ring (" + std::to_string(R) + ")");
-        set_args(k, 0, dfl_q_, dfl_k_, dfl_v_, D.rk, D.rv, R, st, rows, win, nh, nkv, dfl_o_);
+        set_args(k, 0, dfl_q_, dfl_k_, dfl_v_, D.rk, D.rv, R, st, rows, win, nh, nkv, dfl_o_, causal);
         size_t gws[2] = {128, (size_t)B * dfl_nh_}, lws[2] = {128, 1};
         run("dfl", k, 2, gws, lws);
       }
