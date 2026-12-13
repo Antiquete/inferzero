@@ -80,6 +80,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, three defaults from the owners' runs** (measured by them; the laptop's defaults are unchanged but for
+  the third):
+  - **Alchemist, Linux, the `xe` driver, MoE models: `ARC_BATCH` 64 -> 0** (`zrt::batch_for_model`, at every load;
+    the driver from sysfs, `plat::pci_driver`; not known: 64). Two A770s, both `xe` (#125), generation at 64 -> 0:
+    Qwen4 GSQ +19 %, the 3.6 35B +14-16 %, Qwen4 Q4_K_XL +9.8 %, Inkling 2 +3.7 %. Kept at 64: dense models (the 27B
+    -1.4 % at 0), Windows (the 27B -40.8 %), `i915` (an A750 gained 45 % from lists, #72). With it `gemv_v`'s types
+    take one row a sub-group there, the rule without lists since 2026-11-19, as in those runs.
+  - **Alchemist, `attn_fa`'s prompt chunks past 8,192 keys at `fz` 1** (`KindAttn::fa_fz_from`): jinjnjn's A770,
+    Linux, 8K flat, 16K +3.0 %, 32K +6.7 % (attention -17.6 %); lact-lab's on Windows the same at 8K and 16K. The same
+    bits.
+  - **Qwen4's fast mode, prompt chunks 4,096 -> 8,192 under `--ctx auto`** where that costs no context and no expert
+    on the GPU (`moe_big_chunk_model`): WitcherWanderer's Pro B70, 16K prompt 3,154 -> 3,344 tok/s (+6.0 %), every
+    expert cached in both, 1.19 GiB more. Precise mode: not timed, 4,096.
+
 - **2026-12-13, from the owners' runs on 2026.12.13.02: the one-token GEMV's window ahead on Alchemist's dense models;
   the fused HC quantization, `tile_probe` and a wrong start line removed:**
   1. `GpuDefaults::gemv_pf` is 1 (`-DGEMV_DB`) for dense models on Alchemist (`zero/gemm/kind_defaults.h`). An A770
