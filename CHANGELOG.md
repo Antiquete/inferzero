@@ -8,6 +8,13 @@
   on Alchemist cards (A770, A750, A580, A380) two generation steps also read their inputs ahead in better portions.
   The B-series, the B390 and the Arc 140T are not measured.
 
+- **Qwen4 and Flash Next: new text starts faster.** For every token they look up 16 rows of a ~11 GB table in the model
+  file, and a text the computer had not seen since its start read them from the SSD one by one: 49 s of a 15,000-token
+  prompt on two Arc B580s under Linux (Andr010-lang, #123). They are now asked for all at once, and the next part's
+  while the GPU works. On a Core Ultra 5 125H laptop a 10,000-token text's lookups took 2.0-2.5 s before and 0.6-1.5
+  after. Repeated text was never slow, so benchmarks did not show it. DeepSeek-V4.1's table is read the same way now,
+  not measured. The output is the same bit for bit.
+
 ## 2026-12-13: released as 2026.12.13.02
 
 - **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in
