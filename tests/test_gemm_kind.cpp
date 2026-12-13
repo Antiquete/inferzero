@@ -71,9 +71,13 @@ int main() {
       d(K::Xe2HPG, 2048).hc_down_wave && !d(K::Xe2HPG, 1280).hc_down_wave && !d(K::Xe2HPG, 1024).hc_down_wave &&
           !d(K::Xe2HPG, 0).hc_down_wave && !d(K::XeHPG, 4096).hc_down_wave && !d(K::XeLPG, 896).hc_down_wave);
   def("Inkling's GEMV window ahead and 3 keys at a time on Alchemist, the other kinds' as before",
-      d(K::XeHPG, 4096).ink_gemv_pf == 1 && d(K::XeHPG, 4096).ink_dec_kb == 3 && d(K::XeHPG, 4096).gemv_pf == 0 &&
+      d(K::XeHPG, 4096).ink_gemv_pf == 1 && d(K::XeHPG, 4096).ink_dec_kb == 3 &&
           d(K::Xe2HPG, 2048).ink_gemv_pf == d(K::Xe2HPG, 2048).gemv_pf && d(K::Xe2HPG, 2048).ink_dec_kb == 4 &&
           d(K::XeLPG, 896).ink_gemv_pf == d(K::XeLPG, 896).gemv_pf && d(K::XeLPG, 896).ink_dec_kb == 4);
+  def("the GEMV's window ahead on Alchemist's dense models, not its MoE models or the iGPUs",
+      d(K::XeHPG, 4096).gemv_pf == 1 && gemm::defaults_for(K::XeHPG, true, 4096, true).gemv_pf == 0 &&
+          d(K::Xe2HPG, 2048).gemv_pf == 1 && gemm::defaults_for(K::Xe2HPG, true, 2048, true).gemv_pf == 2 &&
+          d(K::XeLPG, 896).gemv_pf == 0 && d(K::XeLPGPlus, 1024).gemv_pf == 0);
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;
 }

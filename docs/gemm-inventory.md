@@ -1046,7 +1046,6 @@ the models' own paths and the switches added since. Each with its fate from the 
 | a model's own path: Flash Next | `ARC_FN_KV16` | stays hidden: test / log / profile |
 | a model's own path: Flash Next | `ARC_FN_PRECISE` | stays: a user option |
 | a model's own path: Flash Next | `ARC_HC_F32` | registry row |
-| a model's own path: Flash Next | `ARC_HC_UPQ` | catalog + tuner |
 | a model's own path: Flash Next | `ARC_HCF_NB` | catalog + tuner |
 | a model's own path: Flash Next | `ARC_HCF_ROWS` | catalog + tuner |
 | a model's own path: Flash Next | `ARC_QSA` | stays: a user option |
