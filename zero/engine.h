@@ -1158,9 +1158,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   //  the call's n in the same array, whose n-gram rows it may read in ahead; a hint, nothing else reads them)
   int prompt_more = 0;
   const std::vector<float>& forward(const int* tokens, int n) {
-    const int more = std::exchange(prompt_more, 0);
     deferred_ = false;  // (engine_compact.h: this call's head, if deferred, sets it again)
     TP_MIRROR(forward(tokens, n), TpMirror::kLogits, 0);
+    const int more = std::exchange(prompt_more, 0);  // (after the mirror: a layer split's earlier stages copy it there)
     if (!pp_last()) pp_out_->assign((size_t)n * hp.hce(), 0.0f);  // (a stage before the last: its rows, not logits)
     if (pos + n > ctx) throw std::runtime_error("context overflow");
     if (has_mtp) flush_mtp_pending();

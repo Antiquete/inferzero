@@ -409,9 +409,12 @@
   std::future<void> ple_ahead_;
   void ple_read_ahead(const int* tokens, int T) {
     if (!has_ple() || T <= 0) return;
-    ple_ahead_ = std::async(std::launch::async, [this, tk = std::vector<int>(tokens - 2, tokens + T), T] {
-      plat::prefetch_rows(ple_addr(tk.data() + 2, T, tk[1], tk[0]), ple_table_->nbytes / ple_table_->dims[1]);
-    });
+    try {
+      ple_ahead_ = std::async(std::launch::async, [this, tk = std::vector<int>(tokens - 2, tokens + T), T] {
+        plat::prefetch_rows(ple_addr(tk.data() + 2, T, tk[1], tk[0]), ple_table_->nbytes / ple_table_->dims[1]);
+      });
+    } catch (const std::system_error&) {  // (no thread to be had: the rows are read when they are needed)
+    }
   }
   // the PLE block on the residual streams (before the layer's first mixer): gates from the key / query match, then
   // the dilated causal conv over the normed gated values (history in the layer's state)
