@@ -261,7 +261,9 @@ elseif (Test-Path .\bin\test_route.exe) { Unit "MoE routing kernels (zero)" .\bi
 # with no rows yet passes, its forms printed to add them)
 if ($SkipGpu) { Skip "the spill list (each register spill named)" "-SkipGpu" }
 else {
-  Unit "the spill list (each register spill named)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_spill_budget.ps1", "-AllowNone") "spill_budget: \d+ model\(s\) checked, \d+ new or over"
+  Unit "the spill list (each register spill named)" (Get-Command powershell).Source `
+    @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_spill_budget.ps1", "-AllowNone") `
+    "spill_budget: \d+ model\(s\) checked, \d+ new or over"
 }
 
 if ($SkipGpu) {

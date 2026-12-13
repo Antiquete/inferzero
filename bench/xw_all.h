@@ -368,7 +368,8 @@ static int run_all(ClRt& cl, const std::string& src, bool emu, double peak, cons
     printf("  %-26s %8s %8s %9s %8s %6s  %s\n", "form", "binary", "spill", "ms", "TOPS", "% pk", "bits vs plain");
     for (const Cand* c : r) {
       const double t = ops1 * M / c->score[mi] / 1e9;
-      printf("  %-26s %5zu KB %6zu B %9.3f %8.1f %5.0f%%  %s\n", c->name.c_str(), c->bin / 1024, c->spill, c->score[mi], t,
+      printf("  %-26s %5zu KB %6zu B %9.3f %8.1f %5.0f%%  %s\n", c->name.c_str(), c->bin / 1024, c->spill,
+             c->score[mi], t,
              peak > 0 ? 100 * t / peak : 0.0,
              !s2 ? "(stage 2 not run)" : c->diff[mi] ? (std::to_string(c->diff[mi]) + " values differ").c_str() : "identical");
     }

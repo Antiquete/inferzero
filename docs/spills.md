@@ -133,6 +133,17 @@ even though it spills", "it applies for all cards"). It replaces the rule of 202
 - **The sweeps time every form** (since 2026-12-13; before, a spilling one was dropped untimed): `bench/gpu_sweep`
   (phases X and K) and `xw_peak --all` rank by time and print the spill beside it. `tests/test_spill_budget.ps1` lists a
   new spill and does not fail on it.
+- **Ruled out by a spill alone, never by a time** (the list of 2026-12-13; each needs its A B B A on that kind):
+  - Alchemist, the 27B's tile: `gemm_xw8` gate + up fused at 32 x 32 with work-groups of 4 x 4 (11 scratch accesses,
+    ocloc 26.40): on #125 as version D.
+  - The 140T: `moe_gateup_q` at 128 registers, a faster row in its own sweep, left out for 1,792 / 2,016 bytes (#127).
+  - B60 and B580: `gemm` at 128 registers, the same, for 768-4,288 bytes in its XMX forms.
+  - The 140T, Alchemist, Xe-LPG: the precise one-token expert tiles at 128 for the types `q2f_t1_fits128` leaves out
+    (`zero/gemm/strategies/expert.h`); `ARC_MOE_Q2F_GRF=fit` takes only those that fit, so a switch is missing.
+  - Xe-LPG and Alchemist: `hc_up1` with all stream rows loaded first (`-DHC_UPN`) for 2-8 rows.
+  - Every kind: `decode`'s unrolled requantization for Q2_K / Q4_K (Q5_K has it).
+  - Every kind with 256 registers: `ARC_SPILL_REBUILD` itself (below) builds a spilling 128 form again at 256 and
+    never times the two. `=0` against the default is the test, where a log has the "rebuilt at 256" line.
 - **Collected, not hunted:** every log the kit gathers carries the lines, and this table is regenerated from the issues
   before each step that fits kernels.
 - **The safety net at run time (2026-12-09, `ARC_SPILL_REBUILD`, on by default):** which forms spill depends on the

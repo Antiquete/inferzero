@@ -1157,7 +1157,8 @@ function Grf-Part([string]$m, [string]$base, [string]$label) {
     }
     if ($i -gt 30) { Write-Output ("({0} more kernels)" -f ($i - 30)) }
     if ($script:grfSpill.Count) {
-      $ex = (@($script:grfSpill.Keys | Sort-Object | ForEach-Object { "$_ ($($script:grfSpill[$_]) bytes)" }) -join ", ")
+      $ex = (@($script:grfSpill.Keys | Sort-Object |
+        ForEach-Object { "$_ ($($script:grfSpill[$_]) bytes)" }) -join ", ")
       Write-Output ("128 winners that spill at 128 (for information, bytes a thread): " + $ex)
       Grf-Log ("{0} | {1}: 128 winners that spill at 128: {2}" -f $m, $ph, $ex) @()
     }
