@@ -64,7 +64,7 @@ inline std::filesystem::path app_dir() {
       fs::rename(old, now, ec);
       if (ec) return old;
       // (the full paths some state files hold: a model package's path in last-model.txt, launcher.json, server.json,
-      //  the context cache's keys in zero\\ctx-auto.txt; matched in any case, as Windows paths are)
+      //  the context cache's keys in zero\ctx-auto.txt; matched in any case, as Windows paths are)
       for (const char* f : {"last-model.txt", "launcher.json", "server.json", "ctx-auto.txt", "zero/ctx-auto.txt"}) {
         const fs::path p = now / f;
         std::ifstream in(p, std::ios::binary);

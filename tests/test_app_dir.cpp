@@ -40,9 +40,17 @@ int main() {
   const fs::path marker = actual / "gpu_hang.txt";
   if (!fs::is_regular_file(marker)) return 6;
 
+  const fs::path ascii("inferzero-test-plain");
+  const fs::path ascii_sessions(ascii.string() + "/zero/sessions");
+  const fs::path ascii_prefix(ascii.string() + "/zero/prefix");
+  const fs::path ascii_context(ascii.string() + "/zero/ctx-auto.txt");
+  if (ascii_sessions != ascii / "zero" / "sessions") return 7;
+  if (ascii_prefix != ascii / "zero" / "prefix") return 8;
+  if (ascii_context != ascii / "zero" / "ctx-auto.txt") return 9;
+
   const std::string expected = "server.log";
   const std::string got = log.filename().string();
-  if (got != expected) return 6;
+  if (got != expected) return 10;
   std::error_code ec;
   fs::remove_all(root, ec);
   puts("test_app_dir: all passed");

@@ -24,7 +24,7 @@ inline bool is_expert_tensor(const std::string& name) {
   return name.find("_exps.weight") != std::string::npos;
 }
 inline std::string packages_dir() {
-  return plat::path_utf8(app_dir() / "zero" / "models");
+  return app_dir().string() + PLAT_SEP "zero" PLAT_SEP "models";
 }
 
 // ---- a GGUF v3 writer for the metadata (with the stored types) and tensors

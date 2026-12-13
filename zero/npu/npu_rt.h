@@ -104,7 +104,7 @@ struct Rt {
     if (zeContextCreate(drv, &cd, &ctx) != 0) return false;
     ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, 0, 0, 0, 0, 0};
     if (zeCommandListCreateImmediate(ctx, dev, &qd, &cl) != 0) return false;
-    cache_dir = app_dir() / "npu";  // (src/app_dir.h: %USERPROFILE%\\.inferzero)
+    cache_dir = app_dir() / "npu";  // (src/app_dir.h: %USERPROFILE%\.inferzero)
     return true;
   }
   // compiled graph of ir: from the blob cache when it holds one for this model text and compiler, else compiled (and
