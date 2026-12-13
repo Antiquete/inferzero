@@ -1,5 +1,83 @@
 # Potential bugs found
 
+## Open, 2026-12-14: the Qwen3.8 27B (GSQ-RCO IQ3_S) is over the KL limit on one text
+
+**What:** against an f32 reference on `tests/gemm_golden_prompt.txt` (999 positions), the mean KL is 0.0175 in the
+prompt path and 0.0347 in the decode path; the limit is 0.015. The top token without near-ties agrees at 98.9 % in
+both. A few single positions hold most of it, and their neighbours are clean (KL <= 0.002). It is not new:
+2026.12.13.02 gives the same bits. Found while checking splits (#184, catduckgnaf).
+
+| Against f32: mean KL / max / positions above 1 nat | prompt path | decode path |
+|---|---|---|
+| one GPU (125H, 2026.12.14.01) | 0.0175 / 9.28 / 1 | 0.0347 / 10.92 / 4 |
+| `ARC_TP_SIM=1 --gpus 2` | 0.0371 / 11.53 / - | 0.0249 / 9.15 / - |
+| `ARC_H8=1` | 0.0443 / 9.67 / 8 | - |
+| `ARC_H8=1 ARC_H8_Q2=1` (a second int8 pass) | 0.0151 / 5.21 / 2 | - |
+
+The split is not the cause: it is in the same range as one GPU.
+
+| Position (all read " the") | the text goes on | f32 | prompt path | decode path | with Q2 |
+|---|---|---|---|---|---|
+| 576 "took him to the" | " wheel" | " ledger" 0.51, "," 0.44 | " scale" 0.56 | "book" 0.82 | " ledger" 0.88 |
+| 600 "a little wider than the" | " one" | " mark" 0.49, " one" 0.18 | " last" 0.99 | " last" 0.99 | " last" 0.42 |
+| 823 "of their own, and the" | " teacher" | " checked" 0.34 | " iron" 0.54 | " iron" 0.89 | " iron" 0.92 |
+
+**The cause, as far as shown:** one int8 pass for the activations, with one scale per 256 values, and one channel of the
+residual far above the rest.
+- f32 itself is solid there: K and V rounded to f16 (`REF_KV16=1`) changes no position (KL 0.00000, the first 601).
+- f32 with the activations in int8, blocks of 256 (`REF_Q=all`), is as far off as the engine: 0.039 over 601 positions,
+  with breaks at 393, 522, 576 and 584. The positions that break depend on the exact rounding.
+- Channel 3994 of 5,120 is about 70 times the row's rms after the first blocks. After `attn_norm` it sets its block's
+  scale. At position 600 that one block of 256 holds 81-97 % of the rounding noise at the attention's input in layers
+  1-47. The noise is 2.9 % of the signal there; 1.0 % without that channel, and 1.0-1.2 % with scales per 32.
+- The noise alone is small: the residual stays within 1.4 % of f32 (relative L2) up to layer 30 in both paths. At these
+  positions the model amplifies it.
+  - 576, layers 31-54: the prompt path reaches 13 %, the decode path 97 %. Up to layer 30 the two are equally good, so
+    the decode path's larger KL here is which side it fell on, not a fault of its own.
+  - 600, layers 41-42: a switch. Channel 3456 goes to 93 (prompt) / 72 (decode) and 3994 falls from ~55 to 4 / 8; in
+    f32 they stay at 1 and 48. At layer 38 all four agree within a few percent. It looks like the model's mark for
+    a token that carries little (a "massive activation"), and this " the" lies at its threshold. The `REF_Q` run
+    moved the other way (3456 at 0.5), so it does not give the engine's " last".
+- **The fix's direction, in the reference only:** `REF_Q=all` again, but each block's largest value kept in f32 (a local
+  probe). Over the first 601 positions the mean KL falls from 0.0389 to 0.0093 (without the two largest positions
+  0.0208 -> 0.0025), the residual's error at layer 30 from 2.9 / 4.4 % (576 / 600) to 1.1 / 1.6 %, and both positions
+  get f32's token. The engine's own error in the first layers is already about half of `REF_Q`'s (0.35 against 0.76 %
+  after layer 0), so it should gain less than this.
+- **Other models have such a channel, at a fixed place** (`ARC_DUMP_ROWS`, the text's last token only; its size over the
+  row's rms at six depths): the 27B 3994 (18-71x), the Qwen3.5 9B 3994 too (10-61x), the 4B 0 (6-42x), the Qwen3.6 35B
+  1269 (15-37x). Qwen4 has none (its largest is 4-11x, and not always the same one).
+**Not explained yet:**
+- Position 823 stays wrong with two passes.
+- Whether both paths passing the threshold at 600 is chance or an error they share.
+
+**Next:**
+1. Which products of the decode path still use one scale per 256, and the attention's int8 q, K and V.
+2. The fix to try: the outlier channel, one fixed column a model, out of the int8 plane and its weight column added
+   exactly; or each block's largest value kept in f16. Cost against the second pass.
+3. How a fix is judged. One text cannot rank two ways of rounding: five of them gave 0.0175, 0.0249, 0.0347, 0.0371 and
+   0.0443 here, by which thresholds they crossed. So, before and after the change:
+   - the residual's error against f32 at layer 30, over all positions: steady, shows the noise itself;
+   - the KL limit (0.015) stays the gate for a merge: the mean over several texts, and beside it the number of
+     positions above 1 nat.
+4. New goldens and the owners' timings: it changes every model's bits.
+
+**The commands** (Windows; the laptop's GPU runs through `bench\gpu_guard.ps1`):
+
+```
+runz MODEL --text-file tests\gemm_golden_prompt.txt --dump-ids ids.txt
+$env:REF_ALL = 1; ref_forward MODEL @ids.txt ref.bin              # 40 minutes on a 125H, 1 GB
+$env:ARC_KL_FLIPS = 1; $env:ARC_KL_SHOW = 0                       # each position's KL, each other top token
+runz MODEL --text-file tests\gemm_golden_prompt.txt --ctx 1024 --kl-ref ref.bin                # the prompt path
+runz MODEL --text-file tests\gemm_golden_prompt.txt --ctx 1024 --kl-ref ref.bin --kl-decode    # the decode path
+$env:ARC_TP_SIM = 1; runz ... --kl-ref ref.bin --kl-decode --gpus 2                            # the split, both paths
+$env:REF_Q = "all"; ref_forward MODEL @ids601.txt ref-int8.bin    # f32 with the engine's int8 activations
+```
+
+The residual of one position after each block: `ARC_DUMP_ROWS=FILE` with the ids up to that position (two rows a block,
+after each half). `ref_forward` has the same for other models only (`REF_DUMP`); the Qwen path needs it added.
+
+## The review of 2026-10-31
+
 **Scope:** static review of the repository, plus an MSVC `/W4` syntax compile and `/analyze:only` pass. I did **not** start the server.
 **Date:** 2026-10-31
 
