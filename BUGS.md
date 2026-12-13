@@ -78,8 +78,8 @@ $env:REF_Q = "all"; ref_forward MODEL @ids601.txt ref-int8.bin    # f32 with the
 ```
 
 The residual of one position after each block: `ARC_DUMP_ROWS=FILE` with the ids up to that position (two rows a block,
-after each half). `ref_forward` has the same for other models only (`REF_DUMP`). The Qwen path's dump and the largest-value-exact probe
-(`REF_QOUT=1`) are on the branch `wip/ref-qwen-dump`, not for merging as they are.
+after each half). `ref_forward` has the same for other models only (`REF_DUMP`). The Qwen path's dump and the
+largest-value-exact probe (`REF_QOUT=1`) are on the branch `wip/ref-qwen-dump`, not for merging as they are.
 
 ## The review of 2026-10-31
 
