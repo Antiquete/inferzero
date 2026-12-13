@@ -10,6 +10,12 @@
   expert file in RAM (Inkling 9.6 GiB, Qwen3.6 35B UD-IQ4_XS 14.7 GiB): use it with `ARC_XRAM_GB` at least that size and
   `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1` (skipzx-lab).
 
+- **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
+  tok/s, a 4K prompt 1,006 -> 1,052. On a Core Ultra 5 125H laptop: a 512-token prompt 143.5 -> 147.6 tok/s, 4K
+  254 -> 269, 16K 197 -> 206; generation unchanged. One prompt step now does its sums in larger blocks, on every GPU;
+  on Alchemist cards (A770, A750, A580, A380) two generation steps also read their inputs ahead in better portions.
+  The B-series, the B390 and the Arc 140T are not measured.
+
 ## 2026-12-13: released as 2026.12.13.02
 
 - **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in

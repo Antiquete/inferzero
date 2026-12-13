@@ -115,6 +115,40 @@ That property is what every speed change is held to:
     (`ARC_XRAM_GB=11`), Qwen3.6 UD-IQ4_XS 14.7 GiB (`ARC_XRAM_GB=18`); plus 256 visits x (1 + 3 x the experts a token) ints of host
     memory for the expert lists (25 KB at 8 experts a token). With a tier smaller than the expert file the switch changes nothing.
 
+- **2026-12-13, Inkling 2: the prompt's controller register-blocked; on Alchemist the GEMV's window ahead and 3 keys at
+  a time** (skipzx-lab, PR #180). The same output bit for bit:
+  1. `ink_ctrl_fused_t` (`zero/kernels/ops_inkling.cl`): each work-item computes 8 rows x 2 outputs (`ICT_RT`,
+     `ICT_RE`), so a step's local values are loaded once for 16 sums. Every GPU, chunks of more than 8 rows. Local
+     memory 12.5 -> 49.9 KB a work-group.
+  2. The one-token GEMVs read a window ahead on Alchemist (`ink_gemv_pf`, `zero/gemm/kind_defaults.h`). Other models
+     there keep no reads ahead. `ARC_GEMV_DB=0`: off.
+  3. `ink_attn_dec` loads 3 keys at a time on Alchemist instead of 4 (`ink_dec_kb`, the same file).
+     `ARC_INK_ATTN_DEC_KB=4`: as before.
+
+  | tok/s | before | after |
+  |---|---|---|
+  | A770, GSQ-RCO IQ3_S, pp4096 (alternated twice) | 1,008.4 / 1,004.3 | 1,054.9 / 1,049.7 |
+  | ... tg128 after 4K | 39.41 / 39.46 | 41.01 / 41.00 |
+  | ... pp512 / tg128 after 512 (one run each) | 867.2 / 40.51 | 900.0 / 42.10 |
+  | Core Ultra 5 125H, UD-IQ4_XS, A B B A: pp512 | 143.5 / 143.4 | 147.7 / 147.6 |
+  | ... pp4096 | 254.2 / 254.9 | 269.2 / 269.5 |
+  | ... pp16384 (with `--prof`) | 196.9 / 197.1 | 205.8 / 205.8 |
+  | ... tg128 after 512 | 13.14 / 13.18 | 13.14 / 13.16 |
+  | ... tg128 after 4K | 11.86 / 11.86 | 11.86 / 11.86 |
+
+  - The controller's time a pass: the 125H 272 -> 170 ms at 512, 2,140 -> 1,279-1,330 at 4K, 8,562 -> 5,121 at 16K
+    (`moe_gateup` the same within 1.5 % in every pair); the A770 351 -> 167 ms at 4K. Other blocks there: 2 x 2 213,
+    4 x 2 243, 4 x 4 181, 8 x 1 322 ms.
+  - The A770's two values, each alternated twice: the window ahead 40.00 / 40.09 -> 41.39 / 41.37 tok/s after 512
+    (`ARC_GEMV_PF=1` 40.36; `ARC_GEMV_DEEP=4` / `8` 39.17 / 38.09, which spill there); 3 keys
+    `ink_attn_dec` 263 -> 231 ms over 128 tokens (2 is slower, 6 spills).
+  - Logits equal bit for bit. The 125H: 300 tokens plain and `--dspark`, and a 45 KB prompt + 32 tokens. The A770
+    (skipzx-lab): the code prompt + 64 tokens, and 4,096 tokens + 8.
+  - Spills, ocloc 26.40, `ink_ctrl_fused_t` and `ink_attn_dec`: 0 scratch messages on dg2-g10, mtl-h, arl-h, lnl-m,
+    bmg-g21, bmg-g31, ptl-h and dg1. The GEMV's window form on dg2-g10 was not compiled here. Launches unchanged (1,555 a
+    token, 2,341 a 512 chunk).
+  - Not measured: the B-series, B390, 140T, 140V.
+
 - **2026-12-13, `attn_fa`'s prompt chunks past 4,096 keys at `fz` 1 again on Xe-LPG** (`KindAttn::fa_fz_from`,
   `AttnPlan::fa_fz_of`, `zero/gemm/`):
   - A regression in release 2026.12.13.01 (44529256, every prompt chunk at `fz` 16), which was timed on Qwen4 at 4K
