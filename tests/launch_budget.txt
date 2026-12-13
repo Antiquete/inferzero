@@ -43,7 +43,7 @@ Inkling-2-Mini-UD-IQ4_XS.gguf	Intel(R) Arc(TM) Graphics 0x7d55	1555	385	2341	-	1
 # f32 activations for them; with ARC_HC_W8=0 the chunk is 1,888 / 7,887,806,976 as before). The prompt +10 % precise,
 # +7.6 % fast at pp4096 on this laptop despite the launches (fix/q4-laptop).
 # 2026-12-12: 774 -> 856 a token, the 512 chunk 2,128 -> 2,129: on Xe-LPG the HC mixers' block input is quantized by a
-# launch of its own again (ARC_HC_UPQ off by default there: two launches a layer more). Raised on purpose: the fused
+# launch of its own again (two launches a layer more; the only form since 2026-12-13). Raised on purpose: the fused
 # form's last work-group needs fences (#125), and the separate launch is faster on this laptop, +1.7 % plain, +2.6 %
 # with --mtp (fix/last-group-release).
 Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf	Intel(R) Arc(TM) Graphics 0x7d55	856	403	2129	-	2 3 1 4 6 8 7	9093632	6005613056	3520

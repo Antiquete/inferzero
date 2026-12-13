@@ -94,42 +94,25 @@
       const uint64_t res_b = (uint64_t)4 * W * T, nw_b = (uint64_t)4 * W, part_b = (uint64_t)4 * 8 * n * T;
       launch_bytes(raw_bytes(down) + res_b + nw_b + part_b + (cmb ? (uint64_t)4 * E : 0));
       run("hc_down1", k1, 2, g1, l1);
-      // (ARC_HC_UPQ=1, the default until 2026-12-13 (xe2_hc_upq, zero/xe2/engine_xe2.h): the block input's quantization
-      //  inside hc_up1, -DHC_UPQ, one launch fewer a mixer, bit-identical; else the separate quant_rows. The fused
-      //  form's --prof-gen share (a B60: 54 % of the bandwidth against the separate pair's 68 %) is fences and
-      //  barriers, ~7.7 us a launch, not bytes; plain steps were a wash there,
-      //  docs/lessons-intel-arc-igpu.md, 2026-12-09)
-      const bool upq = xe2_hc_upq() && E % 256 == 0;
       // (ARC_HC_UPN, 2026-12-07: hc_up1 with every stream's row loaded before the reductions, -DHC_UPN; bit for bit.
       //  Single tokens only: with 8 rows and Q8S its HC x 8 sums spill on mtl / dg2-g10 (60 scratch messages, ocloc
       //  26.24); the verification passes keep the other form, the same sums. On by default since 2026-12-07 with
-      //  ARC_HC_UPQSG and ARC_HC_RINV (faster on the laptop's Xe-LPG, a B580 and a B390, see hc_combine); =0 off)
+      //  ARC_HC_RINV (faster on the laptop's Xe-LPG, a B580 and a B390, see hc_combine); =0 off)
       static const bool upn_env = !getenv("ARC_HC_UPN") || atoi(getenv("ARC_HC_UPN")) != 0;
-      std::string upn = upn_env && HC <= 8 && T == 1 ? " -DHC_UPN=" + std::to_string(HC) : std::string();
-      // (ARC_HC_UPQSG, 2026-12-07: the fused quantization's rows over the last work-group's sub-groups, -DHC_UPQ_SG;
-      //  bit for bit. On by default since 2026-12-07; =0 off)
-      static const bool upqsg_env = !getenv("ARC_HC_UPQSG") || atoi(getenv("ARC_HC_UPQSG")) != 0;
-      if (upqsg_env && upq) upn += " -DHC_UPQ_SG";
+      const std::string upn = upn_env && HC <= 8 && T == 1 ? " -DHC_UPN=" + std::to_string(HC) : std::string();
       // (hc_up1 with the shape for one row only: built so for 3-8 rows it spilled on the laptop's driver, 1,056-4,224
       //  bytes a thread, F32 and Q8S alike; hc_down1 did not at any row count)
-      cl_kernel k2 = kernel("ops", rt + hc_weight_defs(up) + upn + (upq ? " -DHC_UPQ " + h8f_defs_ : std::string()) +
-                                       (T == 1 ? shp : std::string()) + cmbd, "hc_up1");
+      cl_kernel k2 = kernel("ops", rt + hc_weight_defs(up) + upn + (T == 1 ? shp : std::string()) + cmbd, "hc_up1");
       set_args(k2, 0, x_, rr, normw, hc_rinv_, hc_xn_, n, hc_lo_, lr, kp, e, hc, up.raw, hco_);
-      if (upq) {
-        if (!hc_cnt_) {
-          const std::vector<int> z((size_t)E / 256, 0);
-          hc_cnt_ = buf(z.size() * sizeof(int), z.data());
-        }
-        int mm = Mp, a32 = act32;
-        set_args(k2, 13, mm, aq_, asc_, absum_, a32, hc_cnt_);  // (after hc_up1's 13 arguments)
-      }
-      if (cmb) set_args(k2, upq ? 19 : 13, hc_cw_);  // (the streams' combine weights, hc_down1 wrote them)
+      if (cmb) set_args(k2, 13, hc_cw_);  // (the streams' combine weights, hc_down1 wrote them)
       size_t g2 = (size_t)256 * ((E + 15) / 16), l2 = 256;
-      launch_bytes(raw_bytes(up) + part_b + res_b + nw_b + (uint64_t)4 * E * T + (upq ? (uint64_t)Mp * E : 0) +
-                   (cmb ? res_b : 0));
+      launch_bytes(raw_bytes(up) + part_b + res_b + nw_b + (uint64_t)4 * E * T + (cmb ? res_b : 0));
       run("hc_up1", k2, 1, &g2, &l2);
       rd_bytes += raw_bytes(down) + raw_bytes(up);
-      if (!upq) quant_rows(hco_, E, Mp, T, act32);
+      // (a launch of its own: inside hc_up1 the last work-group to finish quantized a superblock, with fences and a
+      //  counter, slower on every kind measured: a B60 7 %, a B70 7.2 %, 3 B50s 3.6 %, the laptop 1.7 %; removed
+      //  2026-12-13, docs/before-after.md)
+      quant_rows(hco_, E, Mp, T, act32);
       return;
     }
     // (ARC_HC_W8=1, 2026-12-08, opt-in: where the mixers take f32 (Qwen4's both modes, hc_bf16()) and their rows are
@@ -261,7 +244,7 @@
     int l = ld, off = hp.hc_lr, e = hp.n_embd, hc = hp.hc_n;
     // (ARC_HC_RINV, 2026-12-07: up to 8 rows, the next mixer's streams' 1 / rms computed here, hc_combine_rms, as
     //  hc_down1's prologue computes them: bit for bit; the next hc_mix that names this tag uses them, -DHC_RINV.
-    //  On by default since 2026-12-07, with ARC_HC_UPN and ARC_HC_UPQSG: the three together, the same tokens, measured
+    //  On by default since 2026-12-07, measured with ARC_HC_UPN and a third form since removed: the same tokens,
     //  faster on three kinds: the laptop's Xe-LPG +3.6 % tok/s (Qwen4 precise, off / on / on / off); a B580 the mixer kernels' time
     //  -23 % (#123); a B390 with slow RAM 14.7 -> 20.3 tok/s (#126). =0 turns each off)
     static const bool rinv_env = !getenv("ARC_HC_RINV") || atoi(getenv("ARC_HC_RINV")) != 0;

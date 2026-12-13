@@ -724,12 +724,9 @@
   // (from load_head: the head's raw rows on the host, the type they were uploaded in)
   void load_draft_head(uint32_t type, const uint8_t* data, size_t nbytes, int full_vocab = 0) {
     if (tp_on()) return;  // (a split drafts from each shard's slice of the main head, mtp_draft_split)
-    int want = mtp_vocab_env();
+    const int want = mtp_vocab_env();
+    if (want <= 0) return;  // (the full head drafts)
     const int V = full_vocab > 0 ? full_vocab : lm_head_.N;
-    if (tp_on() && !want) {
-      want = draft_vocab_file(V).empty() ? V : 32768;
-      if (want == V) zlog::eprintf("inferzero: tensor split MTP drafts from the full %d-token head (no reduced-vocabulary list)\n", V);
-    }
     if (!opt.mtp || hp.gemma || V <= 0 || draft_head_on()) return;
     const int N = std::min(V, (want + 63) / 64 * 64);  // (whole groups of 64 rows: the GEMV's row groups)
     std::vector<char> in(V, 0);

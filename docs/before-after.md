@@ -80,6 +80,36 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, from the owners' runs on 2026.12.13.02: the one-token GEMV's window ahead on Alchemist's dense models;
+  the fused HC quantization, `tile_probe` and a wrong start line removed:**
+  1. `GpuDefaults::gemv_pf` is 1 (`-DGEMV_DB`) for dense models on Alchemist (`zero/gemm/kind_defaults.h`). An A770
+     (lact-lab, Windows, driver 32.0.101.9175, #125), `ARC_GEMV_DB=1` against the default, the same logits:
+
+     | tg128 tok/s | before | after |
+     |---|---|---|
+     | Qwen3.5 9B UD-Q4_K_XL, sweep | 53.81 | 55.45 |
+     | ... checked again | 53.97 | 55.32 |
+     | Qwen3.8 27B GSQ-RCO IQ3_S, sweep (the drift row 23.64) | 23.57 | 23.84 |
+
+     - MoE models keep no reads ahead there: not measured, but for Inkling 2 (its own value, below).
+     - Spills, ocloc 26.40 dg2-g10, `gemv` at 1, 2 and 4 rows, alone and with gate + up in one launch: 0 scratch
+       messages with the window for Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K and IQ3_S. The two-pass form spills with it
+       (Q5_K 7 / 24 / 93), and so do tiled IQ3_S rows (71 at 4): `plan_gemv` leaves both without it.
+  2. `hc_up1 -DHC_UPQ`, `ARC_HC_UPQ` and `ARC_HC_UPQSG` are gone; `quant_rows` is always a launch of its own. Qwen4,
+     the fused form against it: a Pro B70 90.81 / 90.80 -> 97.06 / 97.72 tok/s (WitcherWanderer, #122), a Pro B60 +7 %
+     (the entry of 2026.12.13.02 below), three Pro B50s +3.6 % (#124), an A770 equal (#125).
+  3. `bench/tile_probe` is gone. A B70 was lost 360 s into its first indirect launch
+     (`zeCommandListAppendLaunchKernelIndirect`, the group count written by a kernel just before); the same test ran
+     on the laptop. Why is not known. Its other rows had answered the question: 32 launched tiles cost the same as the
+     8 with work (29.50 / 29.56 us), so the engine needs no indirect launch.
+  4. `load_draft_head` returns at once where `ARC_MTP_VOCAB` is not set: it printed "drafts from 0 of the 248320
+     tokens" and made an empty buffer. Drafting used the whole head before and after.
+
+  - Bit for bit on the laptop, before against after: 129 rows of logits (the last prompt token and
+    128 steps after a 5,000-byte text, the same SHA-256) of Qwen4 UD-IQ4_XS precise and fast, each plain and with
+    `--mtp`, the Qwen3.6 35B UD-IQ4_XS with `--mtp`, and the 9B and the 27B with `ARC_GEMV_DB=1` against without.
+  - `hc_up1` from both sources on random inputs (`bench/hc_up1_check`): 8 of 8 runs identical.
+
 - **2026-12-13, Inkling 2: the prompt's controller register-blocked; on Alchemist the GEMV's window ahead and 3 keys at
   a time** (skipzx-lab, PR #180). The same output bit for bit:
   1. `ink_ctrl_fused_t` (`zero/kernels/ops_inkling.cl`): each work-item computes 8 rows x 2 outputs (`ICT_RT`,
@@ -148,7 +178,7 @@ That property is what every speed change is held to:
   - The B60's median step: 15.1 -> 14.2 ms precise, 12.8-12.9 -> 11.9 ms fast; its prompt speed is the same. The
     laptop has had the separate launch since 2026-12-12 (+1.7 % plain, +2.6 % drafted).
   - `hc_down_wave` is on for the B-series above 1,280 hardware threads only. `ARC_HC_UPQ=1` (the fused form) stays
-    until a B70 and an A770 have measured the separate launch.
+    until a B70 and an A770 have measured the separate launch (both have; removed, the entry above).
   - Cost: two launches a layer more where the fused form was the default.
   - Not measured: the A770, B580, B50, B390, 140T and 140V; for the quantization the B70 too.
   - Logits equal bit for bit on the laptop, the fused form against the default, with `ARC_HC_DOWN_WAVE` 0 and 1:
