@@ -46,12 +46,16 @@ residual far above the rest.
 - **Other models have such a channel, at a fixed place** (`ARC_DUMP_ROWS`, the text's last token only; its size over the
   row's rms at six depths): the 27B 3994 (18-71x), the Qwen3.5 9B 3994 too (10-61x), the 4B 0 (6-42x), the Qwen3.6 35B
   1269 (15-37x). Qwen4 has none (its largest is 4-11x, and not always the same one).
+- **The attention's int8 is not the main part:** `REF_Q=all` with q, K and V in int8 and P in 8 bits too (`REF_ATTQ`,
+  `REF_ATTQV`, `REF_ATTP`) gives the same error up to layer 30 (2.9 / 4.5 % against 2.9 / 4.4 %) and a mean KL of 0.0441
+  against 0.0389, over 601 positions. It does not give " last" at 600 either.
+
 **Not explained yet:**
 - Position 823 stays wrong with two passes.
 - Whether both paths passing the threshold at 600 is chance or an error they share.
 
 **Next:**
-1. Which products of the decode path still use one scale per 256, and the attention's int8 q, K and V.
+1. Which products still use one scale per 256, in the prompt path and in the decode path.
 2. The fix to try: the outlier channel, one fixed column a model, out of the int8 plane and its weight column added
    exactly; or each block's largest value kept in f16. Cost against the second pass.
 3. How a fix is judged. One text cannot rank two ways of rounding: five of them gave 0.0175, 0.0249, 0.0347, 0.0371 and
@@ -74,7 +78,8 @@ $env:REF_Q = "all"; ref_forward MODEL @ids601.txt ref-int8.bin    # f32 with the
 ```
 
 The residual of one position after each block: `ARC_DUMP_ROWS=FILE` with the ids up to that position (two rows a block,
-after each half). `ref_forward` has the same for other models only (`REF_DUMP`); the Qwen path needs it added.
+after each half). `ref_forward` has the same for other models only (`REF_DUMP`). The Qwen path's dump and the largest-value-exact probe
+(`REF_QOUT=1`) are on the branch `wip/ref-qwen-dump`, not for merging as they are.
 
 ## The review of 2026-10-31
 
