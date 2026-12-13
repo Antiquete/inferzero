@@ -131,11 +131,11 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 ## Kernels sent in lists (`ARC_BATCH=64`)
 
 - **What it does:** A token's kernels sent to the GPU in recorded lists instead of one by one.
-- **Default:** 64 on Alchemist (Windows and Linux), off elsewhere.
+- **Default:** 64 on Alchemist (off for MoE models under Linux with the xe driver, since 2026-12-13) and the Arc 140T / 130T, off elsewhere.
 - **Best for:** alchemist.
 - **Cost:** none.
 - **Output:** the same, bit for bit.
-- **Measured:** an A750 on Linux (i915): the 4B 46.0 -> 66.6 tok/s, with MTP 68.4 -> 88.5 (hakangit, #72); an A770 on Linux (xe): no change (skipzx-lab, #45); two A770s on Windows 12.7 -> 21.6.
+- **Measured:** an A750 on Linux (i915): the 4B 46.0 -> 66.6 tok/s, with MTP 68.4 -> 88.5 (hakangit, #72); an A770 on Linux (xe): no change (skipzx-lab, #45), its MoE models 4-19 % slower with it (#125); two A770s on Windows 12.7 -> 21.6.
 - **More:** [docs/xe2-tuning.md](xe2-tuning.md), stable.
 
 ## Gate and up in one launch (`ARC_GEMV_GU=1`)
@@ -175,7 +175,7 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 
 ## Larger MoE prompt chunks (`ARC_MOE_BIG_CHUNK=1`)
 
-- **What it does:** A standard MoE model's prompt in chunks of 16,384 tokens where that keeps the same context and every expert the GPU held (by default 8,192 by the same rule; off: 4,096).
+- **What it does:** A standard MoE model's prompt (also Qwen4's in fast mode) in chunks of 16,384 tokens where that keeps the same context and every expert the GPU held (by default 8,192 by the same rule; off: 4,096).
 - **Default:** auto (8,192 where it costs nothing).
 - **Best for:** moe, igpu-xe2.
 - **Cost:** none where it applies: a chunk that would cost context or experts is not taken.
