@@ -88,7 +88,8 @@ One setup per block: open the one you want. Speeds are in tokens a second. Every
 brackets; generation (tg) over 256 tokens, plain and with the model's drafters; KL against an f32 reference on 480
 tokens (0 = identical; every model is held under 0.015). Every number marked * is from 2026-11-09, not measured again.
 The others are the lowest and highest of 2 or more runs on 2026-12-13, with 2026.12.13.01 or .02; the precise Qwen4
-prompts are from .02's code. This laptop has a fast and a slow state 10-20 % apart with the same program; the cause is not known.
+prompts are from .02's code. This laptop has a fast and a slow state 10-20 % apart with the same program; the cause is
+not known.
 
 | Model | pp 8K (wait) | pp 32K (wait) | pp 131K (wait)* | tg | tg with drafting | KL vs f32* |
 |---|---|---|---|---|---|---|
