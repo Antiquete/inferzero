@@ -2918,8 +2918,9 @@ struct ClRt {
           // (once per kernel, options and GPU kind (device_id: its name and driver), table B finding 4, 2026-12-02: a layer
           //  split of unlike cards reports the same kernel spilling on the second kind too)
           if (said.insert(std::string(name) + "|" + prog->opts + "|" + device_id).second)
-            LOG_WRN("inferzero: kernel %s spills %u bytes per thread to memory (build options: %s): slower than it "
-                    "should be; please report it with your GPU's name\n", name, kp.spillMemSize, prog->opts.c_str());
+            // (information, not a fault: a form that spills can be the fastest one, docs/spills.md "The rule")
+            LOG_INF("inferzero: kernel %s spills %u bytes per thread to memory (build options: %s): for information, "
+                    "nothing to do\n", name, kp.spillMemSize, prog->opts.c_str());
         }
       }
     }

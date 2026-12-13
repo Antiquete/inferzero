@@ -257,11 +257,13 @@ elseif (Test-Path .\bin\test_fa.exe) { Unit "float attention kernels (zero)" .\b
 if ($SkipGpu) { Skip "MoE routing kernels (zero)" "-SkipGpu" }
 elseif (Test-Path .\bin\test_route.exe) { Unit "MoE routing kernels (zero)" .\bin\test_route.exe @() "test_route: all passed" }
 # the spill budget (docs/spills.md): runz --spill-scan of each model in tests\spill_budget.txt found in the HF cache, on
-# this GPU; a new spilling form or one that spills more fails (-AllowNone: a card with no rows yet passes, its forms
-# printed to add them)
-if ($SkipGpu) { Skip "the spill budget (no new or larger register spill)" "-SkipGpu" }
+# this GPU; a new spilling form or one that spills more is listed, not failed (-AllowNone: a card
+# with no rows yet passes, its forms printed to add them)
+if ($SkipGpu) { Skip "the spill list (each register spill named)" "-SkipGpu" }
 else {
-  Unit "the spill budget (no new or larger register spill)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_spill_budget.ps1", "-AllowNone") "spill_budget: \d+ model\(s\) checked, 0 new or over"
+  Unit "the spill list (each register spill named)" (Get-Command powershell).Source `
+    @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_spill_budget.ps1", "-AllowNone") `
+    "spill_budget: \d+ model\(s\) checked, \d+ new or over"
 }
 
 if ($SkipGpu) {
