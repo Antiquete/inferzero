@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-13, after 2026.12.13.01 (unreleased)
+## 2026-12-13: released as 2026.12.13.02
 
 - **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in
   the precise mode (the default).** They are back to their earlier speed: on a Core Ultra 5 125H, a 32K prompt
