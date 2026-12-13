@@ -98,6 +98,9 @@ That property is what every speed change is held to:
   - Not measured: the A770, B580, B50, B390, 140T and 140V; for the quantization the B70 too.
   - Logits equal bit for bit on the laptop, the fused form against the default, with `ARC_HC_DOWN_WAVE` 0 and 1:
     Qwen4 UD-IQ4_XS, precise and fast, plain and `--mtp`, 128 tokens after `tests/draft_prompt_code.txt`.
+  - Spills, ocloc 26.40, `hc_up1` without `-DHC_UPQ` and its `hc_down1`: 0 scratch messages in 96 builds (the four
+    weight forms; one row, one row with the combine, 4 and 8 rows; dg2-g10, arl-h, lnl-m, bmg-g21, bmg-g31, ptl-h).
+  - The laptop's launches a token: unchanged (856), the launch budget 0 over on six models.
 
 - **2026-12-13, Inkling 2: inputs loaded ahead in three kernels, the depth mix in two launches** (skipzx-lab, #171;
   `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Every GPU, the same output bit for bit:

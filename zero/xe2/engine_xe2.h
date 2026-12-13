@@ -86,9 +86,10 @@
   // of 512 keep form 0 everywhere. ARC_H8N_FORM=0 / 1 / 2 sets the form on any GPU
   bool xe2_h8n_form2(int hb) const { return hb >= 1024 && (cl_.sg8 || h8_dp4a_); }
   // ---- the HC mixers' block input (Qwen4, Flash Next; 1-8 rows) quantized by a launch of its own on every kind
-  // since 2026-12-13 (Xe-LPG since 2026-12-12). Inside hc_up1 (-DHC_UPQ) the last work-group reads what the others wrote, so it needs
-  // fences and a counter: slower on the laptop (1.7 % plain, 2.6 % drafted) and on a B60 (7 %, #121). Bit for bit
-  // either way. ARC_HC_UPQ=1: the fused form, kept until a B70 and an A770 have measured the separate one
+  // since 2026-12-13 (Xe-LPG since 2026-12-12). Inside hc_up1 (-DHC_UPQ) the last work-group reads what the
+  // others wrote, so it needs fences and a counter: slower on the laptop (1.7 % plain, 2.6 % drafted) and on a B60
+  // (7 %, #121). Bit for bit either way. ARC_HC_UPQ=1: the fused form, kept until a B70 and an A770 have measured
+  // the separate one
   bool xe2_hc_upq() const {
     static const bool on = getenv("ARC_HC_UPQ") && atoi(getenv("ARC_HC_UPQ")) != 0;
     return on;

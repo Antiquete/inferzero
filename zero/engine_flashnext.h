@@ -97,7 +97,8 @@
       // (ARC_HC_UPQ=1, the default until 2026-12-13 (xe2_hc_upq, zero/xe2/engine_xe2.h): the block input's quantization
       //  inside hc_up1, -DHC_UPQ, one launch fewer a mixer, bit-identical; else the separate quant_rows. The fused
       //  form's --prof-gen share (a B60: 54 % of the bandwidth against the separate pair's 68 %) is fences and
-      //  barriers, ~7.7 us a launch, not bytes; plain steps were a wash there, docs/lessons-intel-arc-igpu.md, 2026-12-09)
+      //  barriers, ~7.7 us a launch, not bytes; plain steps were a wash there,
+      //  docs/lessons-intel-arc-igpu.md, 2026-12-09)
       const bool upq = xe2_hc_upq() && E % 256 == 0;
       // (ARC_HC_UPN, 2026-12-07: hc_up1 with every stream's row loaded before the reductions, -DHC_UPN; bit for bit.
       //  Single tokens only: with 8 rows and Q8S its HC x 8 sums spill on mtl / dg2-g10 (60 scratch messages, ocloc
