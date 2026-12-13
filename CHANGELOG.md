@@ -8,6 +8,10 @@
   on Alchemist cards (A770, A750, A580, A380) two generation steps also read their inputs ahead in better portions.
   The B-series, the B390 and the Arc 140T are not measured.
 
+- **The tuning sweeps time every kernel form now, those that keep values in memory ("spill") too.** `bench/gpu_sweep`
+  (phases X and K) and `xw_peak --all` dropped such forms untimed; the fastest wins now, with its spill printed beside
+  the time. A sweep from before this may have missed a faster form on your card.
+
 - **The log's "kernel ... spills N bytes per thread" line is information now, not a warning.** It only says that a GPU
   kernel keeps some values in memory. The answers are right, and that form can be the fastest one for your card, so
   there is nothing to do or report. A form that spills may now be a default where cards measure it faster.
