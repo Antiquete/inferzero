@@ -2,6 +2,10 @@
 
 ## 2026-12-13, after 2026.12.13.02 (unreleased)
 
+- **Qwen4 and Flash Next: restore single-GPU `--mtp` hidden-row sizing.** The split-only hidden-width fallback no longer forces
+  one-GPU MTP rows to the embedding width.
+- **Split MTP: inline the final head quantization and vocabulary projection.**
+
 - **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
   tok/s, a 4K prompt 1,006 -> 1,052. On a Core Ultra 5 125H laptop: a 512-token prompt 143.5 -> 147.6 tok/s, 4K
   254 -> 269, 16K 197 -> 206; generation unchanged. One prompt step now does its sums in larger blocks, on every GPU;

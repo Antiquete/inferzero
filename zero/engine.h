@@ -2600,14 +2600,6 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 #include "xe2/engine_moe_xw.h"  // (the expert GEMMs on XMX from the raw rows, ARC_MOE_RG_XMX: the plan's X1)
 #include "engine_moe.h"  // (Mixture-of-experts FFN (qwen35moe, Flash Next, Gemma 4 26B))
 
-  // Quantized vocabulary head shared by regular rows and split MTP drafts. Callers that already produced quantized rows
-  // keep their exact path; the split HC drafter quantizes its received row here before the same lm_head operation.
-  void head_quant_linear(const char* name, const GpuWeight& H, int nl, bool quantize, cl_mem src, int K, int Mp, int T,
-                         int act32) {
-    if (quantize) quant_rows(src, K, Mp, T, act32);
-    linear(name, H, 16, logits_, nl, 0, 0, true);
-  }
-
   // Final norm of rows [r0, r0 + n) of x_ (per-32 layout, as the GEMVs expect; the f32 rows are also written to
   // `hout` when given), then the lm_head: logits_ row i belongs to x_ row r0 + i.
   // (hw: another head than lm_head_, the drafts' reduced one (ARC_MTP_VOCAB, engine_drafters.h); its N logits a row)
@@ -2629,7 +2621,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, x_, hout, (size_t)r0 * W4, 0, (size_t)n * W4, 0, nullptr, nullptr));
       }
       hc_mix(out_hc_norm_, out_hc_down_, out_hc_up_, n, 16, 1, r0, 2 * hp.n_layer - 1);  // (after the last FFN combine)
-      head_quant_linear(hw ? "lm_head_draft" : "lm_head", H, nl, false, nullptr, 0, 0, 0, 0);
+      linear(hw ? "lm_head_draft" : "lm_head", H, 16, logits_, nl, 0, 0, true);
       cur_T_ = saved;
       return;
     }
@@ -2641,7 +2633,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     //  sums written, and the f32 rows to hout when asked)
     launch_bytes((uint64_t)n * E * 4 + (uint64_t)E * 4 + (uint64_t)n * (E + E / 32 * 4 + E / 16 * 2 + (hout ? (uint64_t)E * 4 : 0)));
     run("rmsnorm_quant", k_rmsnorm_, 2, gws, lws);
-    head_quant_linear(hw ? "lm_head_draft" : "lm_head", H, nl, false, nullptr, 0, 0, 0, 0);
+    linear(hw ? "lm_head_draft" : "lm_head", H, 16, logits_, nl, 0, 0, true);
     if (hp.inkling) ink_mask_logits(n, nl);  // (the head's rows past the vocabulary)
     cur_T_ = saved;
   }

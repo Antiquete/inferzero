@@ -863,7 +863,9 @@
           const int saved_T = cur_T_;
           cur_T_ = 1;
           CL_CHECK(clEnqueueWriteBuffer(cl_.queue, hco_, CL_TRUE, 0, (size_t)E * 4, mtp_row_scratch_.data(), 0, nullptr, nullptr));
-          head_quant_linear("lm_head", lm_head_, n_logits(), true, hco_, E, 16, 1, 1);
+          // These are head_rows' last steps.
+          quant_rows(hco_, E, 16, 1, 1);
+          linear("lm_head", lm_head_, 16, logits_, n_logits(), 0, 0, true);
           cur_T_ = saved_T;
         } else {
           CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, W4, mtp_row_scratch_.data(), 0, nullptr, nullptr));
