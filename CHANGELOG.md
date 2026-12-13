@@ -16,6 +16,10 @@
 - **Removed: the `tile_probe` tool.** It lost the GPU on a Pro B70 (#122). It answered its question before that.
 - With `--mtp`, the start no longer prints "drafts from 0 of the ... tokens": the whole vocabulary is used.
 
+- **The log's "kernel ... spills N bytes per thread" line is information now, not a warning.** It only says that a GPU
+  kernel keeps some values in memory. The answers are right, and that form can be the fastest one for your card, so
+  there is nothing to do or report. A form that spills may now be a default where cards measure it faster.
+
 ## 2026-12-13: released as 2026.12.13.02
 
 - **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in
