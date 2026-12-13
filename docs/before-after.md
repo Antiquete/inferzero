@@ -80,20 +80,18 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
-- **2026-12-13, three defaults from the owners' runs** (measured by them; the laptop's defaults are unchanged but for
-  the third):
-  - **Alchemist, Linux, the `xe` driver, MoE models: `ARC_BATCH` 64 -> 0** (`zrt::batch_for_model`, at every load;
-    the driver from sysfs, `plat::pci_driver`; not known: 64). Two A770s, both `xe` (#125), generation at 64 -> 0:
-    Qwen4 GSQ +19 %, the 3.6 35B +14-16 %, Qwen4 Q4_K_XL +9.8 %, Inkling 2 +3.7 %. Kept at 64: dense models (the 27B
-    -1.4 % at 0), Windows (the 27B -40.8 %), `i915` (an A750 gained 45 % from lists, #72). With it `gemv_v`'s types
-    take one row a sub-group there, the rule without lists since 2026-11-19, as in those runs.
+- **2026-12-13, two defaults from the owners' runs** (measured by them; the laptop's defaults are unchanged but for
+  the second):
   - **Alchemist, `attn_fa`'s prompt chunks past 8,192 keys at `fz` 1** (`KindAttn::fa_fz_from`): jinjnjn's A770,
-    Linux, 8K flat, 16K +3.0 %, 32K +6.7 % (attention -17.6 %); lact-lab's on Windows the same at 8K and 16K. The same
-    bits.
+    Linux, 8K flat, 16K +3.0 %, 32K +6.7 % (attention -17.6 %); lact-lab's on Windows the same at 8K and 16K, 32K +7.6
+    to +7.9 % (attention -17.9 %), no hang. The same bits.
   - **Qwen4's fast mode, prompt chunks 4,096 -> 8,192 under `--ctx auto`** where that costs no context and no expert
     on the GPU (`moe_big_chunk_model`): WitcherWanderer's Pro B70, 16K prompt 3,154 -> 3,344 tok/s (+6.0 %), every
     expert cached in both, 1.19 GiB more. The same bits at both chunks (UD-IQ4_XS, 17,177 tokens + 32 generated, the
     laptop). Precise mode: not timed, 4,096.
+  - Tried, not a default: `ARC_BATCH=0` for MoE models on Alchemist under Linux. Two A770s gained (Qwen4 +10-19 %, the
+    3.6 35B +14-16 %), a third fell from ~35 to 2.02 tok/s on Qwen4 UD-Q4_K_XL (casteng, #125; the GPU busy 49 of 494
+    ms a token). What separates them is not known: 64 stays, `ARC_BATCH=0` is a switch.
 
 - **2026-12-13, the n-gram table's rows (Qwen4, Flash Next; DeepSeek-V4.1's Engram) read in as one list, the next
   chunk's ahead (#123):** `ple_rows` took each row from the mapped GGUF, a page fault each where the text was new:

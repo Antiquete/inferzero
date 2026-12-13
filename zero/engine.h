@@ -706,7 +706,6 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     ctx = (o.ctx + 15) / 16 * 16;
     adopt_mtp_file();  // (Flash Next's MTP head in a file of its own: before anything keeps a pointer into f_)
     load_hparams();
-    if (!opt.dry) zrt::batch_for_model(hp.moe);  // (ARC_BATCH's default, by the kind of model too)
     if (opt.no_weights && (hp.moe || hp.n_expert > 0)) opt.no_weights = false;  // (gemm_check's expert checks read the layers' own router and shared expert)
     // Flash Next precision includes attention: per-row int8 Q/K/V can amplify small errors through routing.
     if (hp.hc && (fn_precise() || fn_kv16())) opt.attn_int8 = false;
