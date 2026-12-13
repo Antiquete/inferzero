@@ -25,6 +25,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <set>
@@ -652,6 +653,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 
   // Frees everything on the GPU (the server switches models in one process).
   ~Engine() {
+    if (ple_ahead_.valid()) ple_ahead_.wait();  // (it reads the model's mapping)
     plan_summary();  // (ARC_GEMM_PLAN=1: the model's routes and fused forms, zero/gemm_plan.h)
     release_all();
   }
@@ -1152,9 +1154,13 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     CL_CHECK(clEnqueueReadBuffer(cl_.queue, src, CL_TRUE, 0, (size_t)T * W * 4, pp_out_->data() + (size_t)t0 * W, 0, nullptr,
                                  nullptr));
   }
+  // (set before a forward() by a caller that feeds a prompt in pieces, for that call: the prompt's tokens right after
+  //  the call's n in the same array, whose n-gram rows it may read in ahead; a hint, nothing else reads them)
+  int prompt_more = 0;
   const std::vector<float>& forward(const int* tokens, int n) {
     deferred_ = false;  // (engine_compact.h: this call's head, if deferred, sets it again)
     TP_MIRROR(forward(tokens, n), TpMirror::kLogits, 0);
+    const int more = std::exchange(prompt_more, 0);  // (after the mirror: a layer split's earlier stages copy it there)
     if (!pp_last()) pp_out_->assign((size_t)n * hp.hce(), 0.0f);  // (a stage before the last: its rows, not logits)
     if (pos + n > ctx) throw std::runtime_error("context overflow");
     if (has_mtp) flush_mtp_pending();
@@ -1168,7 +1174,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       for (int s0 = 0; s0 < n; s0 += lm_seg_) {
         prog_base_ = s0;
         pp_base_ = s0;  // (a layer split's stage: this segment's first row of pp_in_ / pp_out_)
-        const auto& l = forward_layer_major(tokens + s0, std::min(lm_seg_, n - s0));
+        const auto& l =
+            forward_layer_major(tokens + s0, std::min(lm_seg_, n - s0), std::max(0, n - s0 - lm_seg_) + more);
         if (s0 + lm_seg_ >= n) {
           prog_base_ = prog_total_ = pp_base_ = 0;
           return l;
@@ -1209,6 +1216,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         pp_load(c0, T, Mp, x_);  // (a layer split's later stage: the stage before's rows)
         if (has_ple()) ple_embed_tokens(tokens + c0, T);
       }
+      if (T >= 128) ple_read_ahead(tokens + c0 + T, std::min(step, n - c0 - T + more));
       media_pos(tokens + c0, T);
       const bool marks = progress && T >= mark_min && pp_first() && pp_last();
       for (auto& L : layers_) {
@@ -1244,7 +1252,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // Prompt processing with just-in-time weights: every chunk goes through a layer before the next layer starts,
   // so each matrix is decoded once per prompt instead of once per chunk. The residual stream of all chunks lives
   // in x_all_ (x_ points at the current chunk's view).
-  const std::vector<float>& forward_layer_major(const int* tokens, int n) {
+  // more: the prompt's tokens after these n
+  const std::vector<float>& forward_layer_major(const int* tokens, int n, int more = 0) {
     // (the server may load without the segment's buffer, lm_stream_alloc: such a call writes nothing)
     if (x_views_.empty() || n > lm_seg_)
       throw std::runtime_error("forward_layer_major: " + std::to_string(n) + " tokens, the segment's buffer holds " +
@@ -1292,6 +1301,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         if (has_ple()) ple_embed_tokens(tokens + (size_t)c * max_chunk, chunk_T(c));
       }
     }
+    ple_read_ahead(tokens + n, std::min(lm_seg_, more));
     // (set_media's rotary positions: the segment's rows written once, each chunk reads its part; every write syncs)
     struct NoRpos { int& u; cl_mem& p; cl_mem s; ~NoRpos() { u = 0; p = s; } } no_rpos{use_rpos_, rpos_, rpos_};
     const bool mpos = media_rpos_ && tokens >= media_base_ && tokens + n <= media_base_ + media_n_;
