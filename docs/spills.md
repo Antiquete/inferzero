@@ -2,7 +2,9 @@
 
 A kernel that needs more registers than a thread has keeps the rest in memory ("spills"), and every access to them is a
 memory access. The engine asks the driver for each kernel's count when it builds it (`zeKernelGetProperties`'
-`spillMemSize`, `zero/clrt.h`) and warns: `kernel X spills N bytes per thread to memory (build options: ...)`.
+`spillMemSize`, `zero/clrt.h`) and says it in the log: `kernel X spills N bytes per thread to memory (build options:
+...)`. **The line is information, not an error:** the results are right, and the form may well be the fastest one there
+is for that GPU.
 
 ## Why ocloc's count is not the proof
 
@@ -120,13 +122,18 @@ lines, 50 kernel and GPU pairs. What it shows:
 
 ## The rule
 
-- **A kernel form merges only with a count of 0 from the driver of each family it can run on:** the laptop for Xe-LPG,
-  the kit's spill scan (below) from a contributor for each other family. Where no contributor has run it, the form
-  stays opt-in on that family.
-- **A spilling form already in the engine** is fitted in its turn (the plan's item 8, and design section 6.0a item 6:
-  the pilot's kernels in Phase 2, the others in place or in their turn). Its row here goes when the drivers report 0.
-- **Collected, not hunted:** every log the kit gathers carries the start-up warnings, and this table is regenerated
-  from the issues before each step that fits kernels.
+**The fastest form wins, whether it spills or not, on every GPU kind** (the user, 2026-12-13: "use it if it's faster,
+even though it spills", "it applies for all cards"). It replaces the rule of 2026-12-01, a count of 0 on every family.
+
+- **Same results first** (bit for bit, or the KL limit), **then the measured time:** A B B A on that kind's cards. A
+  form that spills becomes the default where it is the faster one, with the numbers in `docs/before-after.md`.
+- **Not measured yet on a kind:** the form without a spill is the safer guess there, until an owner's run says more.
+- **A spill is a lead, not a fault.** It is memory traffic a kernel might do without, so a slow kernel that spills is
+  worth fitting; a fast one is left alone.
+- **Still to change:** `bench/gpu_sweep` (phases X and K) and `xw_peak` drop spilling forms before timing them, and
+  `tests/test_spill_budget.ps1` fails on a new one. They should time it, and name the spill next to the time.
+- **Collected, not hunted:** every log the kit gathers carries the lines, and this table is regenerated from the issues
+  before each step that fits kernels.
 - **The safety net at run time (2026-12-09, `ARC_SPILL_REBUILD`, on by default):** which forms spill depends on the
   driver's compiler. For example, the 140T's `moe_down_q -DQT=14 -DGROWS=4 -DTM=1 -DXCACHE -DGU_TWO` spilled 96
   bytes with 26.05 and nothing with ocloc 26.40. So when the driver says a kernel built at 128 registers spills, the
