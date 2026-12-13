@@ -7,7 +7,8 @@
   Linux keeps the same paths and file names. A CPU-only test creates the cache, log and marker under UTF-8 data.
   (catduckgnaf)
 
-## 2026-12-13, after 2026.12.13.02 (unreleased)
+## 2026-12-14: released as 2026.12.14.01
+
 
 - **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
   tok/s, a 4K prompt 1,006 -> 1,052. On a Core Ultra 5 125H laptop: a 512-token prompt 143.5 -> 147.6 tok/s, 4K
@@ -27,8 +28,9 @@
   the same output bit for bit: 16K +3.0 %, 32K +6.7 % under Linux (jinjnjn, #125), 32K about +7.7 % under Windows
   (lact-lab).
 - **Qwen4 in fast mode reads prompts in chunks of 8,192 tokens** where that costs no context and keeps every expert on
-  the GPU (`--ctx auto`): a 16K prompt +6 % on a Pro B70 (WitcherWanderer, #122), with 1.19 GiB more GPU memory used.
-  `ARC_MOE_BIG_CHUNK=0` keeps 4,096. Precise mode keeps 4,096 until someone has timed it.
+  the GPU (`--ctx auto`): a 16K prompt +6 % on two Pro B70s (WitcherWanderer, hb12za45b-collab, #122),
+  with 1.19 GiB more GPU memory used. `ARC_MOE_BIG_CHUNK=0` keeps 4,096. Precise mode keeps 4,096 until someone has
+  timed it.
 
 - **The tuning sweeps time every kernel form now, those that keep values in memory ("spill") too.** `bench/gpu_sweep`
   (phases X and K) and `xw_peak --all` dropped such forms untimed; the fastest wins now, with its spill printed beside
@@ -36,9 +38,10 @@
 
 - **Qwen4 with its DFlash2 drafter (`--dflash`) generates faster, with the same text.** The drafter was not used the way
   it was trained. Its guesses are now right more often: on a Core Ultra 5 125H laptop, 2.22 -> 3.77 tokens a step on a
-  code prompt and 1.75 -> 2.47 on prose (one prompt each, 200 tokens). Where drafting lost to plain generation on that
-  prose prompt (13.1 against 15.8 tok/s), it now wins (17.3). Discrete cards are not measured. Other models' drafters
-  work as before.
+  code prompt and 1.75 -> 2.47 on prose (precise mode, one prompt each, 200 tokens). In fast mode code went from 22.7
+  to 33.8 tok/s and prose from 18.5 to 23.0 (19.5 without a drafter); in precise mode code from 17.0 to 23.5 and prose
+  from 14.0 to 18.4 (17.9 without). The MTP block, the default drafter, is about as fast: ahead on prose, behind on
+  code in fast mode. Discrete cards are not measured. Other models' drafters work as before.
 - **The server finds Qwen4's DFlash2 drafter in the Hugging Face cache.** Its config does not say which depth of model
   it is for, so it was passed over. It is listed as the model's `-df` entry (or `--draft dflash`). The model's own entry
   drafts with the MTP block as before, until a discrete card has timed the two.
