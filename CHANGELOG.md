@@ -25,6 +25,9 @@
   code prompt and 1.75 -> 2.47 on prose (one prompt each, 200 tokens). Where drafting lost to plain generation on that
   prose prompt (13.1 against 15.8 tok/s), it now wins (17.3). Discrete cards are not measured. Other models' drafters
   work as before.
+- **The server finds Qwen4's DFlash2 drafter in the Hugging Face cache.** Its config does not say which depth of model
+  it is for, so it was passed over. It is listed as the model's `-df` entry (or `--draft dflash`). The model's own entry
+  drafts with the MTP block as before, until a discrete card has timed the two.
 
 - **The log's "kernel ... spills N bytes per thread" line is information now, not a warning.** It only says that a GPU
   kernel keeps some values in memory. The answers are right, and that form can be the fastest one for your card, so

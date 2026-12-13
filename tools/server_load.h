@@ -166,7 +166,13 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   const std::string arch = gguf_arch_peek(model);
   const bool dfl_none = arch == "gemma4" || arch == "deepseek41" || arch == "inkling2" || arch == "inkling2_loop";
   if (eo.mtp && eo.dflash.empty() && so.dflash_auto && !dfl_none) {  // (before --ctx auto: the drafter takes GPU memory)
-    eo.dflash = find_dflash(model);
+    bool ask = false;
+    eo.dflash = find_dflash(model, &ask);
+    if (ask && eo.mtp_block) {  // (the default: the MTP block, until a discrete card has timed this drafter)
+      zlog::eprintf("DFlash2 drafter found, not used by default with this model yet: %s (--draft dflash, "
+                    "or the model's -df entry, drafts with it)\n", eo.dflash.c_str());
+      eo.dflash.clear();
+    }
     dfl_auto = !eo.dflash.empty();
     if (!eo.dflash.empty()) zlog::eprintf("DFlash2 drafter found: %s (--no-dflash: MTP block only)\n", eo.dflash.c_str());
   }
