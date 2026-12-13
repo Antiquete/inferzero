@@ -214,6 +214,12 @@
       if (!opt.dry && mtp_trace_on()) zlog::eprintf("MTP_PLACEMENT rank=%d bytes=0 (not loaded here: the MTP layer is on rank 0)\n", opt.tp_rank);
       return false;
     }
+    if (hp.hc && !hp.qwen4) {
+      if (!opt.dry)
+        LOG_WRN("--mtp with --gpus %d: the MTP head of this model (hyper-connection streams) is not used on a split: MTP is off (copy drafting still works)\n", opt.tp_size);
+      opt.mtp = false;
+      return false;
+    }
     double w = 0;
     for (const GgufTensor& t : f_.tensors)
       if (t.name.compare(0, mp.size(), mp) == 0 && t.name.find("_exps.") == std::string::npos) w += (double)stored_bytes(t);

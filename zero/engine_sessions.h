@@ -953,7 +953,7 @@
   size_t mtp_xbytes_ = 0;
   // floats of a hidden row the MTP block reads (hlast_ / hfin_ / hver_ / hpend_ / mtp_h_) and of its residual rows
   // (mtp_x_): Flash Next's hc streams side by side (the residual before the head mixer), else n_embd after the norm
-  size_t mtp_hw() const { return hp.hc && (mtp_block_ || opt.mtp_block) ? (size_t)hp.hce() : (size_t)hp.n_embd; }
+  size_t mtp_hw() const { return hp.hc && tp_on() && opt.mtp && (mtp_block_ || opt.mtp_block) ? (size_t)hp.hce() : (size_t)hp.n_embd; }
   // MoE: router logits, routing, slots (token, expert pairs grouped by expert), expert activations and outputs
   std::string moe_src_;
   cl_mem gmlp_ = nullptr, gmoe_ = nullptr;  // (Gemma 4 experts, see layer_gemma_ffn)

@@ -4,7 +4,7 @@
 name: ci
 on:
   push:
-    branches: [main, "fix/**", "feat/**"]
+    branches: [main, "fix/**"]
   pull_request:
 permissions:
   contents: read
