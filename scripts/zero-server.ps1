@@ -1474,7 +1474,9 @@ function Get-Estimate {
   $keep = if ($DriverReserveGb -ge 0) { $DriverReserveGb * 1GB } else { [double]$mm.keep_free }
   $freeGpu = [double]$mm.device - $keep
   $gp = [math]::Max(1, $Gpus)  # (split: about 1 / N of the weights, snapshots and context per GPU; the list counts one)
-  $fixed = [double]$mm.weights / $gp + $mm.buffers + $mm.snapshots / $gp + $(if ($gp -gt 1) { 0 } else { [double]$mm.mtp }) + $mm.encoders  # (a split: the image encoder whole on GPU 0, the MTP block not counted)
+  # (a split: the image encoder whole on GPU 0, the MTP block not counted)
+  $fixed = [double]$mm.weights / $gp + $mm.buffers + $mm.snapshots / $gp + $mm.encoders
+  if ($gp -le 1) { $fixed += [double]$mm.mtp }
   if ($dspPath) { $fixed += [double](Get-Item -LiteralPath $dspPath).Length }  # (Inkling 2's DSpark drafter: its file's size, ~0.4 GB; the list does not count it)
   $speech = if ($Whisper -and $Whisper -ne "off") { 8GB } elseif ($Asr -and $Asr -ne "off") { 3.7GB } else { 0 }
   $o = [ordered]@{ device = [double]$mm.device; driver_reserve = $keep; fixed = $fixed; speech = $speech; ctx = $ctxArg; slots = [math]::Max(1, $Slots) }
