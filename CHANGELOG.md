@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-12, after 2026.12.12.02 (unreleased)
+## 2026-12-13, after 2026.12.13.02 (unreleased)
 
 - **Choose the main GPU and the other cards by hand: `zero-launcher.sh --main-gpu N --gpus a,b` (#131, item 3).** The
   main card (GPU 0 of the split, the one that does the most) is the one you name, the others follow in the order you give
@@ -10,6 +10,84 @@
   does the same (not run on hardware). Next: measuring each card to propose the main card and the shares (0b).
   (catduckgnaf)
 
+- **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
+  tok/s, a 4K prompt 1,006 -> 1,052. On a Core Ultra 5 125H laptop: a 512-token prompt 143.5 -> 147.6 tok/s, 4K
+  254 -> 269, 16K 197 -> 206; generation unchanged. One prompt step now does its sums in larger blocks, on every GPU;
+  on Alchemist cards (A770, A750, A580, A380) two generation steps also read their inputs ahead in better portions.
+  The B-series, the B390 and the Arc 140T are not measured.
+- **Arc A770 and the other A-series cards: the dense Qwen models generate a little faster**, the same output bit for
+  bit: the Qwen3.5 9B 53.8 -> 55.5 tok/s, the Qwen3.8 27B about 1 % (measured by lact-lab, #125). The cards now read a
+  step's weights ahead, as the B-series do. `ARC_GEMV_DB=0` turns it off.
+- **Removed: `ARC_HC_UPQ` and `ARC_HC_UPQSG`**, the older form of Qwen4's mixers. Its replacement, the default since
+  2026.12.13.02, is now measured faster on a Pro B60 and a Pro B70 (about 7 %) and three Pro B50s (3.6 %), and equal
+  on an A770.
+- **Removed: the `tile_probe` tool.** It lost the GPU on a Pro B70 (#122). It answered its question before that.
+- With `--mtp`, the start no longer prints "drafts from 0 of the ... tokens": the whole vocabulary is used.
+
+- **Arc A770 and the other A-series cards: long prompts of Qwen4 and Flash Next in precise mode are a little faster**,
+  the same output bit for bit: 16K +3.0 %, 32K +6.7 % under Linux (jinjnjn, #125), 32K about +7.7 % under Windows
+  (lact-lab).
+- **Qwen4 in fast mode reads prompts in chunks of 8,192 tokens** where that costs no context and keeps every expert on
+  the GPU (`--ctx auto`): a 16K prompt +6 % on a Pro B70 (WitcherWanderer, #122), with 1.19 GiB more GPU memory used.
+  `ARC_MOE_BIG_CHUNK=0` keeps 4,096. Precise mode keeps 4,096 until someone has timed it.
+
+- **The tuning sweeps time every kernel form now, those that keep values in memory ("spill") too.** `bench/gpu_sweep`
+  (phases X and K) and `xw_peak --all` dropped such forms untimed; the fastest wins now, with its spill printed beside
+  the time. A sweep from before this may have missed a faster form on your card.
+
+- **Qwen4 with its DFlash2 drafter (`--dflash`) generates faster, with the same text.** The drafter was not used the way
+  it was trained. Its guesses are now right more often: on a Core Ultra 5 125H laptop, 2.22 -> 3.77 tokens a step on a
+  code prompt and 1.75 -> 2.47 on prose (one prompt each, 200 tokens). Where drafting lost to plain generation on that
+  prose prompt (13.1 against 15.8 tok/s), it now wins (17.3). Discrete cards are not measured. Other models' drafters
+  work as before.
+- **The server finds Qwen4's DFlash2 drafter in the Hugging Face cache.** Its config does not say which depth of model
+  it is for, so it was passed over. It is listed as the model's `-df` entry (or `--draft dflash`). The model's own entry
+  drafts with the MTP block as before, until a discrete card has timed the two.
+
+- **Qwen4 and Flash Next: new text starts faster.** For every token they look up 16 rows of a ~11 GB table in the model
+  file, and a text the computer had not seen since its start read them from the SSD one by one: 49 s of a 15,000-token
+  prompt on two Arc B580s under Linux (Andr010-lang, #123). They are now asked for all at once, and the next part's
+  while the GPU works. On a Core Ultra 5 125H laptop a 10,000-token text's lookups took 2.0-2.5 s before and 0.6-1.5
+  after. Repeated text was never slow, so benchmarks did not show it. DeepSeek-V4.1's table is read the same way now,
+  not measured. The output is the same bit for bit.
+
+- **The log's "kernel ... spills N bytes per thread" line is information now, not a warning.** It only says that a GPU
+  kernel keeps some values in memory. The answers are right, and that form can be the fastest one for your card, so
+  there is nothing to do or report. A form that spills may now be a default where cards measure it faster.
+
+## 2026-12-13: released as 2026.12.13.02
+
+- **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in
+  the precise mode (the default).** They are back to their earlier speed: on a Core Ultra 5 125H, a 32K prompt
+  157-164 -> 197 tok/s, 16K 193 -> 208-214, 8K 232-242 -> 252. That release's faster setting for 4K prompts stays for a
+  prompt's first 4,096 tokens. The output is the same bit for bit, and the fast mode was not affected. The A770 got
+  the same setting in that release; its long prompts are not measured.
+- **Qwen4 and Flash Next generate about 7 % faster on a Pro B60** (Qwen4: precise 63.3 -> 67.2 tok/s, fast 76.8 ->
+  82.6; measured by skipzx-lab, #121), with the same output bit for bit. One step of their mixers is a launch of its
+  own on every GPU now, as it already was on Core Ultra 100 H laptops. The other cards are not measured yet;
+  `ARC_HC_UPQ=1` brings the old form back.
+- **Pro B70: about 1 % more on Qwen4 and Flash Next** (100.4 -> 101.5 tok/s in fast mode, WitcherWanderer, #122): the
+  mixers' first step now fits the card's 2,048 threads in one go. On B-series cards with more than 1,280 threads only.
+- **Inkling 2: faster generation and much faster long prompts, the same output bit for bit** (skipzx-lab, #171). On an
+  A770: generation 28.4 -> 40.1 tok/s, a 4K prompt 954 -> 1,001, a 16K prompt ~600 -> ~745. On a Core Ultra 5 125H
+  laptop: generation 11.8 -> 13.0 tok/s, a 4K prompt 200 -> 254, a 16K prompt 108 -> 196. Several kernels now read
+  their inputs ahead of their sums, and one step that kept a single GPU core busy is spread over many. Every GPU gets
+  it; the B-series, the B390 and the Arc 140T are not measured yet.
+- **Arc Pro B50: Qwen4 and Flash Next generate as fast as before 2026.12.10.05 again in the precise mode** (about 3.3 %
+  on three cards; measured and fixed by catduckgnaf, #124). That release's expert setting suits a B60's 1,280 threads
+  or more; smaller B-series cards are back on the earlier one. The B570 is among them and not measured.
+
+## 2026-12-13: released as 2026.12.13.01
+
+- **Inkling 2 with `--dspark`: the text is now the same as without drafting on an A770 too** (found and fixed by
+  skipzx-lab, #125). There, checking several drafted tokens at once could miss part of the attention's results, so the
+  text changed from run to run. Their merge is now a launch of its own, on every GPU. It is also faster where it was
+  measured: generation +2.5 % after a 512-token prompt and +4.7 % after 4K on a 125H; on the A770 the decode attention
+  434 -> 312 ms over 128 tokens. Other GPUs are not measured yet. Plain generation gives the same output bit for bit.
+- **Qwen4's prompts on Xe-LPG laptops (Core Ultra 100 H) are back to their speed before 2026-12-11**: 288 -> 294 tok/s
+  on a 4K prompt in precise mode. The attention's work-group setting that made generation faster also applied to
+  prompts, where it is slower. Alchemist cards had it too since 2026-12-11 (its effect there is not measured). Same
+  output bit for bit.
 - **Qwen4 and Flash Next: a gap closed in how their mixer kernel hands results between work-groups.** The last
   work-group quantizes what the others wrote, but only one thread of each released its writes to the whole GPU; now
   every one does. The same pattern gave Inkling 2 wrong `--dspark` text on an A770 (#125); for these two models no

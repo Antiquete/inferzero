@@ -584,6 +584,30 @@ inline void prefetch_mapped(const void* p, size_t n) {
   madvise((void*)a, n + ((uintptr_t)p - a), MADV_WILLNEED);
 #endif
 }
+// Rows of n bytes scattered over a mapped file (the n-gram tables), at the addresses in rows: asked for in one list
+// before they are read. Faulted in one by one they take ~25 us each on the laptop's SSD with every core reading, in the
+// list ~8; on Linux a fault also reads the 128 KB around it. Windows returns when the reads are done, so a caller that
+// wants them while it works calls this on a thread of its own. Only a hint, as prefetch_mapped
+inline void prefetch_rows(const std::vector<const uint8_t*>& rows, size_t n) {
+#ifdef _WIN32
+  std::vector<WIN32_MEMORY_RANGE_ENTRY> e;
+  e.reserve(rows.size());
+  for (const uint8_t* r : rows) e.push_back({(void*)r, n});
+  if (!e.empty()) PrefetchVirtualMemory(GetCurrentProcess(), e.size(), e.data(), 0);
+#else
+  for (const uint8_t* r : rows) prefetch_mapped(r, n);
+#endif
+}
+// [p, p + n) of a mapped file is read a few rows here and there: a fault reads its page alone (Linux; Windows' faults
+// read little around them already)
+inline void mapped_rows_at_random(const void* p, size_t n) {
+#ifdef _WIN32
+  (void)p, (void)n;
+#else
+  const uintptr_t pg = 4096, a = (uintptr_t)p & ~(pg - 1);
+  madvise((void*)a, n + ((uintptr_t)p - a), MADV_RANDOM);
+#endif
+}
 // S4 (2026-11-21): a copy out of a file mapping that comes back false when a page cannot be read (a drive error, a
 // file shrunk under the mapping) instead of ending the process: Windows EXCEPTION_IN_PAGE_ERROR caught around the copy,
 // Linux SIGBUS through a handler that jumps back while this thread copies (other threads' SIGBUS as before: the
