@@ -219,6 +219,8 @@ struct GpuDefaults {
   bool gemv_grf256 = false;  // the one-token GEMV in 256 registers, as ARC_GEMV_GRF=256
   bool rope_tab = false;     // the Qwen attention's rotary angles from one table a pass, as ARC_ROPE_TAB=1
   bool hc_down_wave = false;  // the HC models' one-token hc_down1 without its last work-group, as ARC_HC_DOWN_WAVE=1
+  int ink_gemv_pf = 0;       // gemv_pf for Inkling 2
+  int ink_dec_kb = 4;        // Inkling's ink_attn_dec: keys loaded at a time, as ARC_INK_ATTN_DEC_KB
   bool moe_grf128 = false;  // moe_gemm's tiles in 128 registers: the entry's, where DPAS is offered
   // the W8 tile's layouts with mins (gemm.cl QTYPE 102 / 103) at their former tokens a step (TP 16 / 8): the kinds with
   // 64-byte registers (the entry's lanes16), where those forms never spilled (ocloc 26.40, bmg-g21 / bmg-g31 / lnl-m /
@@ -360,6 +362,12 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  Pro B70's 2,048 threads. Its Qwen4 UD-Q4_K_XL, fast, plain: 100.42 / 100.47 -> 101.35-101.54 tok/s
   //  (WitcherWanderer, #122). Not measured on another kind)
   d.hc_down_wave = k == Kind::Xe2HPG && threads > 1280;
+  // (Inkling 2 on Alchemist, 2026-12-12, skipzx-lab's A770, GSQ-RCO IQ3_S, each alternated twice, bit for bit. The
+  //  GEMV's window ahead, though the 8-lane cards have no GEMV rules: tg128 after 512 40.00 / 40.09 -> 41.39 / 41.37
+  //  tok/s; ARC_GEMV_PF=1 40.36, ARC_GEMV_DEEP=4 / 8 39.17 / 38.09, which spill at 128 registers there. 3 keys at a
+  //  time instead of 4: ink_attn_dec after 512 263 -> 231 ms over 128 tokens; 6 spills 1,216 bytes)
+  d.ink_gemv_pf = k == Kind::XeHPG ? 1 : d.gemv_pf;
+  d.ink_dec_kb = k == Kind::XeHPG ? 3 : 4;
 
   d.w8sb_unroll = e.lanes16;
   d.w8sb_q4k256 = e.lanes16 && k != Kind::Xe3LPG;

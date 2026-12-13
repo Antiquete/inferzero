@@ -260,27 +260,63 @@ __kernel void ink_ctrl_fused(__global float* x, __global const float* Wf, __glob
 // the same values as ink_ctrl_fused, bit for bit. K <= 64 (the controllers' rank). grid (E rounded up to 16, T rounded up
 // to 16), local (16, 16). Registers: a few floats; local 3 x 16 x 65 floats (12.5 KB). Run on the laptop's 125H,
 // 2026-12-01: bit for bit (engine_inkling.h ARC_INK_CTRL_TILE)
+// (2026-12-12: each work-item ICT_RT rows x ICT_RE outputs, register-blocked: a k step's ll / lf / lg values loaded
+//  once for its RT x RE pairs, each output's two sums over k in the same order with the same operands: bit for bit.
+//  A work-group: 16 ICT_RT rows x 16 ICT_RE outputs; local (16 ICT_RT + 32 ICT_RE) x 65 floats (49.9 KB at 8 x 2).
+//  The A770, a 4,096-token prompt, ink_ctrl_fused's 192 launches: one output a work-item (two local loads a
+//  multiply-add) 351 ms; RT x RE 2 x 2 213, 4 x 2 243, 4 x 4 181, 8 x 1 322, 8 x 2 167 (kept))
+#ifndef ICT_RT
+#define ICT_RT 8
+#endif
+#ifndef ICT_RE
+#define ICT_RE 2
+#endif
 __kernel void ink_ctrl_fused_t(__global float* x, __global const float* Wf, __global const float* Wg,
                                __global const float* lo, __global const float* m, int moff, int mstride, int E, int K,
                                int T) {
-  __local float ll[16][65], lf[16][65], lg[16][65];  // (65: no bank conflicts along k)
+  __local float ll[16 * ICT_RT][65], lf[16 * ICT_RE][65], lg[16 * ICT_RE][65];  // (65: no bank conflicts along k)
   const int le = get_local_id(0), lt = get_local_id(1), lid = lt * 16 + le;
-  const int e0 = get_group_id(0) * 16, t0 = get_group_id(1) * 16;
-  for (int i = lid; i < 16 * K; i += 256) {
+  const int e0 = get_group_id(0) * 16 * ICT_RE, t0 = get_group_id(1) * 16 * ICT_RT;
+  for (int i = lid; i < 16 * ICT_RT * K; i += 256) {
     const int r = i / K, k = i % K;
     ll[r][k] = t0 + r < T ? lo[(size_t)(t0 + r) * K + k] : 0.0f;
+  }
+  for (int i = lid; i < 16 * ICT_RE * K; i += 256) {
+    const int r = i / K, k = i % K;
     lf[r][k] = e0 + r < E ? Wf[(size_t)(e0 + r) * K + k] : 0.0f;
     lg[r][k] = e0 + r < E ? Wg[(size_t)(e0 + r) * K + k] : 0.0f;
   }
   barrier(CLK_LOCAL_MEM_FENCE);
-  const int t = t0 + lt, e = e0 + le;
-  if (t >= T || e >= E) return;
-  float f = 0.0f, g = 0.0f;
-  for (int k = 0; k < K; ++k) f += lf[le][k] * ll[lt][k];
-  for (int k = 0; k < K; ++k) g += lg[le][k] * ll[lt][k];
-  const size_t i = (size_t)t * E + e;
-  const float v = x[i];
-  x[i] = v - tanh(f) * v + tanh(g) * m[moff + (size_t)t * mstride + e];
+  float f[ICT_RT][ICT_RE], g[ICT_RT][ICT_RE];  // (row lt + 16 a, output le + 16 b)
+#pragma unroll
+  for (int a = 0; a < ICT_RT; ++a)
+#pragma unroll
+    for (int b = 0; b < ICT_RE; ++b) f[a][b] = g[a][b] = 0.0f;
+  for (int k = 0; k < K; ++k) {
+    float lv[ICT_RT], fv[ICT_RE], gv[ICT_RE];
+#pragma unroll
+    for (int a = 0; a < ICT_RT; ++a) lv[a] = ll[lt + 16 * a][k];
+#pragma unroll
+    for (int b = 0; b < ICT_RE; ++b) fv[b] = lf[le + 16 * b][k], gv[b] = lg[le + 16 * b][k];
+#pragma unroll
+    for (int a = 0; a < ICT_RT; ++a)
+#pragma unroll
+      for (int b = 0; b < ICT_RE; ++b) {
+        f[a][b] += fv[b] * lv[a];
+        g[a][b] += gv[b] * lv[a];
+      }
+  }
+#pragma unroll
+  for (int a = 0; a < ICT_RT; ++a)
+#pragma unroll
+    for (int b = 0; b < ICT_RE; ++b) {
+      const int t = t0 + lt + 16 * a, e = e0 + le + 16 * b;
+      if (t < T && e < E) {
+        const size_t i = (size_t)t * E + e;
+        const float v = x[i];
+        x[i] = v - tanh(f[a][b]) * v + tanh(g[a][b]) * m[moff + (size_t)t * mstride + e];
+      }
+    }
 }
 
 // llama's convolve on a chunk of T tokens after the slot's history (any size; one work-item per value):
