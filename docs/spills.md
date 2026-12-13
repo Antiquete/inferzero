@@ -130,8 +130,20 @@ even though it spills", "it applies for all cards"). It replaces the rule of 202
 - **Not measured yet on a kind:** the form without a spill is the safer guess there, until an owner's run says more.
 - **A spill is a lead, not a fault.** It is memory traffic a kernel might do without, so a slow kernel that spills is
   worth fitting; a fast one is left alone.
-- **Still to change:** `bench/gpu_sweep` (phases X and K) and `xw_peak` drop spilling forms before timing them, and
-  `tests/test_spill_budget.ps1` fails on a new one. They should time it, and name the spill next to the time.
+- **The sweeps time every form** (since 2026-12-13; before, a spilling one was dropped untimed): `bench/gpu_sweep`
+  (phases X and K) and `xw_peak --all` rank by time and print the spill beside it. `tests/test_spill_budget.ps1` lists a
+  new spill and does not fail on it.
+- **Ruled out by a spill alone, never by a time** (the list of 2026-12-13; each needs its A B B A on that kind):
+  - Alchemist, the 27B's tile: `gemm_xw8` gate + up fused at 32 x 32 with work-groups of 4 x 4 (11 scratch accesses,
+    ocloc 26.40): on #125 as version D.
+  - The 140T: `moe_gateup_q` at 128 registers, a faster row in its own sweep, left out for 1,792 / 2,016 bytes (#127).
+  - B60 and B580: `gemm` at 128 registers, the same, for 768-4,288 bytes in its XMX forms.
+  - The 140T, Alchemist, Xe-LPG: the precise one-token expert tiles at 128 for the types `q2f_t1_fits128` leaves out
+    (`zero/gemm/strategies/expert.h`); `ARC_MOE_Q2F_GRF=fit` takes only those that fit, so a switch is missing.
+  - Xe-LPG and Alchemist: `hc_up1` with all stream rows loaded first (`-DHC_UPN`) for 2-8 rows.
+  - Every kind: `decode`'s unrolled requantization for Q2_K / Q4_K (Q5_K has it).
+  - Every kind with 256 registers: `ARC_SPILL_REBUILD` itself (below) builds a spilling 128 form again at 256 and
+    never times the two. `=0` against the default is the test, where a log has the "rebuilt at 256" line.
 - **Collected, not hunted:** every log the kit gathers carries the lines, and this table is regenerated from the issues
   before each step that fits kernels.
 - **The safety net at run time (2026-12-09, `ARC_SPILL_REBUILD`, on by default):** which forms spill depends on the
@@ -200,8 +212,8 @@ kernel form the process creates, with the driver's own spill and private bytes, 
   each shard holds a share of the weights and the context, so a load that does not fit says so, and
   `--spill-no-batch` leaves the second slot out as on one GPU. `--split layer` is not scanned yet;
 - the laptop's own forms are a budget, `tests/spill_budget.txt` with `tests/test_spill_budget.ps1` (in `run_tests`): a
-  new spilling form, or one that spills more, fails; one that spills less or no more is lowered or removed in the same
-  commit. Its rows are this table's laptop rows;
+  new spilling form, or one that spills more, is listed (a failure until 2026-12-13); one that spills less or no more
+  is lowered or removed in the same commit. Its rows are this table's laptop rows;
 - with the shared GEMM layer, the scan walks the planner's catalog for this GPU kind instead of the switch sets.
   Its first part since Phase 1 (2026-12-03): with `ARC_GEMM_SHARED=1` the layer records every kernel form a route
   builds, with the GPU kind, the route and the driver's spill and private bytes (`zrt::gemm_forms`, `zero/clrt.h`);
