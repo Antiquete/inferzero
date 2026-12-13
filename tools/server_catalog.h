@@ -264,6 +264,12 @@ static const char* qwen4_note() {
   return "Qwen4-35B-A3B: experimental (today's Flash Next path; the shared GEMM layer's faster version comes later)";
 }
 
+// (Qwen4-35B-A3B: qwen4exp at 40 layers of 2048 without the MTP block, hp.qwen4's test)
+static bool qwen4_file(const GgufFile& g) {
+  const std::string a = g.get_str("general.architecture", "");
+  return a == "qwen4exp" && g.get_int(a + ".embedding_length", 0) == 2048 &&
+         g.get_int(a + ".block_count", 0) - g.get_int(a + ".nextn_predict_layers", 0) == 40;
+}
 static std::vector<ModelInfo> scan_models() {
   namespace fs = std::filesystem;
   const std::string hub = hf_hub_dir();
@@ -404,9 +410,7 @@ static std::vector<ModelInfo> scan_models() {
       gsq = g.get_str("inferzero.expert_format", "") == "gsq2-v1";
       m.ctx_train = g.get_int(m.arch + ".context_length", 0);
       nextn = g.get_int(m.arch + ".nextn_predict_layers", 0);
-      // (Qwen4-35B-A3B: qwen4exp at 40 layers of 2048, hp.qwen4's test; below)
-      qwen4 = m.arch == "qwen4exp" && g.get_int(m.arch + ".block_count", 0) - nextn == 40 &&
-              g.get_int(m.arch + ".embedding_length", 0) == 2048;
+      qwen4 = qwen4_file(g);
       m.moe = g.get_int(m.arch + ".expert_count", 0) > 0;
       m.flashnext = m.arch == "qwen4exp";
       m.qsa = g.get_int(m.arch + ".attention.indexer.head_count", 0) > 0;  // (a trained attention indexer: the QSA 27B, Flash Next)
@@ -1228,23 +1232,27 @@ static AutoCtx mtp_trade_chunk(EngineOptions& eo, AutoCtx a, Probe probe, bool s
 // -> 1,659 tok/s (kludged, #74); the laptop's 35B IQ4_XS, 10,752 tokens, 664.5 / 669.8 -> 695.8 / 698.2. "Cost
 // nothing": the same context as 4,096 gave and the same weights on the GPU: 16,384 kept the laptop's 131,072 tokens
 // but took 2.5 GB of its expert cache. ARC_MOE_BIG_CHUNK=1: 16,384 first (cjm801's B390, #75: 1,166 -> 1,714 tok/s at
-// 16K), =0: off (4,096)
+// 16K), =0: off (4,096).
+// Qwen4 in its fast mode too since 2026-12-13, by the same rule: a B70 with every expert on the GPU, a 16K prompt 3,154
+// -> 3,344 tok/s (WitcherWanderer, #122), 1.19 GiB more buffers. Its precise mode has not been timed: 4,096
 static int moe_big_chunk_env() {
   static const int v = getenv("ARC_MOE_BIG_CHUNK") ? atoi(getenv("ARC_MOE_BIG_CHUNK")) : -1;
   return v;
 }
-static bool moe_big_chunk_model(const std::string& model) {
+static bool moe_big_chunk_model(const std::string& model, int opt_precise) {
   if (moe_big_chunk_env() == 0) return false;
   try {
     const GgufFile g(model);
-    return g.get_str("general.architecture", "") == "qwen35moe" && g.get_str("inferzero.expert_format", "") != "gsq2-v1";
+    if (g.get_str("inferzero.expert_format", "") == "gsq2-v1") return false;
+    if (qwen4_file(g)) return !precise_model(model, opt_precise);
+    return g.get_str("general.architecture", "") == "qwen35moe";
   } catch (const std::exception&) {
     return false;
   }
 }
 template <class Probe>
 static AutoCtx moe_grow_chunk(const std::string& model, EngineOptions& eo, AutoCtx a, Probe probe, bool say) {
-  if (eo.chunk != 0 || a.ctx <= 0 || !moe_big_chunk_model(model)) return a;
+  if (eo.chunk != 0 || a.ctx <= 0 || !moe_big_chunk_model(model, eo.fn_precise)) return a;
   for (int ch : {16384, 8192}) {
     if (ch == 16384 && moe_big_chunk_env() != 1) continue;
     EngineOptions e2 = eo;
