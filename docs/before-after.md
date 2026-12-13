@@ -94,7 +94,8 @@ That property is what every speed change is held to:
      - MoE models keep no reads ahead there: not measured, but for Inkling 2 (its own value, below).
      - Spills, ocloc 26.40 dg2-g10, `gemv` at 1, 2 and 4 rows, alone and with gate + up in one launch: 0 scratch
        messages with the window for Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K and IQ3_S. The two-pass form spills with it
-       (Q5_K 7 / 24 / 93), and so do tiled IQ3_S rows (71 at 4): `plan_gemv` leaves both without it.
+       (Q5_K 7 / 24 / 93, Q4_K 0 / 7 / 36, Q8_0 0 / 17 / 47), and so do tiled IQ3_S rows (71 at 4). Both were on in
+       the runs above, so they are part of what was measured faster, and stay on (docs/spills.md, "The rule").
   2. `hc_up1 -DHC_UPQ`, `ARC_HC_UPQ` and `ARC_HC_UPQSG` are gone; `quant_rows` is always a launch of its own. Qwen4,
      the fused form against it: a Pro B70 90.81 / 90.80 -> 97.06 / 97.72 tok/s (WitcherWanderer, #122), a Pro B60 +7 %
      (the entry of 2026.12.13.02 below), three Pro B50s +3.6 % (#124), an A770 equal (#125).

@@ -442,11 +442,6 @@ void plan_gemv(const GpuWeight& w, gemm::GemvParams& g) const {
     if ((dp && (!r64 || dp > 8)) || (!g.fused && !g.vk && gemv_wide(w) && !r64)) g.grf256 = true;
   }
   g.pf = g.vk ? 0 : gemv_pf_kind();  // (gemv_v reads its own way: no reads-ahead option; cached per engine)
-  // (Alchemist's window ahead is for one-pass rows only: the fused two-pass form spills with it, ocloc 26.40 dg2-g10 at
-  //  128 registers, scratch messages at 1 / 2 / 4 rows: Q5_K 7 / 24 / 93, Q4_K 0 / 7 / 36, Q8_0 0 / 17 / 47; so do
-  //  tiled IQ3_S rows, 71 at 4. One pass: 0 for every type at 1-4 rows. ARC_GEMV_DB=1 asks for it anyway)
-  static const bool db_set = getenv("ARC_GEMV_DB") != nullptr;
-  if (g.pf == 1 && !db_set && cl_.sg8 && (g.fused || w.iq3t)) g.pf = 0;
 }
 // 2-8 rows: gemv_mt_v for the codebook types, IQ3_S and Qwen3-ASR's two-pass Q8_0; the rows per sub-group by type, row
 // length and token count, then by the GPU's thread count on discrete cards (gemv_mt_rows_by_threads).
