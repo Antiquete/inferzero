@@ -56,12 +56,8 @@ int gemv_pf_kind() const {
   if (gemv_pf_kind_ < 0) {
     // (the kind's default: 1 the window ahead (dense), 2 the prefetch (MoE) on the cards with the GEMV rules, else 0;
     //  zero/gemm/kind_defaults.h)
-    // (Inkling 2 on Alchemist, 2026-12-12: the window ahead, 1, though the 8-lane cards have no GEMV rules. An A770,
-    //  Inkling 2 Mini GSQ IQ3_S, --bench-pp 512 --n 128, ARC_GEMV_DB=0 / 1 alternated twice: 40.00 / 40.09 -> 41.39 /
-    //  41.37 tok/s, ink_ctrl_down 178 -> 169 and lm_head 126 -> 114 ms a 128 tokens; the logits identical.
-    //  ARC_GEMV_PF=1 40.36, ARC_GEMV_DEEP=4 / 8 39.17 / 38.09: they spill at 128 registers there)
-    const int def =
-        ink_alch() ? 1 : gemm::defaults_for(gemm_kind(), cl_.xmx, (int)zrt::hw_threads(), hp.n_expert > 0).gemv_pf;
+    const auto kd = gemm::defaults_for(gemm_kind(), cl_.xmx, (int)zrt::hw_threads(), hp.n_expert > 0);
+    const int def = hp.inkling ? kd.ink_gemv_pf : kd.gemv_pf;
     static const int dbe = getenv("ARC_GEMV_DB") ? (atoi(getenv("ARC_GEMV_DB")) != 0 ? 1 : 0) : -1;
     static const bool probe = getenv("ARC_GV_PROBE") != nullptr, pf_set = getenv("ARC_GEMV_PF") != nullptr;
     const bool db = !probe && (dbe < 0 ? (def == 1 && !pf_set) : dbe == 1);

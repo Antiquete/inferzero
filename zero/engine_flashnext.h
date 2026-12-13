@@ -50,12 +50,12 @@
            " -DHC_SN=" + std::to_string(N) + " -DHC_SKP=" + std::to_string(hc_lr_pad()) +
            " -DHC_SLR=" + std::to_string(hp.hc_lr);
   }
-  // ARC_HC_DOWN_WAVE=1 (2026-12-12, opt-in until a Pro B70 measures it; plan-b60-generation): one token's hc_down1
+  // ARC_HC_DOWN_WAVE=1 / 0, else the kind's (gemm::GpuDefaults::hc_down_wave): one token's hc_down1
   // without its last work-group a slice, whose 16 rows (Qwen4: 4 inject rows and 12 of padding) go to the other groups
   // (-DHC_TAIL, bit for bit): 2,048 sub-groups instead of 2,176, a B70's 2,048 hardware threads. Needs 16 other groups
   bool hc_tail_ok(int T, int N) const {
-    static const bool on = getenv("ARC_HC_DOWN_WAVE") && atoi(getenv("ARC_HC_DOWN_WAVE")) != 0;
-    return on && T == 1 && hc_flat_on() && N % 16 == 0 && N >= 272;
+    static const int env = getenv("ARC_HC_DOWN_WAVE") ? (atoi(getenv("ARC_HC_DOWN_WAVE")) != 0 ? 1 : 0) : -1;
+    return (env >= 0 ? env == 1 : gemm_defaults().hc_down_wave) && T == 1 && hc_flat_on() && N % 16 == 0 && N >= 272;
   }
   // cmb_ld >= 0: the combine before this mixer (hc_combine(cmb_ld, T)) is still to do; done inside the mixer where it
   // can be (ARC_HC_CFUSE), else first, as hc_combine
@@ -94,10 +94,11 @@
       const uint64_t res_b = (uint64_t)4 * W * T, nw_b = (uint64_t)4 * W, part_b = (uint64_t)4 * 8 * n * T;
       launch_bytes(raw_bytes(down) + res_b + nw_b + part_b + (cmb ? (uint64_t)4 * E : 0));
       run("hc_down1", k1, 2, g1, l1);
-      // (the block input's quantization inside hc_up1, -DHC_UPQ, 2026-11-18: one launch fewer a mixer, bit-identical;
-      //  ARC_HC_UPQ=0, the default on Xe-LPG (xe2_hc_upq, zero/xe2/engine_xe2.h): the separate quant_rows. Its
-      //  --prof-gen share (a B60: 54 % of the bandwidth against the separate pair's 68 %) is fences and barriers,
-      //  ~7.7 us a launch, not bytes; plain steps were a wash there, docs/lessons-intel-arc-igpu.md, 2026-12-09)
+      // (ARC_HC_UPQ=1, the default until 2026-12-13 (xe2_hc_upq, zero/xe2/engine_xe2.h): the block input's quantization
+      //  inside hc_up1, -DHC_UPQ, one launch fewer a mixer, bit-identical; else the separate quant_rows. The fused
+      //  form's --prof-gen share (a B60: 54 % of the bandwidth against the separate pair's 68 %) is fences and
+      //  barriers, ~7.7 us a launch, not bytes; plain steps were a wash there,
+      //  docs/lessons-intel-arc-igpu.md, 2026-12-09)
       const bool upq = xe2_hc_upq() && E % 256 == 0;
       // (ARC_HC_UPN, 2026-12-07: hc_up1 with every stream's row loaded before the reductions, -DHC_UPN; bit for bit.
       //  Single tokens only: with 8 rows and Q8S its HC x 8 sums spill on mtl / dg2-g10 (60 scratch messages, ocloc

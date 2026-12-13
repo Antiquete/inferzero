@@ -80,22 +80,48 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
-- **2026-12-13, Inkling 2: three more bit-identical changes, two of them for Alchemist** (an A770, Inkling 2 Mini
-  GSQ-RCO IQ3_S; each checked with `--dump-logits` on the code prompt, 681c5923..., and on 4,096 tokens of
-  `docs/*.md` + 8 or 64 generated, 24fc5e54...):
-  - **The one-token GEMV reads a window ahead on Alchemist** (`zero/gemm/strategies/gemv.h`, `gemv_pf_kind`:
-    `-DGEMV_DB` for `ink_alch()`; the 8-lane cards had no reads ahead, and other models there keep none).
-    `--bench-pp 512 --n 128 --prof-gen`, `ARC_GEMV_DB=0` / `=1` alternated twice: 40.00 / 40.09 -> 41.39 / 41.37
-    tok/s; `ink_ctrl_down` 178 -> 169, `lm_head` 126 -> 114 ms a 128 tokens. `ARC_GEMV_PF=1` 40.36;
-    `ARC_GEMV_DEEP=4` / `8` 39.17 / 38.09 (they spill at 128 registers there).
-  - **The decode attention loads its keys 3 at a time on Alchemist** (`zero/engine_inkling.h`, `IAD_KB` 4 -> 3 for
-    `ink_alch()`). 4 / 3 alternated twice: after 512, `ink_attn_dec` 263.1 / 263.5 -> 231.3 / 231.3 ms a 128
-    tokens; after 16,384, 767 / 806 -> 675 / 498 (another job on the machine: noisy). 2 is slower, 6 spills.
-  - **The prompt's controller `ink_ctrl_fused_t` register-blocked, 8 rows x 2 outputs a work-item**
-    (`zero/kernels/ops_inkling.cl`, `ICT_RT` / `ICT_RE`; every GPU where the tiled form is on). A k step's local
-    values loaded once for 16 pairs, each output's sums in the same order. `--bench-pp 4096 --prof`, the controller
-    a pass: 351 -> 167 ms (2 x 2 213, 4 x 2 243, 4 x 4 181, 8 x 1 322). pp4096 ~1,000 -> ~1,035 tok/s, pp512 858 ->
-    ~907. Local memory 12.5 -> 49.9 KB a work-group. Not run on an integrated GPU.
+- **2026-12-13, `attn_fa`'s prompt chunks past 4,096 keys at `fz` 1 again on Xe-LPG** (`KindAttn::fa_fz_from`,
+  `AttnPlan::fa_fz_of`, `zero/gemm/`):
+  - A regression in release 2026.12.13.01 (44529256, every prompt chunk at `fz` 16), which was timed on Qwen4 at 4K
+    only. Found while measuring the README's rows: 32K read 147 tok/s against 186 on 2026.12.12.02.
+  - The laptop (Core Ultra 5 125H), Qwen4 35B-A3B UD-IQ4_XS, `--bench-pp N --n 1 --prof`, one pass a run, A B B A
+    (A: main, B: the fix):
+
+    | precise, prompt | tok/s, main | the fix | `attention` s, main | the fix |
+    |---|---|---|---|---|
+    | 4,096 | 264 / 290 | 290 / 291 | 1.95 / 1.97 | 1.94 / 1.95 |
+    | 8,192 | 232 / 242 | 251 / 252 | 9.76 / 9.79 | 8.48 / 8.47 |
+    | 16,384 | (174) / 193 | 208 / 214 | 36.0 / 36.1 | 26.5 / 26.5 |
+    | 32,768 | 157 / 164 | 197 / 197 | 103.8 / 101.6 | 68.3 / 68.3 |
+
+    The 174 overlapped with a build. Before the fix, `fz` 16 / 1 on every chunk: 4K 1.93 / 2.24 s, 8K 9.8 / 8.8, so
+    the first chunk is faster at 16 and the later ones at 1. Chunks that end between 2,048 and 4,096 keys, and the
+    first chunk at other chunk sizes, were not timed.
+  - `--fast`: `attention` equal within 1 % at 4K, 8K, 16K and 32K.
+  - Logits equal to main's bit for bit, a 45 KB prompt + 64 tokens: precise and fast, plain and `--mtp`.
+  - Alchemist (the A770) keeps 16 for every prompt chunk: its long prompts are not measured at either value, and a 32K
+    prompt at `fz` 1 once ended in a GPU hang (2026-12-11 below). The other kinds' `fz` is 16: unchanged.
+- **2026-12-13, the HC mixers' quantization in a launch of its own on every GPU; `hc_down1` in one wave on a B70**
+  (Qwen4 / Flash Next, passes of 1-8 rows; `xe2_hc_upq` in `zero/xe2/engine_xe2.h`, `hc_down_wave` in
+  `zero/gemm/kind_defaults.h`). Measured by their owners with the switches, not yet as defaults:
+
+  | Qwen4, tg128 tok/s | before | after |
+  |---|---|---|
+  | Pro B60, precise (`ARC_HC_UPQ` not set / 0, A B B A, Q2_K_XL, after 4K; skipzx-lab, #121) | 63.45 / 63.05 | 67.29 / 67.08 |
+  | ... fast | 76.81 / 76.88 | 82.51 / 82.65 |
+  | Pro B70, fast, 256 tokens (`ARC_HC_DOWN_WAVE` not set / 1, UD-Q4_K_XL; WitcherWanderer, #122) | 100.42 / 100.47 | 101.35 / 101.54 / 101.48 |
+
+  - The B60's median step: 15.1 -> 14.2 ms precise, 12.8-12.9 -> 11.9 ms fast; its prompt speed is the same. The
+    laptop has had the separate launch since 2026-12-12 (+1.7 % plain, +2.6 % drafted).
+  - `hc_down_wave` is on for the B-series above 1,280 hardware threads only. `ARC_HC_UPQ=1` (the fused form) stays
+    until a B70 and an A770 have measured the separate launch.
+  - Cost: two launches a layer more where the fused form was the default.
+  - Not measured: the A770, B580, B50, B390, 140T and 140V; for the quantization the B70 too.
+  - Logits equal bit for bit on the laptop, the fused form against the default, with `ARC_HC_DOWN_WAVE` 0 and 1:
+    Qwen4 UD-IQ4_XS, precise and fast, plain and `--mtp`, 128 tokens after `tests/draft_prompt_code.txt`.
+  - Spills, ocloc 26.40, `hc_up1` without `-DHC_UPQ` and its `hc_down1`: 0 scratch messages in 96 builds (the four
+    weight forms; one row, one row with the combine, 4 and 8 rows; dg2-g10, arl-h, lnl-m, bmg-g21, bmg-g31, ptl-h).
+  - The laptop's launches a token: unchanged (856), the launch budget 0 over on six models.
 
 - **2026-12-13, Inkling 2: inputs loaded ahead in three kernels, the depth mix in two launches** (skipzx-lab, #171;
   `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Every GPU, the same output bit for bit:
@@ -154,8 +180,10 @@ That property is what every speed change is held to:
     first run (826) left out.
   - The chunk of 4,096, the default since 2026-11-20, costs 3-12 % at 8K and 6-9 % at 32K against 8,192 here.
   - An earlier series, with a text search using the CPU beside it, read 706-763 tok/s (today's build at 4,096), with
-    `moe_gateup` at 1,828-2,453 ms. So a busy CPU alone can make the gap the README showed; what ran beside
-    the README's series of 2026-12-12 is not known.
+    `moe_gateup` at 1,828-2,453 ms. Corrected the same day: a busy CPU does not explain the gap the README showed.
+    The laptop has a fast and a slow state with the same build, and the slow one also comes with a quiet CPU: the 8K
+    prompt at 4,096 read 737-767 tok/s that morning, `gdn_recur` 1,090 ms against 575 in the fast state and `gdn_conv`
+    407 against 235, the other kernels 1-25 % slower. The cause is not known. The table above is from the fast state.
 
 - **2026-12-13, Inkling 2: the decode attention's merge in a launch of its own, on every GPU; a fix for `--dspark` on an
   A770** (skipzx-lab, PR #170, #125; `ink_attn_merge` in `zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`):

@@ -1,13 +1,18 @@
 # Changelog
 
-## 2026-12-13, after 2026.12.13.01 (unreleased)
+## 2026-12-13: released as 2026.12.13.02
 
-- **Inkling 2 on Alchemist (A770, A750, A580, A380): generation ~5 % and prompts ~4-6 % faster, the same output
-  bit for bit.** An A770, Inkling 2 Mini GSQ IQ3_S: plain generation 40.0 -> 41.7 tok/s, prompts of 512 tokens 858 ->
-  ~907, of 4,096 ~1,000 -> ~1,035. The one-token GEMVs read a window ahead (`ARC_GEMV_DB=0` off) and the decode
-  attention loads its keys three at a time (`ARC_INK_ATTN_DEC_KB=4` as before), both on Alchemist only; the loop
-  controllers' prompt step computes 16 outputs a work-item (every GPU).
-
+- **Fixed: 2026.12.13.01 made Qwen4's long prompts slower on Core Ultra 100 H laptops, up to 16 % at 32K tokens, in
+  the precise mode (the default).** They are back to their earlier speed: on a Core Ultra 5 125H, a 32K prompt
+  157-164 -> 197 tok/s, 16K 193 -> 208-214, 8K 232-242 -> 252. That release's faster setting for 4K prompts stays for a
+  prompt's first 4,096 tokens. The output is the same bit for bit, and the fast mode was not affected. The A770 got
+  the same setting in that release; its long prompts are not measured.
+- **Qwen4 and Flash Next generate about 7 % faster on a Pro B60** (Qwen4: precise 63.3 -> 67.2 tok/s, fast 76.8 ->
+  82.6; measured by skipzx-lab, #121), with the same output bit for bit. One step of their mixers is a launch of its
+  own on every GPU now, as it already was on Core Ultra 100 H laptops. The other cards are not measured yet;
+  `ARC_HC_UPQ=1` brings the old form back.
+- **Pro B70: about 1 % more on Qwen4 and Flash Next** (100.4 -> 101.5 tok/s in fast mode, WitcherWanderer, #122): the
+  mixers' first step now fits the card's 2,048 threads in one go. On B-series cards with more than 1,280 threads only.
 - **Inkling 2: faster generation and much faster long prompts, the same output bit for bit** (skipzx-lab, #171). On an
   A770: generation 28.4 -> 40.1 tok/s, a 4K prompt 954 -> 1,001, a 16K prompt ~600 -> ~745. On a Core Ultra 5 125H
   laptop: generation 11.8 -> 13.0 tok/s, a 4K prompt 200 -> 254, a 16K prompt 108 -> 196. Several kernels now read
