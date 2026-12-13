@@ -152,6 +152,8 @@ That property is what every speed change is held to:
   | 1 + 2 | 74.1 % | 3.77 | 21.87 | 69.4 % | 2.47 | 17.26 |
 
   - The same 200 tokens in all eight runs as plain of their prompt.
+  - The fast mode (`ARC_FN_PRECISE=0`), plain -> 1 + 2: code 18.83 -> 24.17 tok/s (3.85 tokens a pass), prose 17.55 ->
+    20.83 (2.22); the same tokens as plain.
   - The tok/s are single runs on a laptop, so the tokens a pass decided. Not measured on a discrete card.
 
 - **2026-12-13, Inkling 2: the prompt's controller register-blocked; on Alchemist the GEMV's window ahead and 3 keys at
