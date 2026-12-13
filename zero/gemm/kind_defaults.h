@@ -72,6 +72,9 @@ struct KindAttn {
   // (attn_fa's output gated and quantized inside attn_fa, no attn_gate_quant launch: the plan's fgate, 2026-12-11.
   //  Off on every kind until a card measures it faster)
   bool fa_fgate = false;
+  // (a prompt chunk, more than 8 rows, that ends past this many keys takes fa_fz too; 0: every chunk at 16. The plan's
+  //  fa_fz_from, 2026-12-13)
+  int fa_fz_from = 0;
 };
 // (Alchemist, no 16-lane XMX: attn_q8 on DP4a, attn_dsplit from 16,384 (a discrete card), attn_fa at 1 sub-group a
 //  work-group (fz 1) since 2026-12-11: hansong80's A770, #125, A B B A, Qwen4 35B precise tg128 +2.4 % after 512 and
@@ -81,8 +84,11 @@ inline constexpr KindAttn kAttnXeHPG{false, false, 2, 2, 32, 2, false, 1, false,
 // (Xe-LP, an iGPU or DG1: Alchemist's values with attn_fa at 1 q head a sub-group and fz 16)
 inline constexpr KindAttn kAttnXeLP{false, false, 1, 1, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, 16384, false};
 // (Meteor Lake, the 125H: attn_fa at 1 sub-group a work-group (fz 1) since 2026-12-11, the laptop A B B A: Qwen4 35B
-//  precise tg128 +2.7 % after 32K (attention -28 %), ~+2 % after 4K, ~0 after 512; bit for bit. Not the 140T)
-inline constexpr KindAttn kAttnXeLPG{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, true, 0, true, 1};
+//  precise tg128 +2.7 % after 32K (attention -28 %), ~+2 % after 4K, ~0 after 512; bit for bit. Not the 140T.
+//  Prompt chunks that end past 4,096 keys too since 2026-12-13: precise, attention at fz 16 / 1 in a 4K prompt 1.93 /
+//  2.24 s, 8K 9.8 / 8.8, 16K 35.8 / 26.5, 32K 101 / 69)
+inline constexpr KindAttn kAttnXeLPG{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0,
+                                     0, 0, 512, 256, 8, 256, -1, true, 0, true, 1, false, false, 4096};
 // (Arrow Lake H, the Arc 140T: Xe-LPG's values without k4, which no 140T has measured; vb since 2026-12-08, #127)
 inline constexpr KindAttn kAttnXeLPGPlus{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false, 0, true};
 inline constexpr KindAttn kAttnXmx16{true, true, 4, 4, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false};
