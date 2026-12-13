@@ -87,11 +87,12 @@ That property is what every speed change is held to:
     to +7.9 % (attention -17.9 %), no hang. The same bits.
   - **Qwen4's fast mode, prompt chunks 4,096 -> 8,192 under `--ctx auto`** where that costs no context and no expert
     on the GPU (`moe_big_chunk_model`): WitcherWanderer's Pro B70, 16K prompt 3,154 -> 3,344 tok/s (+6.0 %), every
-    expert cached in both, 1.19 GiB more. The same bits at both chunks (UD-IQ4_XS, 17,177 tokens + 32 generated, the
-    laptop). Precise mode: not timed, 4,096.
+    expert cached in both, 1.19 GiB more; a second B70 (hb12za45b-collab, #122) 3,200 -> 3,406 (+6.4 %). The same bits
+    at both chunks (UD-IQ4_XS, 17,177 tokens + 32 generated, the laptop). Precise mode: not timed, 4,096.
   - Tried, not a default: `ARC_BATCH=0` for MoE models on Alchemist under Linux. Two A770s gained (Qwen4 +10-19 %, the
     3.6 35B +14-16 %), a third fell from ~35 to 2.02 tok/s on Qwen4 UD-Q4_K_XL (casteng, #125; the GPU busy 49 of 494
-    ms a token). What separates them is not known: 64 stays, `ARC_BATCH=0` is a switch.
+    ms a token), and an A750 lost 45 % (hakangit). The two that gained run the `xe` driver, the two that lost `i915`.
+    64 stays for now, `ARC_BATCH=0` is a switch.
 
 - **2026-12-13, the n-gram table's rows (Qwen4, Flash Next; DeepSeek-V4.1's Engram) read in as one list, the next
   chunk's ahead (#123):** `ple_rows` took each row from the mapped GGUF, a page fault each where the text was new:
@@ -155,19 +156,29 @@ That property is what every speed change is held to:
      weights), not the streams' mean after the target layer. Default on Qwen4; Flash Next keeps the mean, not measured
      there. `ARC_DFL_MIX=1` / `0` sets either. The idea: B-Line's docs/drafting.md (Apache-2.0); no code from it.
 
-  Qwen4 UD-IQ4_XS, the precise mode, `--n 200`, a 125H laptop, one run each, the 12-11 prompts:
+  Drafts, Qwen4 UD-IQ4_XS, the precise mode, `--n 200`, a 125H laptop, the 12-11 prompts:
 
-  | | accepted, code | tokens a pass | tok/s | accepted, prose | tokens a pass | tok/s |
-  |---|---|---|---|---|---|---|
-  | plain | - | 1 | 15.83 | - | 1 | 15.78 |
-  | before | 62.5 % | 2.22 | 14.41 | 51.8 % | 1.75 | 13.09 |
-  | 1 | 65.7 % | 2.41 | 16.94 | 60.4 % | 1.94 | 14.69 |
-  | 1 + 2 | 74.1 % | 3.77 | 21.87 | 69.4 % | 2.47 | 17.26 |
+  | | accepted, code | tokens a pass | accepted, prose | tokens a pass |
+  |---|---|---|---|---|
+  | before | 62.5 % | 2.22 | 51.8 % | 1.75 |
+  | 1 | 65.7 % | 2.41 | 60.4 % | 1.94 |
+  | 1 + 2 | 74.1 % | 3.77 | 69.4 % | 2.47 |
 
-  - The same 200 tokens in all eight runs as plain of their prompt.
-  - The fast mode (`ARC_FN_PRECISE=0`), plain -> 1 + 2: code 18.83 -> 24.17 tok/s (3.85 tokens a pass), prose 17.55 ->
-    20.83 (2.22); the same tokens as plain.
-  - The tok/s are single runs on a laptop, so the tokens a pass decided. Not measured on a discrete card.
+  Speed, tok/s, two runs each in turns (A B C D D C B A after a warming run); the second run of each had no expert
+  misses and at most 31 ms of reads of the n-gram table, the first runs up to 60 misses and 463 ms:
+
+  | | fast, code | fast, prose | precise, code | precise, prose |
+  |---|---|---|---|---|
+  | plain | 19.27 / 19.54 | 19.40 / 19.59 | 17.96 / 17.98 | 17.89 / 17.94 |
+  | `--mtp` (the default drafter) | 30.83 / 31.04 | 23.04 / 23.63 | 23.64 / 23.74 | 18.64 / 19.25 |
+  | DFlash2 before | 21.66 / 22.74 | 17.56 / 18.54 | 16.27 / 17.03 | 13.32 / 13.99 |
+  | DFlash2, 1 + 2 | 31.68 / 33.83 | 22.37 / 22.97 | 23.25 / 23.45 | 17.59 / 18.43 |
+
+  - The same 200 tokens as plain of their prompt and mode.
+  - Fast mode (`ARC_FN_PRECISE=0`): 3.85 (code) and 2.22 (prose) tokens a pass, before 2.22 and 1.69.
+  - The first version of this row had single runs (precise, code: plain 15.83, before 14.41, after 21.87) taken while
+    the table's rows came from the SSD: up to 1.4 s a run. They are replaced by the runs above.
+  - Not measured on a discrete card; the MTP block stays the default.
 
 - **2026-12-13, Inkling 2: the prompt's controller register-blocked; on Alchemist the GEMV's window ahead and 3 keys at
   a time** (skipzx-lab, PR #180). The same output bit for bit:
