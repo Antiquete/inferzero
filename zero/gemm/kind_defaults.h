@@ -307,7 +307,11 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
   GpuDefaults d;
   d.gemv_rules = e.discrete && e.lanes16 && dpas;
-  d.gemv_pf = d.gemv_rules ? (moe ? 2 : 1) : 0;
+  // (Alchemist's dense models too, 2026-12-13, though the 8-lane cards have no GEMV rules: an A770 (lact-lab, #125),
+  //  ARC_GEMV_DB=1 against the default, tg128, the same logits: the 9B +3.0 %, the 27B GSQ IQ3_S +0.3-1.1 %. The
+  //  prefetch (2) is slower there, 5.8 % on the 27B. MoE models not measured: off, but Inkling 2, below.
+  //  The fused two-pass form and tiled IQ3_S rows spill with it (ocloc 26.40) and were part of what was measured)
+  d.gemv_pf = d.gemv_rules ? (moe ? 2 : 1) : k == Kind::XeHPG && !moe ? 1 : 0;
   d.gemv_wave = d.gemv_rules;
   // (1: by type unless ARC_GEMV_WAVE is set, on the cards with the GEMV rules; -1: by type always, DPAS or not, the
   //  wave forced or not, as xehpc_on was)

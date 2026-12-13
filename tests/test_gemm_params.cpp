@@ -88,7 +88,9 @@ static Got before(const Hw& h, bool xmx, bool moe, int threads, int N, const Env
   const bool xe2 = true;
   Got g{};
   const bool rules = xmx && !h.sg8 && !h.igpu;
-  g.pf = pf_kind(e, rules && !moe, rules);
+  // (Alchemist's dense models read a window ahead since 2026-12-13)
+  const bool alch = !moe && gemm::kind_of(h.id, h.igpu, h.xehpc, h.sg8) == gemm::Kind::XeHPG;
+  g.pf = pf_kind(e, (rules || alch) && !moe, rules || alch);
   const bool wave = e.gemv_wave < 0 ? rules : e.gemv_wave == 1;
   const int gt = wave ? threads : 0;
   const bool xehpc_on = !h.igpu && !h.sg8 && h.xehpc;
