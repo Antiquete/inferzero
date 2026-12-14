@@ -132,7 +132,8 @@ That property is what every speed change is held to:
     46.44 / 46.52 / 45.17 / 44.26 (+5.0 %; +2.9 % over `ARC_BATCH=0`); Pro B60 54.29 / 54.37 / 56.18 / 56.18 / 54.29 /
     54.27 (+3.5 %). K and V of the layers without a deferred norm joined the group after that: A770 46.52 -> 46.80.
   - Bit for bit equal to main: on those cards with Inkling IQ3_S and (B60) Qwen4 Q2_K_XL; on the 125H with Inkling
-    UD-IQ4_XS (off, on, check) and Qwen4 (off, on). No speed measured on the laptop.
+    UD-IQ4_XS (off, on, check; 54 and 5,861 prompt tokens, the check 54 only) and Qwen4 (off, on; 35 tokens). No
+    speed measured on the laptop.
   - `ARC_ZE_GROUP_CHECK=1` (a test mode) stops a run whose group holds a launch that depends on another; tried with a
     wrong group, which it caught.
 - **2026-12-14, Inkling 2, one token: norms, controllers and convolutions side by side (skipzx-lab, #187)**
