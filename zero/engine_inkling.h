@@ -73,6 +73,9 @@
   cl_mem ink_kc_ = nullptr, ink_vc_ = nullptr, ink_r_ = nullptr, ink_s_ = nullptr, ink_g_ = nullptr, ink_kd_ = nullptr;
   cl_mem ink_vd_ = nullptr, ink_att_ = nullptr, ink_ao_ = nullptr, ink_tmp_ = nullptr, ink_xm_ = nullptr, ink_mix_ = nullptr;
   cl_mem ink_mixs_ = nullptr;                // (ink_mix_sums' sums, ink_mix)
+  cl_mem ink_aq2_ = nullptr, ink_asc2_ = nullptr, ink_absum2_ = nullptr;  // (one token's second int8 rows, up to 2E)
+  cl_mem ink_aq3_ = nullptr, ink_asc3_ = nullptr, ink_absum3_ = nullptr;  // (and third)
+  static constexpr int kInkQ2Rows = 16;      // (one token's padded rows)
   static constexpr int kInkMixRows = 8;      // (the rows ink_mix takes in two launches)
   cl_mem ink_msgs_ = nullptr, ink_cg_ = nullptr, ink_lo_ = nullptr, ink_gain_ = nullptr, ink_fgt_ = nullptr;
   cl_mem ink_rl_ = nullptr, ink_ids_ = nullptr, ink_w_ = nullptr, ink_gu_ = nullptr, ink_act_ = nullptr, ink_de_ = nullptr;
@@ -546,6 +549,11 @@
     ink_ao_ = f(E); ink_tmp_ = f(std::max(E, KG)); ink_xm_ = f(E); ink_mo_ = f(E);
     ink_mix_ = f(3 * (size_t)E);
     ink_mixs_ = buf(kInkMixRows * 5 * 16 * 4);  // (ink_mix_sums: up to 16 states + 4 queries x 16 a row)
+    {  // (one token's padded rows, K up to 2E: in[1]'s and in[2]'s int8 rows for ink_rmsnorm_quant3)
+      const size_t R = kInkQ2Rows, K2 = 2 * (size_t)E;
+      ink_aq2_ = buf(R * K2), ink_asc2_ = buf(R * (K2 / 32) * 4), ink_absum2_ = buf(R * (K2 / 16) * 2);
+      ink_aq3_ = buf(R * K2), ink_asc3_ = buf(R * (K2 / 32) * 4), ink_absum3_ = buf(R * (K2 / 16) * 2);
+    }
     ink_msgs_ = f(4 * (size_t)E);
     ink_cg_ = f(2 * (size_t)E);
     ink_lo_ = f(std::max(k.rank, 1));
@@ -1114,10 +1122,30 @@
       if (in[j] == ink_in_[0]) ink_rmsnorm(in[j], E, w, ink_in_[j], T);
       else src12[j] = in[j], nw12[j] = w;
     };
+    // (2026-12-14: where in[1] and in[2] are both deferred, one token: the three norms in one launch,
+    //  ink_rmsnorm_quant3, in[1]'s and in[2]'s int8 rows into buffers of their own (aq_ / asc_ / absum_ point at them
+    //  for k / kcp and v / vcp, then back). Each row as ink_rmsnorm_q's)
+    bool q3 = false;
+    static const bool unfused3 = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
+    auto norm0 = [&](cl_mem w0) {
+      if (!(src12[1] && src12[2] && !unfused3 && T == 1 && Mp <= kInkQ2Rows && E % 256 == 0)) {
+        ink_rmsnorm_q(in[0], E, w0, ink_in_[0], T, Mp);
+        return;
+      }
+      cl_kernel kk = ink_k("ink_rmsnorm_quant3");
+      int xs = E, EE = E, MM = Mp, TT = T, a32 = 1;
+      float eps = hp.eps;
+      set_args(kk, 0, in[0], w0, ink_in_[0], aq_, asc_, absum_, src12[1], nw12[1], ink_in_[1], ink_aq2_, ink_asc2_,
+               ink_absum2_, src12[2], nw12[2], ink_in_[2], ink_aq3_, ink_asc3_, ink_absum3_, xs, EE, eps, MM, TT, a32);
+      size_t gws[2] = {256, (size_t)(3 * Mp)}, lws[2] = {256, 1};
+      run("ink_rmsnorm_quant", kk, 2, gws, lws);  // (the same profile name: --prof compares them directly)
+      ink_q_x_ = ink_in_[0], ink_q_k_ = E;
+      src12[1] = src12[2] = nullptr, q3 = true;
+    };
     if (!L.glob) {
       if (msgs) {
         for (int j = 1; j < 3; ++j) defer(j, L.an);
-        ink_rmsnorm_q(in[0], E, L.an, ink_in_[0], T, Mp);
+        norm0(L.an);
         for (int j = 0; j < 3; ++j) in[j] = ink_in_[j];
       } else {
         ink_rmsnorm_q(in[0], E, L.an, ink_in_[0], T, Mp);
@@ -1125,7 +1153,7 @@
       }
     } else {
       for (int j = 1; j < 3; ++j) defer(j, L.inorm[j]);
-      ink_rmsnorm_q(in[0], E, L.inorm[0], ink_in_[0], T, Mp);
+      norm0(L.inorm[0]);
       for (int j = 0; j < 3; ++j) in[j] = ink_in_[j];
     }
     // the projections; K and V through their convolutions (global: the input-dependent taps)
@@ -1154,12 +1182,27 @@
     if (!stk_q) ink_mm("ink_gate", L.gate, in[0], ink_g_, T, Mp, true);
     // (the deferred norms after every GEMV of in[0], the stack's included: their quantization replaces in[0]'s;
     //  a visit whose k / v were in the stack defers none)
-    if (src12[1]) ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] normed and quantized for k / kcp)
-    if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
-    if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
-    if (src12[2]) ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
-    if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
-    if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
+    if (q3) {
+      auto swap_in = [&](cl_mem& q, cl_mem& c, cl_mem& b) { std::swap(aq_, q), std::swap(asc_, c), std::swap(absum_, b); };
+      swap_in(ink_aq2_, ink_asc2_, ink_absum2_);
+      ink_q_x_ = ink_in_[1], ink_q_k_ = E;
+      if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
+      if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
+      swap_in(ink_aq2_, ink_asc2_, ink_absum2_);
+      swap_in(ink_aq3_, ink_asc3_, ink_absum3_);
+      ink_q_x_ = ink_in_[2], ink_q_k_ = E;
+      if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
+      if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
+      swap_in(ink_aq3_, ink_asc3_, ink_absum3_);
+      ink_q_x_ = ink_in_[0], ink_q_k_ = E;  // (aq_ holds in[0]'s rows again)
+    } else {
+      if (src12[1]) ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] normed and quantized for k / kcp)
+      if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
+      if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
+      if (src12[2]) ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
+      if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
+      if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
+    }
     static const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
     if (T == 1 && !unfused && !dsp_save(S, 0) && !dsp_save(S, 1)) {
       // (one token: K's and V's convolutions in one launch, ink_conv1x2, each as its own ink_conv1: -48 launches a token)

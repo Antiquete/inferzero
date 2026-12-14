@@ -1176,12 +1176,11 @@ __kernel void ink_rmsnorm(__global const float* x, int xstride, __global const f
 // ink_rmsnorm computes it (work-groups of 256, ink_wg_sum), written to out (in place allowed), then its superblocks
 // quantized from out as swiglu_quant does (quant_store16, per-32 or per-256 scales by act32); rows >= M_valid quantize
 // as zeros and write no f32 row, as quant_rows' pad rows. grid (256, Mp), local (256, 1)
-__attribute__((intel_reqd_sub_group_size(SG)))
-__kernel void ink_rmsnorm_quant(__global const float* x, int xstride, __global const float* w, __global float* out, int E,
-                                float eps, int M, int M_valid, __global char* aq, __global float* asc,
-                                __global ushort* absum, int act32) {
-  __local float red[INK_LS];
-  const int t = get_group_id(1), l = get_local_id(0), n = get_local_size(0), lane = get_sub_group_local_id();
+// (the row t of ink_rmsnorm_quant, shared with ink_rmsnorm_quant3: the same code either way)
+inline void ink_rnq_row(int t, __global const float* x, int xstride, __global const float* w, __global float* out,
+                        int E, float eps, int M, int M_valid, __global char* aq, __global float* asc,
+                        __global ushort* absum, int act32, __local float* red) {
+  const int l = get_local_id(0), n = get_local_size(0), lane = get_sub_group_local_id();
   const bool valid = t < M_valid;
   if (valid) {  // (the work-group's own row: the same branch for all of it)
     __global const float* a = x + (size_t)t * xstride;
@@ -1205,6 +1204,29 @@ __kernel void ink_rmsnorm_quant(__global const float* x, int xstride, __global c
     }
     quant_store16(v, s, t, M, E, aq, asc, absum, act32);
   }
+}
+__attribute__((intel_reqd_sub_group_size(SG)))
+__kernel void ink_rmsnorm_quant(__global const float* x, int xstride, __global const float* w, __global float* out, int E,
+                                float eps, int M, int M_valid, __global char* aq, __global float* asc,
+                                __global ushort* absum, int act32) {
+  __local float red[INK_LS];
+  ink_rnq_row(get_group_id(1), x, xstride, w, out, E, eps, M, M_valid, aq, asc, absum, act32, red);
+}
+// (2026-12-14: three inputs' norms in one launch, grid (256, 3 M): work-groups [c M, (c + 1) M) input c's rows into its
+//  own out / aq / asc / absum (the sources may be the same buffer: they are only read); each row as ink_rmsnorm_quant's)
+__attribute__((intel_reqd_sub_group_size(SG)))
+__kernel void ink_rmsnorm_quant3(__global const float* x0, __global const float* w0, __global float* out0,
+                                 __global char* aq0, __global float* asc0, __global ushort* absum0,
+                                 __global const float* x1, __global const float* w1, __global float* out1,
+                                 __global char* aq1, __global float* asc1, __global ushort* absum1,
+                                 __global const float* x2, __global const float* w2, __global float* out2,
+                                 __global char* aq2, __global float* asc2, __global ushort* absum2, int xstride, int E,
+                                 float eps, int M, int M_valid, int act32) {
+  __local float red[INK_LS];
+  const int g = get_group_id(1), c = g / M, t = g % M;
+  if (c == 0) ink_rnq_row(t, x0, xstride, w0, out0, E, eps, M, M_valid, aq0, asc0, absum0, act32, red);
+  else if (c == 1) ink_rnq_row(t, x1, xstride, w1, out1, E, eps, M, M_valid, aq1, asc1, absum1, act32, red);
+  else ink_rnq_row(t, x2, xstride, w2, out2, E, eps, M, M_valid, aq2, asc2, absum2, act32, red);
 }
 
 // out = a + b, element-wise (any size; in place allowed)
