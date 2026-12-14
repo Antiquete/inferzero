@@ -2,6 +2,12 @@
 
 ## 2026-12-14, after 2026.12.14.01 (unreleased)
 
+- **Drafting finds its next word faster on the CPU**, the same output. After each draft the CPU searches the model's
+  whole vocabulary (248,320 values for Qwen4); that search now uses the CPU's vector instructions everywhere. On the
+  Core Ultra 5 125H laptop with Windows, Qwen4 with `--mtp`: a drafted step about 1 % faster on code and 0.5 % on a
+  story. The Linux builds have more to gain: there the search alone takes 0.2 ms a draft instead of 1.0 on the same
+  CPU; not yet measured in a whole run on Linux. Answers that are sampled, Whisper and the Qwen3 speech model use the
+  same search.
 - **Choose the GPUs by number in the launchers** (catduckgnaf, #173, #131): `zero-launcher.sh --main-gpu 1 --gpus 0,2`,
   on Windows `zero-server start -MainGpu 1 -Gpus 0,2`. The main GPU does the most work; the others follow in the order
   given, with the numbers `--gpu-order` uses. `--gpus 3` as a count works as before. A card that is not there or is
