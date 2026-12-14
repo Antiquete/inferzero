@@ -80,6 +80,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, launch groups without barriers between their launches (`ARC_ZE_UNORDERED=1`, off by default;
+  skipzx-lab, #192)** (`zrt::LaunchGroup`, `order_barrier`, `group_check` in `zero/clrt.h`; `bench/order_probe.cpp`).
+  Before: in-order immediate lists, so every launch waits for the one before. With the switch: lists without that flag
+  and a barrier in front of every command, but not between the launches of a group. The only group: the products of one
+  token's attention inputs in Inkling 2. `ARC_BATCH` is off with it; split models keep every barrier.
+  - Why, us a launch (`order_probe`, 2,000 one-group launches): in order / no flag / a barrier after each / an event:
+    A770 7.65 / 1.59 / 8.01 / 8.07; Pro B60 6.17 / 1.50 / 6.29 / 6.23.
+  - Inkling 2 Mini IQ3_S, tg128, off / `ARC_BATCH=0` / on / on / `ARC_BATCH=0` / off, tok/s: A770 44.24 / 45.17 /
+    46.44 / 46.52 / 45.17 / 44.26 (+5.0 %; +2.9 % over `ARC_BATCH=0`); Pro B60 54.29 / 54.37 / 56.18 / 56.18 / 54.29 /
+    54.27 (+3.5 %). K and V of the layers without a deferred norm joined the group after that: A770 46.52 -> 46.80.
+  - Bit for bit equal to main: on those cards with Inkling IQ3_S and (B60) Qwen4 Q2_K_XL; on the 125H with Inkling
+    UD-IQ4_XS (off, on, check) and Qwen4 (off, on). No speed measured on the laptop.
+  - `ARC_ZE_GROUP_CHECK=1` (a test mode) stops a run whose group holds a launch that depends on another; tried with a
+    wrong group, which it caught.
 - **2026-12-14, Inkling 2, one token: norms, controllers and convolutions side by side (skipzx-lab, #187)**
   (`ink_layer`, `ink_control3`; kernels `ink_rmsnorm_quant3`, `ink_rms2_quant3`, `ink_ctrl_fused3`, `ink_conv1x2`). The
   three attention inputs' norms in one launch, their three controllers in two (the `ctrl_down` GEMVs unchanged), K's and

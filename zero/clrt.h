@@ -443,7 +443,24 @@ inline int batch_env() {
   static const int n = getenv("ARC_BATCH") ? std::max(0, std::min(4096, atoi(getenv("ARC_BATCH")))) : -1;
   return n;
 }
-inline int batch_max(const Dev& d) { return batch_env() >= 0 ? batch_env() : std::max(0, d.batch_def); }
+// ARC_ZE_UNORDERED=1 (off by default, 2026-12-14, #125): the immediate lists are made without the in-order flag, and
+// every command gets a barrier in front of it, so the order is the same as with the flag; only inside a LaunchGroup
+// (below) do the launches after the group's first one go without it. ARC_BATCH's recorded lists are off with it: a
+// recorded list is appended in flush() without that barrier
+inline bool unordered() {
+  static const bool u = [] {
+    const bool on = getenv("ARC_ZE_UNORDERED") && atoi(getenv("ARC_ZE_UNORDERED")) != 0;
+    if (on)
+      zlog::eprintf("inferzero: ARC_ZE_UNORDERED=1: lists without the in-order flag, launch groups side by side; "
+                    "ARC_BATCH off\n");
+    return on;
+  }();
+  return u;
+}
+inline int batch_max(const Dev& d) {
+  if (unordered()) return 0;
+  return batch_env() >= 0 ? batch_env() : std::max(0, d.batch_def);
+}
 inline int batch_max();
 // a GPU's default: 64 on a discrete GPU with 8-lane sub-groups (Alchemist) under Windows, 0 elsewhere
 // (Linux too since 2026-11-21: an A750 with the i915 driver, the 4B's generation 46.0 -> 66.6 tok/s, with MTP 68.4 ->
@@ -655,10 +672,64 @@ inline std::vector<WhySnap> why_snap() {
       v.push_back({n, r.waits.load(), r.wait_ns.load(), r.cuts.load()});
   return v;
 }
+// A launch group (2026-12-14, #125): launches that only read inputs finished before the group and write buffers of
+// their own, named so by the caller (nothing works the dependencies out). With ARC_ZE_UNORDERED=1 the group's first
+// launch gets its barrier and the others none, so they run side by side; otherwise nothing changes. A command that
+// is not a kernel inside a group (a copy, fill, read, write, event or host wait: imm()) keeps its barrier, and the
+// launch after it gets one too. Groups are kept to one GPU: with several (a split model's shard threads append to
+// their own lists from other threads) every launch keeps its barrier. Measured on Inkling 2 Mini's one-token
+// attention inputs: A770 45.91 -> 47.35 tok/s, Pro B60 55.40 -> 57.36 (ARC_BATCH=0 both sides; #125)
+//
+// ARC_ZE_GROUP_CHECK=1, a test mode (with or without ARC_ZE_UNORDERED): a group refuses a launch whose buffer
+// arguments, other than the group's declared inputs, include one that an earlier launch of the group had; and the
+// declared inputs are read at the group's start and end and must not change. Either stops the run with the kernels'
+// names. Only a wrong group can fail it; slow (a GPU wait and a copy of every input at each group's ends)
+inline bool group_check() {
+  static const bool c = getenv("ARC_ZE_GROUP_CHECK") && atoi(getenv("ARC_ZE_GROUP_CHECK")) != 0;
+  return c;
+}
+struct GroupCheck {
+  std::vector<ZMem*> in;                             // (the declared inputs)
+  std::vector<std::vector<char>> snap;               // (their bytes at the start)
+  std::vector<std::pair<uint64_t, std::string>> out;  // (the earlier launches' other buffers, by kernel)
+};
+inline thread_local int grp_depth = 0;
+inline thread_local bool grp_first = false;
+inline thread_local GroupCheck* grp_chk = nullptr;
+inline bool grouping() { return grp_depth > 0 && devs.size() <= 1; }
+inline void order_barrier(Dev& d, bool kernel) {
+  if (!unordered()) return;
+  if (kernel && grouping() && !grp_first) return;
+  grp_first = grouping() && !kernel;  // (after a command that is not a kernel, the group's next launch waits too)
+  ZE_CHECK(zeCommandListAppendBarrier(d.cl, nullptr, 0, nullptr));
+}
+inline void group_snap(GroupCheck& c);    // (after clEnqueueReadBuffer: the inputs' bytes)
+inline void group_verify(GroupCheck& c);  // (the same at the end; stops the run when one changed)
+struct LaunchGroup {
+  GroupCheck chk;
+  bool checking = false;
+  explicit LaunchGroup(std::initializer_list<cl_mem> in = {}) {
+    if (grp_depth++ == 0) {
+      grp_first = true;
+      if (group_check() && devs.size() <= 1) {
+        for (cl_mem m : in)
+          if (m) chk.in.push_back((ZMem*)m);
+        group_snap(chk);
+        grp_chk = &chk, checking = true;
+      }
+    }
+  }
+  ~LaunchGroup() {
+    if (checking) group_verify(chk), grp_chk = nullptr;
+    --grp_depth;
+  }
+  LaunchGroup(const LaunchGroup&) = delete;
+  LaunchGroup& operator=(const LaunchGroup&) = delete;
+};
 // d's immediate list, for a command that is not a kernel: what was recorded goes first
-inline ze_command_list_handle_t imm(Dev& d) { cut_note(d); flush(d); return d.cl; }
+inline ze_command_list_handle_t imm(Dev& d) { cut_note(d); flush(d); order_barrier(d, false); return d.cl; }
 // (the same for a kernel: no cut)
-inline ze_command_list_handle_t imm_k(Dev& d) { flush(d); return d.cl; }
+inline ze_command_list_handle_t imm_k(Dev& d) { flush(d); order_barrier(d, true); return d.cl; }
 inline ze_command_list_handle_t imm() { return imm(D()); }
 // the list to record d's next kernel into: a free one of the pool (64 lists; one whose earlier recording has not run
 // yet is waited for, which only happens when the GPU is 64 lists behind)
@@ -1570,6 +1641,61 @@ inline cl_int clEnqueueReadBuffer(cl_command_queue, cl_mem b, cl_bool, size_t of
   memcpy(host, s, n);
   return CL_SUCCESS;
 }
+namespace zrt {
+inline void group_snap(GroupCheck& c) {
+  c.snap.resize(c.in.size());
+  for (size_t i = 0; i < c.in.size(); ++i) {
+    c.snap[i].resize(c.in[i]->size);
+    clEnqueueReadBuffer(nullptr, (cl_mem)c.in[i], 1, 0, c.in[i]->size, c.snap[i].data(), 0, nullptr, nullptr);
+  }
+}
+inline void group_verify(GroupCheck& c) {
+  std::vector<char> now;
+  for (size_t i = 0; i < c.in.size(); ++i) {
+    now.resize(c.in[i]->size);
+    clEnqueueReadBuffer(nullptr, (cl_mem)c.in[i], 1, 0, c.in[i]->size, now.data(), 0, nullptr, nullptr);
+    if (memcmp(now.data(), c.snap[i].data(), now.size()) != 0) {
+      std::string ks;
+      for (auto& o : c.out) ks += (ks.empty() ? "" : ", ") + o.second;
+      LOG_ERR("ARC_ZE_GROUP_CHECK: a launch group's declared input %zu of %zu changed inside the group; "
+              "its launches: %s\n",
+              i + 1, c.in.size(), ks.c_str());
+      std::abort();  // (a destructor: no throw; a test mode)
+    }
+  }
+}
+// a launch inside a checked group: its buffer arguments other than the declared inputs must be new to the group
+inline void group_launch(const ZKernel* k) {
+  GroupCheck& c = *grp_chk;
+  for (size_t i = 0; i < k->args.size(); ++i) {
+    const ZKernel::Arg& a = k->args[i];
+    if (!a.set || a.sz != sizeof(void*)) continue;
+    uint64_t p = 0;
+    memcpy(&p, a.v, sizeof p);
+    if (!p) continue;
+    bool input = false;
+    for (ZMem* m : c.in) input |= (uint64_t)(uintptr_t)m->ptr == p;
+    if (input) continue;
+    for (auto& o : c.out)
+      if (o.first == p) {
+        size_t bytes = 0;  // (the buffer's size, to name it)
+        for (ZMem* m : D().mems)
+          if ((uint64_t)(uintptr_t)m->ptr == p) bytes = m->size;
+        throw std::runtime_error("ARC_ZE_GROUP_CHECK: " + k->name + " (argument " + std::to_string(i) + ") and " +
+                                 o.second + ", in one launch group, both take a buffer that is not one of the group's "
+                                 "declared inputs (" + std::to_string(bytes) + " bytes)");
+      }
+  }
+  for (const ZKernel::Arg& a : k->args) {
+    if (!a.set || a.sz != sizeof(void*)) continue;
+    uint64_t p = 0;
+    memcpy(&p, a.v, sizeof p);
+    bool input = !p;
+    for (ZMem* m : c.in) input |= (uint64_t)(uintptr_t)m->ptr == p;
+    if (!input) c.out.push_back({p, k->name});
+  }
+}
+}  // namespace zrt
 inline cl_int clEnqueueWriteBuffer(cl_command_queue, cl_mem b, cl_bool, size_t off, size_t n, const void* host, cl_uint,
                                    const cl_event*, cl_event* ev) {
   zrt::gpu_writes.fetch_add(1, std::memory_order_relaxed);  // (a GPU buffer may change: the host CPU path's input copy is stale, engine_hostcpu.h)
@@ -1851,7 +1977,8 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
   ZKernel::Arg* a = nullptr;
   const uint32_t gen = zrt::mem_gen.load(std::memory_order_relaxed);  // (read before the set: a free meanwhile counts)
   // (the values are kept with the cache on, and with ARC_ZE_WATCH for its launch ring, where they are only recorded)
-  if ((cache || zrt::watch_ms > 0) && v && sz <= sizeof(ZKernel::Arg::v) && i < 64) {  // (local memory, v null: set each time)
+  // (local memory, v null: set each time)
+  if ((cache || zrt::watch_ms > 0 || zrt::group_check()) && v && sz <= sizeof(ZKernel::Arg::v) && i < 64) {
     if (k->args.size() <= i) k->args.resize(i + 1);
     a = &k->args[i];
     if (cache && a->set && a->sz == sz && a->gen == gen && memcmp(a->v, v, sz) == 0) return CL_SUCCESS;
@@ -1970,6 +2097,7 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
   zrt::last_k = k;
   gpufail::last_kernel.store(k->name.c_str(), std::memory_order_relaxed);  // (the failsafe's messages)
   for (int d = 0; d < 3; ++d) zrt::last_gs[d] = gs[d], zrt::last_ls[d] = ls[d];
+  if (zrt::grp_chk && zrt::grouping()) zrt::group_launch(k);  // (ARC_ZE_GROUP_CHECK)
   ze_event_handle_t sig = ev || zrt::watch_ms > 0 ? zrt::ev_get() : nullptr;
   if (ev) *ev = (cl_event)sig;
   // (ARC_BATCH: recorded, see zrt::batch_max; a kernel with an event, ARC_ZE_SYNC_EACH or ARC_FAKE_OOM: as before)
@@ -2371,7 +2499,8 @@ struct ClRt {
     ze_context_desc_t cd{ZE_STYPE_CONTEXT_DESC, nullptr, 0};
     ZE_CHECK(zeContextCreate(drvh, &cd, &zrt::ctx));  // (every GPU of the driver: host memory they all reach)
     zrt::driver = drvh;
-    ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, 0, 0, 2 /* in order */, 2 /* asynchronous */, 0};
+    ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, 0, 0,
+                               zrt::unordered() ? 0u : 2u /* in order */, 2 /* asynchronous */, 0};
     ZE_CHECK(zeCommandListCreateImmediate(zrt::ctx, zrt::dev0.dev, &qd, &zrt::dev0.cl));
     ze_fail_hook = [] { zrt::print_memory(zlog::ERR); };  // (after a fatal error: E lines, kept at -lv 0)
     ze_pci_address(zrt::dev0.dev, zrt::dev0.pci, sizeof zrt::dev0.pci);
@@ -2609,7 +2738,7 @@ struct ClRt {
       }
       if (sim && i < (int)qs.size()) d->q_ord = qs[i].first, d->q_idx = qs[i].second;
       ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, (uint32_t)d->q_ord, (uint32_t)d->q_idx,
-                                 2 /* in order */, 2 /* asynchronous */, 0};
+                                 zrt::unordered() ? 0u : 2u /* in order */, 2 /* asynchronous */, 0};
       ZE_CHECK(zeCommandListCreateImmediate(zrt::ctx_of(*d), d->dev, &qd, &d->cl));
       if (sim) zlog::eprintf("inferzero: ARC_TP_SIM: shard %d on queue group %d, queue %d\n", i, d->q_ord, d->q_idx);
       zrt::devs.push_back(d);
