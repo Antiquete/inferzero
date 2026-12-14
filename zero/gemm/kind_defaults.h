@@ -75,6 +75,7 @@ struct KindAttn {
   // (a prompt chunk, more than 8 rows, that ends past this many keys takes fa_fz too; 0: every chunk at 16. The plan's
   //  fa_fz_from, 2026-12-13)
   int fa_fz_from = 0;
+  int ink_pp_gq = 1;  // Inkling's ink_attn_pp: q heads a sub-group (ARC_ATTN_PLAN=gq=3 by hand; not measured yet)
 };
 // (Alchemist, no 16-lane XMX: attn_q8 on DP4a, attn_dsplit from 16,384 (a discrete card), attn_fa at 1 sub-group a
 //  work-group (fz 1) since 2026-12-11: hansong80's A770, #125, A B B A, Qwen4 35B precise tg128 +2.4 % after 512 and

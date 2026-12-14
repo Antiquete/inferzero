@@ -623,8 +623,15 @@ __kernel void ink_attn(__global const float* q, __global const float* r, __globa
 // bit for bit. Registers (128 GRF): q, acc, the K and V rows 8 each, r 2, m, z: ~36 live floats a lane, ~72
 // registers on 32-byte ones. NREL <= 32. grid (16 G RW x HKV ceil(T / RW)), local (16 G RW): G RW <= 16.
 // Run and KL-checked on the laptop's 125H, 2026-12-01 (engine_inkling.h, ARC_INK_ATTN_PP); spills 0.
+// IAP_NH query heads of the KV head share a sub-group (2026-12-14; 1 as before, or a divisor of G): they need the same
+// K / V rows, which the sub-group then loads once for all of them, as attn_fa's GQ. Each head's steps and their order
+// are the same: bit for bit at every IAP_NH. Registers: q and acc 8 floats a lane for each head. A work-group: RW rows
+// x G / IAP_NH sub-groups.
 #ifndef IAP_KB
 #define IAP_KB 2  // (ink_attn_pp: keys whose rows are loaded together; an A770 at 16K: 2 best, 3 / 4 / 8 slower)
+#endif
+#ifndef IAP_NH
+#define IAP_NH 1
 #endif
 #if INK_D == 128
 __attribute__((intel_reqd_sub_group_size(16)))
@@ -632,17 +639,25 @@ __kernel void ink_attn_pp(__global const float* q, __global const float* r, __gl
                           __global const float* gate, __global const half* kc, __global const half* vc,
                           __global const float* bias, int ext, int NREL, __global float* out, int H, int HKV, int pos0,
                           int window, int cap, int T, int RW) {
-  const int G = H / HKV, sg = get_sub_group_id(), lane = get_sub_group_local_id();
-  const int kvh = get_group_id(0) % HKV, t = (get_group_id(0) / HKV) * RW + sg / G, h = kvh * G + sg % G;
-  if (sg >= G * RW || t >= T) return;  // (no barrier below: a sub-group may leave)
+  const int G = H / HKV, SGR = G / IAP_NH, sg = get_sub_group_id(), lane = get_sub_group_local_id();
+  const int kvh = get_group_id(0) % HKV, t = (get_group_id(0) / HKV) * RW + sg / SGR;
+  const int h0 = kvh * G + sg % SGR * IAP_NH;  // (the sub-group's first query head)
+  if (sg >= SGR * RW || t >= T) return;  // (no barrier below: a sub-group may leave)
   const int pos = pos0 + t, lo = window > 0 ? max(0, pos - window + 1) : 0;
-  const size_t qo = ((size_t)t * H + h) * INK_D;
-  const float inv = rsqrt((float)INK_D), sk = sink[(size_t)t * H + h];
-  __global const float* rr = r + ((size_t)t * H + h) * NREL;
-  const float r0 = lane < NREL ? rr[lane] : 0.0f, r1 = lane + 16 < NREL ? rr[lane + 16] : 0.0f;
-  const float8 q8 = vload8(lane, q + qo);
-  float m = 0.0f, z = 1.0f;  // (the zero sink logit)
-  float8 acc = (float8)0.0f;
+  const float inv = rsqrt((float)INK_D);
+  float sk[IAP_NH], r0[IAP_NH], r1[IAP_NH], m[IAP_NH], z[IAP_NH];
+  float8 q8[IAP_NH], acc[IAP_NH];
+#pragma unroll
+  for (int i = 0; i < IAP_NH; ++i) {
+    const size_t th = (size_t)t * H + h0 + i;
+    __global const float* rr = r + th * NREL;
+    sk[i] = sink[th];
+    r0[i] = lane < NREL ? rr[lane] : 0.0f;
+    r1[i] = lane + 16 < NREL ? rr[lane + 16] : 0.0f;
+    q8[i] = vload8(lane, q + th * INK_D);
+    m[i] = 0.0f, z[i] = 1.0f;  // (the zero sink logit)
+    acc[i] = (float8)0.0f;
+  }
   // (2026-12-12: keys IAP_KB at a time, their K / V rows loaded first, then each key's step in order with the same
   //  sums: bit for bit, as ink_attn_dec's IAD_KB. A group's tail past pos loads pos's row again and skips its step)
   for (int ub = lo; ub <= pos; ub += IAP_KB) {  // (uniform over the sub-group)
@@ -659,29 +674,39 @@ __kernel void ink_attn_pp(__global const float* q, __global const float* r, __gl
       if (u > pos) break;  // (uniform)
       const float8 kv = vload_half8(0, (__private const half*)&kr[j]);
       const float8 vv = vload_half8(0, (__private const half*)&vr[j]);
-      float pd = q8.s0 * kv.s0;
-      pd += q8.s1 * kv.s1;
-      pd += q8.s2 * kv.s2;
-      pd += q8.s3 * kv.s3;
-      pd += q8.s4 * kv.s4;
-      pd += q8.s5 * kv.s5;
-      pd += q8.s6 * kv.s6;
-      pd += q8.s7 * kv.s7;
-      float part = pd * inv;
       const int dist = pos - u;
+      float b0 = 0.0f, b1 = 0.0f;
       if (dist < ext) {  // (ink_attn's table: bias[dist] . r inside ext, 0 past it; uniform)
         __global const float* br = bias + (size_t)dist * NREL;
-        part += (lane < NREL ? br[lane] * r0 : 0.0f) + (lane + 16 < NREL ? br[lane + 16] * r1 : 0.0f);
+        if (lane < NREL) b0 = br[lane];
+        if (lane + 16 < NREL) b1 = br[lane + 16];
       }
-      const float s = sub_group_reduce_add(part) - sk;
-      const float mn = fmax(m, s), corr = exp(m - mn), e = exp(s - mn);
-      z = z * corr + e;
-      acc = acc * corr + e * vv;
-      m = mn;
+#pragma unroll
+      for (int i = 0; i < IAP_NH; ++i) {
+        float pd = q8[i].s0 * kv.s0;
+        pd += q8[i].s1 * kv.s1;
+        pd += q8[i].s2 * kv.s2;
+        pd += q8[i].s3 * kv.s3;
+        pd += q8[i].s4 * kv.s4;
+        pd += q8[i].s5 * kv.s5;
+        pd += q8[i].s6 * kv.s6;
+        pd += q8[i].s7 * kv.s7;
+        float part = pd * inv;
+        if (dist < ext) part += (lane < NREL ? b0 * r0[i] : 0.0f) + (lane + 16 < NREL ? b1 * r1[i] : 0.0f);
+        const float s = sub_group_reduce_add(part) - sk[i];
+        const float mn = fmax(m[i], s), corr = exp(m[i] - mn), e = exp(s - mn);
+        z[i] = z[i] * corr + e;
+        acc[i] = acc[i] * corr + e * vv;
+        m[i] = mn;
+      }
     }
   }
-  const float8 g8 = vload8(lane, gate + qo);
-  vstore8(acc / z * (1.0f / (1.0f + exp(-g8))), lane, out + qo);
+#pragma unroll
+  for (int i = 0; i < IAP_NH; ++i) {
+    const size_t o = ((size_t)t * H + h0 + i) * INK_D;
+    const float8 g8 = vload8(lane, gate + o);
+    vstore8(acc[i] / z[i] * (1.0f / (1.0f + exp(-g8))), lane, out + o);
+  }
 }
 
 // ---- ARC_INK_ATTN_PS=S (opt-in, 2026-11-24): ink_attn_pp with each row's keys split into S slices. The laptop's

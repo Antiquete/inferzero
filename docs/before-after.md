@@ -2462,7 +2462,8 @@ That property is what every speed change is held to:
     - with `ARC_MOE_RG_KQ=1` too: prose 0.00401 / 98.9 %, code 0.00183 / 100 % (max 0.177 / 0.047);
     - the same roundings inside `attn_fa` (q and P to f16, a test form): 0.00381 / 99.4 % prose, 0.00130 / 100 % code;
     - int8 attention (`attn_q8`, the fast mode's) for comparison: 0.01142 / 97.0 %, 0.01058 / 97.2 %.
-  - Speed: not measured yet; the B60 / B70 owners to measure (prompt at 4K / 16K, =0 against =1).
+  - Speed, two Pro B60s (MaineTim, Andr010-lang, #121, 2026-12-07), off -> on: slower. The attention at 4K 399 -> 470 ms
+    and 404 -> 480 ms, at 16K 4,382 -> 8,285 ms; the prompt at 4K 447 -> 444 tok/s, at 16K 414 -> 377. It stays off.
   - Memory: 16 KB of local memory a work-group (4 x 1); none in VRAM.
   - Off by default: bit for bit the same logits without the switch.
 

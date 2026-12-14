@@ -758,8 +758,8 @@
     size_t gws[1] = {groups * ls}, lws[1] = {ls};
     run(name, kk, 1, gws, lws, loc);
   }
-  cl_kernel ink_k(const char* name) {
-    return kernel("ops", "-DINK_LS=256 -DINK_D=" + std::to_string(hp.head_dim) + " -DINK_EXT=1024", name);
+  cl_kernel ink_k(const char* name, const std::string& more = "") {
+    return kernel("ops", "-DINK_LS=256 -DINK_D=" + std::to_string(hp.head_dim) + " -DINK_EXT=1024" + more, name);
   }
   // y[T][N] = M x[T][K]
   // (I2 step 1, 2026-11-24: reuse = x is the input the last quantized ink_mm took, unchanged since, with the same K:
@@ -1326,7 +1326,9 @@
         const bool attn_pp = attn_pp_env == 1 || (attn_pp_env < 0 && (zrt::integrated() || ink_disc4()));
         const int G = H / HKV;
         static const int pp_tt_env = getenv("ARC_INK_ATTN_PP_TT") ? atoi(getenv("ARC_INK_ATTN_PP_TT")) : 4;
-        const int pp_tt = std::clamp(pp_tt_env, 1, std::max(1, 16 / G));
+        // (the attention plan's q heads a sub-group, ARC_ATTN_PLAN=gq=3: their K / V loads shared, bit for bit)
+        const int pp_nh = attn_plan().ink_gq, pp_sgr = G / pp_nh;
+        const int pp_tt = std::clamp(pp_tt_env, 1, std::max(1, 16 / pp_sgr));
         // (ARC_INK_ATTN_PS=S, opt-in, 2026-11-24: ink_attn_ps, each row's keys in S slices of one work-group merged in it,
         //  for long prompts (pp4096: ink_attn 23 % with ink_attn_pp); S from 2 to 16 / G, 4 if given as 1. The laptop, 2026-12-01: pp512 124 / pp4096 94.6 against attn-pp's 128 / 109; KL against f32 0.00394 / max 0.051 / 98.1 % at 480 tokens, 0.00562 / 0.292 / 97.9 % at 2,048 (under the 98 %): opt-in)
         static const int ps_env = getenv("ARC_INK_ATTN_PS") ? atoi(getenv("ARC_INK_ATTN_PS")) : 0;
@@ -1358,17 +1360,20 @@
           set_args(kp, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.rel_bias, ext, nrel, ink_att_, HH, HK, p0, win, cap,
                    ns);
           ink_rung("ink_attn", kp, (size_t)HKV * T, (size_t)16 * G * ps);
-        } else if (attn_pp && T > 8 && D == 128 && nrel <= 32 && G * pp_tt <= 16) {
+        } else if (attn_pp && T > 8 && D == 128 && nrel <= 32 && pp_sgr * pp_tt <= 16) {
           if (!ink_attn_pp_said_ && (ink_attn_pp_said_ = true))
-            zlog::eprintf("inferzero: Inkling 2: the prompt attention one sub-group a row and head, %d rows a work-group "
-                          "(%s)\n", pp_tt,
+            zlog::eprintf("inferzero: Inkling 2: the prompt attention one sub-group a row and %s, %d rows a work-group "
+                          "(%s)\n", pp_nh == 1 ? "head" : (std::to_string(pp_nh) + " heads").c_str(), pp_tt,
                           attn_pp_env == 1 ? "ARC_INK_ATTN_PP=1"
                                            : (std::string(ink_kind()) + "; ARC_INK_ATTN_PP=0 off").c_str());
-          cl_kernel kp = ink_k("ink_attn_pp");
+          std::string pd;
+          if (pp_nh > 1) pd += " -DIAP_NH=" + std::to_string(pp_nh);
+          if (attn_plan().ink_grf256) pd += " -cl-intel-256-GRF-per-thread";
+          cl_kernel kp = ink_k("ink_attn_pp", pd);
           int TN = T, tt = pp_tt;
           set_args(kp, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.rel_bias, ext, nrel, ink_att_, HH, HK, p0, win, cap,
                    TN, tt);
-          ink_rung("ink_attn", kp, (size_t)HKV * ((T + pp_tt - 1) / pp_tt), (size_t)16 * G * pp_tt);
+          ink_rung("ink_attn", kp, (size_t)HKV * ((T + pp_tt - 1) / pp_tt), (size_t)16 * pp_sgr * pp_tt);
         } else {
           cl_kernel ka = ink_k("ink_attn");
           set_args(ka, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.rel_bias, ext, nrel, ink_att_, HH, HK, p0, win, cap);
