@@ -385,22 +385,7 @@ __kernel void ink_conv(__global const float* cur, __global const float* w, __glo
 
 // (I2 step 1, 2026-11-24) one token (generation): ink_conv and ink_conv_state in one launch, one work-item per channel:
 // the conv as ink_conv's (reading the old state), then the state moved on as ink_conv_state's. The same values
-// (channel c's conv of its one input xc; returns the output and moves the state on)
-inline float ink_conv1_c(float xc, __global const float* w, __global const float* dyn, int has_dyn, int nh,
-                         __global float* state, int c, int C, int NC, float scale) {
-  __global float* s = state + (size_t)c * (NC - 1);
-#define INK_X1(tt) ((tt) >= 0 ? xc : s[(NC - 1) + (tt)])
-  float acc = 0.0f;
-  for (int k = 0; k < NC; ++k) acc += w[(size_t)c * NC + k] * INK_X1(-(NC - 1) + k);
-  if (has_dyn) {
-    __global const float* dt = dyn + (size_t)(c / (C / nh)) * NC;
-    for (int lag = 0; lag < NC; ++lag) acc += INK_X1(-lag) * dt[lag];
-  }
-  const float o = (xc + acc) * scale;
-#undef INK_X1
-  for (int k = 0; k < NC - 1; ++k) s[k] = k == NC - 2 ? xc : s[k + 1];
-  return o;
-}
+// (ink_conv1_c, channel c's conv of its one input: kernels/ink_conv.h.cl, a part in front of this one and of decode.cl)
 // (has_add: also add[c] = add[c] + out[c], ink_add's step: the stream's residual in the same launch)
 __kernel void ink_conv1(__global const float* cur, __global const float* w, __global const float* dyn, int has_dyn, int nh,
                         __global float* state, __global float* out, int C, int NC, float scale, __global float* add,

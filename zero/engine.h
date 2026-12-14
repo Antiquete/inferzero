@@ -57,6 +57,7 @@ struct GpuWeight {
   //  looks nothing up, ~330 times a token; a split model's shard threads shared the heap's lock for them on Windows,
   //  issue #4, 2026-11-21. g1k[q2_fuse_]; guk: gemv_gu's gate + up kernel, on the gate's weight. The same kernels)
   mutable cl_kernel g1k[2] = {nullptr, nullptr}, guk = nullptr;
+  mutable cl_kernel g1ki = nullptr;  // (g1k[0] with Inkling's conv in its epilogue, -DINK_CONV: the attention output)
   mutable cl_kernel g1kc = nullptr;  // (g1k[0] with the DeltaNet conv in its epilogue, -DGDN_CONV: the stacked qkvz)
   mutable int g1rows = 0, gurows = 0;
   mutable int g1srows = 0, g1split = 1;  // (g1k[0]'s rows per sub-group and ARC_GEMV_SPLITK's sub-groups per row group)
@@ -152,7 +153,8 @@ struct EngineOptions {
   // the GPU. Cache size: expert_cache_gb when > 0, else expert_cache_pct (0..100) of all experts when > 0, else
   // automatic: what is left after the rest of the model within the GPU's memory share less driver_slack().
   bool stream_experts = true;
-  bool side = false;  // an engine beside the chat model (the server's Qwen3-ASR): leaves the GPU's ARC_BATCH default alone
+  // an engine beside the chat model (the server's Qwen3-ASR): leaves the GPU's ARC_BATCH default alone
+  bool side = false;
   double expert_cache_gb = 0, expert_cache_pct = 0;
   // RAM tier between the expert cache and the SSD (zero/expert_store.h set_ram), GiB: < 0 automatic (a GPU with
   // memory of its own: the free RAM less 16 GiB, shared by a split model's GPUs; an iGPU: none), 0 none
@@ -718,7 +720,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     d.batch_def = moe ? 0 : d.batch_gpu;
     if (zrt::batch_env() >= 0 || d.batch_said == d.batch_def) return;
     d.batch_said = d.batch_def;
-    zlog::eprintf("inferzero: Alchemist on xe, a %s model: kernels %s (ARC_BATCH=%s to change it)\n", moe ? "MoE" : "dense",
+    zlog::eprintf("inferzero: Alchemist on xe, a %s model: kernels %s (ARC_BATCH=%s to change it)\n",
+                  moe ? "MoE" : "dense",
                   moe ? "appended one by one" : ("recorded in lists of up to " + std::to_string(d.batch_gpu)).c_str(),
                   moe ? "64" : "0");
   }

@@ -2,6 +2,8 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **Inkling 2 on Alchemist: +0.7 % generation on an A770** (44.2 -> 44.6 tok/s, skipzx-lab, #196), the same output
+  bit for bit: a small convolution runs inside the step before it. `ARC_INK_O_CONV=1` / `0` sets it on any GPU.
 - **MoE models generate faster on Alchemist under Linux's `xe` driver, the same output** (skipzx-lab, #194): an A770
   +17 % on Qwen4 35B-A3B (52 -> 61 tok/s) and on Qwen3.6 35B-A3B (70 -> 82), +2 % on Inkling 2 Mini. Their kernels now
   go to the GPU one by one (`ARC_BATCH=0`) there. Dense models, the `i915` driver and Windows keep lists of 64.

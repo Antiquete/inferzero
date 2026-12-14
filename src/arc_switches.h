@@ -242,6 +242,7 @@ inline constexpr std::string_view kArcSwitches[] = {
     "ARC_INK_FUSE",
     "ARC_INK_MOE_GEMM",
     "ARC_INK_MOE_GEMM_MIN",
+    "ARC_INK_O_CONV",
     "ARC_INK_RESIDENT",
     "ARC_INK_STACK",
     "ARC_IQ3S_TILE",

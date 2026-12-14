@@ -227,6 +227,7 @@ struct GpuDefaults {
   bool hc_down_wave = false;  // the HC models' one-token hc_down1 without its last work-group, as ARC_HC_DOWN_WAVE=1
   int ink_gemv_pf = 0;       // gemv_pf for Inkling 2
   int ink_dec_kb = 4;        // Inkling's ink_attn_dec: keys loaded at a time, as ARC_INK_ATTN_DEC_KB
+  bool ink_o_conv = false;   // Inkling's attention-output conv in ink_o's GEMV epilogue (-DINK_CONV), as ARC_INK_O_CONV
   bool moe_grf128 = false;  // moe_gemm's tiles in 128 registers: the entry's, where DPAS is offered
   // the W8 tile's layouts with mins (gemm.cl QTYPE 102 / 103) at their former tokens a step (TP 16 / 8): the kinds with
   // 64-byte registers (the entry's lanes16), where those forms never spilled (ocloc 26.40, bmg-g21 / bmg-g31 / lnl-m /
@@ -378,6 +379,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  time instead of 4: ink_attn_dec after 512 263 -> 231 ms over 128 tokens; 6 spills 1,216 bytes)
   d.ink_gemv_pf = k == Kind::XeHPG ? 1 : d.gemv_pf;
   d.ink_dec_kb = k == Kind::XeHPG ? 3 : 4;
+  // (the attention output's conv in ink_o's epilogue, 2026-12-14, skipzx-lab, the same values bit for bit; tg128,
+  //  without / with / with / without: an A770 44.22 / 44.64 / 44.47 / 44.27 tok/s; a Pro B60 54.27 / 54.21 / 54.22 /
+  //  54.28, so not on Battlemage. Not measured on another kind)
+  d.ink_o_conv = k == Kind::XeHPG;
 
   d.w8sb_unroll = e.lanes16;
   d.w8sb_q4k256 = e.lanes16 && k != Kind::Xe3LPG;

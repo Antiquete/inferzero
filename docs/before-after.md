@@ -80,6 +80,13 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Inkling 2 on Alchemist: the attention output's convolution in `ink_o`'s GEMV (skipzx-lab, #196)**
+  (`-DINK_CONV`, `InkConvEpi`, `GpuDefaults::ink_o_conv`; `ink_conv1_c` now in `zero/kernels/ink_conv.h.cl`). Before:
+  one token's `ink_conv1` and its add in a launch of their own. Now in the epilogue of the GEMV before it, each row on
+  its own value and state, with no wait for other work-groups; outside a block's first layer.
+  - Inkling 2 Mini IQ3_S, tg128, before / after / after / before, tok/s: A770 44.31 / 44.62 / 44.63 / 44.32 (+0.7 %);
+    Pro B60 54.27 / 54.21 / 54.22 / 54.28, so it is on for Alchemist only. Launches a token 1,443 -> 1,403.
+  - Bit for bit equal to main on the A770 (Inkling, `--dspark`, Qwen4) and the B60 (Inkling, with the switch on).
 - **2026-12-15, MoE models on Alchemist with Linux's `xe` driver: `ARC_BATCH` 64 -> 0 by default (skipzx-lab, #194)**
   (`Engine::batch_for_model`, `zrt::kmd_xe`). Before: kernels in recorded lists of up to 64 on every Alchemist card.
   Now a MoE model on `xe` sends each kernel by itself. Set at every load, both ways, for the engine's own GPU; the

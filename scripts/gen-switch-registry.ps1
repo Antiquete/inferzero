@@ -257,6 +257,8 @@ $overrides["XTIER_SCAN"] = "the default since 2026-12-09 with XTIER_COMP (#123: 
 $overrides["XPREDICT"] = "opt-in everywhere (qwen35moe only, an allow-list; =stats any standard-router MoE): a B580 / B60 with the RAM tier full to measure"
 $overrides["XPREDICT_MIN"] = "stays with ARC_XPREDICT: its engage threshold (misses a token over the last 8 tokens)"
 $overrides["XPREDICT_BATCH"] = "stays with ARC_XPREDICT: records a read-ahead batch (2)"
+$overrides["INK_O_CONV"] = "the default on Alchemist since 2026-12-15 (bit for bit, single tokens; an A770 +0.7 %), " +
+  "=0 off; =1 elsewhere to try (a Pro B60 flat)"
 $overrides["ZE_UNORDERED"] = "opt-in everywhere (bit for bit; Inkling 2 tg128 +5.0 % on an A770, +3.5 % on a " +
   "Pro B60; ARC_BATCH off with it): the default once more models have launch groups"
 $rows = New-Object System.Collections.ArrayList

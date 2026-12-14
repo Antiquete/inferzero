@@ -8,7 +8,9 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CXX=${CXX:-c++}
 missing=()
-for t in "$CXX" awk sed grep df stat readlink dirname head tr env mktemp sleep tail seq find cat cp chmod rm; do command -v "$t" > /dev/null || missing+=("$t"); done
+for t in "$CXX" awk sed grep df stat readlink dirname head tr env mktemp sleep tail seq find cat cp chmod rm; do
+  command -v "$t" > /dev/null || missing+=("$t")
+done
 if [ ${#missing[@]} -gt 0 ]; then echo "test_launcher_run: FAIL: missing tool(s): ${missing[*]}"; exit 1; fi
 
 T=$(mktemp -d)
