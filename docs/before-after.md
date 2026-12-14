@@ -81,7 +81,7 @@ That property is what every speed change is held to:
 ## Changes, newest first
 
 - **2026-12-14, Inkling 2's attention-output convolution in `ink_o`'s GEMV (`-DINK_CONV`, on Alchemist; skipzx-lab,
-  #PR)** (`zero/kernels/ink_conv.h.cl`, new: `ink_conv1_c` moved out of `ops_inkling.cl` into a part in front of it and
+  #196)** (`zero/kernels/ink_conv.h.cl`, new: `ink_conv1_c` moved out of `ops_inkling.cl` into a part in front of it and
   of `decode.cl`; `INK_ARG` / `INK_ROW` in `gemv` and `gemv_v`; `InkConvEpi` in `zero/gemm/strategies/gemv.h`;
   `GpuDefaults::ink_o_conv`). Before: one token's `ink_o` writes the attention output, then `ink_conv1` convolves each
   channel with its state and adds it to the stream, a launch and a wait of its own. After: row r's lane runs

@@ -2,7 +2,7 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
-- **Inkling 2 on Alchemist: the attention output's convolution in the step before it** (skipzx-lab, #PR): one
+- **Inkling 2 on Alchemist: the attention output's convolution in the step before it** (skipzx-lab, #196): one
   token's `ink_conv1` and its add to the stream run in `ink_o`'s launch, the same output bit for bit, 40 launches a
   token fewer. An A770 +0.7 % (44.25 -> 44.56 tok/s). A Pro B60 doesn't gain, so it stays off on Battlemage.
   `ARC_INK_O_CONV=1` / `0` on any GPU; `ARC_INK_FUSE=0` turns it off with the other Inkling fusions.
