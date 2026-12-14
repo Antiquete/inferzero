@@ -89,6 +89,8 @@ That property is what every speed change is held to:
     (inside the runs' drift), the first request 7.4 -> 8.8 / 9.6 s. pp4096 1,586 -> 1,682 tok/s, pp16384 equal.
   - Bit for bit the same logits with it off and on: the 125H, Qwen4 and the Qwen3.6 35B, a 2,978-token prompt (one
     chunk) and 32 tokens; the A770, 2,928 tokens.
+  - The server, the 125H, Qwen4 precise, off against on: the same answers to a 12.6K-token document, a follow-up, its
+    first half (resumed at a checkpoint, 4,109 tokens) and after a cancelled prompt.
   - Memory: VRAM the same in all (the copies' 0.8 GiB go to the cache).
 - **2026-12-15, Inkling 2 on Alchemist: the attention output's convolution in `ink_o`'s GEMV (skipzx-lab, #196)**
   (`-DINK_CONV`, `InkConvEpi`, `GpuDefaults::ink_o_conv`; `ink_conv1_c` now in `zero/kernels/ink_conv.h.cl`). Before:
