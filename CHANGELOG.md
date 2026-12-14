@@ -26,6 +26,8 @@
 - **Fixed: Inkling 2's streamed answers broke characters outside the English alphabet** (Japanese, Chinese, emoji and
   some accented letters), where the model writes one character in several tokens: each part was sent as it came. The
   server now waits for the whole character, as it does for the other models. Answers that are not streamed were right.
+- **Fixed: `zero-launcher.sh --help` left out its last line** (catduckgnaf, #190), with a test of the launcher's arguments
+  that needs no GPU (`tests/test_launcher_args.sh`).
 
 ## 2026-12-14: released as 2026.12.14.02
 
