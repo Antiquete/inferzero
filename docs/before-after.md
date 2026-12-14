@@ -80,6 +80,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, `ARC_W8_RESIDENT=0`: the dense matrices decoded just in time, the prompt still in chunks (opt-in;
+  rwbautech-coder, #186)** (`plan_weights`, `w8_jit_chunked`, the server's `feed_tokens` and checkpoints). Before: the
+  switch's value was not read, any value kept the decoded copies resident. Now `=0` frees them for the expert cache on
+  one GPU, for MoE models with streamed experts that are smaller than its memory; elsewhere it says it is off.
+  - An A770, Qwen4 35B-A3B UD-IQ3_XXS, `--fast --mtp`, 24 requests, off / on / on / off: the cache 8.71 -> 9.53 GiB (62
+    -> 68 % of the experts), expert reads -17 %, generation 69.3 -> 71.4 tok/s (+3.1 %), the time to first token +1.3 %
+    (inside the runs' drift), the first request 7.4 -> 8.8 / 9.6 s. pp4096 1,586 -> 1,682 tok/s, pp16384 equal.
+  - Bit for bit the same logits with it off and on: the 125H, Qwen4 and the Qwen3.6 35B, a 2,978-token prompt (one
+    chunk) and 32 tokens; the A770, 2,928 tokens.
+  - Memory: VRAM the same in all (the copies' 0.8 GiB go to the cache).
 - **2026-12-15, Inkling 2 on Alchemist: the attention output's convolution in `ink_o`'s GEMV (skipzx-lab, #196)**
   (`-DINK_CONV`, `InkConvEpi`, `GpuDefaults::ink_o_conv`; `ink_conv1_c` now in `zero/kernels/ink_conv.h.cl`). Before:
   one token's `ink_conv1` and its add in a launch of their own. Now in the epilogue of the GEMV before it, each row on

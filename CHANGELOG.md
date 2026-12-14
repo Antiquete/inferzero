@@ -2,6 +2,10 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **An option for MoE models that don't fit the card, `ARC_W8_RESIDENT=0`, off by default** (rwbautech-coder, #186):
+  more experts stay on the card, the same output. An A770 with Qwen4 35B-A3B in a session of 24 requests: 17 % fewer
+  expert reads, +3 % generation; the first answer after a start is 1.5-2 s slower. One GPU; not Gemma, DeepSeek-V4.1 or
+  Inkling 2.
 - **Inkling 2 on Alchemist: +0.7 % generation on an A770** (44.2 -> 44.6 tok/s, skipzx-lab, #196), the same output
   bit for bit: a small convolution runs inside the step before it. `ARC_INK_O_CONV=1` / `0` sets it on any GPU.
 - **MoE models generate faster on Alchemist under Linux's `xe` driver, the same output** (skipzx-lab, #194): an A770

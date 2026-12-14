@@ -980,7 +980,7 @@ the first site's code, where the default usually is; **Class**, from the three l
 | `ARC_IQ3S_TILE` | engine_load.h:105 | iq3t_env | weight form (W8 resident / just in time, tiles) | `static const bool on = getenv("ARC_IQ3S_TILE") && atoi(getenv("ARC_IQ3S_TILE")) != 0;` | sweep |
 | `ARC_W8_MINS` | engine_load.h:592 | w8_mins_on | weight form (W8 resident / just in time, tiles) | `static const int env = getenv("ARC_W8_MINS") ? atoi(getenv("ARC_W8_MINS")) : -1;` | **none: to check** |
 | `ARC_W8_PARTIAL_GB` | engine_load.h:207, engine_load.h:212, engine_load.h:240 | w8_part_auto, w8_part_auto_env, w8_part_take | weight form (W8 resident / just in time, tiles) | `static const bool v = !getenv("ARC_W8_PARTIAL_GB") \|\| std::string(getenv("ARC_W8_PARTIAL_GB")) == "auto";` | sweep |
-| `ARC_W8_RESIDENT` | engine_setup.h:394 | plan_weights | weight form (W8 resident / just in time, tiles) | `static const bool keep = getenv("ARC_W8_RESIDENT") != nullptr;  // (A/B)` | per kind |
+| `ARC_W8_RESIDENT` | engine_setup.h:429 | plan_weights | weight form (W8 resident / just in time, tiles) | `static const char* wr = getenv("ARC_W8_RESIDENT");` (`=0`: opt-in chunked mode; elsewhere off, said once) | per kind |
 | `ARC_140T` | xe2/engine_xe2.h:80, xe2/engine_xe2.h:95 | p140_off_resident, p140_wanted | XMX / GPU kind | `const char* e = getenv("ARC_140T");` | sweep |
 | `ARC_140T_MIN` | xe2/engine_xe2.h:27 | p140_min | XMX / GPU kind | `static const int e = getenv("ARC_140T_MIN") ? atoi(getenv("ARC_140T_MIN")) : 0;` | **none: to check** |
 | `ARC_140T_RES` | engine_setup.h:437 | plan_weights | XMX / GPU kind | `static const bool res = getenv("ARC_140T_RES") && atoi(getenv("ARC_140T_RES")) != 0;` | user |
