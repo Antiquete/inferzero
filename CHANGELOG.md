@@ -15,9 +15,10 @@
   small steps that don't depend on each other run side by side instead of one after another, the same output bit for
   bit. Only Inkling 2 gains so far: +5.0 % on an A770 (44.3 -> 46.5 tok/s), +3.5 % on a Pro B60 (54.3 -> 56.2). It
   turns `ARC_BATCH` off and has no effect on split models.
-- **Inkling 2 reads prompts a little faster on Meteor Lake iGPUs, the same output bit for bit**: +1.1 % on a 4K prompt
-  on a Core Ultra 5 125H. Three query heads now share each key / value load. On other GPUs it is off until a card
-  measures it: `ARC_ATTN_PLAN=gq=3`, and `gq=3,rows=2` or `rows=3` to share them over prompt rows too.
+- **Inkling 2 reads prompts faster, the same output bit for bit**: a Pro B60 +28 % on a 4K prompt (825 -> 1,054 tok/s)
+  and +42 % on a 16K one (567 -> 802); an A770 +7 % and +14 % (756 -> 863 at 16K), both measured by skipzx-lab; a Core
+  Ultra 5 125H +1.1 % at 4K. Three query heads now share each key / value load. On other GPUs it is off until a card
+  measures it: `ARC_ATTN_PLAN=gq=3`.
 - **Inkling 2 generates faster, the same output bit for bit** (skipzx-lab, #187): +4.7 % on an A770 (42.3 -> 44.3
   tok/s), +3.7 % on a Pro B60 (52.4 -> 54.3), +1.5 % on a Core Ultra 5 125H laptop (13.2 -> 13.4). Small steps of a
   token that ran one after another now run side by side. `ARC_INK_FUSE=0` turns it off with the other Inkling fusions.
