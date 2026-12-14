@@ -2975,7 +2975,10 @@ function ocrBatchAsk(names, inProject) {
     if (inProject) folderIn.placeholder = "empty: the project's ocr folder";
     const per = () => d.querySelector('input[name="ocrmode"]:checked').value === "per";
     for (const r of d.querySelectorAll('input[name="ocrmode"]')) r.addEventListener("change", () => { nameBox.hidden = per(); });
-    if (prefs.ocrPer) { d.querySelector('input[value="per"]').checked = true; nameBox.hidden = true; }  // (the last save's choice)
+    if (prefs.ocrPer) {  // (the last save's choice)
+      d.querySelector('input[value="per"]').checked = true;
+      nameBox.hidden = true;
+    }
     const finish = (v) => { d.close(); d.remove(); done(v); };
     const [no, yes] = d.querySelectorAll("button");
     no.addEventListener("click", () => finish(null));
@@ -3668,7 +3671,8 @@ function renderFiles() {
     r.className = "frow";
     r.innerHTML = '<input type="checkbox" aria-label="Select"><div class="thumb"></div><div class="ftxt"><a class="fname" target="_blank" rel="noopener"></a><div class="fmeta"></div></div>' +
       '<button class="iconbtn fatt" title="Attach to the message" aria-label="Attach to the message"><svg viewBox="0 0 24 24"><path d="M16.5 6v11.5a4 4 0 0 1-8 0V5a2.5 2.5 0 0 1 5 0v10.5a1 1 0 0 1-2 0V6H10v9.5a2.5 2.5 0 0 0 5 0V5a4 4 0 0 0-8 0v12.5a5.5 5.5 0 0 0 11 0V6h-1.5z"/></svg></button>' +
-      '<a class="iconbtn fdl" title="Download the file" aria-label="Download the file" download=""><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></a>' +
+      '<a class="iconbtn fdl" title="Download the file" aria-label="Download the file" download="">' +
+        '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></a>' +
       '<button class="iconbtn fdel" title="Delete the file" aria-label="Delete the file"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>';
     const cb = r.querySelector("input");
     cb.checked = fileSel.has(f.id);
