@@ -80,6 +80,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, Inkling 2, one token: norms, controllers and convolutions side by side (skipzx-lab, #187)**
+  (`ink_layer`, `ink_control3`; kernels `ink_rmsnorm_quant3`, `ink_rms2_quant3`, `ink_ctrl_fused3`, `ink_conv1x2`). The
+  three attention inputs' norms in one launch, their three controllers in two (the `ctrl_down` GEMVs unchanged), K's and
+  V's convolutions in one. The old and the new kernels call the same row functions, so the output is the same bit for
+  bit (an A770, a B60 and the 125H; `--dspark` the same tokens and 168 drafts, 72 accepted). tok/s, in turns:
+
+  | | before | after | |
+  |---|---:|---:|---:|
+  | A770, GSQ-RCO IQ3_S, 128 tokens after 128 | 42.32 | 44.31 | +4.7 % |
+  | the same, `ARC_BATCH=0` | 43.82 | 45.17 | +3.1 % |
+  | Pro B60, GSQ-RCO IQ3_S, 128 after 128 | 52.39 | 54.31 | +3.7 % |
+  | Core Ultra 5 125H, UD-IQ4_XS, 128 after 512 (4 runs each) | 13.23 | 13.44 | +1.5 % |
+  | the same, after 4,096 (2 runs each) | 11.92 | 12.05 | +1.1 % |
+
+  - Launches a token: 1,643 -> 1,443 on the A770, 1,555 -> 1,355 on the 125H. The prompt doesn't change.
+  - Each step added in turn on the A770: convolutions +0.1 %, with the norms +2.2 %, with the controllers +4.7 %. A norm
+    is one work-group of ~13 us, so three side by side pay; the convolutions (~5 us) hardly do.
+  - No spills in the new kernels (dg2-g10, bmg-g21, ocloc 26.40).
+  - Left out, 5 % slower on the A770: `ink_rmsnorm_quant`'s row in local memory instead of read back from `out`.
+
 - **2026-12-13, images on a split model** (`tools/server_load.h`, `Engine::forward_embd`, `zero/mgpu/engine_pp.h`). The
   encoder runs on GPU 0 (shard 0, or the layer split's last stage) and its rows reach the others as the tokens do. One
   picture and 32 steps with one GPU's tokens forced, `ARC_TP_SIM=1` on a 125H laptop, each split against one GPU

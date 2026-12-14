@@ -29,6 +29,7 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <optional>  // (Engine::InkRowsIn in a loop, engine_inkling.h)
 #include <set>
 #include <source_location>  // (Engine::run's caller for ARC_GEMM_PLAN=1, zero/gemm_plan.h)
 #include <cstdlib>

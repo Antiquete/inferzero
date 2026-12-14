@@ -2,6 +2,9 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **Inkling 2 generates faster, the same output bit for bit** (skipzx-lab, #187): +4.7 % on an A770 (42.3 -> 44.3
+  tok/s), +3.7 % on a Pro B60 (52.4 -> 54.3), +1.5 % on a Core Ultra 5 125H laptop (13.2 -> 13.4). Small steps of a
+  token that ran one after another now run side by side. `ARC_INK_FUSE=0` turns it off with the other Inkling fusions.
 - **Images on a model split over several GPUs (`--gpus N`, also with `--split layer`): Qwen4, Qwen3.5 / 3.6 / 3.8 and
   Flash Next** (asked for in #103). Until now a split left the `mmproj` out and read text only. The image encoder loads
   on GPU 0, so that card has a little less room: `--ctx auto` counts it, and `--mmproj -` leaves it out. Checked with
