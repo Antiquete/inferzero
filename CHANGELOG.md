@@ -1,12 +1,53 @@
 # Changelog
 
-## 2026-12-13, after 2026.12.13.02 (unreleased)
+## 2026-12-14, after 2026.12.14.02 (unreleased)
 
 - **Images on a model split over several GPUs (`--gpus N`, also with `--split layer`): Qwen4, Qwen3.5 / 3.6 / 3.8 and
   Flash Next** (asked for in #103). Until now a split left the `mmproj` out and read text only. The image encoder loads
   on GPU 0, so that card has a little less room: `--ctx auto` counts it, and `--mmproj -` leaves it out. Checked with
   Qwen4, the Qwen3.6 35B and the Qwen3.5 4B on 2 and 3 simulated GPUs against one; not yet on real cards. DeepSeek-V4.1
   and Gemma 4 do not read images on a split yet.
+
+## 2026-12-14: released as 2026.12.14.02
+
+- **Drafting finds its next word faster on the CPU**, the same output. After each draft the CPU searches the model's
+  whole vocabulary (248,320 values for Qwen4); that search now uses the CPU's vector instructions everywhere. On the
+  Core Ultra 5 125H laptop with Windows, Qwen4 with `--mtp`: a drafted step about 1 % faster on code and 0.5 % on a
+  story. The Linux builds have more to gain: there the search alone takes 0.2 ms a draft instead of 1.0 on the same
+  CPU; not yet measured in a whole run on Linux. Answers that are sampled, Whisper and the Qwen3 speech model use the
+  same search.
+- **Choose the GPUs by number in the launchers** (catduckgnaf, #173, #131): `zero-launcher.sh --main-gpu 1 --gpus 0,2`,
+  on Windows `zero-server start -MainGpu 1 -Gpus 0,2`. The main GPU does the most work; the others follow in the order
+  given, with the numbers `--gpu-order` uses. `--gpus 3` as a count works as before. A card that is not there or is
+  named twice is refused with a message. Checked in Windows PowerShell 5.1 and PowerShell 7 on a computer with one GPU;
+  not yet started on several real cards.
+- **Fixed: `zero-server start -GpuOrder 1,0` and `-TensorSplit 3,1` typed at a PowerShell prompt** were refused
+  ("got 1 0"). Through `zero-server.cmd` they worked before and still do.
+- **Qwen4 drafts with its MTP head on several GPUs too** (catduckgnaf, #183): `--gpus N --mtp`, opt-in, with the same
+  text as without it. On three Arc Pro B50s, against copy drafting alone: code 54.7 -> 62.9 tok/s, prose slower
+  (54.4 -> 41.4), as on one GPU. Flash Next's MTP head stays off on several GPUs.
+- **MoE models bigger than the card's memory: an opt-in switch that reads the rest straight from RAM** (skipzx-lab, #182):
+  `ARC_XHOST=1`, for discrete cards and PCs whose RAM holds every expert. On an A770 with room for 72 % of Inkling 2
+  Mini's experts (a 131K context), generation after a 4K prompt went from 34.4 to 38.9 tok/s, the output the same bit
+  for bit; a B60 gained nothing. It keeps the whole expert file in RAM (Inkling 9.6 GiB, the Qwen3.6 35B 14.7 GiB) and
+  needs `ARC_XRAM_GB` at least that large with `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1`. The switch was measured by its
+  author only; with it off, our runs show no change.
+- **Data folders named in any alphabet: a fallback for Windows systems that don't run our programs in UTF-8**
+  (catduckgnaf, #176, #131). The kernel cache, the log and the GPU-hang marker keep such names whole; elsewhere UTF-8
+  is used instead of stopping with an error. Windows 10 1903 and later already handled these names: checked with a
+  folder in Japanese, Cyrillic and kanji, before and after. No older Windows was tested.
+- **Fixed: `serverz` uses the kernels and web page of its own release** (catduckgnaf, #172), also when it is started in
+  another release's folder. It looked in the current folder first, so there it ran the other release's kernels, or
+  stopped at the start. Now its own folder comes first and the current folder last; `--kernels` and `--webui` are used
+  as given.
+- **Coding tasks a contributor's card can answer: `task_gen` and `task_run` in both packages** (docs/task-tests.md).
+  `task_gen` writes 60 small C++ changes that each go through several files, the same on every computer; `task_run`
+  asks a running server and saves the answers as text. Neither builds or runs what the model wrote: that is done on
+  our side, in a closed box (`bench/task_score.sh`). Checked without a model: all 60 reference solutions pass and all
+  60 unchanged projects fail. No model has been asked yet.
+
+## 2026-12-14: released as 2026.12.14.01
+
 - **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
   tok/s, a 4K prompt 1,006 -> 1,052. On a Core Ultra 5 125H laptop: a 512-token prompt 143.5 -> 147.6 tok/s, 4K
   254 -> 269, 16K 197 -> 206; generation unchanged. One prompt step now does its sums in larger blocks, on every GPU;
@@ -21,9 +62,34 @@
 - **Removed: the `tile_probe` tool.** It lost the GPU on a Pro B70 (#122). It answered its question before that.
 - With `--mtp`, the start no longer prints "drafts from 0 of the ... tokens": the whole vocabulary is used.
 
+- **Arc A770 and the other A-series cards: long prompts of Qwen4 and Flash Next in precise mode are a little faster**,
+  the same output bit for bit: 16K +3.0 %, 32K +6.7 % under Linux (jinjnjn, #125), 32K about +7.7 % under Windows
+  (lact-lab).
+- **Qwen4 in fast mode reads prompts in chunks of 8,192 tokens** where that costs no context and keeps every expert on
+  the GPU (`--ctx auto`): a 16K prompt +6 % on two Pro B70s (WitcherWanderer, hb12za45b-collab, #122),
+  with 1.19 GiB more GPU memory used. `ARC_MOE_BIG_CHUNK=0` keeps 4,096. Precise mode keeps 4,096 until someone has
+  timed it.
+
 - **The tuning sweeps time every kernel form now, those that keep values in memory ("spill") too.** `bench/gpu_sweep`
   (phases X and K) and `xw_peak --all` dropped such forms untimed; the fastest wins now, with its spill printed beside
   the time. A sweep from before this may have missed a faster form on your card.
+
+- **Qwen4 with its DFlash2 drafter (`--dflash`) generates faster, with the same text.** The drafter was not used the way
+  it was trained. Its guesses are now right more often: on a Core Ultra 5 125H laptop, 2.22 -> 3.77 tokens a step on a
+  code prompt and 1.75 -> 2.47 on prose (precise mode, one prompt each, 200 tokens). In fast mode code went from 22.7
+  to 33.8 tok/s and prose from 18.5 to 23.0 (19.5 without a drafter); in precise mode code from 17.0 to 23.5 and prose
+  from 14.0 to 18.4 (17.9 without). The MTP block, the default drafter, is about as fast: ahead on prose, behind on
+  code in fast mode. Discrete cards are not measured. Other models' drafters work as before.
+- **The server finds Qwen4's DFlash2 drafter in the Hugging Face cache.** Its config does not say which depth of model
+  it is for, so it was passed over. It is listed as the model's `-df` entry (or `--draft dflash`). The model's own entry
+  drafts with the MTP block as before, until a discrete card has timed the two.
+
+- **Qwen4 and Flash Next: new text starts faster.** For every token they look up 16 rows of a ~11 GB table in the model
+  file, and a text the computer had not seen since its start read them from the SSD one by one: 49 s of a 15,000-token
+  prompt on two Arc B580s under Linux (Andr010-lang, #123). They are now asked for all at once, and the next part's
+  while the GPU works. On a Core Ultra 5 125H laptop a 10,000-token text's lookups took 2.0-2.5 s before and 0.6-1.5
+  after. Repeated text was never slow, so benchmarks did not show it. DeepSeek-V4.1's table is read the same way now,
+  not measured. The output is the same bit for bit.
 
 - **The log's "kernel ... spills N bytes per thread" line is information now, not a warning.** It only says that a GPU
   kernel keeps some values in memory. The answers are right, and that form can be the fastest one for your card, so

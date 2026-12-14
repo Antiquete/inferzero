@@ -89,11 +89,12 @@ Their speed can only be measured by users who have those cards (GitHub issue #4)
 | `zero/xcache.h`, `zero/expert_store.h` | MoE experts: the expert file on the SSD, the RAM tier, the GPU cache |
 | `zero/runz.cpp` | CLI: `--bench-pp`, `--dump-logits`, `--perplexity`, `--kl-ref`, `--gpus`; `runz --help` |
 | `src/log.h`, `src/platform*.h` | the log ([docs/logging.md](docs/logging.md)); files, sockets and child processes on Windows and Linux |
+| `src/logits_scan.h` | one pass over a logits row on the CPU, in AVX2: the first maximum, the sum of exponentials, the k largest |
 | `tools/ref_forward.cpp` | the f32 CPU reference used for KL |
 | `docs/before-after.md` | every change with its numbers; `docs/speed-progress.md`, `docs/lessons-intel-arc-igpu.md` for history and what did not work |
 | `docs/multi-gpu.md`, `docs/xe2-tuning.md` | split models and GPUs with XMX (B-series, B390, Arc 140T, Alchemist): design, failsafes, switches and their defaults per GPU kind, what users measured |
 | `docs/architecture.md`, `docs/linux-port.md` | how the engine works and the source layout; the Linux port |
-| `bench/` | `gpu_sweep.ps1` / `.sh` (every setting, tile and drafting mode on any GPU, the attention plan at depth, with per-kernel profiles), `f33_sweep.ps1`, `website_bench.ps1` / `.sh`, `gpu_bench.cpp`, `xw_peak.cpp`, micro-benchmarks |
+| `bench/` | `gpu_sweep.ps1` / `.sh` (every setting, tile and drafting mode on any GPU, the attention plan at depth, with per-kernel profiles), `f33_sweep.ps1`, `website_bench.ps1` / `.sh`, `gpu_bench.cpp`, `xw_peak.cpp`, micro-benchmarks; `task_gen.cpp` / `task_run.cpp` / `task_score.sh` (generated coding tasks: made, asked, scored in a closed box, [docs/design-task-tests.md](docs/design-task-tests.md)) |
 | `docker/` | `Dockerfile`, `compose.yaml`, `kubernetes.yaml`, `entrypoint.sh`: the server in a container on Linux (not tested yet) |
 | `build.sh`, `zero-launcher.sh` | the Linux build and the terminal launcher (bash only) |
 

@@ -45,6 +45,7 @@ ARC_DEBUG_JSON	logs, profiles and the KL tools	no	docs	stays hidden: test / log 
 ARC_DEBUG_TOOLFIX	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_DFL_GAPMAX	drafting	no	none	registry row
 ARC_DFL_MIN	drafting	no	docs	registry row
+ARC_DFL_MIX	drafting	no	docs	registry row
 ARC_DFL_P	drafting	no	docs	registry row
 ARC_DIST_KEEP	packaging and setup	no	docs	stays hidden: packaging
 ARC_DRIVER_RESERVE_GB	memory and the memory plan	no	kind,userdoc	stays: a user option
@@ -435,6 +436,7 @@ ARC_XCPU_THREADS	the expert cache and its file	no	docs	registry row
 ARC_XDEEP_MIN	the expert cache and its file	no	docs	registry row
 ARC_XFILL_OOM_TEST	tests	no	none	stays hidden: test / log / profile
 ARC_XHIST	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
+ARC_XHOST	the expert cache and its file	no	kind	opt-in everywhere (bit for bit): an A770 +13 % tg at 72 % cached, a B60 flat; more owners to measure, then a default where it wins
 ARC_XLIST_SYNC	the expert cache and its file	no	kind	stays hidden: test / log / profile
 ARC_XMX_FORCE	the wide-tile XMX GEMM and the GPU kind	yes	sweep,kind	catalog + tuner
 ARC_XMX_Q8_TEST	tests	no	none	stays hidden: test / log / profile
