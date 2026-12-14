@@ -699,6 +699,9 @@
   // (16 lanes: the native Q8_0 form's MoE tile (QTYPE 8) passed xmx_check on XMX. False until it has, so XMX forced on
   //  without the check (ARC_XMX_FORCE) keeps those tiles on DP4a; engine_moe.h)
   bool moe_q8_xmx_ok_ = false;
+  // (Inkling 2's up pass, the tiles with situ for SwiGLU (-DMOE_SITU), passed xmx_check on XMX. False until it has:
+  //  those launches alone stay on DP4a, zero/gemm/strategies/expert.h moe_gemm)
+  bool moe_situ_xmx_ok_ = false;
   // ARC_MOE_DPASW=1 (2026-11-24, opt-in): the split DPAS (dpasw, a fused EU pair) in the 8-lane expert kernels, gemm_x8's
   // tiles (-DX8_DPASW) and moe_rg's 8-lane form (-DRG_DPASW): a work-group's two sub-groups share the token operand, each
   // reading half. Discrete 8-lane cards only (Alchemist; the big tile's ARC_GEMM_XW_DPASW gained 3.6 % on an A770, #45).
@@ -841,13 +844,14 @@
            bs = buf(asc.size() * 4, asc.data()), bb = buf(ab.size() * 2, ab.data()), bc = buf((size_t)M * N * 4),
            bt = buf(tiles.size() * 4, tiles.data()), bts = buf(tstart.size() * 4, tstart.data()),
            bm = buf(rowmap.size() * 4, rowmap.data()), bw = buf(rowscale.size() * 4, rowscale.data());
+    cl_mem be = nullptr;  // (Inkling's gate-up scales, an expert each)
     cl_mem q8 = nullptr, h8 = nullptr, a8 = nullptr, s8 = nullptr, b8 = nullptr, c8 = nullptr;  // (the speed check's)
     // (every buffer of the check freed on every way out, a throw too: audit 2026-11-18, they stayed for the process)
     struct FreeAll {
       Engine* e;
       std::vector<cl_mem*> v;
       ~FreeAll() { for (cl_mem* m : v) e->free_buf(*m); }
-    } free_all{this, {&bq, &bh, &ba, &bs, &bb, &bc, &bt, &bts, &bm, &bw, &q8, &h8, &a8, &s8, &b8, &c8}};
+    } free_all{this, {&bq, &bh, &ba, &bs, &bb, &bc, &bt, &bts, &bm, &bw, &be, &q8, &h8, &a8, &s8, &b8, &c8}};
     std::string bad;
     // one case: C from c0, then launch(kernel) with the DP4a and the XMX kernel; their C must be equal bit for bit
     // (and the DP4a result finite and not all zero, or the comparison proves nothing)
@@ -953,6 +957,38 @@
                         "on XMX from DP4a (%s ): DP4a kept for them, XMX for the rest (please report)\n",
                         bad.substr(bad_before_q8.size()).c_str());
         bad = bad_before_q8;
+      }
+      // (Inkling 2's up pass: the same tiles with situ after the expert's gate-up scale (-DMOE_SITU), which the cases
+      //  above do not build; 2026-12-14. A difference or a build failure keeps DP4a for that pass alone,
+      //  moe_situ_xmx_ok_. The layouts as above: 100 / 101, and 8 on 16 lanes)
+      if (hp.inkling && mode == 0 && xmx_check_moe() && (!cl_.sg8 || moe_x8_env())) {
+        const std::string bad_before_situ = bad;
+        try {
+          const float esc[2] = {0.75f, 1.5f};
+          be = buf(sizeof esc, esc);
+          for (int q : {100, 101, (int)GGML_Q8_0}) {
+            if (cl_.sg8 && q < 100) continue;
+            auto make = [&](int x) { return moe_gemm_kernel(q, x, true); };
+            check(std::to_string(q) + "/moe/situ", make, [&](cl_kernel k) {
+              int MM = M, NN = N, KK = K, ldc = N, ac = 2, e0 = 0, e1 = 2, um = 1, us = 0;
+              set_args(k, 0, bq, bh, ba, bs, bb, bc, MM, NN, KK, ldc, ac, bt, bts, e0, e1, bm, um, bw, us);
+              set_last_arg(k, be);
+              size_t gws[2] = {(size_t)N, 3}, lws[2] = {16, 1};  // (3 tile groups for 4 tiles: one loops)
+              run("xmx_check", k, 2, gws, lws);
+            });
+          }
+        } catch (const std::exception& e) {
+          bad += std::string(" moe/situ does not build (") + e.what() + ")";
+        }
+        // (ARC_XMX_Q8_TEST=2: a test of this fallback, as =1 is of the Q8_0 form's)
+        if (getenv("ARC_XMX_Q8_TEST") && atoi(getenv("ARC_XMX_Q8_TEST")) == 2) bad += " (a test: ARC_XMX_Q8_TEST=2)";
+        moe_situ_xmx_ok_ = bad == bad_before_situ;
+        if (moe_situ_xmx_ok_)
+          LOG_DBG("inferzero: Inkling's MoE tiles with situ on XMX: the same results as DP4a bit for bit\n");
+        else
+          zlog::eprintf("inferzero: Inkling's MoE expert tiles with situ DIFFER on XMX from DP4a (%s ): DP4a kept for "
+                        "them, XMX for the rest (please report)\n", bad.substr(bad_before_situ.size()).c_str());
+        bad = bad_before_situ;
       }
       if (cl_.sg8 && moe_x8_env() && mode == 0) {
         moe_x8_ok_ = bad == bad_before_moe;

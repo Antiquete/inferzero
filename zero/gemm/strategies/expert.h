@@ -866,7 +866,9 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
               cl_.sg8 ? "8-lane XMX has no native-type tile"
               : gqt == 9 ? "Q8_16 has no XMX tile"
                          : "the XMX start check did not pass the Q8_0 tile");
-    const int gxmx = dmin || (native && (cl_.sg8 || gqt == 9 || q8_dp4a)) ? 0 : -1;
+    // (and Inkling's up pass only where xmx_check passed its situ form, moe_situ_xmx_ok_)
+    const bool situ_dp4a = ink_up && !moe_situ_xmx_ok_;
+    const int gxmx = dmin || situ_dp4a || (native && (cl_.sg8 || gqt == 9 || q8_dp4a)) ? 0 : -1;
     // (ARC_MOE_XW8: the wide 8-lane XMX tile, its own launch shape: XW_NC column groups a sub-group, XW_WGX sub-groups
     //  side by side)
     int xnc = 0, xwg = 0;
