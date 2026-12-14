@@ -2,6 +2,10 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **A switch for faster generation on discrete cards, `ARC_ZE_UNORDERED=1`, off by default** (skipzx-lab, #192):
+  small steps that don't depend on each other run side by side instead of one after another, the same output bit for
+  bit. Only Inkling 2 gains so far: +5.0 % on an A770 (44.3 -> 46.5 tok/s), +3.5 % on a Pro B60 (54.3 -> 56.2). It
+  turns `ARC_BATCH` off and has no effect on split models.
 - **Inkling 2 generates faster, the same output bit for bit** (skipzx-lab, #187): +4.7 % on an A770 (42.3 -> 44.3
   tok/s), +3.7 % on a Pro B60 (52.4 -> 54.3), +1.5 % on a Core Ultra 5 125H laptop (13.2 -> 13.4). Small steps of a
   token that ran one after another now run side by side. `ARC_INK_FUSE=0` turns it off with the other Inkling fusions.
