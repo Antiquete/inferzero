@@ -173,6 +173,7 @@ svg { width: 22px; height: 22px; fill: currentColor; display: block; }
 .frow .fmeta a { color: var(--accent); cursor: pointer; }
 .frow .iconbtn { width: 32px; height: 32px; }
 .frow .iconbtn svg { width: 18px; height: 18px; }
+.frow .iconbtn + .iconbtn { margin-left: -8px; }  /* (three buttons: room for the name) */
 .ffoot { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--head); }
 .fbtn { flex: 1; padding: 7px 8px; border-radius: 8px; background: var(--side); border: 1px solid var(--line); font-size: 13px; }
 /* (hover: the accent; red only for the buttons that delete, .danger: Summarize turned red as Clear chats did) */
