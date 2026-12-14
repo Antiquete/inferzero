@@ -978,6 +978,16 @@ inline std::string path_utf8(const std::filesystem::path& p) {
   const auto s = p.u8string();
   return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
+// A path as the narrow string older code used for it (Windows: the ANSI code page). Where the path has letters outside
+// that code page, p.string() throws on Windows; the UTF-8 bytes then, so the caller gets a name and not an exception.
+// Paths that fit the code page keep the same bytes as before. (#176)
+inline std::string path_narrow(const std::filesystem::path& p) {
+  try {
+    return p.string();
+  } catch (const std::exception&) {
+    return path_utf8(p);
+  }
+}
 inline std::filesystem::path home_path() {
 #ifdef _WIN32
   if (const wchar_t* e = _wgetenv(L"USERPROFILE"); e && *e) return std::filesystem::path(e);

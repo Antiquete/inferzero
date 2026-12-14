@@ -3,7 +3,7 @@
 ## 2026-12-13, after 2026.12.13.01 (unreleased)
 
 - **Wide paths for the kernel cache, logs and GPU-hang marker (#131, item 7).**
-  `app_dir()` now returns a filesystem path, keeping these Windows paths wide through file operations.
+  `app_dir()` now returns a filesystem path, keeping these Windows paths wide through file operations. Callers that still need a narrow string (the context cache file, prefix cache, sessions, expert store and packages folder) use `plat::path_narrow()`, which falls back to UTF-8 instead of throwing when the path has letters outside the ANSI code page.
   Linux keeps the same paths and file names. A CPU-only test creates the cache, log and marker under UTF-8 data.
   (catduckgnaf)
 
