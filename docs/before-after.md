@@ -80,6 +80,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-13, images on a split model** (`tools/server_load.h`, `Engine::forward_embd`, `zero/mgpu/engine_pp.h`). The
+  encoder runs on GPU 0 (shard 0, or the layer split's last stage) and its rows reach the others as the tokens do. One
+  picture and 32 steps with one GPU's tokens forced, `ARC_TP_SIM=1` on a 125H laptop, each split against one GPU
+  (`bin\vision_testz`), KL mean / max and the top token:
+
+  | | tensor, 2 GPUs | 2 GPUs, inline | 3 GPUs, inline | layers, 2 and 3 GPUs |
+  |---|---|---|---|---|
+  | Qwen4 35B-A3B UD-IQ4_XS | 0.0050 / 0.055, 32 of 32 | 0.0045 / 0.035, 32 | 0.0075 / 0.061, 32 | the same bits |
+  | Qwen3.6 35B-A3B UD-IQ4_XS | 0.0027 / 0.028, 31 | 0.0018 / 0.007, 31 | 0.0019 / 0.018, 31 | the same bits |
+  | Qwen3.5 4B UD-Q4_K_XL | 0.0015 / 0.010, 32 | 0.0017 / 0.017, 31 | 0.0015 / 0.013, 32 | the same bits |
+
+  - "Inline": the image's rows inside the prompt's chunks, as the server sends them. On one GPU that alone moves the
+    35B by 0.0022 / 0.014 against the image in a call of its own, and Qwen4 by nothing.
+  - The 35B's one other top token is at a margin of 0.04 nats on one GPU, the second choice there: a near-tie.
+  - Qwen4's two simulated tensor shards needed `ARC_XCACHE_GB=3` each on this 32 GB laptop: at the default cache the run
+    stood still twice, 1.5 GB of RAM free the second time.
+  - Not run on real cards.
+
 - **2026-12-14, the host's searches through a logits row vectorized (`src/logits_scan.h`: `first_max`, `exp_sum`,
   `top_k`; from metalchef1's B60 runs, #121)** (`zero/engine_drafters.h`, `zero/engine_dspark.h`, `zero/runz.cpp`,
   `tools/sampler.h`, `zero/asr_qwen3.h`, `src/whisper.h`):

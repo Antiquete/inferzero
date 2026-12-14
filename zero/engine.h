@@ -1408,6 +1408,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     TP_MIRROR(forward_embd(embd, n, non_causal, logits, rpos), logits ? TpMirror::kLogits : TpMirror::kNone, 0);
     if (n <= 0 || n > max_chunk) throw std::runtime_error("forward_embd: 1..max_chunk rows");
     if (hp.ds41) throw std::runtime_error("DeepSeek-V4.1: image / audio rows are not supported yet");
+    if (!pp_last()) pp_out_->assign((size_t)n * hp.hce(), 0.0f);  // (a layer split's earlier stage, as forward)
     if (rpos) {
       if (!rpos_) rpos_ = buf((size_t)max_chunk * 3 * 4);
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, rpos_, CL_TRUE, 0, (size_t)n * 3 * 4, rpos, 0, nullptr, nullptr));
@@ -1417,7 +1418,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (pos + n > ctx) throw std::runtime_error("context overflow");
     const int Mp = n >= 128 ? std::min((n + 127) / 128 * 128, max_chunk) : (n + 15) / 16 * 16;
     cur_T_ = n;
-    if (hp.hc) {
+    if (!pp_first()) {  // (a layer split's later stage: the stage before's rows, the PLE layer's ids when it is here)
+      pp_load(0, n, Mp, x_);
+      if (has_ple()) ple_embed(std::vector<int>(n, hp.ple_img >= 0 ? hp.ple_img : (int)hp.ple_eos).data(), n);
+    } else if (hp.hc) {
       // Flash Next: each row as hc_n copies, its residual streams (as embed lays out a token's), and the PLE n-gram
       // rows of <|image_pad|> (ple.image_token_id) for its id; a row of n_embd laid out as one stream put four image
       // rows into one row's streams, and the PLE block read the last text chunk's rows
@@ -1458,7 +1462,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       for (auto& L : layers_) run_layer(L, n, Mp);
     }
     pos += n;
-    if (logits) {
+    if (!pp_last()) pp_save(0, n, x_);
+    if (logits && pp_last()) {
       head(n);
       if (!skip_logits_read())
         CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_TRUE, 0, (size_t)n_logits() * 4, logits_host_.data(), 0,

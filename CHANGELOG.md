@@ -2,6 +2,15 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **Images on a model split over several GPUs (`--gpus N`, also with `--split layer`): Qwen4, Qwen3.5 / 3.6 / 3.8 and
+  Flash Next** (asked for in #103). Until now a split left the `mmproj` out and read text only. The image encoder loads
+  on GPU 0, so that card has a little less room: `--ctx auto` counts it, and `--mmproj -` leaves it out. Checked with
+  Qwen4, the Qwen3.6 35B and the Qwen3.5 4B on 2 and 3 simulated GPUs against one; not yet on real cards. DeepSeek-V4.1
+  and Gemma 4 do not read images on a split yet.
+- **Fixed: Qwen4 read no images unless `--mmproj` named the file**, when the model came from Unsloth's repository: the
+  model's parts lie in a folder of their own (`UD-IQ4_XS`) and the image encoder (`mmproj-BF16.gguf`) one level above,
+  where the server did not look. It does now, for every model downloaded from Hugging Face this way. The encoder takes
+  room on the GPU (Qwen4: less for the expert cache); `--mmproj -` leaves it out.
 - **Web UI: the Files panel has a download button for every file.** Until now a file had to be opened first.
 - **Web UI: the window that saves several files' OCR text remembers "One Markdown file per file"** (or one merged file),
   the choice of the last save, in this browser.
