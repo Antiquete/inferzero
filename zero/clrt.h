@@ -219,6 +219,8 @@ struct Dev {
   ze_command_list_handle_t rec = nullptr;
   // (this GPU's own ARC_BATCH default, from its own kind: tiered placement P0, 2026-11-20; -1 until known)
   int batch_def = -1;
+  int batch_gpu = -1;  // (batch_def as the GPU's kind set it, before a model's choice: Engine::init, #194)
+  int batch_said = -1;  // (the model's choice last logged: one line a change, not one per engine init)
   // (a GPU of another Level Zero driver than GPU 0's, a layer split's stage (#57: a B60 and an A770 on two drivers):
   //  that driver's context, which its memory, modules, lists and events are made in; null: the shared ctx)
   ze_context_handle_t zctx = nullptr;
@@ -471,6 +473,21 @@ inline int batch_max();
 //  ms of a 68-71 ms token at 0 and never at 64; pp512 409.0 -> 438 (#127). Measured on Linux only; Windows takes it
 //  as Alchemist does. Not Meteor Lake's Xe-LPG: the laptop's 125H (Windows), the same A B B A, tg64 17.18 -> 16.23
 //  tok/s, its GPU idle under 0.1 ms a token unbatched)
+// whether Linux runs this GPU with the xe kernel driver (/sys/bus/pci/devices/<address>/driver); false on Windows, with
+// i915, or when the address is not known
+inline bool kmd_xe(ze_device_handle_t dev) {
+#ifdef _WIN32
+  (void)dev;
+  return false;
+#else
+  char a[32];
+  ze_pci_address(dev, a, sizeof a);
+  if (!a[0]) return false;
+  std::error_code ec;
+  const auto t = std::filesystem::read_symlink(std::string("/sys/bus/pci/devices/") + a + "/driver", ec);
+  return !ec && t.filename() == "xe";
+#endif
+}
 inline int batch_default_kind(uint32_t id, bool integrated, bool sg8) {
   const gemm::Kind k = gemm::kind_of(id, integrated, false, sg8);
   if (k == gemm::Kind::XeLPGPlus) return 64;

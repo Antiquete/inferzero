@@ -152,6 +152,7 @@ struct EngineOptions {
   // the GPU. Cache size: expert_cache_gb when > 0, else expert_cache_pct (0..100) of all experts when > 0, else
   // automatic: what is left after the rest of the model within the GPU's memory share less driver_slack().
   bool stream_experts = true;
+  bool side = false;  // an engine beside the chat model (the server's Qwen3-ASR): leaves the GPU's ARC_BATCH default alone
   double expert_cache_gb = 0, expert_cache_pct = 0;
   // RAM tier between the expert cache and the SSD (zero/expert_store.h set_ram), GiB: < 0 automatic (a GPU with
   // memory of its own: the free RAM less 16 GiB, shared by a split model's GPUs; an iGPU: none), 0 none
@@ -703,12 +704,31 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     mems_.clear();
     orig_ptrs_.clear();
   }
+  // (2026-12-14, #194: Alchemist with the xe kernel driver runs a MoE model's kernels unbatched, ARC_BATCH 0. A770s on
+  //  xe gained at 0 on MoE models (Qwen4 GSQ-RCO Q2_K_XL 52.1 -> 61.1 tok/s, Qwen3.6 35B-A3B 70.0 -> 82.5, Inkling 2
+  //  Mini +2 %; no list size from 8 to 256 reached 0) and lost a little on the dense 27B (22.9 -> 22.6), which keeps
+  //  64; i915 cards lost at 0 and keep 64. Set on every load, both ways (a server switches models), for this engine's
+  //  own GPU; not by an engine beside the chat model (opt.side). ARC_BATCH set by hand still wins (batch_max))
+  void batch_for_model() {
+    if (opt.side) return;
+    zrt::Dev& d = zrt::D();
+    if (d.batch_gpu < 0) d.batch_gpu = d.batch_def;
+    if (d.batch_gpu <= 0 || gemm_kind() != gemm::Kind::XeHPG || !zrt::kmd_xe(d.dev)) return;
+    const bool moe = hp.moe || hp.n_expert > 0;
+    d.batch_def = moe ? 0 : d.batch_gpu;
+    if (zrt::batch_env() >= 0 || d.batch_said == d.batch_def) return;
+    d.batch_said = d.batch_def;
+    zlog::eprintf("inferzero: Alchemist on xe, a %s model: kernels %s (ARC_BATCH=%s to change it)\n", moe ? "MoE" : "dense",
+                  moe ? "appended one by one" : ("recorded in lists of up to " + std::to_string(d.batch_gpu)).c_str(),
+                  moe ? "64" : "0");
+  }
   void init(const EngineOptions& o) {
     npu_preinit();  // (ARC_NPU=1 only)
     if (!cl_.init(true)) throw std::runtime_error("OpenCL init failed");
     ctx = (o.ctx + 15) / 16 * 16;
     adopt_mtp_file();  // (Flash Next's MTP head in a file of its own: before anything keeps a pointer into f_)
     load_hparams();
+    batch_for_model();
     if (opt.no_weights && (hp.moe || hp.n_expert > 0)) opt.no_weights = false;  // (gemm_check's expert checks read the layers' own router and shared expert)
     // Flash Next precision includes attention: per-row int8 Q/K/V can amplify small errors through routing.
     if (hp.hc && (fn_precise() || fn_kv16())) opt.attn_int8 = false;

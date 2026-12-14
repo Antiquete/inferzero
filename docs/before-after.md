@@ -80,6 +80,17 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, MoE models on Alchemist with Linux's `xe` driver: `ARC_BATCH` 64 -> 0 by default (skipzx-lab, #194)**
+  (`Engine::batch_for_model`, `zrt::kmd_xe`). Before: kernels in recorded lists of up to 64 on every Alchemist card.
+  Now a MoE model on `xe` sends each kernel by itself. Set at every load, both ways, for the engine's own GPU; the
+  server's speech model leaves it alone (`EngineOptions::side`). The same output: Inkling's logits equal to main's.
+  - An A770 on `xe`, tg128 after 128, tok/s, 64 / 0 / 0 / 64: Qwen4 35B-A3B Q2_K_XL 52.03 / 61.01 / 61.17 / 52.17;
+    Qwen3.6 35B-A3B UD-IQ3_XXS 70.45 / 82.45 / 82.46 / 69.40; Inkling 2 Mini IQ3_S 44.28 / 45.15 / 45.12 / 44.32; the
+    27B UD-Q3_K_XL (dense) 22.92 / 22.58 / 22.66 / 22.93 (-1.4 %), so dense models keep 64.
+  - Lists of 8, 16, 32, 128 and 256 were all slower than 0 on the MoE models.
+  - The final rule, main / new / new / main: Qwen4 51.50 / 60.96 / 61.11 / 52.34; the 27B 22.93 / 22.94 / 22.95 / 22.92.
+  - Two other A770s on `xe` had gained at 0 as well; an A770 and an A750 on `i915` had lost: the driver decides. The
+    Arc 140T keeps 64.
 - **2026-12-15, Inkling 2, the prompt's attention: the 3 q heads of a KV head in one sub-group, sharing its K / V
   loads** (`ink_attn_pp` `-DIAP_NH=3`; the attention plan's `gq`, default 3 on Meteor Lake, 1 on every other kind
   until a card measures it). Each head's steps keep their order, so the output is the same bit for bit (the 125H, a
