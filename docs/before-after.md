@@ -80,6 +80,44 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, Inkling 2, one token: norms, controllers and convolutions side by side (skipzx-lab, #187)**
+  (`ink_layer`, `ink_control3`; kernels `ink_rmsnorm_quant3`, `ink_rms2_quant3`, `ink_ctrl_fused3`, `ink_conv1x2`). The
+  three attention inputs' norms in one launch, their three controllers in two (the `ctrl_down` GEMVs unchanged), K's and
+  V's convolutions in one. The old and the new kernels call the same row functions, so the output is the same bit for
+  bit (an A770, a B60 and the 125H; `--dspark` the same tokens and 168 drafts, 72 accepted). tok/s, in turns:
+
+  | | before | after | |
+  |---|---:|---:|---:|
+  | A770, GSQ-RCO IQ3_S, 128 tokens after 128 | 42.32 | 44.31 | +4.7 % |
+  | the same, `ARC_BATCH=0` | 43.82 | 45.17 | +3.1 % |
+  | Pro B60, GSQ-RCO IQ3_S, 128 after 128 | 52.39 | 54.31 | +3.7 % |
+  | Core Ultra 5 125H, UD-IQ4_XS, 128 after 512 (4 runs each) | 13.23 | 13.44 | +1.5 % |
+  | the same, after 4,096 (2 runs each) | 11.92 | 12.05 | +1.1 % |
+
+  - Launches a token: 1,643 -> 1,443 on the A770, 1,555 -> 1,355 on the 125H. The prompt doesn't change.
+  - Each step added in turn on the A770: convolutions +0.1 %, with the norms +2.2 %, with the controllers +4.7 %. A norm
+    is one work-group of ~13 us, so three side by side pay; the convolutions (~5 us) hardly do.
+  - No spills in the new kernels (dg2-g10, bmg-g21, ocloc 26.40).
+  - Left out, 5 % slower on the A770: `ink_rmsnorm_quant`'s row in local memory instead of read back from `out`.
+
+- **2026-12-13, images on a split model** (`tools/server_load.h`, `Engine::forward_embd`, `zero/mgpu/engine_pp.h`). The
+  encoder runs on GPU 0 (shard 0, or the layer split's last stage) and its rows reach the others as the tokens do. One
+  picture and 32 steps with one GPU's tokens forced, `ARC_TP_SIM=1` on a 125H laptop, each split against one GPU
+  (`bin\vision_testz`), KL mean / max and the top token:
+
+  | | tensor, 2 GPUs | 2 GPUs, inline | 3 GPUs, inline | layers, 2 and 3 GPUs |
+  |---|---|---|---|---|
+  | Qwen4 35B-A3B UD-IQ4_XS | 0.0050 / 0.055, 32 of 32 | 0.0045 / 0.035, 32 | 0.0075 / 0.061, 32 | the same bits |
+  | Qwen3.6 35B-A3B UD-IQ4_XS | 0.0027 / 0.028, 31 | 0.0018 / 0.007, 31 | 0.0019 / 0.018, 31 | the same bits |
+  | Qwen3.5 4B UD-Q4_K_XL | 0.0015 / 0.010, 32 | 0.0017 / 0.017, 31 | 0.0015 / 0.013, 32 | the same bits |
+
+  - "Inline": the image's rows inside the prompt's chunks, as the server sends them. On one GPU that alone moves the
+    35B by 0.0022 / 0.014 against the image in a call of its own, and Qwen4 by nothing.
+  - The 35B's one other top token is at a margin of 0.04 nats on one GPU, the second choice there: a near-tie.
+  - Qwen4's two simulated tensor shards needed `ARC_XCACHE_GB=3` each on this 32 GB laptop: at the default cache the run
+    stood still twice, 1.5 GB of RAM free the second time.
+  - Not run on real cards.
+
 - **2026-12-14, the host's searches through a logits row vectorized (`src/logits_scan.h`: `first_max`, `exp_sum`,
   `top_k`; from metalchef1's B60 runs, #121)** (`zero/engine_drafters.h`, `zero/engine_dspark.h`, `zero/runz.cpp`,
   `tools/sampler.h`, `zero/asr_qwen3.h`, `src/whisper.h`):

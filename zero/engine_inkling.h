@@ -73,6 +73,20 @@
   cl_mem ink_kc_ = nullptr, ink_vc_ = nullptr, ink_r_ = nullptr, ink_s_ = nullptr, ink_g_ = nullptr, ink_kd_ = nullptr;
   cl_mem ink_vd_ = nullptr, ink_att_ = nullptr, ink_ao_ = nullptr, ink_tmp_ = nullptr, ink_xm_ = nullptr, ink_mix_ = nullptr;
   cl_mem ink_mixs_ = nullptr;                // (ink_mix_sums' sums, ink_mix)
+  cl_mem ink_aq2_ = nullptr, ink_asc2_ = nullptr, ink_absum2_ = nullptr;  // (one token's second int8 rows, up to 2E)
+  // (another input's int8 rows swapped into aq_ / asc_ / absum_ for the products that read them, and swapped back
+  //  when the scope ends, also when a launch throws: else the engine keeps the one-token buffers and the next prompt
+  //  writes past them; #187 review)
+  struct InkRowsIn {
+    Engine& e;
+    cl_mem &q, &c, &b;
+    InkRowsIn(Engine& e_, cl_mem& q_, cl_mem& c_, cl_mem& b_) : e(e_), q(q_), c(c_), b(b_) { swap(); }
+    ~InkRowsIn() { swap(); }
+    void swap() { std::swap(e.aq_, q), std::swap(e.asc_, c), std::swap(e.absum_, b); }
+  };
+  cl_mem ink_aq3_ = nullptr, ink_asc3_ = nullptr, ink_absum3_ = nullptr;  // (and third: ink_control3)
+  cl_mem ink_cg2_ = nullptr, ink_cg3_ = nullptr, ink_lo2_ = nullptr, ink_lo3_ = nullptr;  // (ink_control3's 1, 2)
+  static constexpr int kInkQ2Rows = 16;      // (one token's padded rows)
   static constexpr int kInkMixRows = 8;      // (the rows ink_mix takes in two launches)
   cl_mem ink_msgs_ = nullptr, ink_cg_ = nullptr, ink_lo_ = nullptr, ink_gain_ = nullptr, ink_fgt_ = nullptr;
   cl_mem ink_rl_ = nullptr, ink_ids_ = nullptr, ink_w_ = nullptr, ink_gu_ = nullptr, ink_act_ = nullptr, ink_de_ = nullptr;
@@ -546,6 +560,13 @@
     ink_ao_ = f(E); ink_tmp_ = f(std::max(E, KG)); ink_xm_ = f(E); ink_mo_ = f(E);
     ink_mix_ = f(3 * (size_t)E);
     ink_mixs_ = buf(kInkMixRows * 5 * 16 * 4);  // (ink_mix_sums: up to 16 states + 4 queries x 16 a row)
+    {  // (one token's padded rows, K up to 2E: the deferred norms' second input, ink_control3's inputs 1 and 2)
+      const size_t R = kInkQ2Rows, K2 = 2 * (size_t)E;
+      ink_aq2_ = buf(R * K2), ink_asc2_ = buf(R * (K2 / 32) * 4), ink_absum2_ = buf(R * (K2 / 16) * 2);
+      ink_aq3_ = buf(R * K2), ink_asc3_ = buf(R * (K2 / 32) * 4), ink_absum3_ = buf(R * (K2 / 16) * 2);
+      ink_cg2_ = buf(R * K2 * 4), ink_cg3_ = buf(R * K2 * 4);
+      ink_lo2_ = buf(R * std::max(k.rank, 1) * 4), ink_lo3_ = buf(R * std::max(k.rank, 1) * 4);
+    }
     ink_msgs_ = f(4 * (size_t)E);
     ink_cg_ = f(2 * (size_t)E);
     ink_lo_ = f(std::max(k.rank, 1));
@@ -899,6 +920,46 @@
     set_args(ks, 0, cur, state, C, T, NC);
     ink_run1("ink_conv_state", ks, C);
   }
+  // (2026-12-14: one token's controllers of inputs 0, 1 and 2 (separate x) in two launches where they were six: the
+  //  norms and quantizations (ink_rms2_quant3) into their own cg / int8 rows, the three ctrl_down GEMVs with aq_ /
+  //  asc_ / absum_ pointing at each input's rows in turn, then gain, forget and apply of all three (ink_ctrl_fused3).
+  //  Each value as ink_control's. False where that form does not apply: the caller runs ink_control three times)
+  bool ink_control3(const InkLayer& L, cl_mem const x[3], int T, int Mp) {
+    const int E = hp.n_embd;
+    static const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
+    if (unfused || T != 1 || Mp > kInkQ2Rows || (2 * E) % 256) return false;
+    if (x[0] == x[1] || x[1] == x[2] || x[0] == x[2]) return false;
+    const int KR = L.ctrl_gain[0].K;
+    for (int c = 0; c < 3; ++c)
+      if (L.ctrl_down[c].f || !L.ctrl_gain[c].f || !L.ctrl_forget[c].f || L.ctrl_gain[c].K != KR ||
+          L.ctrl_forget[c].K != KR)
+        return false;
+    cl_mem cg[3] = {ink_cg_, ink_cg2_, ink_cg3_}, lo[3] = {ink_lo_, ink_lo2_, ink_lo3_};
+    cl_mem* sets[3] = {&ink_aq2_, &ink_aq3_, nullptr};  // (inputs 1 and 2's rows, swapped into aq_ in turn)
+    cl_mem* scs[3] = {&ink_asc2_, &ink_asc3_, nullptr};
+    cl_mem* sbs[3] = {&ink_absum2_, &ink_absum3_, nullptr};
+    {
+      cl_kernel k3 = ink_k("ink_rms2_quant3");
+      int mst = 4 * E, xs = E, EE = E, MM = Mp, TT = T, a32 = 1;
+      set_args(k3, 0, x[0], x[1], x[2], ink_msgs_, mst, cg[0], cg[1], cg[2], aq_, asc_, absum_, ink_aq2_, ink_asc2_,
+               ink_absum2_, ink_aq3_, ink_asc3_, ink_absum3_, xs, EE, MM, TT, a32);
+      size_t gws[2] = {256, (size_t)(3 * Mp)}, lws[2] = {256, 1};
+      run("ink_rms2_quant", k3, 2, gws, lws);  // (the same profile name: --prof compares them directly)
+    }
+    for (int c = 0; c < 3; ++c) {
+      std::optional<InkRowsIn> rows;
+      if (c > 0) rows.emplace(*this, *sets[c - 1], *scs[c - 1], *sbs[c - 1]);
+      ink_q_x_ = cg[c], ink_q_k_ = 2 * E;
+      ink_mm("ink_ctrl_down", L.ctrl_down[c], cg[c], lo[c], T, Mp, true);
+    }
+    ink_q_x_ = cg[0], ink_q_k_ = 2 * E;  // (aq_ holds input 0's rows again)
+    cl_kernel kf = ink_k("ink_ctrl_fused3");
+    int mst = 4 * E, EE = E, KK = KR;
+    set_args(kf, 0, x[0], x[1], x[2], L.ctrl_forget[0].f, L.ctrl_gain[0].f, L.ctrl_forget[1].f, L.ctrl_gain[1].f,
+             L.ctrl_forget[2].f, L.ctrl_gain[2].f, lo[0], lo[1], lo[2], ink_msgs_, mst, EE, KK);
+    ink_run1("ink_ctrl_fused", kf, (size_t)3 * E);  // (the same profile name)
+    return true;
+  }
   // the controller of input c (0..3: q, k, v, ffn) on x: x - tanh(forget) x + tanh(gain) message
   void ink_control(const InkLayer& L, cl_mem x, int c, int T, int Mp) {
     const int E = hp.n_embd;
@@ -1099,7 +1160,7 @@
         in[j] = ink_in_[j];
       }
     }
-    if (msgs)
+    if (msgs && !ink_control3(L, in, T, Mp))
       for (int j = 0; j < 3; ++j) ink_control(L, in[j], j, T, Mp);
     // (I2 step 1: in[0]'s norm last, with its quantization for the q / rel / sink / gate GEMMs in the same launch)
     // (2026-11-24, the user's goal of under 600 launches a token: in[1]'s and in[2]'s norms likewise, each with its
@@ -1114,10 +1175,30 @@
       if (in[j] == ink_in_[0]) ink_rmsnorm(in[j], E, w, ink_in_[j], T);
       else src12[j] = in[j], nw12[j] = w;
     };
+    // (2026-12-14: where in[1] and in[2] are both deferred, one token: the three norms in one launch,
+    //  ink_rmsnorm_quant3, in[1]'s and in[2]'s int8 rows into buffers of their own (aq_ / asc_ / absum_ point at them
+    //  for k / kcp and v / vcp, then back). Each row as ink_rmsnorm_q's)
+    bool q3 = false;
+    static const bool unfused3 = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
+    auto norm0 = [&](cl_mem w0) {
+      if (!(src12[1] && src12[2] && !unfused3 && T == 1 && Mp <= kInkQ2Rows && E % 256 == 0)) {
+        ink_rmsnorm_q(in[0], E, w0, ink_in_[0], T, Mp);
+        return;
+      }
+      cl_kernel kk = ink_k("ink_rmsnorm_quant3");
+      int xs = E, EE = E, MM = Mp, TT = T, a32 = 1;
+      float eps = hp.eps;
+      set_args(kk, 0, in[0], w0, ink_in_[0], aq_, asc_, absum_, src12[1], nw12[1], ink_in_[1], ink_aq2_, ink_asc2_,
+               ink_absum2_, src12[2], nw12[2], ink_in_[2], ink_aq3_, ink_asc3_, ink_absum3_, xs, EE, eps, MM, TT, a32);
+      size_t gws[2] = {256, (size_t)(3 * Mp)}, lws[2] = {256, 1};
+      run("ink_rmsnorm_quant", kk, 2, gws, lws);  // (the same profile name: --prof compares them directly)
+      ink_q_x_ = ink_in_[0], ink_q_k_ = E;
+      src12[1] = src12[2] = nullptr, q3 = true;
+    };
     if (!L.glob) {
       if (msgs) {
         for (int j = 1; j < 3; ++j) defer(j, L.an);
-        ink_rmsnorm_q(in[0], E, L.an, ink_in_[0], T, Mp);
+        norm0(L.an);
         for (int j = 0; j < 3; ++j) in[j] = ink_in_[j];
       } else {
         ink_rmsnorm_q(in[0], E, L.an, ink_in_[0], T, Mp);
@@ -1125,7 +1206,7 @@
       }
     } else {
       for (int j = 1; j < 3; ++j) defer(j, L.inorm[j]);
-      ink_rmsnorm_q(in[0], E, L.inorm[0], ink_in_[0], T, Mp);
+      norm0(L.inorm[0]);
       for (int j = 0; j < 3; ++j) in[j] = ink_in_[j];
     }
     // the projections; K and V through their convolutions (global: the input-dependent taps)
@@ -1154,16 +1235,42 @@
     if (!stk_q) ink_mm("ink_gate", L.gate, in[0], ink_g_, T, Mp, true);
     // (the deferred norms after every GEMV of in[0], the stack's included: their quantization replaces in[0]'s;
     //  a visit whose k / v were in the stack defers none)
-    if (src12[1]) ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] normed and quantized for k / kcp)
-    if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
-    if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
-    if (src12[2]) ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
-    if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
-    if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
-    ink_conv(ink_k0_, L.k_conv, L.glob ? ink_kd_ : nullptr, S.conv[0], ink_kc_, KG, T, nullptr, dsp_save(S, 0));
-    ink_conv(ink_v0_, L.v_conv, L.glob ? ink_vd_ : nullptr, S.conv[1], ink_vc_, KG, T, nullptr, dsp_save(S, 1));
-    // clips (q, r: per-head scales; global: the log-length factor), K's clip, V's RMS norm
+    if (q3) {
+      {
+        InkRowsIn rows(*this, ink_aq2_, ink_asc2_, ink_absum2_);
+        ink_q_x_ = ink_in_[1], ink_q_k_ = E;
+        if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
+        if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
+      }
+      {
+        InkRowsIn rows(*this, ink_aq3_, ink_asc3_, ink_absum3_);
+        ink_q_x_ = ink_in_[2], ink_q_k_ = E;
+        if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
+        if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
+      }
+      ink_q_x_ = ink_in_[0], ink_q_k_ = E;  // (aq_ holds in[0]'s rows again)
+    } else {
+      if (src12[1]) ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] normed and quantized for k / kcp)
+      if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
+      if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
+      if (src12[2]) ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
+      if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
+      if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
+    }
     static const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
+    if (T == 1 && !unfused && !dsp_save(S, 0) && !dsp_save(S, 1)) {
+      // (one token: K's and V's convolutions in one launch, ink_conv1x2, each as its own ink_conv1: 48 fewer a token)
+      cl_kernel k2 = ink_k("ink_conv1x2");
+      int has = L.glob ? 1 : 0, nh = hp.n_head_kv, NC = ink_.nc, C = KG;
+      float sc = 1.0f / std::sqrt((float)((L.glob ? 2 : 1) * NC + 1));
+      set_args(k2, 0, ink_k0_, L.k_conv, L.glob ? ink_kd_ : ink_dummy_, S.conv[0], ink_kc_, ink_v0_, L.v_conv,
+               L.glob ? ink_vd_ : ink_dummy_, S.conv[1], ink_vc_, has, nh, C, NC, sc);
+      ink_run1("ink_conv1", k2, (size_t)2 * C);  // (the same profile name: --prof compares them directly)
+    } else {
+      ink_conv(ink_k0_, L.k_conv, L.glob ? ink_kd_ : nullptr, S.conv[0], ink_kc_, KG, T, nullptr, dsp_save(S, 0));
+      ink_conv(ink_v0_, L.v_conv, L.glob ? ink_vd_ : nullptr, S.conv[1], ink_vc_, KG, T, nullptr, dsp_save(S, 1));
+    }
+    // clips (q, r: per-head scales; global: the log-length factor), K's clip, V's RMS norm
     if (!unfused) {
       // (I2 step 1: the four row passes below and the cache store in one launch, ink_rows_kv)
       cl_kernel kr = ink_k("ink_rows_kv");

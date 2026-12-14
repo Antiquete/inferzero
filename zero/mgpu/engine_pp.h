@@ -88,6 +88,8 @@ class PpEngine {
       });
     }
     so.npu = 0;
+    // (the image encoder and speech to text run on GPU 0, the last stage's: --ctx auto's probes count them there only)
+    if (r + 2 < (int)c.size()) so.stream_reserve = 0;
     return so;
   }
   static bool sim() { return getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0; }
