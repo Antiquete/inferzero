@@ -6,6 +6,12 @@
 - **Web UI: the window that saves several files' OCR text remembers "One Markdown file per file"** (or one merged file),
   the choice of the last save, in this browser.
 
+## 2026-12-14, after 2026.12.14.02 (unreleased)
+
+- **Fixed: Inkling 2's streamed answers broke characters outside the English alphabet** (Japanese, Chinese, emoji and
+  some accented letters), where the model writes one character in several tokens: each part was sent as it came. The
+  server now waits for the whole character, as it does for the other models. Answers that are not streamed were right.
+
 ## 2026-12-14: released as 2026.12.14.02
 
 - **Drafting finds its next word faster on the CPU**, the same output. After each draft the CPU searches the model's
