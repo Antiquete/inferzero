@@ -67,7 +67,8 @@ run 'duplicate model directory reported' grep -qi 'already listed' "$T/add2"
 run 'model directory listed' grep -Fq "$T/models" "$T/dirs"
 "$L" --remove-model-dir "$T/models" > "$T/remove"
 "$L" --model-dirs > "$T/dirs-after"
-if grep -Fq "$T/models" "$T/dirs-after"; then check 1 'removed model directory absent'; else check 0 'removed model directory absent'; fi
+if grep -Fq "$T/models" "$T/dirs-after"; then rc=1; else rc=0; fi
+check $rc 'removed model directory absent'
 
 # A minimal package copy supplies serverz so service argument checks reach the intended paths.
 mkdir -p "$T/package/bin"
@@ -80,7 +81,8 @@ out=$(ARC_DATA_DIR="$T/service-data" "$T/package/zero-launcher.sh" --install-ser
 [ "$rc" -eq 2 ] && [[ "$out" == *'--install-service needs --model'* ]]
 check $? 'install service without model refused'
 set +e
-out=$(ARC_DATA_DIR="$T/service-data" "$T/package/zero-launcher.sh" --install-service --model "$T/no-model.gguf" 2>&1); rc=$?
+out=$(ARC_DATA_DIR="$T/service-data" "$T/package/zero-launcher.sh" --install-service \
+  --model "$T/no-model.gguf" 2>&1); rc=$?
 [ "$rc" -eq 2 ] && [[ "$out" == *'--model: no catalog model or file'* ]]
 check $? 'install service with missing model refused'
 
