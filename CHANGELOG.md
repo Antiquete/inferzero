@@ -2,7 +2,7 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
-- **Inkling 2: its three controllers' small products in one launch** (skipzx-lab, #PR): one token's three
+- **Inkling 2: its three controllers' small products in one launch** (skipzx-lab, #197): one token's three
   `ctrl_down` GEMVs run side by side, the same output bit for bit, 48 launches a token fewer. An A770 +1.7 % (44.3 ->
   45.1 tok/s), a Pro B60 +2.1 % (54.3 -> 55.4). Every GPU.
 - **An option for MoE models that don't fit the card, `ARC_W8_RESIDENT=0`, off by default** (rwbautech-coder, #186):
