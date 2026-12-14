@@ -75,7 +75,9 @@ struct KindAttn {
   // (a prompt chunk, more than 8 rows, that ends past this many keys takes fa_fz too; 0: every chunk at 16. The plan's
   //  fa_fz_from, 2026-12-13)
   int fa_fz_from = 0;
-  int ink_pp_gq = 1;  // Inkling's ink_attn_pp: q heads a sub-group (ARC_ATTN_PLAN=gq=3 by hand; not measured yet)
+  // (Inkling's ink_attn_pp: the q heads of a KV head in a sub-group, the plan's gq, 2026-12-14. 1 until a card measures
+  //  more faster; Xe-LPG 3, below)
+  int ink_pp_gq = 1;
 };
 // (Alchemist, no 16-lane XMX: attn_q8 on DP4a, attn_dsplit from 16,384 (a discrete card), attn_fa at 1 sub-group a
 //  work-group (fz 1) since 2026-12-11: hansong80's A770, #125, A B B A, Qwen4 35B precise tg128 +2.4 % after 512 and
@@ -88,9 +90,11 @@ inline constexpr KindAttn kAttnXeLP{false, false, 1, 1, 32, 2, false, 1, false, 
 // (Meteor Lake, the 125H: attn_fa at 1 sub-group a work-group (fz 1) since 2026-12-11, the laptop A B B A: Qwen4 35B
 //  precise tg128 +2.7 % after 32K (attention -28 %), ~+2 % after 4K, ~0 after 512; bit for bit. Not the 140T.
 //  Prompt chunks that end past 4,096 keys too since 2026-12-13: precise, attention at fz 16 / 1 in a 4K prompt 1.93 /
-//  2.24 s, 8K 9.8 / 8.8, 16K 35.8 / 26.5, 32K 101 / 69)
+//  2.24 s, 8K 9.8 / 8.8, 16K 35.8 / 26.5, 32K 101 / 69.
+//  Inkling's prompt attention with its 3 q heads a KV head in a sub-group since 2026-12-15 (ink_pp_gq): pp4096,
+//  ink_attn 4,264 / 4,092 / 4,143 / 4,262 ms at 1 / 3 / 3 / 1; bit for bit)
 inline constexpr KindAttn kAttnXeLPG{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0,
-                                     0, 0, 512, 256, 8, 256, -1, true, 0, true, 1, false, false, 4096};
+                                     0, 0, 512, 256, 8, 256, -1, true, 0, true, 1, false, false, 4096, 3};
 // (Arrow Lake H, the Arc 140T: Xe-LPG's values without k4, which no 140T has measured; vb since 2026-12-08, #127)
 inline constexpr KindAttn kAttnXeLPGPlus{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false, 0, true};
 inline constexpr KindAttn kAttnXmx16{true, true, 4, 4, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false};
