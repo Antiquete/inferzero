@@ -832,7 +832,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       //  device (ClRt::open_devices), and 4 B60s loaded in 8.7-14.9 s with each shard checking again. Once per
       //  process before the audit of 2026-11-23 (the Researcher): a layer split of unlike cards (a B60 + an A770, #57)
       //  gave the second card the first one's results, the A770 the B60's 2D block loads, its own XMX kernels unchecked)
-      struct XmxKnown { int xmx = -1, x2d = 0, slow = 0; };
+      // (and the expert tiles' own results, 2026-12-14: only the engine that ran the check had them, so the next one in
+      //  the process (a model loaded again, a split's second shard) kept the defaults: the Q8_0 form's tiles on DP4a
+      //  where XMX had passed, and the opt-in 8-lane tiles on XMX where they had failed)
+      struct XmxKnown { int xmx = -1, x2d = 0, slow = 0; bool q8 = false, situ = false, x8 = true, xw8 = true; };
       static std::mutex xmx_mu;
       static std::map<std::string, XmxKnown> xmx_by_dev;
       XmxKnown got;
@@ -841,7 +844,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         // (keyed by the 140T preset too, 2026-12-02, table B finding 1: xmx_check skips its speed check when p140_ is on,
         //  so on a 140T the first model of a server decided XMX for every later model, with or without the speed check)
         // (and by whether the MoE tiles were checked, xmx_check_moe: a dense model's result does not vouch for them)
-        XmxKnown& kn = xmx_by_dev[cl_.device_id + (p140_ ? "|p140" : "") + (xmx_check_moe() ? "|moe" : "")];
+        XmxKnown& kn = xmx_by_dev[cl_.device_id + (p140_ ? "|p140" : "") + (xmx_check_moe() ? "|moe" : "") +
+                                   (hp.inkling ? "|situ" : "")];  // (Inkling's own tile form)
         if (kn.xmx < 0) {
           int& xmx_known = kn.xmx;
           int& x2d_known = kn.x2d;
@@ -857,6 +861,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
           }
           x2d_known = x2d_ && xmx_known ? 1 : 0;
           slow_known = xmx_slow_ ? 1 : 0;
+          kn.q8 = moe_q8_xmx_ok_, kn.situ = moe_situ_xmx_ok_, kn.x8 = moe_x8_ok_, kn.xw8 = moe_xw8_ok_;
           if (xmx_known) zlog::eprintf("inferzero: XMX on for the prompt GEMMs (results checked against DP4a)%s\n",
                                  x2d_known ? ", with 2D block loads" : "");
         }
@@ -864,6 +869,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       }
       xmx_ = got.xmx == 1;
       x2d_ = got.x2d == 1;
+      moe_q8_xmx_ok_ = got.q8, moe_situ_xmx_ok_ = got.situ, moe_x8_ok_ = got.x8, moe_xw8_ok_ = got.xw8;
       // (the XMX expert switches are skipped when XMX is off here: said, not silent (#45, skipzx-lab's A770, where the
       //  speed check picks DP4a for the 35B and ARC_MOE_X8 / ARC_MOE_RG_XMX did nothing without a word). Untested here)
       if (!xmx_ && !opt.dry && hp.n_expert > 0 && first_for_device("moe_xmx_unused")) {

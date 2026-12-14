@@ -14,6 +14,12 @@
   model's parts lie in a folder of their own (`UD-IQ4_XS`) and the image encoder (`mmproj-BF16.gguf`) one level above,
   where the server did not look. It does now, for every model downloaded from Hugging Face this way. The encoder takes
   room on the GPU (Qwen4: less for the expert cache); `--mmproj -` leaves it out.
+- **The start check on cards with XMX now covers Inkling 2's own expert tiles** (the fused gate and up with its
+  activation). Until now it checked the other models' form only, and Inkling's ran on XMX unchecked; no wrong output
+  was seen. A difference now keeps DP4a for these tiles alone, with a line in the log.
+- **Fixed: a model loaded later in the same server forgot the start check's results for the expert tiles.** Switching
+  models and back left the Q8_0 tiles on DP4a where XMX had passed, and the opt-in 8-lane tiles (`ARC_MOE_X8=1`) on XMX
+  where they had failed. Every load now takes the first check's results.
 - **Web UI: the Files panel has a download button for every file.** Until now a file had to be opened first.
 - **Web UI: the window that saves several files' OCR text remembers "One Markdown file per file"** (or one merged file),
   the choice of the last save, in this browser.
