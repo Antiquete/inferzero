@@ -31,7 +31,7 @@
   }
   size_t mtp_kv_bytes(int c) const {
     c = (c + 15) / 16 * 16;
-    return mtp_block_ ? (size_t)hp.n_head_kv * c * kv_pos_bytes() : 0;
+    return mtp_block_ ? (size_t)std::max(hp.n_head_kv, mtp_g_nkv_) * c * kv_pos_bytes() : 0;
   }
   // GPU memory by part for a context of c tokens (as loaded, this engine's ctx; a dry load gives the same numbers):
   // weights (incl. DeltaNet states), MTP block / drafter (with its state copies, without its KV), working buffers,
