@@ -17,7 +17,8 @@
 // 0 / 1, bit-identical; 4 q heads a sub-group or more; the Qwen routes, not Gemma's); pns, phg, ptt, ptpw, from (attn_ps); nt, nh,
 // pf, pfd, grf, qre (attn_fx); gq (attn_fa's q heads a sub-group); fz (attn_fa's sub-groups a work-group, 1 / 2 / 4 /
 // 8 / 16, bit-identical); fcomb (attn_fa's decode split combined by its last split, 0 / 1, no attn_combine launch);
-// fgate (attn_fa's output gated and quantized in attn_fa, 0 / 1, no attn_gate_quant launch);
+// fgate (attn_fa's output gated and quantized in attn_fa, 0 / 1, no attn_gate_quant launch); on Inkling 2 gq, rows
+// and grf are its prompt attention's (ink_attn_pp's q heads and rows a sub-group, bit-identical, and its registers);
 // dsg, dsmax, dgrf, kw8 (the decode split's target
 // sub-groups, keys a split at most, register file 128 / 256, 8-word K reads); qsl (QSA's decode split: 0 the earlier one,
 // 1 over the seen tiles, 2 that with a check), qsh (a tensor shard's own target for that split, 0 off); ds, dslen, dsfrom (attn_dsplit: -1 the
@@ -113,6 +114,7 @@ struct AttnIn {
   int hpg = 1;              // q heads a kv head
   int hd = 256;             // the head's dims (attn_ps: 256 only)
   int fx_hd = 256;          // attn_fx's head dims (hp.qwen3 ? head_dim : 256, as attnfx_defs)
+  bool inkling = false;     // Inkling 2 (the plan's ink_gq; the Qwen routes are not read)
   bool gemma = false;       // Gemma 4 (attn_ps off; the plan's hs is not read for Gemma, attn_hs keeps its rule)
 #ifdef _WIN32
   bool os_linux = false;    // Linux (a kind's fa_gq_linux; the driver differs by OS)
@@ -161,6 +163,11 @@ struct AttnPlan {
   // where attn_gate_quant would run: one sequence, no H8 output rotation
   bool fa_fgate = false;
   bool fa_u1 = false;  // attn_fa: its key and value loops one row at a time (-DFA_U1, bit for bit): above 6 q heads a sub-group (Alchemist: 2)
+  // Inkling's prompt attention (ink_attn_pp): q heads and consecutive rows a sub-group, which share its K / V loads
+  // (bit for bit), and its register file: above one query 256 by default on the kinds with 32-byte registers, above
+  // three on the others
+  int ink_gq = 1, ink_rows = 1, ink_kb = 2;  // (ink_kb: the keys loaded together, IAP_KB)
+  bool ink_grf256 = false;
   // up to 8 rows (attn_decode_rows): the key split's target sub-groups and longest split, the register file, 8-word K
   // reads; attn_dsplit: ds (-1 the rules, 0 never, 1 every Qwen model in the 2-head form), from ds_hpg q heads a kv
   // head, its keys a split, and below ds_hpg from position ds_from (-1 never)
@@ -220,12 +227,14 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
     int v = 0;
   };
   Kv hs, tpw, k4, pns, phg, ptt, ptpw, from, nt, nh, pf, pfd, grf, qre, gq, vb, u1, fz, fcomb, fgate, dsg, dsmax, dgrf, kw8, ds, dslen, dsfrom, qsl, qsh;
+  Kv rows;  // (Inkling's)
   {
     const struct { const char* n; Kv* kv; } keys[] = {
         {"hs", &hs},   {"tpw", &tpw},   {"k4", &k4},     {"pns", &pns},   {"phg", &phg},   {"ptt", &ptt},     {"ptpw", &ptpw},
         {"from", &from}, {"nt", &nt},   {"nh", &nh},     {"pf", &pf},     {"pfd", &pfd},     {"grf", &grf},
         {"qre", &qre}, {"gq", &gq},     {"vb", &vb},    {"u1", &u1},    {"fz", &fz},     {"fcomb", &fcomb}, {"fgate", &fgate}, {"dsg", &dsg},   {"dsmax", &dsmax}, {"dgrf", &dgrf}, {"kw8", &kw8},
-        {"ds", &ds},   {"dslen", &dslen}, {"dsfrom", &dsfrom}, {"qsl", &qsl}, {"qsh", &qsh}};
+        {"ds", &ds},   {"dslen", &dslen}, {"dsfrom", &dsfrom}, {"qsl", &qsl}, {"qsh", &qsh},
+        {"rows", &rows}};
     size_t i = 0;
     const std::string& s = env.plan;
     while (i <= s.size() && !s.empty()) {
@@ -370,6 +379,24 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
       cap = 4;
     }
     p.fa_gq = attn_gq_div(hpg, cap);
+  }
+  // ---- Inkling's prompt attention: gq and grf by hand, else the kind's
+  if (in.inkling) {
+    p.ink_gq = attn_gq_div(hpg, gq.set ? std::max(1, gq.v) : k.ink_pp_gq);
+    if (gq.set && p.ink_gq != gq.v)
+      note("gq=" + std::to_string(gq.v) + " taken as " + std::to_string(p.ink_gq) + ": it must divide " +
+           std::to_string(hpg) + " q heads");
+    p.ink_rows = rows.set ? std::clamp(rows.v, 1, 4) : 1;
+    if (rows.set && p.ink_rows != rows.v)
+      note("rows=" + std::to_string(rows.v) + " taken as " + std::to_string(p.ink_rows) + ": from 1 to 4");
+    // (3 heads on 32-byte registers: 217 / 300 scratch messages at 128 on dg2 / mtl, 0 at 256; on Xe2's 64-byte ones 0
+    //  at 128, and with 2 rows too 248 at 128, 0 at 256: ocloc 26.40, 2026-12-14 / 15)
+    const bool reg64 = in.kind == Kind::Xe2LPG || in.kind == Kind::Xe3LPG || in.kind == Kind::Xe2HPG ||
+                       in.kind == Kind::XeHPC;
+    // (more than 3 queries on 32-byte registers spill even at 256: one key at a time spills less. The 125H, pp4096, 3
+    //  heads x 2 rows: ink_attn 6,616 ms two keys at a time, 4,959 one, 2026-12-15)
+    p.ink_kb = !reg64 && p.ink_gq * p.ink_rows > 3 ? 1 : 2;
+    p.ink_grf256 = grf.set ? grf.v == 256 : p.ink_gq * p.ink_rows > (reg64 ? 3 : 1);
   }
   // (its value rows as block reads: the kind's default, or vb=0 / 1)
   p.fa_vb = vb.set ? vb.v != 0 : k.fa_vb;

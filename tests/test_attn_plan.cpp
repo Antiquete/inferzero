@@ -511,6 +511,37 @@ int main() {
     check(got == (in.kind == gemm::Kind::XeHPG ? 4 : 8), std::string("attn_fa's gq=8 by hand, ") + hw.what + ": gq " +
                                                             std::to_string(got));
   }
+  // Inkling's prompt attention (2026-12-14): one q head a sub-group by default but on Xe-LPG (3); gq=3 by hand with 256
+  // registers where a register has 32 bytes, 128 on the 64-byte ones; a gq that doesn't divide is said
+  for (const Hw& hw : hws) {
+    gemm::AttnIn in;
+    in.kind = gemm::kind_of(hw.id, hw.igpu, hw.xehpc, hw.sg8), in.dpas = true, in.integrated = hw.igpu;
+    in.hpg = 3, in.hd = 128, in.inkling = true;
+    const bool reg64 = in.kind == gemm::Kind::Xe2LPG || in.kind == gemm::Kind::Xe3LPG ||
+                       in.kind == gemm::Kind::Xe2HPG || in.kind == gemm::Kind::XeHPC;
+    const gemm::AttnPlan d = gemm::plan_attention(in, env_of(Sw{}));
+    Sw g3, g3l, g2;
+    g3.plan = "gq=3", g3l.plan = "gq=3,grf=128", g2.plan = "gq=2";
+    const gemm::AttnPlan a = gemm::plan_attention(in, env_of(g3));
+    const gemm::AttnPlan b = gemm::plan_attention(in, env_of(g3l));
+    std::string notes;
+    const gemm::AttnPlan c = gemm::plan_attention(in, env_of(g2), &notes);
+    const bool lpg = in.kind == gemm::Kind::XeLPG;
+    check(d.ink_gq == (lpg ? 3 : 1) && d.ink_grf256 == lpg && a.ink_gq == 3 &&
+              a.ink_grf256 == !reg64 && b.ink_gq == 3 && !b.ink_grf256 && c.ink_gq == 1 &&
+              notes.find("gq=2 taken as 1") != std::string::npos,
+          std::string("Inkling's prompt attention, ") + hw.what);
+    // (2026-12-15: rows=2 shares them over two rows too, 256 registers on every kind; past 4 it is lowered and said)
+    Sw r2, r9;
+    r2.plan = "gq=3,rows=2", r9.plan = "rows=9";
+    const gemm::AttnPlan e = gemm::plan_attention(in, env_of(r2));
+    notes.clear();
+    const gemm::AttnPlan g = gemm::plan_attention(in, env_of(r9), &notes);
+    check(d.ink_rows == 1 && e.ink_gq == 3 && e.ink_rows == 2 && e.ink_grf256 && e.ink_kb == (reg64 ? 2 : 1) &&
+              a.ink_kb == 2 && g.ink_rows == 4 &&
+              notes.find("rows=9 taken as 4") != std::string::npos,
+          std::string("Inkling's prompt attention, rows a sub-group, ") + hw.what);
+  }
   printf("%d cases, %d failed\n", cases, fails);
   if (fails == 0) printf("ALL OK\n");
   return fails ? 1 : 0;
