@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-14, after 2026.12.14.01 (unreleased)
+
+- **Choose the GPUs by number in the launchers** (catduckgnaf, #173, #131): `zero-launcher.sh --main-gpu 1 --gpus 0,2`,
+  on Windows `zero-server start -MainGpu 1 -Gpus 0,2`. The main GPU does the most work; the others follow in the order
+  given, with the numbers `--gpu-order` uses. `--gpus 3` as a count works as before. A card that is not there or is
+  named twice is refused with a message. Checked in Windows PowerShell 5.1 and PowerShell 7 on a computer with one GPU;
+  not yet started on several real cards.
+
 ## 2026-12-14: released as 2026.12.14.01
 
 - **Inkling 2: faster again, the same output bit for bit** (skipzx-lab, #180). On an A770: generation 39.4 -> 41.0
