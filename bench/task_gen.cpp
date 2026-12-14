@@ -3,7 +3,7 @@
 // same task. Also puts a model's answer into a fresh copy of its task (--apply).
 //   task_gen --out DIR [--seeds 1-20] [--chain 4] [--family param|const|table]
 //   task_gen --apply ANSWER.json TASK_DIR OUT_DIR
-//     prints the verdict on the edits: ok, or edit / loop / early / table and why
+//     prints the verdict on the edits: ok, or edit / loop / limit / early / table and why
 // A task's folder: task.json (the prompt and what the scoring needs), start/, solution/, hidden/test_main.cpp.
 // bench/task_run.cpp asks the tasks, bench/task_score.sh builds and tests the answers in a closed box.
 #include "../src/json.h"
@@ -607,21 +607,33 @@ static bool repeats(const string& s) {
   return false;
 }
 
-// Whether the table's values are written as plain numbers (comments aside)
+// The code without its comments
+static string no_comments(const string& s) {
+  string out;
+  for (size_t i = 0; i < s.size();) {
+    if (s.compare(i, 2, "//") == 0) {
+      i = std::min(s.find('\n', i), s.size());
+    } else if (s.compare(i, 2, "/*") == 0) {
+      const size_t end = s.find("*/", i + 2);
+      i = end == string::npos ? s.size() : end + 2;
+      out += ' ';
+    } else {
+      out += s[i++];
+    }
+  }
+  return out;
+}
+
+// Whether the table's values are written as plain numbers (a comment that names the table is not its definition)
 static bool plain_table(const std::map<string, string>& files, const string& name) {
-  for (const auto& [p, text] : files) {
+  for (const auto& [p, whole] : files) {
+    const string text = no_comments(whole);
     for (size_t at = text.find(name); at != string::npos; at = text.find(name, at + 1)) {
       const size_t open = text.find_first_of("{;", at), close = text.find('}', at);
       if (open == string::npos || text[open] != '{' || close == string::npos) continue;
-      std::stringstream ss(text.substr(open + 1, close - open - 1));
-      string line;
-      bool digits = false;
-      while (std::getline(ss, line)) {
-        line = line.substr(0, line.find("//"));
-        if (line.find_first_not_of("0123456789, \t\r") != string::npos) return false;
-        digits = digits || line.find_first_of("0123456789") != string::npos;
-      }
-      return digits;
+      const string values = text.substr(open + 1, close - open - 1);
+      return values.find_first_not_of("0123456789, \t\r\n") == string::npos &&
+             values.find_first_of("0123456789") != string::npos;
     }
   }
   return false;
@@ -675,7 +687,7 @@ static int apply(const fs::path& answer, const fs::path& task, const fs::path& o
       if (why.empty()) ++edits;
       else first("edit: " + why);
     }
-    if (choice["finish_reason"].str() == "length") first("loop: the token limit");
+    if (choice["finish_reason"].str() == "length") first("limit: the token limit");
   }
   string left;
   for (const Json& p : t["touched"].items())

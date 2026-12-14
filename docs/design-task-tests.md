@@ -68,7 +68,7 @@ exit code 0 has not passed.
 2. it does not build: a name that does not exist, wrong arguments or types, other;
 3. it builds and a hidden test fails (a wrong number is listed apart);
 4. a loop: the same piece of 100 or more characters five times in a row (the API gives text, not tokens), the same tool
-   call with the same arguments three times in a row, or the token limit reached;
+   call with the same arguments three times in a row. The token limit reached is counted on its own line;
 5. stopped early: the reply ended with files of the task left untouched. It is listed apart from "does not build".
 
 The report also has the tokens, the time and the tokens a second. A mode that writes twice as much is not faster.

@@ -89,6 +89,14 @@ EOF
     out=$(box 5 "$d" "[ -e '$p' ] && echo 'LEAK reaches $p'; true")
     [ -z "$out" ] || { echo "$out"; bad=1; }
   done
+  # a Windows program brought along: the kernel's handler could start it wherever it is, if it kept /init open ("F")
+  if [ -f /mnt/c/Windows/System32/hostname.exe ]; then
+    cp /mnt/c/Windows/System32/hostname.exe "$d/w.exe"
+    out=$(box 5 "$d" 'chmod +x w.exe; o=$(./w.exe 2>/dev/null); s=$?
+      { [ $s = 0 ] || [ -n "$o" ]; } && echo "LEAK runs a Windows program ($s)"; true')
+    [ -z "$out" ] || { echo "$out"; bad=1; }
+    rm -f "$d/w.exe"
+  fi
   out=$(box 5 "$d" 'for t in /usr/x /usr/bin/x /lib/x /x /proc/sys/kernel/hostname; do
     (echo x > $t) 2>/dev/null && echo "LEAK writes $t"; done; mount -t tmpfs t /tmp 2>/dev/null && echo "LEAK mounts"
     unshare -Ur true 2>/dev/null && echo "LEAK gets new rights"; true')
@@ -169,7 +177,7 @@ for task in "$tasks"/*/; do
   edits=$("$gen" --apply "$answers/$id.json" "$task" "$work/p" 2>&1)
   kind=${edits%%:*}
   case $kind in
-    ok | edit | loop | early | table) ;;
+    ok | edit | loop | limit | early | table) ;;
     *) die "$id: $edits" ;;
   esac
   why=$edits
