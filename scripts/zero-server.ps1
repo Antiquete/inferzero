@@ -52,8 +52,8 @@ param(
   [switch]$NoPrecise,
   [switch]$Fast,
   [switch]$SplitLayer,
-  [string]$TensorSplit = "",
-  [string]$GpuOrder = "",  # (ARC_GPU_ORDER for the server: which card is GPU 0, 1, ...; empty: measured from the links, #120)
+  [object]$TensorSplit = "",  # (a list: 3,1 or "3,1"; joined to text after the preset)
+  [object]$GpuOrder = "",  # (a list too. ARC_GPU_ORDER: which card is GPU 0, 1, ...; empty: measured, #120)
   [double]$ExpertRamGb = -1,
   [double]$ExpertCacheGb = 0,
   [double]$ExpertCachePct = 0,
@@ -209,6 +209,11 @@ if ($Preset -and $Action -in "start", "restart") {
     $PSBoundParameters[$k] = $v      # (counts as given: a running server with other options is restarted)
   }
 }
+# (1,0 typed at a PowerShell prompt arrives as a list, through zero-server.cmd as the text "1,0": both the text here. A
+#  [string] parameter made "1 0" of the list, which was refused. "$_": 0.5 in every language, where PowerShell 7's
+#  -join alone writes 0,5 in some)
+$GpuOrder = @($GpuOrder | ForEach-Object { "$_" }) -join ','
+$TensorSplit = @($TensorSplit | ForEach-Object { "$_" }) -join ','
 $optChanged = $false
 foreach ($s in @($Opt | ForEach-Object { "$_" -split ',' } | Where-Object { $_ })) {
   $id, $val = $s.Trim() -split '=', 2
