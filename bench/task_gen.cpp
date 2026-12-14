@@ -141,7 +141,7 @@ inline int64_t $(n)_mean(const std::vector<int64_t>& values) {
   return sum / (int64_t)values.size();
 }
 )",
-       {n + "_mean({4, 8, 11})", 7}},
+       {n + "_mean({4, 8, 11}) * 10 + " + n + "_mean({})", 70}},
       {R"(// The place of the largest value, the first one when several are equal; -1 for an empty list.
 inline int64_t $(n)_peak(const std::vector<int64_t>& values) {
   int64_t best = -1;
@@ -150,7 +150,7 @@ inline int64_t $(n)_peak(const std::vector<int64_t>& values) {
   return best;
 }
 )",
-       {n + "_peak({3, 9, 9})", 1}},
+       {n + "_peak({3, 9, 9}) * 10 + " + n + "_peak({})", 9}},
       {R"(// The label printed on the sheet, such as "$(n)-0042".
 inline std::string $(n)_label(int64_t id) {
   std::string s = std::to_string(id);
@@ -158,14 +158,18 @@ inline std::string $(n)_label(int64_t id) {
   return "$(n)-" + s;
 }
 )",
-       {"(int64_t)" + n + "_label(42).size()", (i64)n.size() + 5}},
+       {"(int64_t)" + n + "_label(42).size() * 1000 + (int64_t)" + n + "_label(12345).size() * 10 + (" + n +
+            "_label(42).back() - '0')",
+        ((i64)n.size() + 5) * 1000 + ((i64)n.size() + 6) * 10 + 2}},
       {R"(// The shift a minute of the day belongs to: 0, 1 or 2.
 inline int64_t $(n)_shift(int64_t minute) {
   const int64_t m = minute % 1440;
   return m < $(e) ? 0 : m < $(f) ? 1 : 2;
 }
 )",
-       {n + "_shift(" + std::to_string(e) + ") * 10 + " + n + "_shift(" + std::to_string(f) + ")", 12}},
+       {n + "_shift(" + std::to_string(e) + ") * 100 + " + n + "_shift(" + std::to_string(f) + ") * 10 + " + n +
+            "_shift(1440)",
+        120}},
       {R"(// Values above the bound are cut to it, negative ones become 0.
 inline void $(n)_trim(std::vector<int64_t>& values, int64_t bound) {
   for (int64_t& v : values) {
@@ -182,7 +186,7 @@ inline int64_t $(n)_crates(int64_t units, int64_t per_crate) {
   return units / per_crate;
 }
 )",
-       {n + "_crates(50, 8)", 6}}};
+       {n + "_crates(50, 8) * 100 + " + n + "_crates(50, 0) * 10 + " + n + "_crates(-50, 8)", 600}}};
   for (Helper& h : t)
     h.text = fill(h.text, {{"n", n}, {"N", N}, {"a", a}, {"b", b}, {"c", c}, {"d", d}, {"e", e}, {"f", f}});
   r.shuffle(t);
