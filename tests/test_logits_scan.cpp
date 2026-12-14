@@ -92,7 +92,8 @@ int main() {
   expect(ok_top, "top_k: the drafters' former loop", n_top);
   expect(ok_exp, "exp_sum: the double sum within 2e-6", n_exp);
   for (int k = 0; k < 9; ++k)
-    if (lib[k]) printf("     this library's std::max_element differs from the plain loop in %ld cases of kind %d\n", lib[k], k);
+    if (lib[k])
+      printf("     this library's std::max_element differs from the plain loop in %ld cases of kind %d\n", lib[k], k);
   printf("     exp_sum's largest relative error: %.2e\n", worst);
 #ifdef __AVX2__
   {  // (each value of exp8 against the double exp, -87 to 0; below that, 0)
@@ -119,7 +120,8 @@ int main() {
     for (int rep = 0; rep < 5; ++rep) {
       const auto t0 = std::chrono::steady_clock::now();
       for (const auto& r : rows) sum += (double)fn(r);
-      best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 16);
+      const std::chrono::duration<double, std::milli> ms = std::chrono::steady_clock::now() - t0;
+      best = std::min(best, ms.count() / 16);
     }
     printf("     %-28s %.3f ms a row (%.6g)\n", what, best, sum);
   };
