@@ -960,9 +960,8 @@ int main(int argc, char** argv) {
 
 static int run_main(int argc, char** argv) {
   if (argc >= 2 && std::string(argv[1]) == "--clear-hang") {  // (the failsafe's marker, src/gpu_fail.h; no GPU)
-    const std::string p = gpufail::marker_path();
-    if (gpufail::clear_marker()) printf("deleted the GPU hang marker %s\n", p.c_str());
-    else printf("no GPU hang marker (%s)\n", p.c_str());
+    if (gpufail::clear_marker()) printf("deleted the GPU hang marker\n");
+    else printf("no GPU hang marker\n");
     return 0;
   }
   if (argc >= 2 && std::string(argv[1]) == "--host-usm-check") {  // (zrt::host_usm on this driver: no kernel runs)

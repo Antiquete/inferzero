@@ -80,6 +80,34 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, experts off the card read by the GPU from the RAM tier, no routing waits (`ARC_XHOST=1`, opt-in;
+  skipzx-lab, #182)** (`zero/xcache.h` all_in, xhost_note, fill; `zero/engine_stream.h` xhost_record,
+  xhost_token_start; `zero/engine_moe.h`):
+  - Before: with some experts not on the card, every MoE layer of a token waits for its routing to be read. After: the
+    GPU reads those experts from their pinned RAM copies over PCIe, and the ones a token used move onto the card between
+    tokens. A tier smaller than the expert file: no change.
+  - The author's A770, Inkling 2 Mini GSQ-RCO IQ3_S, `--ctx 131072` (6.92 of 9.63 GiB of experts on the card), with
+    `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1 ARC_XRAM_GB=11`, `--bench-pp 4096 --n 256`, A B B A: 34.22 / 38.84 / 38.86 /
+    34.56 tok/s, the median step 29.0 -> 25.4 ms (24.4 with every expert on the card, at a 40K context).
+  - The author's B60, the cache forced as small, median step: Inkling 20.4 / 20.3 / 20.4 / 20.4 ms, the Qwen3.6 35B
+    UD-IQ4_XS 11.9 / 11.1 / 11.1 / 11.0: no change. Its routing reads overlap work already queued.
+  - The same logits with the switch on, both cards (4,096 tokens + 64). Tried and slower: without the moves onto the
+    card, 16.3 tok/s.
+  - Memory: the whole expert file pinned in RAM (Inkling 9.6 GiB, the 35B 14.7), plus ~25 KB of lists.
+  - Off (the default): the 35B's and Inkling's logits have the release's hashes on the laptop, launch budget 6 models, 0
+    over. The switch itself was not run here.
+
+- **2026-12-14, Qwen4's MTP head on the tensor split (`--gpus N --mtp`, opt-in; catduckgnaf, #183)**
+  (`zero/engine_drafters.h` mtp_draft_split; `zero/engine_sessions.h` mtp_hw; `zero/mgpu/engine_tp_shard.h`):
+  - Before: refused on a split for every model with hyper-connection streams. After: Qwen4 drafts; GPU 0 runs the MTP
+    layer and the head's mixer, every shard its slice of the head. Flash Next is still refused.
+  - The author's three Pro B50s, Linux, Qwen4 35B-A3B UD-IQ4_XS, `--gpus 3 --n 128`, copy drafting alone (A) against
+    MTP + copy (B), A B B A: code 39.47 / 52.17 / 62.94 / 54.71 tok/s, prose 34.40 / 30.63 / 41.42 / 54.43. The first
+    two runs of each were cold; of the last two, code +15 %, prose -24 %.
+  - The same greedy text with and without `--mtp`: 64 tokens on the three cards; the laptop's simulated split, 2 and 3
+    shards, precise and fast, 200 tokens. One GPU: the logits' hashes as the release's (precise plain and `--mtp`, fast
+    `--mtp`). Launch budget: 6 models, 0 over.
+
 - **2026-12-13, two defaults from the owners' runs** (measured by them; the laptop's defaults are unchanged but for
   the second):
   - **Alchemist, `attn_fa`'s prompt chunks past 8,192 keys at `fz` 1** (`KindAttn::fa_fz_from`): jinjnjn's A770,
