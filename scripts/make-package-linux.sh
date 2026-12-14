@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Linux package: dist/inferzero-<version>-linux-x64.tar.gz, the Linux side of scripts/make-package.ps1. Unpacked
-# anywhere, ./zero-launcher.sh runs without a compiler: bin/ holds the programs
-# of progs below (runz, serverz, the probes and the task tests among them) built by ./build.sh, bin/PREBUILT.txt says so. It holds every file git tracks but the .py ones (the sources too, so ./build.sh still builds), nothing
+# anywhere, ./zero-launcher.sh runs without a compiler: bin/ holds the programs of progs below (runz, serverz, the
+# probes and the task tests among them) built by ./build.sh, and bin/PREBUILT.txt says so. It holds every file git
+# tracks but the .py ones (the sources too, so ./build.sh still builds), nothing
 # untracked (no recordings, reports or models).
 #   scripts/make-package-linux.sh                       build, then the archive
 #   scripts/make-package-linux.sh --no-build            the programs as they are in bin/
