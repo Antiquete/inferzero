@@ -1,7 +1,8 @@
 // One pass over a row of logits on the CPU, vectorized: its largest value's place, the sum of its exponentials, its k
-// largest values. Written out in AVX2 because the compilers' own loops do not do it: std::max_element is scalar in
-// both, and g++ -O2 calls expf once a value. A row is ~250,000 floats, read once or more a generated token (the greedy
-// token, a drafted token, its confidence), which cost a drafted step on an older Xeon ~15 of 50 ms (issue #121).
+// largest values. Written out in AVX2 because the compilers' own loops do not do all of it: g++'s std::max_element is
+// scalar (MSVC's is vectorized), g++ -O2 calls expf once a value, and neither vectorizes the drafter's former loop with
+// its lowest-id rule. A row is ~250,000 floats, read once or more a generated token (the greedy token, a drafted token,
+// its confidence): an estimated ~15 of the 50 ms of a drafted step on an older Xeon (issue #121).
 // Without AVX2 (build.sh's -march=native builds): the plain loops, the same results.
 #pragma once
 #include <algorithm>
