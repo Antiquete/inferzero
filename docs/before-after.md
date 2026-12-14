@@ -80,6 +80,17 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, Qwen4's MTP head on the tensor split (`--gpus N --mtp`, opt-in; catduckgnaf, #183)**
+  (`zero/engine_drafters.h` mtp_draft_split; `zero/engine_sessions.h` mtp_hw; `zero/mgpu/engine_tp_shard.h`):
+  - Before: refused on a split for every model with hyper-connection streams. After: Qwen4 drafts; GPU 0 runs the MTP
+    layer and the head's mixer, every shard its slice of the head. Flash Next is still refused.
+  - The author's three Pro B50s, Linux, Qwen4 35B-A3B UD-IQ4_XS, `--gpus 3 --n 128`, copy drafting alone (A) against
+    MTP + copy (B), A B B A: code 39.47 / 52.17 / 62.94 / 54.71 tok/s, prose 34.40 / 30.63 / 41.42 / 54.43. The first
+    two runs of each were cold; of the last two, code +15 %, prose -24 %.
+  - The same greedy text with and without `--mtp`: 64 tokens on the three cards; the laptop's simulated split, 2 and 3
+    shards, precise and fast, 200 tokens. One GPU: the logits' hashes as the release's (precise plain and `--mtp`, fast
+    `--mtp`). Launch budget: 6 models, 0 over.
+
 - **2026-12-13, two defaults from the owners' runs** (measured by them; the laptop's defaults are unchanged but for
   the second):
   - **Alchemist, `attn_fa`'s prompt chunks past 8,192 keys at `fz` 1** (`KindAttn::fa_fz_from`): jinjnjn's A770,

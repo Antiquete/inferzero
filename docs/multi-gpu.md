@@ -307,7 +307,9 @@ fit in what is left of GPU 0's share, the run goes on without drafting and says 
 (the logits bit for bit). Three Pro B50s, a fresh server per run, A B B A, 3 drafts: the 27B +43.7 % on a code edit
 (29.1 -> 41.9 tok/s) and +39.5 % on a summary; the text the same with and without drafting. On a MoE model the
 verify pass routes to more experts per row: Ornith 35B-A3B lost 12-15 % at 3 drafts and gained up to 18 % at 1
-(`--mtp-drafts 1`). `ARC_MTP_TRACE=1` prints the placement and the draft ids per shard.
+(`--mtp-drafts 1`). `ARC_MTP_TRACE=1` prints the placement and the draft ids per shard. **Qwen4-35B-A3B too since
+2026-12-14 (#183):** GPU 0 also runs the head's mixer over the streams and sends that one row. Flash Next's MTP head
+stays off on a split, with a line that says so (not tested there).
 
 DFlash2 drafting and the NPU are off in a split model. Copy drafting (`serverz --mtp --copy-draft`) works on
 the tensor split since 2026-12-10 (#140 by catduckgnaf): the drafts come from the context, so no drafter runs, and
@@ -555,8 +557,8 @@ identical. Sums per token: 2 per layer over 2 GPUs (96), 84 over 3 or 4 (the att
 the 35B already has). Over 4 B60s each holds a quarter of the experts, which fits; over 2 the cache holds what fits of
 each half and streams the rest, as one GPU does with all of them.
 
-**Off in a split model:** MTP and DFlash2 drafting (as for every split model), and the sums beside the next chunk
-(`ARC_TP_OVERLAP`, dense models only).
+**Off in a split model:** Flash Next's MTP head (Qwen4's works, above), DFlash2 drafting (as for every split model),
+and the sums beside the next chunk (`ARC_TP_OVERLAP`, dense models only).
 
 **Cost left on every GPU:** the mixers are ~0.9 GB of Q8_0 per token read by each GPU (97 mixers of ~9 MB), as much as
 the routed experts of a token on one GPU; the next step for speed, if the B60s show it, is to divide each mixer's up

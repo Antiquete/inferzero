@@ -9,6 +9,9 @@
   not yet started on several real cards.
 - **Fixed: `zero-server start -GpuOrder 1,0` and `-TensorSplit 3,1` typed at a PowerShell prompt** were refused
   ("got 1 0"). Through `zero-server.cmd` they worked before and still do.
+- **Qwen4 drafts with its MTP head on several GPUs too** (catduckgnaf, #183): `--gpus N --mtp`, opt-in, with the same
+  text as without it. On three Arc Pro B50s, against copy drafting alone: code 54.7 -> 62.9 tok/s, prose slower
+  (54.4 -> 41.4), as on one GPU. Flash Next's MTP head stays off on several GPUs.
 - **Fixed: `serverz` uses the kernels and web page of its own release** (catduckgnaf, #172), also when it is started in
   another release's folder. It looked in the current folder first, so there it ran the other release's kernels, or
   stopped at the start. Now its own folder comes first and the current folder last; `--kernels` and `--webui` are used
