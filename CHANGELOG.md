@@ -2,6 +2,12 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **Launch groups, and `ARC_ZE_UNORDERED=1` (off by default; skipzx-lab, #125):** launches that only read finished
+  inputs can be named as a group (`zrt::LaunchGroup`); with the switch on, the GPU runs them side by side instead of
+  one after another, the same results. Inkling 2's one-token attention inputs are the first group: Inkling 2 Mini
+  IQ3_S, 128 tokens, an A770 44.25 -> 46.48 tok/s, a Pro B60 54.28 -> 56.18. `ARC_ZE_GROUP_CHECK=1` checks every
+  group for a launch that would race (a test mode, slow). `bench/order_probe` measures what a wait between launches
+  costs on your card and driver.
 - **Inkling 2 generates faster, the same output bit for bit** (skipzx-lab, #187): +4.7 % on an A770 (42.3 -> 44.3
   tok/s), +3.7 % on a Pro B60 (52.4 -> 54.3), +1.5 % on a Core Ultra 5 125H laptop (13.2 -> 13.4). Small steps of a
   token that ran one after another now run side by side. `ARC_INK_FUSE=0` turns it off with the other Inkling fusions.
