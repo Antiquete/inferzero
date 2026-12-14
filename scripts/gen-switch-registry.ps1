@@ -85,6 +85,7 @@ $rules = @(
   @('^(ATTN_|FA_|QWEN_DSPLIT|QWEN_DS_S|QWEN_PS|KV_V4R|ROPE_TAB)', 'attention', 'yes'),
   @('^(GDN_|CONV_GRF)', 'DeltaNet', 'yes'),
   @('^(MOE_|TP_RG_GU|G4_RG_GU|G4_RTILE|NVFP4_FOLD)', 'the experts', 'yes'),
+  @('^XHOST', 'the expert cache and its file', 'no'),
   @('^(XCACHE_GB|XRAM_|XBUF|XBUILD_|XCOPY|XPF_MIN|XPLACE|XSTAGE|XTMP_DAYS|XWARM|XLIST_SYNC|ZERO_NO_STREAM|XSPLIT|XALL|XCPU|XDEEP_MIN|XTIER_|XPREDICT)', 'the expert cache and its file', 'no'),
   @('^(TP_|GPU_ORDER)', 'multi-GPU', 'no'),
   @('^(DIST_KEEP)', 'packaging and setup', 'no'),
@@ -247,6 +248,8 @@ foreach ($k in @("INK_CTRL_TILE")) { $overrides[$k] = $item7 }  # (fix/ink-ctrl-
 # (design-step-waits step 1: ARC_XCPU's rows by the copy kernel, opt-in until a B60 / B70's hashes; the Researcher)
 $overrides["XCPU_KCOPY"] = "decide after the owners' check: the default once a B60 / B70 hashes it equal to =0"
 # (issue #133: the RAM tier as the GPU cache's complement, the default since 2026-12-04; =0 the old tier)
+$overrides["XHOST"] = "opt-in everywhere (bit for bit): an A770 +13 % tg at 72 % cached, a B60 flat; " +
+  "more owners to measure, then a default where it wins"
 $overrides["XTIER_COMP"] = "the default since 2026-12-04 (three owners: the SSD's reads 815 -> 215, 62.3 -> 20.7, 196.5 -> 132.3 GB); =0 the old tier"
 $overrides["XTIER_SCAN"] = "the default since 2026-12-09 with XTIER_COMP (#123: a full tier evicts nothing on prompt chunks; bench/xtrace_sim -41 % SSD reads at 85 % cache + tier); =0 evicts on prompts too: a B580 owner's run to confirm"
 # (phase2/xmiss: the streamed MoE read-ahead in one-token steps, opt-in, qwen35moe only; =stats the diagnostic)

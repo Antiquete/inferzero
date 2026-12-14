@@ -80,6 +80,61 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, the host's searches through a logits row vectorized (`src/logits_scan.h`: `first_max`, `exp_sum`,
+  `top_k`; from metalchef1's B60 runs, #121)** (`zero/engine_drafters.h`, `zero/engine_dspark.h`, `zero/runz.cpp`,
+  `tools/sampler.h`, `zero/asr_qwen3.h`, `src/whisper.h`):
+  - Before: `std::max_element`, a loop and `std::exp` over 248,320 floats a row. After: AVX2, the same index (the first
+    of equal values); the sum of exponentials within 2e-6. A CPU without AVX2 gets plain loops.
+  - The search alone, the laptop's CPU idle, ms a row, the median of three runs of `tests/test_logits_scan.cpp`:
+
+    | | MSVC (Windows) | g++ 13, AVX2 (Linux, WSL) | g++ 13, no AVX2 |
+    |---|---|---|---|
+    | The largest value, `std::max_element` -> `first_max` | 0.102 -> 0.057 | 0.562 -> 0.063 | 0.562 -> 0.236 |
+    | The sum, `std::exp` -> `exp_sum` | 0.681 -> 0.143 | 0.472 -> 0.126 | 0.473 -> 0.532 |
+    | The 16 largest, the loop -> `top_k` | 0.149 -> 0.083 | 0.143 -> 0.050 | 0.143 -> 0.134 |
+
+  - A whole run, Windows only: the laptop, Qwen4 35B-A3B UD-IQ4_XS, fast mode, `--mtp --n 200 --ctx 2048`, main without
+    and with the change in turns (A B A B B A), the mean of three, ms:
+
+    | Prompt | Drafting | Drafting and verification |
+    |---|---|---|
+    | Code, 163 drafts | 1,380 -> 1,323 (-4.1 %) | 6,235 -> 6,165 (-1.1 %) |
+    | Story, 245 drafts | 2,001 -> 1,951 (-2.5 %) | 10,128 -> 10,066 (-0.6 %) |
+
+    Every drafting time with the change is below every one without it. Not measured: a whole run on Linux, and the
+    B60's Xeon the finding came from.
+  - The same tokens, the same dumped logits and the same drafts on both prompts: plain, `--mtp`, `--mtp` with
+    `ARC_MTP_VOCAB=32768`. Qwen4, the 35B and Inkling: the logits' hashes as the release's. Two simulated shards with
+    `--mtp`: the same tokens as plain. Launch budget: 6 models, 0 over. No more memory.
+
+- **2026-12-14, experts off the card read by the GPU from the RAM tier, no routing waits (`ARC_XHOST=1`, opt-in;
+  skipzx-lab, #182)** (`zero/xcache.h` all_in, xhost_note, fill; `zero/engine_stream.h` xhost_record,
+  xhost_token_start; `zero/engine_moe.h`):
+  - Before: with some experts not on the card, every MoE layer of a token waits for its routing to be read. After: the
+    GPU reads those experts from their pinned RAM copies over PCIe, and the ones a token used move onto the card between
+    tokens. A tier smaller than the expert file: no change.
+  - The author's A770, Inkling 2 Mini GSQ-RCO IQ3_S, `--ctx 131072` (6.92 of 9.63 GiB of experts on the card), with
+    `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1 ARC_XRAM_GB=11`, `--bench-pp 4096 --n 256`, A B B A: 34.22 / 38.84 / 38.86 /
+    34.56 tok/s, the median step 29.0 -> 25.4 ms (24.4 with every expert on the card, at a 40K context).
+  - The author's B60, the cache forced as small, median step: Inkling 20.4 / 20.3 / 20.4 / 20.4 ms, the Qwen3.6 35B
+    UD-IQ4_XS 11.9 / 11.1 / 11.1 / 11.0: no change. Its routing reads overlap work already queued.
+  - The same logits with the switch on, both cards (4,096 tokens + 64). Tried and slower: without the moves onto the
+    card, 16.3 tok/s.
+  - Memory: the whole expert file pinned in RAM (Inkling 9.6 GiB, the 35B 14.7), plus ~25 KB of lists.
+  - Off (the default): the 35B's and Inkling's logits have the release's hashes on the laptop, launch budget 6 models, 0
+    over. The switch itself was not run here.
+
+- **2026-12-14, Qwen4's MTP head on the tensor split (`--gpus N --mtp`, opt-in; catduckgnaf, #183)**
+  (`zero/engine_drafters.h` mtp_draft_split; `zero/engine_sessions.h` mtp_hw; `zero/mgpu/engine_tp_shard.h`):
+  - Before: refused on a split for every model with hyper-connection streams. After: Qwen4 drafts; GPU 0 runs the MTP
+    layer and the head's mixer, every shard its slice of the head. Flash Next is still refused.
+  - The author's three Pro B50s, Linux, Qwen4 35B-A3B UD-IQ4_XS, `--gpus 3 --n 128`, copy drafting alone (A) against
+    MTP + copy (B), A B B A: code 39.47 / 52.17 / 62.94 / 54.71 tok/s, prose 34.40 / 30.63 / 41.42 / 54.43. The first
+    two runs of each were cold; of the last two, code +15 %, prose -24 %.
+  - The same greedy text with and without `--mtp`: 64 tokens on the three cards; the laptop's simulated split, 2 and 3
+    shards, precise and fast, 200 tokens. One GPU: the logits' hashes as the release's (precise plain and `--mtp`, fast
+    `--mtp`). Launch budget: 6 models, 0 over.
+
 - **2026-12-13, two defaults from the owners' runs** (measured by them; the laptop's defaults are unchanged but for
   the second):
   - **Alchemist, `attn_fa`'s prompt chunks past 8,192 keys at `fz` 1** (`KindAttn::fa_fz_from`): jinjnjn's A770,

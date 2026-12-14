@@ -2,6 +2,12 @@
 
 ## 2026-12-14, after 2026.12.14.01 (unreleased)
 
+- **Drafting finds its next word faster on the CPU**, the same output. After each draft the CPU searches the model's
+  whole vocabulary (248,320 values for Qwen4); that search now uses the CPU's vector instructions everywhere. On the
+  Core Ultra 5 125H laptop with Windows, Qwen4 with `--mtp`: a drafted step about 1 % faster on code and 0.5 % on a
+  story. The Linux builds have more to gain: there the search alone takes 0.2 ms a draft instead of 1.0 on the same
+  CPU; not yet measured in a whole run on Linux. Answers that are sampled, Whisper and the Qwen3 speech model use the
+  same search.
 - **Choose the GPUs by number in the launchers** (catduckgnaf, #173, #131): `zero-launcher.sh --main-gpu 1 --gpus 0,2`,
   on Windows `zero-server start -MainGpu 1 -Gpus 0,2`. The main GPU does the most work; the others follow in the order
   given, with the numbers `--gpu-order` uses. `--gpus 3` as a count works as before. A card that is not there or is
@@ -9,6 +15,19 @@
   not yet started on several real cards.
 - **Fixed: `zero-server start -GpuOrder 1,0` and `-TensorSplit 3,1` typed at a PowerShell prompt** were refused
   ("got 1 0"). Through `zero-server.cmd` they worked before and still do.
+- **Qwen4 drafts with its MTP head on several GPUs too** (catduckgnaf, #183): `--gpus N --mtp`, opt-in, with the same
+  text as without it. On three Arc Pro B50s, against copy drafting alone: code 54.7 -> 62.9 tok/s, prose slower
+  (54.4 -> 41.4), as on one GPU. Flash Next's MTP head stays off on several GPUs.
+- **MoE models bigger than the card's memory: an opt-in switch that reads the rest straight from RAM** (skipzx-lab, #182):
+  `ARC_XHOST=1`, for discrete cards and PCs whose RAM holds every expert. On an A770 with room for 72 % of Inkling 2
+  Mini's experts (a 131K context), generation after a 4K prompt went from 34.4 to 38.9 tok/s, the output the same bit
+  for bit; a B60 gained nothing. It keeps the whole expert file in RAM (Inkling 9.6 GiB, the Qwen3.6 35B 14.7 GiB) and
+  needs `ARC_XRAM_GB` at least that large with `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1`. The switch was measured by its
+  author only; with it off, our runs show no change.
+- **Data folders named in any alphabet: a fallback for Windows systems that don't run our programs in UTF-8**
+  (catduckgnaf, #176, #131). The kernel cache, the log and the GPU-hang marker keep such names whole; elsewhere UTF-8
+  is used instead of stopping with an error. Windows 10 1903 and later already handled these names: checked with a
+  folder in Japanese, Cyrillic and kanji, before and after. No older Windows was tested.
 - **Fixed: `serverz` uses the kernels and web page of its own release** (catduckgnaf, #172), also when it is started in
   another release's folder. It looked in the current folder first, so there it ran the other release's kernels, or
   stopped at the start. Now its own folder comes first and the current folder last; `--kernels` and `--webui` are used
