@@ -14,6 +14,13 @@
 - **Web UI: the Files panel has a download button for every file.** Until now a file had to be opened first.
 - **Web UI: the window that saves several files' OCR text remembers "One Markdown file per file"** (or one merged file),
   the choice of the last save, in this browser.
+- **New opt-in `ARC_W8_RESIDENT=0` for streamed MoE models on one GPU: more experts in the card's cache,
+  checkpoints kept.** Only standard streamed-expert MoE models whose experts fit the card's memory (not Gemma,
+  DeepSeek-V4.1 or Inkling 2, not split): the dense matrices' int8 copies are decoded as needed, which frees 0.8 GiB
+  for the expert cache (62 -> 68 %), and the prompt runs in chunks of max_chunk with its checkpoints, as with
+  resident weights. On an A770 with Qwen4 35B-A3B: expert reads -17 %, TG +3 % in a 24-request agent session, same
+  output bit for bit; the first request after a start is 1.5-2 s slower. Off by default: elsewhere the switch does
+  nothing, said once.
 - **Fixed: Inkling 2's streamed answers broke characters outside the English alphabet** (Japanese, Chinese, emoji and
   some accented letters), where the model writes one character in several tokens: each part was sent as it came. The
   server now waits for the whole character, as it does for the other models. Answers that are not streamed were right.

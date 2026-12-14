@@ -500,9 +500,11 @@
     auto feed_tokens = [&](size_t upto) {
       size_t segment_to = 0;  // (the end of the segment that runs; 0: a chunk)
       try {
-        if (!eng_.w8_resident && upto > done) {
+        if (!eng_.w8_resident && !eng_.w8_jit_chunked && upto > done) {
           // just-in-time weights: one call, so the engine runs the prompt layer by layer (each matrix decoded once);
-          // progress is reported per layer (--slots: calls of up to 8192 tokens, other slots' steps in between)
+          // progress is reported per layer (--slots: calls of up to 8192 tokens, other slots' steps in between).
+          // Not w8_jit_chunked (ARC_W8_RESIDENT=0): its dense copies decode just in time too, but its prompt runs
+          // in the chunks below, as with resident weights
           const size_t piece = slots_.size() > 1 ? std::max<size_t>(eng_.max_chunk, 8192) : upto - done;
           while (done < upto) {
             prompt_turn();
@@ -641,8 +643,11 @@
     // next would pass it, the one whose neighbours are closest goes, so they thin out evenly over a long prompt
     // (prompt_plan::kept). The boundaries are the chunks' own (sys_cut + k * step, step a multiple of max_chunk): the
     // prompt is processed in the same pieces as without them; feed_tokens takes them, those inside a segment too. Not
-    // with media (the token path only) or just-in-time weights (each piece would read every matrix again)
-    if (ok && !client_gone() && !rings_ && spans.empty() && eng_.w8_resident && eng_.ckpt_cap() > 0) {
+    // with media (the token path only) or layer-major just in time (each piece would read every matrix again);
+    // w8_jit_chunked (ARC_W8_RESIDENT=0) takes them: its pieces are the chunks below, the same forwards as without
+    // the checkpoints, so the snapshots cost nothing extra there
+    if (ok && !client_gone() && !rings_ && spans.empty() && (eng_.w8_resident || eng_.w8_jit_chunked) &&
+        eng_.ckpt_cap() > 0) {
       const size_t mc = (size_t)std::max(1, eng_.max_chunk);
       grid.lim = P.size();
       if (turn_cut > done && turn_cut < gen_cut) grid.lim = turn_cut;

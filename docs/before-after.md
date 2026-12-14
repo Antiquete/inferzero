@@ -152,6 +152,20 @@ That property is what every speed change is held to:
   - The same greedy text with and without `--mtp`: 64 tokens on the three cards; the laptop's simulated split, 2 and 3
     shards, precise and fast, 200 tokens. One GPU: the logits' hashes as the release's (precise plain and `--mtp`, fast
     `--mtp`). Launch budget: 6 models, 0 over.
+- **2026-12-13, `ARC_W8_RESIDENT=0` on a streamed MoE model keeps chunks and checkpoints (opt-in, off by default)**
+  (`zero/engine_setup.h` `plan_weights`, `zero/engine.h` `w8_jit_chunked`, `tools/server_chat.h` `feed_tokens` and the
+  checkpoint gate): the dense matrices' W8 copies are decoded just in time and the expert cache takes their room
+  (8.71 -> 9.53 GiB, 62 -> 68 % of the experts), while the prompt still runs in chunks of `--chunk` with its
+  checkpoints, never layer-major on the server's token path (the earlier `=0` probe lost the checkpoints and ran
+  layer by layer: session TTFT +18-22 %). A runz call with more rows than a chunk still goes layer by layer, as with
+  no switch.
+  - A770, Qwen4 35B-A3B UD-IQ3_XXS, `--fast --mtp`, the 24-request agent session, ABBA off / on / on / off: expert
+    records read -17 %, generation misses 53.1k -> 34.7k (-35 %), TG 69.3 -> 71.4 tok/s (+3.1 %), TTFT sum 189.7 ->
+    192.2 s (+1.3 %, within the neighbouring pairs' drift of +1.6 / -1.0 %); the SSD total is the same (15.7 GB: the
+    tier absorbs the saved reads). The first request after a start is slower with it on (7.4 -> 8.8 and 9.6 s), later
+    ones are equal. All 24 requests: same tokens, finish reasons and cached prefix (the checkpoints resume as before).
+  - `runz --bench-pp` pp4096 1586 -> 1682 tok/s (+6 %), pp16384 equal; the logits of 4096 tokens + 256 greedy steps
+    are bit for bit the same with and without it (`--dump-logits`, md5 equal).
 
 - **2026-12-13, two defaults from the owners' runs** (measured by them; the laptop's defaults are unchanged but for
   the second):

@@ -213,6 +213,12 @@ class Engine {
   // the rotary position by max(gw, gh) instead of gw * gh); kept by the caller with the conversation
   int rope_shift = 0;
   bool profile = false, w8_resident = false, has_mtp = false;
+  // w8_jit_chunked: ARC_W8_RESIDENT=0 on a streamed MoE model (zero/engine_setup.h plan_weights): the dense
+  // matrices' W8 copies are decoded just in time and the expert cache takes their room, but the prompt runs as with
+  // resident weights: in chunks of max_chunk with its checkpoints (tools/server_chat.h feed_tokens and the checkpoint
+  // gate). That holds on the server's token path, which sends each piece as a chunk of at most max_chunk rows; a
+  // caller that hands forward() more rows than max_chunk (runz) still goes layer by layer, as with no switch
+  bool w8_jit_chunked = false;
   // keep_rows: forward() takes a prompt in chunks of max_chunk only, never in the 8-token passes of just-in-time
   // weights, so logits_at() can read every row of the call (runz's checks of every position: --kl-ref with every
   // position's reference, --perplexity). x_rows_: the rows of x_ the last forward() left, the ones logits_at reads.
@@ -1184,7 +1190,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         }
       }
     }
-    const bool by_layer = cancel && !w8_resident;  // a chunk takes seconds: stop after any layer
+    // (not for w8_jit_chunked, ARC_W8_RESIDENT=0: its prompt runs in chunks like resident weights, and a chunk's
+    //  keep_block plus the per-layer check would cost what the layer-major pass cost there)
+    const bool by_layer = cancel && !w8_resident && !w8_jit_chunked;  // a chunk takes seconds: stop after any layer
     struct NoRpos { int& u; ~NoRpos() { u = 0; } } no_rpos{use_rpos_};  // (set_media's positions: this call only)
     // just-in-time weights: a chunk decodes every matrix first (27B: ~2 s whatever its size), a pass of up to 8 rows
     // reads them directly (~0.35 s), so short prompts (a tool result's tail, a short message) go in passes of 8:

@@ -426,7 +426,31 @@
       uint64_t ex = 0;
       for (auto& t : f_.tensors)
         if (t.name.find("_exps.weight") != std::string::npos) ex += t.nbytes;
-      static const bool keep = getenv("ARC_W8_RESIDENT") != nullptr;  // (A/B)
+      static const char* wr = getenv("ARC_W8_RESIDENT");  // (A/B)
+      if (wr && atoi(wr) == 0) {  // =0: opt-in, only where it was measured: standard streamed-expert MoE models on one
+        // GPU, experts smaller than the card's memory, not Gemma / DeepSeek-V4.1 / Inkling 2. Everywhere else it
+        // does nothing: said once, and the model runs exactly as with no switch (older =0 kept the copies resident)
+        const bool ok = hp.moe_std && opt.stream_experts && !tp_on() && zrt::D().global_mem && !hp.gemma && !hp.ds41 &&
+                        !hp.inkling && ex <= zrt::D().global_mem;
+        if (ok) {
+          // the dense copies go just in time and the expert cache takes their room, but the prompt runs as with
+          // resident weights: in chunks of max_chunk with its checkpoints (w8_jit_chunked; tools/server_chat.h
+          // feed_tokens and the checkpoint gate). A runz call with more tokens than max_chunk still goes layer
+          // major, as with no switch
+          w8_resident = false;
+          w8_jit_chunked = true;
+          return;
+        }
+        static bool said = false;
+        if (!said) {
+          said = true;
+          zlog::eprintf(
+              "inferzero: ARC_W8_RESIDENT=0: off here (only standard streamed-expert MoE models on one GPU, "
+              "experts fitting the card's memory, not Gemma / DeepSeek-V4.1 / Inkling 2): leaving as with "
+              "no switch\n");
+        }
+      }
+      static const bool keep = wr != nullptr && atoi(wr) != 0;
       if (hp.moe_std && opt.stream_experts && !keep && zrt::D().global_mem && ex > zrt::D().global_mem) w8_resident = false;
       return;
     }
