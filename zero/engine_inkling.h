@@ -74,7 +74,8 @@
   cl_mem ink_vd_ = nullptr, ink_att_ = nullptr, ink_ao_ = nullptr, ink_tmp_ = nullptr, ink_xm_ = nullptr, ink_mix_ = nullptr;
   cl_mem ink_mixs_ = nullptr;                // (ink_mix_sums' sums, ink_mix)
   cl_mem ink_aq2_ = nullptr, ink_asc2_ = nullptr, ink_absum2_ = nullptr;  // (one token's second int8 rows, up to 2E)
-  cl_mem ink_aq3_ = nullptr, ink_asc3_ = nullptr, ink_absum3_ = nullptr;  // (and third)
+  cl_mem ink_aq3_ = nullptr, ink_asc3_ = nullptr, ink_absum3_ = nullptr;  // (and third: ink_control3)
+  cl_mem ink_cg2_ = nullptr, ink_cg3_ = nullptr, ink_lo2_ = nullptr, ink_lo3_ = nullptr;  // (ink_control3's inputs 1, 2)
   static constexpr int kInkQ2Rows = 16;      // (one token's padded rows)
   static constexpr int kInkMixRows = 8;      // (the rows ink_mix takes in two launches)
   cl_mem ink_msgs_ = nullptr, ink_cg_ = nullptr, ink_lo_ = nullptr, ink_gain_ = nullptr, ink_fgt_ = nullptr;
@@ -549,10 +550,12 @@
     ink_ao_ = f(E); ink_tmp_ = f(std::max(E, KG)); ink_xm_ = f(E); ink_mo_ = f(E);
     ink_mix_ = f(3 * (size_t)E);
     ink_mixs_ = buf(kInkMixRows * 5 * 16 * 4);  // (ink_mix_sums: up to 16 states + 4 queries x 16 a row)
-    {  // (one token's padded rows, K up to 2E: in[1]'s and in[2]'s int8 rows for ink_rmsnorm_quant3)
+    {  // (one token's padded rows, K up to 2E: the deferred norms' second input, ink_control3's inputs 1 and 2)
       const size_t R = kInkQ2Rows, K2 = 2 * (size_t)E;
       ink_aq2_ = buf(R * K2), ink_asc2_ = buf(R * (K2 / 32) * 4), ink_absum2_ = buf(R * (K2 / 16) * 2);
       ink_aq3_ = buf(R * K2), ink_asc3_ = buf(R * (K2 / 32) * 4), ink_absum3_ = buf(R * (K2 / 16) * 2);
+      ink_cg2_ = buf(R * K2 * 4), ink_cg3_ = buf(R * K2 * 4);
+      ink_lo2_ = buf(R * std::max(k.rank, 1) * 4), ink_lo3_ = buf(R * std::max(k.rank, 1) * 4);
     }
     ink_msgs_ = f(4 * (size_t)E);
     ink_cg_ = f(2 * (size_t)E);
@@ -907,6 +910,44 @@
     set_args(ks, 0, cur, state, C, T, NC);
     ink_run1("ink_conv_state", ks, C);
   }
+  // (2026-12-14: one token's controllers of inputs 0, 1 and 2 (separate x) in two launches where they were six: the
+  //  norms and quantizations (ink_rms2_quant3) into their own cg / int8 rows, the three ctrl_down GEMVs with aq_ /
+  //  asc_ / absum_ pointing at each input's rows in turn, then gain, forget and apply of all three (ink_ctrl_fused3).
+  //  Each value as ink_control's. False where that form does not apply: the caller runs ink_control three times)
+  bool ink_control3(const InkLayer& L, cl_mem const x[3], int T, int Mp) {
+    const int E = hp.n_embd;
+    static const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
+    if (unfused || T != 1 || Mp > kInkQ2Rows || (2 * E) % 256 || x[0] == x[1] || x[1] == x[2] || x[0] == x[2]) return false;
+    const int KR = L.ctrl_gain[0].K;
+    for (int c = 0; c < 3; ++c)
+      if (L.ctrl_down[c].f || !L.ctrl_gain[c].f || !L.ctrl_forget[c].f || L.ctrl_gain[c].K != KR || L.ctrl_forget[c].K != KR)
+        return false;
+    cl_mem cg[3] = {ink_cg_, ink_cg2_, ink_cg3_}, lo[3] = {ink_lo_, ink_lo2_, ink_lo3_};
+    cl_mem* sets[3] = {&ink_aq2_, &ink_aq3_, nullptr};  // (inputs 1 and 2's rows, swapped into aq_ in turn)
+    cl_mem* scs[3] = {&ink_asc2_, &ink_asc3_, nullptr};
+    cl_mem* sbs[3] = {&ink_absum2_, &ink_absum3_, nullptr};
+    {
+      cl_kernel k3 = ink_k("ink_rms2_quant3");
+      int mst = 4 * E, xs = E, EE = E, MM = Mp, TT = T, a32 = 1;
+      set_args(k3, 0, x[0], x[1], x[2], ink_msgs_, mst, cg[0], cg[1], cg[2], aq_, asc_, absum_, ink_aq2_, ink_asc2_,
+               ink_absum2_, ink_aq3_, ink_asc3_, ink_absum3_, xs, EE, MM, TT, a32);
+      size_t gws[2] = {256, (size_t)(3 * Mp)}, lws[2] = {256, 1};
+      run("ink_rms2_quant", k3, 2, gws, lws);  // (the same profile name: --prof compares them directly)
+    }
+    for (int c = 0; c < 3; ++c) {
+      if (c > 0) std::swap(aq_, *sets[c - 1]), std::swap(asc_, *scs[c - 1]), std::swap(absum_, *sbs[c - 1]);
+      ink_q_x_ = cg[c], ink_q_k_ = 2 * E;
+      ink_mm("ink_ctrl_down", L.ctrl_down[c], cg[c], lo[c], T, Mp, true);
+      if (c > 0) std::swap(aq_, *sets[c - 1]), std::swap(asc_, *scs[c - 1]), std::swap(absum_, *sbs[c - 1]);
+    }
+    ink_q_x_ = cg[0], ink_q_k_ = 2 * E;  // (aq_ holds input 0's rows again)
+    cl_kernel kf = ink_k("ink_ctrl_fused3");
+    int mst = 4 * E, EE = E, KK = KR;
+    set_args(kf, 0, x[0], x[1], x[2], L.ctrl_forget[0].f, L.ctrl_gain[0].f, L.ctrl_forget[1].f, L.ctrl_gain[1].f,
+             L.ctrl_forget[2].f, L.ctrl_gain[2].f, lo[0], lo[1], lo[2], ink_msgs_, mst, EE, KK);
+    ink_run1("ink_ctrl_fused", kf, (size_t)3 * E);  // (the same profile name)
+    return true;
+  }
   // the controller of input c (0..3: q, k, v, ffn) on x: x - tanh(forget) x + tanh(gain) message
   void ink_control(const InkLayer& L, cl_mem x, int c, int T, int Mp) {
     const int E = hp.n_embd;
@@ -1107,7 +1148,7 @@
         in[j] = ink_in_[j];
       }
     }
-    if (msgs)
+    if (msgs && !ink_control3(L, in, T, Mp))
       for (int j = 0; j < 3; ++j) ink_control(L, in[j], j, T, Mp);
     // (I2 step 1: in[0]'s norm last, with its quantization for the q / rel / sink / gate GEMMs in the same launch)
     // (2026-11-24, the user's goal of under 600 launches a token: in[1]'s and in[2]'s norms likewise, each with its

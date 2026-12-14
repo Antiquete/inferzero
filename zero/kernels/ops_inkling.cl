@@ -180,12 +180,11 @@ __kernel void ink_rms2(__global const float* x, int xstride, __global const floa
 // (I2 step 1, 2026-11-24) ink_rms2, then ctrl_down's quantization of its 2E rows, in one launch: the row as ink_rms2
 // writes it (work-groups of 256), then quantized from g as swiglu_quant does; pad rows (t >= M_valid) quantize as
 // zeros. grid (256, Mp), local (256, 1); 2E a multiple of 256
-__attribute__((intel_reqd_sub_group_size(SG)))
-__kernel void ink_rms2_quant(__global const float* x, int xstride, __global const float* m, int moff, int mstride,
-                             __global float* g, int E, int M, int M_valid, __global char* aq, __global float* asc,
-                             __global ushort* absum, int act32) {
-  __local float red[INK_LS];
-  const int t = get_group_id(1), l = get_local_id(0), n = get_local_size(0), lane = get_sub_group_local_id();
+// (the row t of ink_rms2_quant, shared with ink_rms2_quant3: the same code either way)
+inline void ink_r2q_row(int t, __global const float* x, int xstride, __global const float* m, int moff, int mstride,
+                        __global float* g, int E, int M, int M_valid, __global char* aq, __global float* asc,
+                        __global ushort* absum, int act32, __local float* red) {
+  const int l = get_local_id(0), n = get_local_size(0), lane = get_sub_group_local_id();
   const bool valid = t < M_valid;
   __global float* o = g + (size_t)t * 2 * E;
   if (valid) {
@@ -211,6 +210,28 @@ __kernel void ink_rms2_quant(__global const float* x, int xstride, __global cons
     quant_store16(v, s, t, M, 2 * E, aq, asc, absum, act32);
   }
 }
+__attribute__((intel_reqd_sub_group_size(SG)))
+__kernel void ink_rms2_quant(__global const float* x, int xstride, __global const float* m, int moff, int mstride,
+                             __global float* g, int E, int M, int M_valid, __global char* aq, __global float* asc,
+                             __global ushort* absum, int act32) {
+  __local float red[INK_LS];
+  ink_r2q_row(get_group_id(1), x, xstride, m, moff, mstride, g, E, M, M_valid, aq, asc, absum, act32, red);
+}
+// (2026-12-14: the controllers of inputs 0, 1 and 2 (messages at 0, E, 2E) in one launch, grid (256, 3 M): work-groups
+//  [c M, (c + 1) M) input c's rows into its own g / aq / asc / absum; each row as ink_rms2_quant's)
+__attribute__((intel_reqd_sub_group_size(SG)))
+__kernel void ink_rms2_quant3(__global const float* x0, __global const float* x1, __global const float* x2,
+                              __global const float* m, int mstride, __global float* g0, __global float* g1,
+                              __global float* g2, __global char* aq0, __global float* asc0, __global ushort* absum0,
+                              __global char* aq1, __global float* asc1, __global ushort* absum1, __global char* aq2,
+                              __global float* asc2, __global ushort* absum2, int xstride, int E, int M, int M_valid,
+                              int act32) {
+  __local float red[INK_LS];
+  const int gi = get_group_id(1), c = gi / M, t = gi % M;
+  if (c == 0) ink_r2q_row(t, x0, xstride, m, 0, mstride, g0, E, M, M_valid, aq0, asc0, absum0, act32, red);
+  else if (c == 1) ink_r2q_row(t, x1, xstride, m, E, mstride, g1, E, M, M_valid, aq1, asc1, absum1, act32, red);
+  else ink_r2q_row(t, x2, xstride, m, 2 * E, mstride, g2, E, M, M_valid, aq2, asc2, absum2, act32, red);
+}
 
 // the controller's result, element-wise (any size): x = x - tanh(f) x + tanh(gn) m, for T x E (m at mstride floats)
 __kernel void ink_ctrl_apply(__global float* x, __global const float* f, __global const float* gn, __global const float* m,
@@ -225,11 +246,9 @@ __kernel void ink_ctrl_apply(__global float* x, __global const float* f, __globa
 // (I2 step 1, 2026-11-24) the controller's gain, forget and apply in one launch, for f32 gain / forget matrices (the
 // rank-64 ones, which ink_mm_f32 ran): per value (t, e) its forget and gain rows' dot products with lo[t] (K values),
 // the same loop as ink_mm_f32's, then ink_ctrl_apply's step. The same values bit for bit
-__kernel void ink_ctrl_fused(__global float* x, __global const float* Wf, __global const float* Wg,
-                             __global const float* lo, __global const float* m, int moff, int mstride, int E, int K,
-                             int T) {
-  const int i = get_global_id(0);
-  if (i >= E * T) return;
+// (the value i of ink_ctrl_fused, shared with ink_ctrl_fused3: the same code either way)
+inline void ink_cf_one(int i, __global float* x, __global const float* Wf, __global const float* Wg,
+                       __global const float* lo, __global const float* m, int moff, int mstride, int E, int K) {
   const int t = i / E, e = i % E;
   __global const float* xr = lo + (size_t)t * K;
   __global const float* wf = Wf + (size_t)e * K;
@@ -251,6 +270,27 @@ __kernel void ink_ctrl_fused(__global float* x, __global const float* Wf, __glob
   for (; k < K; ++k) g += wg[k] * xr[k];
   const float v = x[i];
   x[i] = v - tanh(f) * v + tanh(g) * m[moff + (size_t)t * mstride + e];
+}
+__kernel void ink_ctrl_fused(__global float* x, __global const float* Wf, __global const float* Wg,
+                             __global const float* lo, __global const float* m, int moff, int mstride, int E, int K,
+                             int T) {
+  const int i = get_global_id(0);
+  if (i >= E * T) return;
+  ink_cf_one(i, x, Wf, Wg, lo, m, moff, mstride, E, K);
+}
+// (2026-12-14: one token's controllers of inputs 0, 1 and 2 in one launch: work-items [c E, (c + 1) E) input c's
+//  values, its own x, matrices and lo, messages at c E; each value as ink_ctrl_fused's)
+__kernel void ink_ctrl_fused3(__global float* x0, __global float* x1, __global float* x2, __global const float* Wf0,
+                              __global const float* Wg0, __global const float* Wf1, __global const float* Wg1,
+                              __global const float* Wf2, __global const float* Wg2, __global const float* lo0,
+                              __global const float* lo1, __global const float* lo2, __global const float* m,
+                              int mstride, int E, int K) {
+  const int j = get_global_id(0);
+  if (j >= 3 * E) return;
+  const int c = j / E, i = j % E;
+  if (c == 0) ink_cf_one(i, x0, Wf0, Wg0, lo0, m, 0, mstride, E, K);
+  else if (c == 1) ink_cf_one(i, x1, Wf1, Wg1, lo1, m, E, mstride, E, K);
+  else ink_cf_one(i, x2, Wf2, Wg2, lo2, m, 2 * E, mstride, E, K);
 }
 // (2026-11-29, prompt chunks: the laptop's 125H spent 12.8 % of Inkling's 512-token prompt in ink_ctrl_fused, 10.2 ms a
 // launch, each output reading its 2 x 64 weights and its row's 64 lo values from global memory; oneDNN does the same
