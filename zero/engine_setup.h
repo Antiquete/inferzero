@@ -696,8 +696,8 @@
   }
   bool moe_xw8_ok_ = true;
   bool moe_xw8_solo_ = false;  // (its tiles on XMX by themselves, XMX off for the rest: an 8-lane iGPU, engine.h)
-  // (16 lanes: the native Q8_0 form's MoE tile (QTYPE 8) passed xmx_check on XMX. False until it has, so XMX forced on
-  //  without the check (ARC_XMX_FORCE) keeps those tiles on DP4a; engine_moe.h)
+  // (16 lanes: the native Q8_0 form's MoE tile (QTYPE 8) passed xmx_check on XMX. False until it has: those tiles
+  //  stay on DP4a then. ARC_XMX_FORCE skips the speed check alone, never this one; engine_moe.h)
   bool moe_q8_xmx_ok_ = false;
   // (Inkling 2's up pass, the tiles with situ for SwiGLU (-DMOE_SITU), passed xmx_check on XMX. False until it has:
   //  those launches alone stay on DP4a, zero/gemm/strategies/expert.h moe_gemm)
@@ -984,7 +984,7 @@
         if (getenv("ARC_XMX_Q8_TEST") && atoi(getenv("ARC_XMX_Q8_TEST")) == 2) bad += " (a test: ARC_XMX_Q8_TEST=2)";
         moe_situ_xmx_ok_ = bad == bad_before_situ;
         if (moe_situ_xmx_ok_)
-          LOG_DBG("inferzero: Inkling's MoE tiles with situ on XMX: the same results as DP4a bit for bit\n");
+          LOG_INF("inferzero: Inkling's MoE tiles with situ on XMX: the same results as DP4a bit for bit\n");
         else
           zlog::eprintf("inferzero: Inkling's MoE expert tiles with situ DIFFER on XMX from DP4a (%s ): DP4a kept for "
                         "them, XMX for the rest (please report)\n", bad.substr(bad_before_situ.size()).c_str());
