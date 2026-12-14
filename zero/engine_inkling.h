@@ -1160,10 +1160,20 @@
     if (src12[2]) ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
     if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
     if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
-    ink_conv(ink_k0_, L.k_conv, L.glob ? ink_kd_ : nullptr, S.conv[0], ink_kc_, KG, T, nullptr, dsp_save(S, 0));
-    ink_conv(ink_v0_, L.v_conv, L.glob ? ink_vd_ : nullptr, S.conv[1], ink_vc_, KG, T, nullptr, dsp_save(S, 1));
-    // clips (q, r: per-head scales; global: the log-length factor), K's clip, V's RMS norm
     static const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
+    if (T == 1 && !unfused && !dsp_save(S, 0) && !dsp_save(S, 1)) {
+      // (one token: K's and V's convolutions in one launch, ink_conv1x2, each as its own ink_conv1: -48 launches a token)
+      cl_kernel k2 = ink_k("ink_conv1x2");
+      int has = L.glob ? 1 : 0, nh = hp.n_head_kv, NC = ink_.nc, C = KG;
+      float sc = 1.0f / std::sqrt((float)((L.glob ? 2 : 1) * NC + 1));
+      set_args(k2, 0, ink_k0_, L.k_conv, L.glob ? ink_kd_ : ink_dummy_, S.conv[0], ink_kc_, ink_v0_, L.v_conv,
+               L.glob ? ink_vd_ : ink_dummy_, S.conv[1], ink_vc_, has, nh, C, NC, sc);
+      ink_run1("ink_conv1", k2, (size_t)2 * C);  // (the same profile name: --prof compares them directly)
+    } else {
+      ink_conv(ink_k0_, L.k_conv, L.glob ? ink_kd_ : nullptr, S.conv[0], ink_kc_, KG, T, nullptr, dsp_save(S, 0));
+      ink_conv(ink_v0_, L.v_conv, L.glob ? ink_vd_ : nullptr, S.conv[1], ink_vc_, KG, T, nullptr, dsp_save(S, 1));
+    }
+    // clips (q, r: per-head scales; global: the log-length factor), K's clip, V's RMS norm
     if (!unfused) {
       // (I2 step 1: the four row passes below and the cache store in one launch, ink_rows_kv)
       cl_kernel kr = ink_k("ink_rows_kv");

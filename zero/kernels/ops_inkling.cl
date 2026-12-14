@@ -373,6 +373,17 @@ __kernel void ink_conv1(__global const float* cur, __global const float* w, __gl
   //  the conv's last multiply and this add into one fma, another rounding than ink_conv1 + ink_add)
   if (has_add) add[c] = add[c] + ((volatile __global float*)out)[c];
 }
+// (one token's K and V convolutions in one launch: work-items [0, C) are K's, [C, 2C) V's, each the same arithmetic as
+//  its own ink_conv1 (no add); the two read and write separate buffers)
+__kernel void ink_conv1x2(__global const float* cur0, __global const float* w0, __global const float* dyn0,
+                          __global float* state0, __global float* out0, __global const float* cur1,
+                          __global const float* w1, __global const float* dyn1, __global float* state1,
+                          __global float* out1, int has_dyn, int nh, int C, int NC, float scale) {
+  const int i = get_global_id(0);
+  if (i >= 2 * C) return;
+  if (i < C) out0[i] = ink_conv1_c(cur0[i], w0, dyn0, has_dyn, nh, state0, i, C, NC, scale);
+  else out1[i - C] = ink_conv1_c(cur1[i - C], w1, dyn1, has_dyn, nh, state1, i - C, C, NC, scale);
+}
 // (2026-12-03, a block's first layer without copies: ink_conv1 / ink_conv that also push the stream to the blocks.
 //  Per element, in this order: mode 2 moves the block's old value to chain (the loop's bank); mode >= 1 writes the
 //  stream as the layer started (s0) to keep (the block); then the conv's output to out, the stream from here on (no
