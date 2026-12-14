@@ -4,6 +4,7 @@
 //   runz model.gguf --bench-pp 2048 [--prof]
 #include "../src/full_speed.h"
 #include "engine.h"  // inferzero (Level Zero)
+#include "mtp_generation.h"
 #include "../src/tokenizer.h"
 #include "../tools/sampler.h"  // (--sample-check: the server's sampler on compacted rows)
 #include <cstdio>
@@ -859,48 +860,27 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
   const auto [w0, n0] = syncs();
   const auto t1 = std::chrono::steady_clock::now();
   if (eo.mtp && tp.mtp_drafting() && bench_pp <= 0) {
-    // speculative decoding with GPU 0's MTP block, as the one-GPU loop (run_main): drafts verified by one pass of every
-    // shard, greedy acceptance on the host, the dump's rows the same as the plain loop's
-    const size_t V = (size_t)tp.vocab();
-    auto argmax_row = [&](const std::vector<float>& l, int r) {
-      return (int)logit_scan::first_max(l.data() + r * V, V);
-    };
+    // Speculative decoding with GPU 0's MTP block, verified by one pass of every shard.
     std::vector<int> hist(prompt.begin(), prompt.end());
-    int steps = 0, accepted = 0, drafted = 0;
-    double draft_ms = 0, done_ms = 0;
     const int nd = std::max(1, tp.shard(0).opt.mtp_drafts);  // (--mtp-drafts, or the count GPU 0 chose for the model)
-    while ((int)gen.size() < n_gen) {
-      gen.push_back(tok);
-      if (tok == vocab.eos || (int)gen.size() >= n_gen) break;
-      hist.resize(prompt.size());
-      hist.insert(hist.end(), gen.begin(), gen.end() - 1);
-      std::vector<int> drafts;
-      bool copied = false;
-      const auto c0 = std::chrono::steady_clock::now();
-      const std::vector<float>& lv = tp.draft_verify(tok, nd, &hist, drafts, copied);
-      draft_ms += ms_since(c0);
-      int acc = 0, next = argmax_row(lv, 0);
-      if (dl) fwrite(lv.data(), sizeof(float), V, dl);
-      bool stop = false;
-      while (acc < (int)drafts.size() && next == drafts[acc]) {
-        gen.push_back(next);
-        ++acc;
-        if (next == vocab.eos || (int)gen.size() >= n_gen) { stop = true; break; }
-        next = argmax_row(lv, acc);
-        if (dl) fwrite(lv.data() + acc * V, sizeof(float), V, dl);
-      }
-      const auto c3 = std::chrono::steady_clock::now();
-      tp.verify_done_all(acc);
-      done_ms += ms_since(c3);
-      ++steps;
-      drafted += (int)drafts.size();
-      accepted += acc;
-      if (stop) break;
-      tok = next;
-    }
-    if (steps) printf("MTP: %d drafts, %d accepted (%.1f %%), %.2f tokens per main-model pass (%d passes)\n", drafted, accepted,
-                      drafted ? 100.0 * accepted / drafted : 0.0, (double)(steps + accepted) / steps, steps);
-    if (steps) printf("MTP time: drafting and verification %.1f ms, verify_done %.1f ms\n", draft_ms, done_ms);
+    const MtpRunStats stats = run_mtp_generation(
+        gen, tok, n_gen, vocab.eos, (size_t)tp.vocab(), dl,
+        [&](int token, const std::vector<int>& generated) {
+          hist.resize(prompt.size());
+          hist.insert(hist.end(), generated.begin(), generated.end() - 1);
+          MtpPass pass;
+          const auto start = std::chrono::steady_clock::now();
+          const std::vector<float>& logits = tp.draft_verify(token, nd, &hist, pass.drafts, pass.copied);
+          pass.draft_ms = ms_since(start);
+          pass.logits = &logits;
+          return pass;
+        },
+        [&](int accepted) { tp.verify_done_all(accepted); });
+    if (stats.steps) printf("MTP: %d drafts, %d accepted (%.1f %%), %.2f tokens per main-model pass (%d passes)\n",
+                            stats.drafted, stats.accepted, stats.drafted ? 100.0 * stats.accepted / stats.drafted : 0.0,
+                            (double)(stats.steps + stats.accepted) / stats.steps, stats.steps);
+    if (stats.steps) printf("MTP time: drafting and verification %.1f ms, verify_done %.1f ms\n",
+                            stats.draft_ms + stats.verify_ms, stats.done_ms);
   } else
   for (int i = 0; i < n_gen; ++i) {
     gen.push_back(tok);
@@ -2803,55 +2783,43 @@ static int run_main(int argc, char** argv) {
       ln = l, sy = s;
     };
     if (eng.has_mtp) {
-      // speculative decoding with the MTP block: up to two drafts per step, verified by one main-model pass
+      // Speculative decoding with the MTP block: up to two drafts per step, verified by one main-model pass.
       const size_t V = eng.hp.n_vocab;
-      auto argmax_row = [&](const std::vector<float>& l, int r) {
-        return (int)logit_scan::first_max(l.data() + r * V, V);
-      };
       // (--dump-logits: the prompt's logits, then each verification pass's rows that chose a token: the same rows,
       //  in the same order, as the plain loop below writes, so the two files compare bitwise)
       FILE* dl = dump_logits.empty() ? nullptr : fopen(dump_logits.c_str(), "wb");
       struct Close { FILE*& f; ~Close() { if (f) fclose(f); } } close_dl{dl};
       if (dl) fwrite(lg.data(), sizeof(float), lg.size(), dl);
       std::vector<int> hist(toks.begin(), toks.end());  // (the tokens before `tok`: copy drafting's context, R1)
-      while ((int)gen.size() < n_gen) {
-        gen.push_back(tok);
-        if (tok == vocab.eos || (int)gen.size() >= n_gen) break;
-        const auto c0 = std::chrono::steady_clock::now();
-        uint64_t s_ln = zrt::launch_n, s_sy = zrt::sync_n;
-        hist.resize(toks.size());
-        hist.insert(hist.end(), gen.begin(), gen.end() - 1);
-        const std::vector<int> drafts = eng.mtp_draft(tok, eng.opt.mtp_drafts, &hist);
-        const bool copied = eng.last_draft_copy();
-        const auto c1 = std::chrono::steady_clock::now();
-        sp_add(sp_draft, s_ln, s_sy);
-        const auto& lv = eng.verify(tok, drafts);
-        const auto c2 = std::chrono::steady_clock::now();
-        sp_add(sp_verify, s_ln, s_sy);
-        ++verify_rows[1 + (int)drafts.size()];
-        mtp_draft_ms += std::chrono::duration<double, std::milli>(c1 - c0).count();
-        mtp_verify_ms += std::chrono::duration<double, std::milli>(c2 - c1).count();
-        int acc = 0, next = argmax_row(lv, 0);
-        if (dl) fwrite(lv.data(), sizeof(float), V, dl);
-        bool stop = false;
-        while (acc < (int)drafts.size() && next == drafts[acc]) {
-          gen.push_back(next);
-          ++acc;
-          if (next == vocab.eos || (int)gen.size() >= n_gen) { stop = true; break; }
-          next = argmax_row(lv, acc);
-          if (dl) fwrite(lv.data() + acc * V, sizeof(float), V, dl);
-        }
-        const auto c3 = std::chrono::steady_clock::now();
-        eng.verify_done(acc);
-        mtp_done_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c3).count();
-        sp_add(sp_done, s_ln, s_sy);
-        ++steps;
-        drafted += (int)drafts.size();
-        accepted += acc;
-        if (copied) ++copy_steps, copy_drafted += (int)drafts.size(), copy_accepted += acc;
-        if (stop) break;
-        tok = next;
-      }
+      uint64_t part_ln = 0, part_sy = 0;
+      const MtpRunStats stats = run_mtp_generation(
+          gen, tok, n_gen, vocab.eos, V, dl,
+          [&](int token, const std::vector<int>& generated) {
+            const auto c0 = std::chrono::steady_clock::now();
+            part_ln = zrt::launch_n, part_sy = zrt::sync_n;
+            hist.resize(toks.size());
+            hist.insert(hist.end(), generated.begin(), generated.end() - 1);
+            MtpPass pass;
+            pass.drafts = eng.mtp_draft(token, eng.opt.mtp_drafts, &hist);
+            pass.copied = eng.last_draft_copy();
+            const auto c1 = std::chrono::steady_clock::now();
+            sp_add(sp_draft, part_ln, part_sy);
+            const std::vector<float>& logits = eng.verify(token, pass.drafts);
+            const auto c2 = std::chrono::steady_clock::now();
+            sp_add(sp_verify, part_ln, part_sy);
+            ++verify_rows[1 + (int)pass.drafts.size()];
+            pass.draft_ms = std::chrono::duration<double, std::milli>(c1 - c0).count();
+            pass.verify_ms = std::chrono::duration<double, std::milli>(c2 - c1).count();
+            pass.logits = &logits;
+            return pass;
+          },
+          [&](int accepted) {
+            eng.verify_done(accepted);
+            sp_add(sp_done, part_ln, part_sy);
+          });
+      steps = stats.steps, accepted = stats.accepted, drafted = stats.drafted;
+      copy_steps = stats.copy_steps, copy_drafted = stats.copy_drafted, copy_accepted = stats.copy_accepted;
+      mtp_draft_ms = stats.draft_ms, mtp_verify_ms = stats.verify_ms, mtp_done_ms = stats.done_ms;
     } else {
       FILE* dl = dump_logits.empty() ? nullptr : fopen(dump_logits.c_str(), "wb");
       struct Close { FILE*& f; ~Close() { if (f) fclose(f); } } close_dl{dl};
