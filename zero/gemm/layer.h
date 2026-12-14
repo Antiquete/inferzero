@@ -87,12 +87,16 @@ struct GemmRouteScope {
 void linear(const char* name, const GpuWeight& w, int Mp, cl_mem C, int ldc, int c_off, int acc, bool act32,
             const std::source_location from = std::source_location::current()) {
   if (C == logits_) ++logits_gen_;  // (a head's rows: a compacted row's full one is read only while unchanged)
-  if (!gemm_shared()) return matmul(name, w, Mp, C, ldc, c_off, acc, act32, from);
-  gemm::GemmOp op;
-  op.op = gemm::OpKind::Dense;
-  op.name = name, op.w = &w, op.Mp = Mp, op.C = C, op.ldc = ldc, op.c_off = c_off, op.acc = acc, op.act32 = act32;
-  op.from = &from;
-  gemm_run(op);
+  if (!gemm_shared()) {
+    matmul(name, w, Mp, C, ldc, c_off, acc, act32, from);
+  } else {
+    gemm::GemmOp op;
+    op.op = gemm::OpKind::Dense;
+    op.name = name, op.w = &w, op.Mp = Mp, op.C = C, op.ldc = ldc, op.c_off = c_off, op.acc = acc, op.act32 = act32;
+    op.from = &from;
+    gemm_run(op);
+  }
+  if (w.outch) outch_add(w, C, ldc, c_off, acc);  // (ARC_OUTCH=1, zero/engine_outch.h)
 }
 
 // The FFN's gate and up in one launch where a form takes them (today's xw_gu_matmul for a prompt chunk, fused: gate's
@@ -100,6 +104,7 @@ void linear(const char* name, const GpuWeight& w, int Mp, cl_mem C, int ldc, int
 // not taken, and the caller runs its two linear calls as before
 bool linear_gu(const GpuWeight& g, const GpuWeight& u, int Mp, cl_mem C, int ldc, bool act32, bool fused,
                const std::source_location from = std::source_location::current()) {
+  if (g.outch) return false;  // (ARC_OUTCH=1: each product adds its own column)
   if (!gemm_shared()) return fused ? xw_gu_matmul(g, u, Mp, C, ldc, act32) : gemv_gu(g, u, Mp, C, from);
   gemm::GemmOp op;
   op.op = gemm::OpKind::GateUp;
