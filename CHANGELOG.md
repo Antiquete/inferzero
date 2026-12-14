@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14, after 2026.12.14.02 (unreleased)
+
+- **Web UI: the Files panel has a download button for every file.** Until now a file had to be opened first.
+- **Web UI: the window that saves several files' OCR text remembers "One Markdown file per file"** (or one merged file),
+  the choice of the last save, in this browser.
+
 ## 2026-12-14: released as 2026.12.14.02
 
 - **Drafting finds its next word faster on the CPU**, the same output. After each draft the CPU searches the model's
