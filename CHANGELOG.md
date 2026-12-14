@@ -7,6 +7,8 @@
   given, with the numbers `--gpu-order` uses. `--gpus 3` as a count works as before. A card that is not there or is
   named twice is refused with a message. Checked in Windows PowerShell 5.1 and PowerShell 7 on a computer with one GPU;
   not yet started on several real cards.
+- **Fixed: `zero-server start -GpuOrder 1,0` and `-TensorSplit 3,1` typed at a PowerShell prompt** were refused
+  ("got 1 0"). Through `zero-server.cmd` they worked before and still do.
 
 ## 2026-12-14: released as 2026.12.14.01
 
