@@ -1374,8 +1374,10 @@
         } else if (attn_pp && T > 8 && D == 128 && nrel <= 32 && pp_sgr * pp_tt <= 16 * pp_nr) {
           if (!ink_attn_pp_said_ && (ink_attn_pp_said_ = true))
             zlog::eprintf("inferzero: Inkling 2: the prompt attention one sub-group for %s and %s, %d rows a "
-                          "work-group (%s)\n", pp_nr == 1 ? "a row" : (std::to_string(pp_nr) + " rows").c_str(),
+                          "work-group%s (%s)\n", pp_nr == 1 ? "a row" : (std::to_string(pp_nr) + " rows").c_str(),
                           pp_nh == 1 ? "a head" : (std::to_string(pp_nh) + " heads").c_str(), pp_tt,
+                          attn_plan().ink_tile == 0 ? "" : attn_plan().ink_tile == 1 ? ", 16 keys a tile"
+                                                           : ", 16 keys a tile, V fetched ahead",
                           attn_pp_env == 1 ? "ARC_INK_ATTN_PP=1"
                                            : (std::string(ink_kind()) + "; ARC_INK_ATTN_PP=0 off").c_str());
           std::string pd;
@@ -1383,7 +1385,8 @@
           if (pp_nr > 1) pd += " -DIAP_NR=" + std::to_string(pp_nr);
           if (attn_plan().ink_kb != 2) pd += " -DIAP_KB=" + std::to_string(attn_plan().ink_kb);
           if (attn_plan().ink_grf256) pd += " -cl-intel-256-GRF-per-thread";
-          cl_kernel kp = ink_k("ink_attn_pp", pd);
+          if (attn_plan().ink_tile == 2) pd += " -DIAT_PF";
+          cl_kernel kp = ink_k(attn_plan().ink_tile > 0 ? "ink_attn_pt" : "ink_attn_pp", pd);
           int TN = T, tt = pp_tt;
           set_args(kp, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.rel_bias, ext, nrel, ink_att_, HH, HK, p0, win, cap,
                    TN, tt);

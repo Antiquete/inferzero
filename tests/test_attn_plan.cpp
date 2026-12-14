@@ -542,6 +542,16 @@ int main() {
               a.ink_kb == 2 && g.ink_rows == 4 &&
               notes.find("rows=9 taken as 4") != std::string::npos,
           std::string("Inkling's prompt attention, rows a sub-group, ") + hw.what);
+    // (tile=1 / 2, 2026-12-15: off by default, one row a sub-group, 256 registers on the 32-byte ones at any gq)
+    Sw t1, t9;
+    t1.plan = "gq=1,tile=1", t9.plan = "tile=9,rows=2";
+    const gemm::AttnPlan ta = gemm::plan_attention(in, env_of(t1));
+    notes.clear();
+    const gemm::AttnPlan tb = gemm::plan_attention(in, env_of(t9), &notes);
+    check(d.ink_tile == 0 && ta.ink_tile == 1 && ta.ink_grf256 == !reg64 && tb.ink_tile == (reg64 ? 2 : 1) &&
+              tb.ink_rows == 1 && (notes.find("tile=2 taken as 1") != std::string::npos) == !reg64 &&
+              notes.find("tile=9 taken as 2") != std::string::npos && notes.find("rows left out") != std::string::npos,
+          std::string("Inkling's prompt attention, 16 keys a tile, ") + hw.what);
   }
   printf("%d cases, %d failed\n", cases, fails);
   if (fails == 0) printf("ALL OK\n");
