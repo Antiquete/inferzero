@@ -130,6 +130,8 @@ limits on time, memory, processes and file size. Compiling happens inside it too
 drive, a file of the user's home, the network and a Windows program, to start processes without end, to write a huge
 file, and to leave a process running. Each must fail, or the script stops; it never goes on without the box.
 
+How a contributor runs them: [task-tests.md](task-tests.md), which the packages hold too.
+
 On the laptop the server runs under `gpu_guard` with `-WaitS 60`: the guard otherwise gives the program its own long
 limit, and a hang would be noticed only after hours.
 
@@ -162,7 +164,7 @@ fast mode. Qwen4-35B-A3B first. Each step is measured alone, speed and tasks, an
 
 | Step | What | Needs | Ends with |
 |---|---|---|---|
-| A-1 | `task_gen` with 3 families, `task_run`, `task_score`; 60 tasks; the chain length tuned once, then new seeds | the laptop | precise mode's score (about 12 points either way), each family apart, how often it stops early |
+| A-1 | `task_gen` with 3 families, `task_run`, `task_score`; 60 tasks; the chain length tuned once, then new seeds | contributors' cards; the scoring here | precise mode's score (about 12 points either way), each family apart, how often it stops early |
 | A-2 | All families, the level 2 bugs, the control run, llama.cpp once | the laptop, one fast card | the real flip rate, the final task counts |
 | A-3 | Today's fast mode against precise; the one-pass mixers (#125) | an owner's card | a first useful answer, without any new mode |
 | B-1 | The count of near-tie drafts | the laptop | build it or stop |
