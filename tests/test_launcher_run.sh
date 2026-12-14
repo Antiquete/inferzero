@@ -27,7 +27,7 @@ check() {
 }
 has() { [[ "$1" == *"$2"* ]]; }
 process_alive() {  # kill -0 also succeeds for an unreaped zombie; /proc reports Z after exit (Linux-only test).
-  [ -r "/proc/$1/stat" ] && [ "$(sed 's/.*) //' "/proc/$1/stat" | awk '{print $1}')" != Z
+  [ -r "/proc/$1/stat" ] && [ "$(sed 's/.*) //' "/proc/$1/stat" | awk '{print $1}')" != Z ]
 }
 
 "$CXX" -std=c++20 -O1 -o "$T/port_holder" "$ROOT/tests/port_holder.cpp" ||
