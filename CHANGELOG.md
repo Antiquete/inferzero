@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-14, after 2026.12.14.01 (unreleased)
+## 2026-12-14: released as 2026.12.14.02
 
 - **Drafting finds its next word faster on the CPU**, the same output. After each draft the CPU searches the model's
   whole vocabulary (248,320 values for Qwen4); that search now uses the CPU's vector instructions everywhere. On the
