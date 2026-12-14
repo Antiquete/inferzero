@@ -511,8 +511,9 @@ int main() {
     check(got == (in.kind == gemm::Kind::XeHPG ? 4 : 8), std::string("attn_fa's gq=8 by hand, ") + hw.what + ": gq " +
                                                             std::to_string(got));
   }
-  // Inkling's prompt attention (2026-12-14): one q head a sub-group by default but on Xe-LPG (3); gq=3 by hand with 256
-  // registers where a register has 32 bytes, 128 on the 64-byte ones; a gq that doesn't divide is said
+  // Inkling's prompt attention (2026-12-14): 3 q heads a sub-group by default on Xe-LPG, Alchemist and the B-series
+  // (2026-12-15), 1 on the others; gq=3 by hand with 256 registers where a register has 32 bytes, 128 on the 64-byte
+  // ones; a gq that doesn't divide is said
   for (const Hw& hw : hws) {
     gemm::AttnIn in;
     in.kind = gemm::kind_of(hw.id, hw.igpu, hw.xehpc, hw.sg8), in.dpas = true, in.integrated = hw.igpu;
@@ -526,8 +527,8 @@ int main() {
     const gemm::AttnPlan b = gemm::plan_attention(in, env_of(g3l));
     std::string notes;
     const gemm::AttnPlan c = gemm::plan_attention(in, env_of(g2), &notes);
-    const bool lpg = in.kind == gemm::Kind::XeLPG;
-    check(d.ink_gq == (lpg ? 3 : 1) && d.ink_grf256 == lpg && a.ink_gq == 3 &&
+    const bool three = in.kind == gemm::Kind::XeLPG || in.kind == gemm::Kind::XeHPG || in.kind == gemm::Kind::Xe2HPG;
+    check(d.ink_gq == (three ? 3 : 1) && d.ink_grf256 == (three && !reg64) && a.ink_gq == 3 &&
               a.ink_grf256 == !reg64 && b.ink_gq == 3 && !b.ink_grf256 && c.ink_gq == 1 &&
               notes.find("gq=2 taken as 1") != std::string::npos,
           std::string("Inkling's prompt attention, ") + hw.what);

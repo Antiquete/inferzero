@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Inkling 2's prompt attention: 3 q heads a sub-group by default on Alchemist and the B-series too**
+  (`KindAttn::ink_pp_gq` 1 -> 3 for `XeHPG` and `Xe2HPG`; the form of the row below, the same output bit for bit).
+  Measured by skipzx-lab (Linux, 0f5dc452, Inkling 2 Mini GSQ-RCO IQ3_S, `--bench-pp N --n 0 --prof`, the forms in
+  turns, then in reverse, the two passes within 1.5 %; #121, #125). The prompt in tok/s (run 2) | `ink_attn` in ms,
+  the first pass:
+
+  | form | Pro B60, 4K | Pro B60, 16K | A770, 4K | A770, 16K |
+  |---|---:|---:|---:|---:|
+  | `gq=1` (before) | 825 \| 2,380 | 567 \| 18,561 | 1,030 \| 1,085 | 761 \| 9,560 |
+  | **`gq=3`** | **1,055 \| 1,296** | **802 \| 10,097** | **1,097 \| 877** | **864 \| 7,341** |
+  | `gq=3,grf=128` | the default's registers | the same | 1,098 \| 878 | 864 \| 7,348 |
+  | `gq=3,rows=2` | 905 \| 1,941 | 638 \| 15,327 | - | - |
+  | `gq=3,rows=3` | 918 \| 1,875 | 652 \| 14,784 | - | - |
+  | `rows=3` | - | - | 1,015 \| 1,204 | 758 \| 9,847 |
+
+  - Both passes together: the B60 +28 % at 4K, +41.5 % at 16K; the A770 +6.6 % and +14.4 %.
+  - Rows together lose to `gq=3` alone on both cards, so `rows` stays opt-in at 1.
+  - The other kinds (the 140T, Lunar Lake, the B390, Xe-LP, Ponte Vecchio) stay at 1 until a card measures them.
+  - Memory: unchanged.
 - **2026-12-15, `ARC_W8_RESIDENT=0`: the dense matrices decoded just in time, the prompt still in chunks (opt-in;
   rwbautech-coder, #186)** (`plan_weights`, `w8_jit_chunked`, the server's `feed_tokens` and checkpoints). Before: the
   switch's value was not read, any value kept the decoded copies resident. Now `=0` frees them for the expert cache on
@@ -112,9 +131,9 @@ That property is what every speed change is held to:
     Arc 140T keeps 64.
 - **2026-12-15, Inkling 2, the prompt's attention: the 3 q heads of a KV head in one sub-group, sharing its K / V
   loads** (`ink_attn_pp` `-DIAP_NH=3`; the attention plan's `gq`, default 3 on Meteor Lake, 1 on every other kind
-  until a card measures it). Each head's steps keep their order, so the output is the same bit for bit (the 125H, a
-  code prompt and one past the 1,024-key window, 128 tokens after each, every form below). The 125H, UD-IQ4_XS, pp4096,
-  `--prof`, the six forms in turns, then in reverse:
+  until a card measures it; Alchemist and the B-series since, the row above). Each head's steps keep their order, so
+  the output is the same bit for bit (the 125H, a code prompt and one past the 1,024-key window, 128 tokens after
+  each, every form below). The 125H, UD-IQ4_XS, pp4096, `--prof`, the six forms in turns, then in reverse:
 
   | heads x rows a sub-group | `ink_attn`, ms | the prompt, tok/s | spills a thread |
   |---|---:|---:|---:|
@@ -128,7 +147,7 @@ That property is what every speed change is held to:
   - 3 x 1: `ink_attn` -3.4 %, the prompt +1.1 %. The evening before, 6 runs in turns: `ink_attn` -4.6 %.
   - Rows together (`rows=2` / `3`, `-DIAP_NR`) are slower here, also where nothing spills (1 x 3): the loads are not
     what limits this iGPU. The form stays opt-in: on the B-series' 64-byte registers it does not spill up to 3 x 3
-    (ocloc 26.40, bmg-g21, 256 registers) and its K / V come from VRAM. Not measured there yet.
+    (ocloc 26.40, bmg-g21, 256 registers) and its K / V come from VRAM. Measured there since: slower too, the row above.
   - Registers: 256 above one query a sub-group on 32-byte registers, above three on 64-byte ones; above three queries on
     32-byte registers the keys go one at a time.
   - Memory: unchanged.
