@@ -12,6 +12,12 @@
 - **Qwen4 drafts with its MTP head on several GPUs too** (catduckgnaf, #183): `--gpus N --mtp`, opt-in, with the same
   text as without it. On three Arc Pro B50s, against copy drafting alone: code 54.7 -> 62.9 tok/s, prose slower
   (54.4 -> 41.4), as on one GPU. Flash Next's MTP head stays off on several GPUs.
+- **MoE models bigger than the card's memory: an opt-in switch that reads the rest straight from RAM** (skipzx-lab, #182):
+  `ARC_XHOST=1`, for discrete cards and PCs whose RAM holds every expert. On an A770 with room for 72 % of Inkling 2
+  Mini's experts (a 131K context), generation after a 4K prompt went from 34.4 to 38.9 tok/s, the output the same bit
+  for bit; a B60 gained nothing. It keeps the whole expert file in RAM (Inkling 9.6 GiB, the Qwen3.6 35B 14.7 GiB) and
+  needs `ARC_XRAM_GB` at least that large with `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1`. The switch was measured by its
+  author only; with it off, our runs show no change.
 - **Fixed: `serverz` uses the kernels and web page of its own release** (catduckgnaf, #172), also when it is started in
   another release's folder. It looked in the current folder first, so there it ran the other release's kernels, or
   stopped at the start. Now its own folder comes first and the current folder last; `--kernels` and `--webui` are used
