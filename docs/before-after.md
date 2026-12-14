@@ -133,6 +133,21 @@ That property is what every speed change is held to:
     32-byte registers the keys go one at a time.
   - Memory: unchanged.
 
+- **2026-12-14, three one-token GEMVs with inputs and outputs of their own in one launch (`gemv_g3`; skipzx-lab,
+  #PR)** (`gemv_g3` and `gemv1_defs` in `zero/gemm/strategies/gemv.h`; `-DG3` in `zero/kernels/decode.cl`;
+  `ink_control3`). Before: Inkling 2's three `ctrl_down` GEMVs one after another, each Q8_0 at 64 rows, 4 work-groups
+  a launch on an A770 (13.6 us, 6 % of its bandwidth). After: one launch of 12 work-groups; rows [N, 2N) and [2N, 3N)
+  switch to the second and third matrix, input and output, as `-DGU2` switches to the up matrix. Each matrix keeps its
+  own plan and the kernel its options (`gemv1_defs`, now shared with `mm_gemv`) plus `-DG3`, so every row's sum is the
+  same bit for bit. Not for two passes, split-K, tiled IQ3_S, host memory, the head or matrices planned differently:
+  there the three launches as before.
+  - Inkling 2 Mini IQ3_S, tg128, main / this / this / main, tok/s: A770 44.27 / 45.07 / 45.07 / 44.33 (+1.7 %;
+    `ARC_BATCH=0` 45.17 / 45.89 / 45.97 / 45.18); Pro B60 54.27 / 55.42 / 55.37 / 54.29 (+2.1 %).
+  - Launches a token 1,443 -> 1,395; `ink_ctrl_down` per 64 tokens 83.6 -> 40.2 ms (A770).
+  - Bit for bit equal to main: Inkling's logits on the A770 (default, `ARC_INK_FUSE=0`, `ARC_BATCH=0`) and the B60;
+    `--dspark` the same text and drafts. Qwen3.6 35B-A3B and Qwen4 35B-A3B (the `mm_gemv` refactor): the same bytes.
+    No spills with or without `-DG3` (ocloc 26.40, dg2-g10, bmg-g21).
+
 - **2026-12-14, launch groups without barriers between their launches (`ARC_ZE_UNORDERED=1`, off by default;
   skipzx-lab, #192)** (`zrt::LaunchGroup`, `order_barrier`, `group_check` in `zero/clrt.h`; `bench/order_probe.cpp`).
   Before: in-order immediate lists, so every launch waits for the one before. With the switch: lists without that flag

@@ -946,12 +946,18 @@
       size_t gws[2] = {256, (size_t)(3 * Mp)}, lws[2] = {256, 1};
       run("ink_rms2_quant", k3, 2, gws, lws);  // (the same profile name: --prof compares them directly)
     }
-    for (int c = 0; c < 3; ++c) {
-      std::optional<InkRowsIn> rows;
-      if (c > 0) rows.emplace(*this, *sets[c - 1], *scs[c - 1], *sbs[c - 1]);
-      ink_q_x_ = cg[c], ink_q_k_ = 2 * E;
-      ink_mm("ink_ctrl_down", L.ctrl_down[c], cg[c], lo[c], T, Mp, true);
-    }
+    // (2026-12-14: the three ctrl_down GEMVs in one launch, gemv_g3: each its own rows and output, bit for bit; Q8_0's
+    //  64 rows are 4 work-groups a launch. Else one after another, aq_ pointing at each input's rows in turn)
+    const GpuWeight* dw[3] = {&L.ctrl_down[0].w, &L.ctrl_down[1].w, &L.ctrl_down[2].w};
+    cl_mem daq[3] = {aq_, ink_aq2_, ink_aq3_}, dsc[3] = {asc_, ink_asc2_, ink_asc3_},
+           dab[3] = {absum_, ink_absum2_, ink_absum3_};
+    if (!gemv_g3("ink_ctrl_down", dw, daq, dsc, dab, lo, Mp))
+      for (int c = 0; c < 3; ++c) {
+        std::optional<InkRowsIn> rows;
+        if (c > 0) rows.emplace(*this, *sets[c - 1], *scs[c - 1], *sbs[c - 1]);
+        ink_q_x_ = cg[c], ink_q_k_ = 2 * E;
+        ink_mm("ink_ctrl_down", L.ctrl_down[c], cg[c], lo[c], T, Mp, true);
+      }
     ink_q_x_ = cg[0], ink_q_k_ = 2 * E;  // (aq_ holds input 0's rows again)
     cl_kernel kf = ink_k("ink_ctrl_fused3");
     int mst = 4 * E, EE = E, KK = KR;

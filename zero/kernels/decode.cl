@@ -1165,8 +1165,8 @@ __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global con
 // are as before; not with Q2F, SPLITK or GU2 (their rows are final elsewhere)
 #ifdef HEAD_AMAX
 #pragma OPENCL EXTENSION cl_khr_int64_extended_atomics : enable
-#if defined(Q2F) || defined(SPLITK) || defined(GU2)
-#error "HEAD_AMAX: not with Q2F, SPLITK or GU2"
+#if defined(Q2F) || defined(SPLITK) || defined(GU2) || defined(G3)
+#error "HEAD_AMAX: not with Q2F, SPLITK, GU2 or G3"
 #endif
 #define HEAD_AMAX_ARG , __global ulong* amax, int am_slot
 inline ulong amax_key(float v, int n) {
@@ -1213,6 +1213,24 @@ __kernel void amax_probe(__global const float* v, int n, __global ulong* amax) {
 #ifdef GU2
 #define GU2_ARG , __global const uchar* raw2
 #define GU2_SWITCH(r0) if ((r0) >= N) { raw = raw2; (r0) -= N; c_off += N; }
+#elif defined(G3)
+// -DG3 (gemv, gemv_v; one token, 2026-12-14): three matrices of N rows and K columns in one launch, each with its own
+// int8 input and output, as three launches would compute them: rows [N, 2N) of the grid read raw2 with aq2 / asc2 /
+// absum2 into C2, rows [2N, 3N) raw3 with aq3 / asc3 / absum3 into C3. Each row's sums are those of its own launch,
+// bit for bit (gemv_g3, zero/gemm/strategies/gemv.h: Inkling 2's three controllers' ctrl_down)
+#if defined(Q2F) || defined(SPLITK) || defined(IQ3T)
+#error "G3: the plain one-token GEMV only"
+#endif
+#define GU2_ARG                                                                                                          \
+  , __global const uchar *raw2, __global const uchar *raw3, __global const char *aq2, __global const float *asc2,     \
+      __global const ushort *absum2, __global const char *aq3, __global const float *asc3,                           \
+      __global const ushort *absum3, __global float *C2, __global float *C3
+#define GU2_SWITCH(r0)                                                                                                   \
+  if ((r0) >= 2 * N) {                                                                                                   \
+    raw = raw3, aq = aq3, asc = asc3, absum = absum3, C = C3, (r0) -= 2 * N;                                             \
+  } else if ((r0) >= N) {                                                                                                \
+    raw = raw2, aq = aq2, asc = asc2, absum = absum2, C = C2, (r0) -= N;                                                 \
+  }
 #else
 #define GU2_ARG
 #define GU2_SWITCH(r0)
@@ -1232,7 +1250,7 @@ __kernel void amax_probe(__global const float* v, int n, __global ulong* amax) {
 // GEMV with this epilogue starts from 0 with no host write. The conv's values are gdn_conv's bit for bit: the same
 // inputs, the same function
 #ifdef GDN_CONV
-#if defined(SPLITK) || defined(GU2) || defined(HEAD_AMAX) || defined(SOFTCAP)
+#if defined(SPLITK) || defined(GU2) || defined(G3) || defined(HEAD_AMAX) || defined(SOFTCAP)
 #error "GDN_CONV: the plain one-token GEMV only (or its two-pass form, -DQ2F: the conv reads the stored sum)"
 #endif
 #if 128 % GROWS
