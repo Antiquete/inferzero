@@ -32,6 +32,11 @@
   another release's folder. It looked in the current folder first, so there it ran the other release's kernels, or
   stopped at the start. Now its own folder comes first and the current folder last; `--kernels` and `--webui` are used
   as given.
+- **Coding tasks a contributor's card can answer: `task_gen` and `task_run` in both packages** (docs/task-tests.md).
+  `task_gen` writes 60 small C++ changes that each go through several files, the same on every computer; `task_run`
+  asks a running server and saves the answers as text. Neither builds or runs what the model wrote: that is done on
+  our side, in a closed box (`bench/task_score.sh`). Checked without a model: all 60 reference solutions pass and all
+  60 unchanged projects fail. No model has been asked yet.
 
 ## 2026-12-14: released as 2026.12.14.01
 
