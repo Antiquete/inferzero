@@ -117,7 +117,8 @@ zero/       the engine: engine.h (the forward passes, dispatch) with its parts, 
             switches and defaults of GPUs with XMX: engine_xe2.h the defaults per GPU kind, the Arc
             140T preset, attention on XMX, the f16 GEMM; engine_xw.h the wide-tile H8 GEMM; engine_moe_xw.h the MoE
             expert GEMM on XMX), mgpu/ (one model over several GPUs: engine_tp.h TpEngine and the sums,
-            engine_tp_shard.h what a shard holds, tp_mirror.h the server's mirrored calls), cpu/ (the CPU's shares:
+            engine_tp_shard.h what a shard holds, engine_tp_draft.h a split model's MTP draft step,
+           tp_mirror.h the server's mirrored calls), cpu/ (the CPU's shares:
             engine_hostcpu.h one token's GEMV of a matrix kept in RAM, engine_xcpu.h the expert cache's misses,
             cpu_experts.h the dot products on an expert's GGUF blocks), mgpu_probe.cpp /
             event_probe.cpp (what syncing GPUs costs), grf_probe.cpp, ze_probe.cpp, page_probe.cpp, ssd_bench.cpp

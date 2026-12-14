@@ -459,7 +459,9 @@ ARC_XTMP_DAYS	the expert cache and its file	no	docs	registry row
 ARC_XTRACE	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_XVERIFY	tests	no	docs	stays hidden: test / log / profile
 ARC_XWARM	the expert cache and its file	no	docs	registry row
+ARC_ZE_GROUP_CHECK	tests	no	docs	stays hidden: test / log / profile
 ARC_ZE_KPROPS	the kernels' build and cache	no	docs	stays: the failsafe
 ARC_ZE_SYNC_EACH	the failsafe	no	docs	stays: the failsafe
+ARC_ZE_UNORDERED	command submission	no	docs	opt-in everywhere (bit for bit; Inkling 2 tg128 +5.0 % on an A770, +3.5 % on a Pro B60; ARC_BATCH off with it): the default once more models have launch groups
 ARC_ZE_WATCH	the failsafe	no	docs	stays: the failsafe
 ARC_ZERO_NO_STREAM	the expert cache and its file	no	none	alias of a user option (--no-stream)
