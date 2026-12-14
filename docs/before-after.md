@@ -99,6 +99,9 @@ That property is what every speed change is held to:
     45.17 / 44.26 (+5.0 % on the default, +2.9 % on `ARC_BATCH=0`); Pro B60 54.29 / 54.37 / 56.18 / 56.18 / 54.29 /
     54.27 (+3.5 %). `ARC_BATCH` is off with the switch (a recorded list is appended without the barrier); the host
     appends 4.4 us a launch instead of 2.5 (the barrier commands).
+  - The group then kept k / v on local layers without a deferred norm (it had ended before them; a launch trace
+    showed ~16 visits a token with the two outside): A770 with the switch, old / this / this / old, 46.51 / 46.81 /
+    46.78 / 46.52 tok/s (+0.6 %); the same logits, `ARC_ZE_GROUP_CHECK=1` passes with and without `ARC_INK_FUSE=0`.
 - **2026-12-14, Inkling 2, one token: norms, controllers and convolutions side by side (skipzx-lab, #187)**
   (`ink_layer`, `ink_control3`; kernels `ink_rmsnorm_quant3`, `ink_rms2_quant3`, `ink_ctrl_fused3`, `ink_conv1x2`). The
   three attention inputs' norms in one launch, their three controllers in two (the `ctrl_down` GEMVs unchanged), K's and

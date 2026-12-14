@@ -1257,11 +1257,12 @@
       }
       ink_q_x_ = ink_in_[0], ink_q_k_ = E;  // (aq_ holds in[0]'s rows again)
     } else {
-      lg.reset();
-      if (src12[1]) ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] normed and quantized for k / kcp)
+      // (the group ends at a deferred norm, which writes the rows it reads; without one, k / v read in[0]'s rows and
+      //  stay in it)
+      if (src12[1]) lg.reset(), ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] for k / kcp)
       if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
       if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
-      if (src12[2]) ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
+      if (src12[2]) lg.reset(), ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
       if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
       if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
     }
