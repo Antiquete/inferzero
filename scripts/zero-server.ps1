@@ -914,7 +914,15 @@ switch ($Action) {
     $own = $models.Count -le 1 -or $dirOf -match '\\snapshots\\'
     $mk = & $key $leaf
     $copied = @()
-    foreach ($f in @(Get-ChildItem -LiteralPath $dirOf -File -Filter *.gguf | Where-Object { $_.Name -match '(?i)mmproj' -or $_.Name -match '(?i)^mtp-' })) {
+    $side = @(Get-ChildItem -LiteralPath $dirOf -File -Filter *.gguf |
+      Where-Object { $_.Name -match '(?i)mmproj' -or $_.Name -match '(?i)^mtp-' })
+    # (no projector there: its repository's own folder's, a split model's parts lie in a folder inside it)
+    if (-not @($side | Where-Object { $_.Name -match '(?i)mmproj' }).Count -and
+        $dirOf -match '^(.*\\models--[^\\]+\\snapshots\\[^\\]+)\\.') {
+      $repo = $Matches[1]
+      $side += @(Get-ChildItem -LiteralPath $repo -File -Filter *.gguf | Where-Object { $_.Name -match '(?i)mmproj' })
+    }
+    foreach ($f in $side) {
       $dst = Join-Path $pkgDir $f.Name
       if (($own -or (& $same (& $key $f.Name) $mk)) -and -not (Test-Path -LiteralPath $dst)) {
         Copy-Item -LiteralPath $f.FullName $dst

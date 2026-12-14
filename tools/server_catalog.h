@@ -177,11 +177,23 @@ static std::string mmproj_key(std::string f) {
   while (!f.empty() && (f.back() == '-' || f.back() == '_' || f.back() == '.')) f.pop_back();
   return f;
 }
+// The folder of a model's Hugging Face repository ("models--.../snapshots/<commit>") when the model lies in a folder
+// inside it, as a split file does ("UD-IQ4_XS/...-00001-of-00002.gguf"); empty otherwise
+static std::filesystem::path repository_above(const std::filesystem::path& model) {
+  namespace fs = std::filesystem;
+  for (fs::path d = model.parent_path(); d.has_relative_path(); d = d.parent_path())
+    if (lower_ascii(d.parent_path().filename().string()) == "snapshots" &&
+        lower_ascii(d.parent_path().parent_path().filename().string()).rfind("models--", 0) == 0)
+      return d == model.parent_path() ? fs::path() : d;
+  return fs::path();
+}
 // The mmproj-*.gguf files next to a model that are its own, in the folder's order. In a Hugging Face snapshot
 // folder (one repository) and in a folder with this model alone, every one; in a folder of several models (a
 // user's D:\models) only those named after it, "mmproj-<its name>", quantizations aside. Before, a folder's first
 // projector went with every model in it: a Qwen3.8 27B fine-tune took an unrelated one of the same width (a
-// user's report, 2026-11-11). --mmproj FILE still takes any.
+// user's report, 2026-11-11). None next to it: those of its repository's own folder, where Unsloth keeps them while
+// the parts of a split model lie in a folder of their own (Qwen4's, 2026-12-14: its images were off without --mmproj).
+// --mmproj FILE still takes any.
 static std::vector<std::filesystem::path> model_mmprojs(const std::filesystem::path& model) {
   namespace fs = std::filesystem;
   std::vector<fs::path> mm;
@@ -203,6 +215,12 @@ static std::vector<std::filesystem::path> model_mmprojs(const std::filesystem::p
       if (!part || f.compare(L - 19, 5, "00001") == 0) ++models;
     }
   }
+  if (mm.empty())
+    if (const fs::path repo = repository_above(model); !repo.empty())
+      for (const auto& de : dir_list(repo)) {
+        const std::string f = lower_ascii(de.path().filename().string());
+        if (de.path().extension() == ".gguf" && f.find("mmproj") != std::string::npos) mm.push_back(de.path());
+      }
   const std::string ml = lower_ascii(model.string());
   if (mm.empty() || models <= 1 || ml.find("\\snapshots\\") != std::string::npos || ml.find("/snapshots/") != std::string::npos)
     return mm;
@@ -440,14 +458,10 @@ static std::vector<ModelInfo> scan_models() {
       }
     }
     bool mmproj = false, drafter = false, audio = false;
-    const std::vector<std::filesystem::path> own_mm = model_mmprojs(c.path);  // (the projectors that are this model's)
-    for (const auto& s : dir_list(c.path.parent_path())) {
-      const std::string f = lower(s.path().filename().string());
-      if (s.path().extension() != ".gguf") continue;
-      if (f.find("mmproj") != std::string::npos && !mmproj &&
-          std::find(own_mm.begin(), own_mm.end(), s.path()) != own_mm.end()) {  // images: a projector inferzero reads
+    for (const auto& mp : model_mmprojs(c.path)) {  // (the projectors that are this model's)
+      if (!mmproj) {  // images: a projector inferzero reads
         try {
-          const GgufFile g(s.path().string());
+          const GgufFile g(mp.string());
           const std::string pt = g.get_str("clip.vision.projector_type", "");
           // (gemma4v: the head sizes the GPU encoder takes, 64 and 72 (26B-A4B))
           const int64_t ve = g.get_int("clip.vision.embedding_length", 0), vh = g.get_int("clip.vision.attention.head_count", 0);
@@ -461,8 +475,10 @@ static std::vector<ModelInfo> scan_models() {
         } catch (const std::exception&) {
         }
       }
-      drafter = drafter || f.rfind("mtp-", 0) == 0;
     }
+    for (const auto& s : dir_list(c.path.parent_path()))
+      if (s.path().extension() == ".gguf")
+        drafter = drafter || lower(s.path().filename().string()).rfind("mtp-", 0) == 0;
     m.supported = m.arch == "qwen35" || m.arch == "qwen35moe" || m.arch == "gemma4";  // (MoE: GSQ or standard experts)
     // (Inkling 2, since the real file's KL against ref_forward, 2026-11-24: 0.0048 prompt / 0.0043 decode, docs/inkling2.md)
     m.supported = m.supported || m.arch == "inkling2" || m.arch == "inkling2_loop";
