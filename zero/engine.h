@@ -2665,6 +2665,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   void head(int T) { head_rows(T - 1, 1, out_norm_, has_mtp ? hlast_ : nullptr); }
 
 #include "engine_drafters.h"  // (Speculative decoding)
+#include "mgpu/engine_tp_draft.h"  // (tensor split's MTP draft step, moved from engine_drafters.h)
 #include "gemm_check.h"  // (tools/gemm_check.cpp: today's GEMM forms against CPU references at random sizes)
 #include "engine_compact.h"  // (a generated token's logits compacted on the GPU: docs/design-step-waits.md step 5)
 
