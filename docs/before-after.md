@@ -80,6 +80,28 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, launch groups and the list without the in-order flag (`ARC_ZE_UNORDERED=1`, off by default;
+  skipzx-lab, #125)** (`zero/clrt.h` LaunchGroup, order_barrier, group_check; `zero/engine_inkling.h`;
+  `bench/order_probe.cpp`):
+  - Before: every command in an in-order immediate list; each launch waits for the one before. After, with the switch:
+    the lists without the in-order flag and a barrier in front of every command (the same order), except the launches
+    of a `zrt::LaunchGroup` after its first. Inkling 2's group: one token's q / gate / rel / sink (or the stacked
+    product), k / kcp and v / vcp, which read rows quantized before the group and write outputs of their own.
+  - Why: `bench/order_probe`, 2,000 one-work-group launches, us a launch: A770 7.65 in order, 1.59 without the flag,
+    8.01 with a barrier after each, 8.07 waiting on the last one's event; Pro B60 6.17 / 1.50 / 6.29 / 6.23. A wait
+    between launches costs ~6.4 us (A770) / ~4.7 (B60) however it is written; only independent launches can skip it.
+  - Logits: Inkling's code prompt and 32 tokens, the same bytes as main on an A770 (switch off, on twice, on with
+    `ARC_INK_FUSE=0`, `ARC_ZE_GROUP_CHECK=1`) and a Pro B60 (off, on); Qwen4 35B-A3B GSQ-RCO Q2_K_XL on the B60 the
+    same bytes as main off, on and with the check.
+  - The check: `ARC_ZE_GROUP_CHECK=1` passes Inkling's group; with the deferred norm moved into the group (a wrong
+    group, `ARC_INK_FUSE=0`) it stops: "declared input 2 of 13 changed inside the group".
+  - tg128, default / `ARC_BATCH=0` / on / on / `ARC_BATCH=0` / default, tok/s: A770 44.24 / 45.17 / 46.44 / 46.52 /
+    45.17 / 44.26 (+5.0 % on the default, +2.9 % on `ARC_BATCH=0`); Pro B60 54.29 / 54.37 / 56.18 / 56.18 / 54.29 /
+    54.27 (+3.5 %). `ARC_BATCH` is off with the switch (a recorded list is appended without the barrier); the host
+    appends 4.4 us a launch instead of 2.5 (the barrier commands).
+  - The group then kept k / v on local layers without a deferred norm (it had ended before them; a launch trace
+    showed ~16 visits a token with the two outside): A770 with the switch, old / this / this / old, 46.51 / 46.81 /
+    46.78 / 46.52 tok/s (+0.6 %); the same logits, `ARC_ZE_GROUP_CHECK=1` passes with and without `ARC_INK_FUSE=0`.
 - **2026-12-14, Inkling 2, one token: norms, controllers and convolutions side by side (skipzx-lab, #187)**
   (`ink_layer`, `ink_control3`; kernels `ink_rmsnorm_quant3`, `ink_rms2_quant3`, `ink_ctrl_fused3`, `ink_conv1x2`). The
   three attention inputs' norms in one launch, their three controllers in two (the `ctrl_down` GEMVs unchanged), K's and

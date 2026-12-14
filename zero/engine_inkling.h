@@ -1222,6 +1222,13 @@
       ~Back() { for (int i = 0; i < 5; ++i) *a[i] = v[i]; }
     } back{{&ink_q_, &ink_g_, &ink_r_, &ink_k0_, &ink_v0_}, {ink_q_, ink_g_, ink_r_, ink_k0_, ink_v0_}};
     bool stk_q = false, stk_r = false, stk_kv = false;
+    // (one token: the products of the attention inputs in one launch group, zrt::LaunchGroup: they read in[0..2]'s
+    //  rows, normed and quantized before it, and each writes its own output; side by side with ARC_ZE_UNORDERED=1.
+    //  Ended before a deferred norm, which writes the rows they read)
+    std::optional<zrt::LaunchGroup> lg;
+    if (T == 1)
+      lg.emplace(std::initializer_list<cl_mem>{in[0], in[1], in[2], aq_, asc_, absum_, ink_aq2_, ink_asc2_, ink_absum2_, tabs_,
+                                              ink_aq3_, ink_asc3_, ink_absum3_});
     if (T == 1 && L.so[0] >= 0 && ink_stk_out_) {
       const bool all = L.so[3] >= 0 && in[1] == in[0] && in[2] == in[0];
       ink_mm("ink_qkv_stack", all ? L.stk : L.stk3, in[0], ink_stk_out_, T, Mp, true);  // (quantized by ink_rmsnorm_q)
@@ -1250,13 +1257,16 @@
       }
       ink_q_x_ = ink_in_[0], ink_q_k_ = E;  // (aq_ holds in[0]'s rows again)
     } else {
-      if (src12[1]) ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] normed and quantized for k / kcp)
+      // (the group ends at a deferred norm, which writes the rows it reads; without one, k / v read in[0]'s rows and
+      //  stay in it)
+      if (src12[1]) lg.reset(), ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] for k / kcp)
       if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
       if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
-      if (src12[2]) ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
+      if (src12[2]) lg.reset(), ink_rmsnorm_q(src12[2], E, nw12[2], ink_in_[2], T, Mp);  // (in[2] for v / vcp)
       if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
       if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
     }
+    lg.reset();
     static const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
     if (T == 1 && !unfused && !dsp_save(S, 0) && !dsp_save(S, 1)) {
       // (one token: K's and V's convolutions in one launch, ink_conv1x2, each as its own ink_conv1: 48 fewer a token)
