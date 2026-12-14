@@ -74,6 +74,16 @@
   cl_mem ink_vd_ = nullptr, ink_att_ = nullptr, ink_ao_ = nullptr, ink_tmp_ = nullptr, ink_xm_ = nullptr, ink_mix_ = nullptr;
   cl_mem ink_mixs_ = nullptr;                // (ink_mix_sums' sums, ink_mix)
   cl_mem ink_aq2_ = nullptr, ink_asc2_ = nullptr, ink_absum2_ = nullptr;  // (one token's second int8 rows, up to 2E)
+  // (another input's int8 rows swapped into aq_ / asc_ / absum_ for the products that read them, and swapped back
+  //  when the scope ends, also when a launch throws: else the engine keeps the one-token buffers and the next prompt
+  //  writes past them; #187 review)
+  struct InkRowsIn {
+    Engine& e;
+    cl_mem &q, &c, &b;
+    InkRowsIn(Engine& e_, cl_mem& q_, cl_mem& c_, cl_mem& b_) : e(e_), q(q_), c(c_), b(b_) { swap(); }
+    ~InkRowsIn() { swap(); }
+    void swap() { std::swap(e.aq_, q), std::swap(e.asc_, c), std::swap(e.absum_, b); }
+  };
   cl_mem ink_aq3_ = nullptr, ink_asc3_ = nullptr, ink_absum3_ = nullptr;  // (and third: ink_control3)
   cl_mem ink_cg2_ = nullptr, ink_cg3_ = nullptr, ink_lo2_ = nullptr, ink_lo3_ = nullptr;  // (ink_control3's inputs 1, 2)
   static constexpr int kInkQ2Rows = 16;      // (one token's padded rows)
@@ -935,10 +945,10 @@
       run("ink_rms2_quant", k3, 2, gws, lws);  // (the same profile name: --prof compares them directly)
     }
     for (int c = 0; c < 3; ++c) {
-      if (c > 0) std::swap(aq_, *sets[c - 1]), std::swap(asc_, *scs[c - 1]), std::swap(absum_, *sbs[c - 1]);
+      std::optional<InkRowsIn> rows;
+      if (c > 0) rows.emplace(*this, *sets[c - 1], *scs[c - 1], *sbs[c - 1]);
       ink_q_x_ = cg[c], ink_q_k_ = 2 * E;
       ink_mm("ink_ctrl_down", L.ctrl_down[c], cg[c], lo[c], T, Mp, true);
-      if (c > 0) std::swap(aq_, *sets[c - 1]), std::swap(asc_, *scs[c - 1]), std::swap(absum_, *sbs[c - 1]);
     }
     ink_q_x_ = cg[0], ink_q_k_ = 2 * E;  // (aq_ holds input 0's rows again)
     cl_kernel kf = ink_k("ink_ctrl_fused3");
@@ -1224,17 +1234,18 @@
     // (the deferred norms after every GEMV of in[0], the stack's included: their quantization replaces in[0]'s;
     //  a visit whose k / v were in the stack defers none)
     if (q3) {
-      auto swap_in = [&](cl_mem& q, cl_mem& c, cl_mem& b) { std::swap(aq_, q), std::swap(asc_, c), std::swap(absum_, b); };
-      swap_in(ink_aq2_, ink_asc2_, ink_absum2_);
-      ink_q_x_ = ink_in_[1], ink_q_k_ = E;
-      if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
-      if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
-      swap_in(ink_aq2_, ink_asc2_, ink_absum2_);
-      swap_in(ink_aq3_, ink_asc3_, ink_absum3_);
-      ink_q_x_ = ink_in_[2], ink_q_k_ = E;
-      if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
-      if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
-      swap_in(ink_aq3_, ink_asc3_, ink_absum3_);
+      {
+        InkRowsIn rows(*this, ink_aq2_, ink_asc2_, ink_absum2_);
+        ink_q_x_ = ink_in_[1], ink_q_k_ = E;
+        if (!stk_kv) ink_mm("ink_k", L.k, in[1], ink_k0_, T, Mp, true);
+        if (L.glob) ink_mm("ink_kcp", L.kcp, in[1], ink_kd_, T, Mp, true);
+      }
+      {
+        InkRowsIn rows(*this, ink_aq3_, ink_asc3_, ink_absum3_);
+        ink_q_x_ = ink_in_[2], ink_q_k_ = E;
+        if (!stk_kv) ink_mm("ink_v", L.v, in[2], ink_v0_, T, Mp, true);
+        if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
+      }
       ink_q_x_ = ink_in_[0], ink_q_k_ = E;  // (aq_ holds in[0]'s rows again)
     } else {
       if (src12[1]) ink_rmsnorm_q(src12[1], E, nw12[1], ink_in_[1], T, Mp);  // (in[1] normed and quantized for k / kcp)
