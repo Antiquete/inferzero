@@ -1440,7 +1440,7 @@ gpu_pick() {  # MAIN_GPU, GPU_LIST, GPUS -> GPUS (the list's count) and GPU_ORDE
   [ -z "$GPU_LIST" ] || GPUS=${#order[@]}
   local IFS=,; GPU_ORDER="${order[*]}"
 }
-usage() { sed -n '2,29p' "$SELF" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,30p' "$SELF" | sed 's/^# \{0,1\}//'; }
 
 main() {
   local mode="" arg_model="" arg_dl="" md_add="" md_rm=""
