@@ -127,9 +127,9 @@ run_check() {
   grep -m1 '^flags' /proc/cpuinfo 2>/dev/null | grep -qw avx2 && grep -m1 '^flags' /proc/cpuinfo | grep -qw fma &&
     grep -m1 '^flags' /proc/cpuinfo | grep -qw f16c
   _c $? "CPU with AVX2, FMA and F16C"
-  have_lib libze_loader.so.1; _c $? "libze_loader.so.1 (sudo apt install libze1)"
-  have_lib libOpenCL.so.1; _c $? "libOpenCL.so.1 (sudo apt install ocl-icd-libopencl1)"
-  have_lib libgomp.so.1; _c $? "libgomp.so.1 (sudo apt install libgomp1)"
+  have_lib libze_loader.so.1; _c $? "Level Zero loader (libze_loader.so.1; sudo apt install libze1)"
+  have_lib libOpenCL.so.1; _c $? "OpenCL ICD loader (libOpenCL.so.1; sudo apt install ocl-icd-libopencl1)"
+  have_lib libgomp.so.1; _c $? "GNU OpenMP runtime (libgomp.so.1; sudo apt install libgomp1)"
   ls /etc/OpenCL/vendors/ 2>/dev/null | grep -qi intel
   _c $? "Intel's OpenCL driver (/etc/OpenCL/vendors/intel*.icd; sudo apt install intel-opencl-icd libze-intel-gpu1, or Intel's packages for Battlemage cards: docs/linux-port.md)"
   for n in /dev/dri/renderD*; do [ -e "$n" ] && nodes+=("$n"); done
