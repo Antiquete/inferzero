@@ -26,6 +26,9 @@ check() {
   if [ "$1" -eq 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); printf 'FAIL: %s\n' "$2"; fi
 }
 has() { [[ "$1" == *"$2"* ]]; }
+process_alive() {  # kill -0 also succeeds for an unreaped zombie; /proc reports Z after exit (Linux-only test).
+  [ -r "/proc/$1/stat" ] && [ "$(sed 's/.*) //' "/proc/$1/stat" | awk '{print $1}')" != Z
+}
 
 "$CXX" -std=c++20 -O1 -o "$T/port_holder" "$ROOT/tests/port_holder.cpp" ||
   { echo "test_launcher_run: FAIL: $CXX could not build tests/port_holder.cpp"; exit 1; }
@@ -71,8 +74,8 @@ lp=$!
 for _ in $(seq 100); do [ -s "$STUB_DIR/serverz.up" ] && break; sleep 0.1; done
 [ -s "$STUB_DIR/serverz.up" ]; check $? "SIGTERM: serverz started"
 kill -TERM "$lp" 2> /dev/null
-for _ in $(seq 100); do kill -0 "$lp" 2> /dev/null || break; sleep 0.1; done
-if kill -0 "$lp" 2> /dev/null; then
+for _ in $(seq 100); do process_alive "$lp" || break; sleep 0.1; done
+if process_alive "$lp"; then
   check 1 "SIGTERM: the launcher still runs 10 s later"
   kill -KILL "$lp" 2> /dev/null
 else
@@ -81,7 +84,7 @@ fi
 wait "$lp" 2> /dev/null
 [ -s "$STUB_DIR/serverz.term" ]; check $? "SIGTERM: serverz received it"
 sleep 0.3
-! kill -0 "$(cat "$STUB_DIR/serverz.up" 2> /dev/null || echo 0)" 2> /dev/null; check $? "SIGTERM: serverz ended"
+! process_alive "$(cat "$STUB_DIR/serverz.up" 2> /dev/null || echo 0)"; check $? "SIGTERM: serverz ended"
 unset STUB_SERVERZ
 
 # 3. The GPU failsafe: serverz's code 3 or 4 with the marker: the restart message and the marker's text, the code kept.
