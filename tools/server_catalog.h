@@ -715,7 +715,7 @@ static bool device_integrated() {
   return v == 1;
 }
 static std::string ctx_cache_file() {
-  return app_dir() + ARC_DATA "ctx-auto.txt";
+  return plat::path_narrow(app_dir()) + ARC_DATA "ctx-auto.txt";
 }
 // (Flash Next's precise mode, whose f16 K/V rows take about twice the bytes of int8 ones: its default since 2026-11-22
 //  (ARC_FN_PRECISE=0 / --fast: the fast mode); in the context key, so a size

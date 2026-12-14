@@ -18,6 +18,10 @@
   for bit; a B60 gained nothing. It keeps the whole expert file in RAM (Inkling 9.6 GiB, the Qwen3.6 35B 14.7 GiB) and
   needs `ARC_XRAM_GB` at least that large with `ARC_XTIER_COMP=0 ARC_XRAM_FILL=1`. The switch was measured by its
   author only; with it off, our runs show no change.
+- **Data folders named in any alphabet: a fallback for Windows systems that don't run our programs in UTF-8**
+  (catduckgnaf, #176, #131). The kernel cache, the log and the GPU-hang marker keep such names whole; elsewhere UTF-8
+  is used instead of stopping with an error. Windows 10 1903 and later already handled these names: checked with a
+  folder in Japanese, Cyrillic and kanji, before and after. No older Windows was tested.
 - **Fixed: `serverz` uses the kernels and web page of its own release** (catduckgnaf, #172), also when it is started in
   another release's folder. It looked in the current folder first, so there it ran the other release's kernels, or
   stopped at the start. Now its own folder comes first and the current folder last; `--kernels` and `--webui` are used

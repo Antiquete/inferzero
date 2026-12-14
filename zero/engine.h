@@ -360,7 +360,7 @@ __kernel void rd_strip(__global const uint* p, __global uint* out, int per_item)
     std::lock_guard<std::mutex> g(mu);
     static std::map<std::string, std::pair<double, double>> known;
     if (auto it = known.find(cl_.device_id); it != known.end()) return it->second;
-    const std::string path = app_dir() + PLAT_SEP "int8_peak.txt";
+    const std::filesystem::path path = app_dir() / "int8_peak.txt";
     std::vector<std::string> others;  // (the file's whole lines of other keys, kept as they are on a rewrite)
     {
       std::ifstream f(path);
@@ -487,7 +487,7 @@ __kernel void probe(__global const int* x, int iters, __global int* out) {
       std::string all;
       for (const std::string& l : others) all += l + "\n";
       all += cl_.device_id + nums;
-      const std::string tmp = kcache_tmp(path);
+      const std::filesystem::path tmp = kcache_tmp(path);
       std::error_code ec;
       bool ok = false;
       {
@@ -1512,7 +1512,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // on one GPU: the marker as before
   // (force: runz --spill-scan, every pass whatever the marker says, and no marker written)
   bool warm_up_once(int tok, bool prompt = true, const std::string& split_key = std::string(), bool force = false) {
-    const std::string& dir = cl_.cache_dir;
+    const std::filesystem::path& dir = cl_.cache_dir;
     // (which parts run is in the key: "p" the server's, "q" past a QSA model's trained key count. Until 2026-12-12 it
     //  was not, and a runz --mtp run's marker made the server skip the parts only it warms; #122)
     const bool qsa = hp.n_qsa > 0 && !hp.qsa_off && hp.qsa_topk + 32 < ctx;
@@ -1526,9 +1526,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
                               (batch_ok() ? "|s" + std::to_string(slot_count()) : std::string());
       char hex[17];
       snprintf(hex, sizeof hex, "%016llx", (unsigned long long)ClRt::fnv1a(key));
-      return dir + PLAT_SEP "warm-" + hex;
+      return dir / (std::string("warm-") + hex);
     };
-    const std::string marker = dir.empty() || force ? std::string() : marker_of(prompt);
+    const std::filesystem::path marker = dir.empty() || force ? std::filesystem::path() : marker_of(prompt);
     // (the server's warm-up holds all of runz's)
     const bool warmed = !marker.empty() && (std::filesystem::exists(marker) ||
                                             (!prompt && std::filesystem::exists(marker_of(true))));
@@ -1666,7 +1666,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (!marker.empty()) {
       std::error_code ec;
       std::filesystem::create_directories(dir, ec);
-      if (FILE* f = fopen(marker.c_str(), "w")) fclose(f);
+      if (FILE* f = plat::fopen_path(marker, "wb")) fclose(f);
     }
     return true;
   }
