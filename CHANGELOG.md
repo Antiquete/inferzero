@@ -2,6 +2,9 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **Alchemist on Linux with the `xe` driver: kernels no longer recorded in lists by default** (`ARC_BATCH` 64 -> 0;
+  skipzx-lab, #125): an A770 on `xe` generates +17 % on Qwen3.6 35B-A3B, +17 % on Qwen4 35B-A3B, +2 % on Inkling 2
+  Mini. Cards on `i915` and Windows keep 64. `ARC_BATCH=64` brings the old default back.
 - **Inkling 2 generates faster, the same output bit for bit** (skipzx-lab, #187): +4.7 % on an A770 (42.3 -> 44.3
   tok/s), +3.7 % on a Pro B60 (52.4 -> 54.3), +1.5 % on a Core Ultra 5 125H laptop (13.2 -> 13.4). Small steps of a
   token that ran one after another now run side by side. `ARC_INK_FUSE=0` turns it off with the other Inkling fusions.

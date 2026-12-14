@@ -80,6 +80,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, Alchemist with the `xe` driver: `ARC_BATCH` 64 -> 0 by default (skipzx-lab, #125)**
+  (`zero/clrt.h` kmd_xe, batch_default_kind):
+  - Before: kernels recorded into lists of up to 64 on every Alchemist card. After: on Linux with the `xe` kernel driver
+    (`/sys/bus/pci/devices/<address>/driver`), each kernel goes to the immediate list; `i915`, Windows and every other
+    kind as before.
+  - A770 (`xe`, Linux), tg128 after 128, tok/s, `ARC_BATCH` 64 / 0 / 8 / 16 / 32 / 32 / 16 / 8 / 0 / 64:
+    | model | 64 | 0 | 8 | 16 | 32 | 32 | 16 | 8 | 0 | 64 |
+    |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+    | Inkling 2 Mini GSQ-RCO IQ3_S | 44.28 | 45.15 | 41.27 | 42.62 | 43.59 | 43.59 | 42.62 | 41.24 | 45.12 | 44.32 |
+    | Qwen4 35B-A3B GSQ-RCO Q2_K_XL | 52.03 | 61.01 | 52.42 | 51.74 | 51.67 | 52.34 | 51.50 | 52.27 | 61.17 | 52.17 |
+    | Qwen3.6 35B-A3B UD-IQ3_XXS | 70.45 | 82.45 | 70.96 | 69.39 | 68.55 | 70.75 | 69.71 | 70.27 | 82.46 | 69.40 |
+
+    0 / 128 / 256 / 256 / 128 / 0: Inkling 45.16 / 44.44 / 44.05 / 44.06 / 44.49 / 45.13; Qwen4 61.11 / 51.85 / 51.78 /
+    52.35 / 51.15 / 61.18. No list size reaches 0.
+  - This branch, Qwen4, new default / `ARC_BATCH=64` / 64 / new default: 60.76 / 52.09 / 51.77 / 60.60 tok/s.
+  - With the earlier reports (two more A770s on `xe` gained at 0, Qwen4 +10-19 %, the 3.6 35B +14-16 %; casteng's A770
+    and hakangit's A750 on `i915` lost) the driver, not the card, decides. The Arc 140T (Xe-LPG+, `xe`) keeps 64: it is
+    its own kind.
+  - The same commands in the same order: Inkling's logits (code prompt + 32) the same bytes as main.
+
 - **2026-12-14, Inkling 2, one token: norms, controllers and convolutions side by side (skipzx-lab, #187)**
   (`ink_layer`, `ink_control3`; kernels `ink_rmsnorm_quant3`, `ink_rms2_quant3`, `ink_ctrl_fused3`, `ink_conv1x2`). The
   three attention inputs' norms in one launch, their three controllers in two (the `ctrl_down` GEMVs unchanged), K's and
