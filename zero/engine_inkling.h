@@ -1227,8 +1227,8 @@
     //  Ended before a deferred norm, which writes the rows they read)
     std::optional<zrt::LaunchGroup> lg;
     if (T == 1)
-      lg.emplace(std::initializer_list<cl_mem>{in[0], in[1], in[2], aq_, asc_, absum_, ink_aq2_, ink_asc2_, ink_absum2_, tabs_,
-                                              ink_aq3_, ink_asc3_, ink_absum3_});
+      lg.emplace(std::initializer_list<cl_mem>{in[0], in[1], in[2], aq_, asc_, absum_, ink_aq2_, ink_asc2_,
+                                              ink_absum2_, tabs_, ink_aq3_, ink_asc3_, ink_absum3_});
     if (T == 1 && L.so[0] >= 0 && ink_stk_out_) {
       const bool all = L.so[3] >= 0 && in[1] == in[0] && in[2] == in[0];
       ink_mm("ink_qkv_stack", all ? L.stk : L.stk3, in[0], ink_stk_out_, T, Mp, true);  // (quantized by ink_rmsnorm_q)

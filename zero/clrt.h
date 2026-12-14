@@ -450,7 +450,9 @@ inline int batch_env() {
 inline bool unordered() {
   static const bool u = [] {
     const bool on = getenv("ARC_ZE_UNORDERED") && atoi(getenv("ARC_ZE_UNORDERED")) != 0;
-    if (on) zlog::eprintf("inferzero: ARC_ZE_UNORDERED=1: lists without the in-order flag, launch groups side by side; ARC_BATCH off\n");
+    if (on)
+      zlog::eprintf("inferzero: ARC_ZE_UNORDERED=1: lists without the in-order flag, launch groups side by side; "
+                    "ARC_BATCH off\n");
     return on;
   }();
   return u;
@@ -1655,7 +1657,8 @@ inline void group_verify(GroupCheck& c) {
     if (memcmp(now.data(), c.snap[i].data(), now.size()) != 0) {
       std::string ks;
       for (auto& o : c.out) ks += (ks.empty() ? "" : ", ") + o.second;
-      LOG_ERR("ARC_ZE_GROUP_CHECK: a launch group's declared input %zu of %zu changed inside the group; its launches: %s\n",
+      LOG_ERR("ARC_ZE_GROUP_CHECK: a launch group's declared input %zu of %zu changed inside the group; "
+              "its launches: %s\n",
               i + 1, c.in.size(), ks.c_str());
       std::abort();  // (a destructor: no throw; a test mode)
     }
@@ -1974,7 +1977,8 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
   ZKernel::Arg* a = nullptr;
   const uint32_t gen = zrt::mem_gen.load(std::memory_order_relaxed);  // (read before the set: a free meanwhile counts)
   // (the values are kept with the cache on, and with ARC_ZE_WATCH for its launch ring, where they are only recorded)
-  if ((cache || zrt::watch_ms > 0 || zrt::group_check()) && v && sz <= sizeof(ZKernel::Arg::v) && i < 64) {  // (local memory, v null: set each time)
+  // (local memory, v null: set each time)
+  if ((cache || zrt::watch_ms > 0 || zrt::group_check()) && v && sz <= sizeof(ZKernel::Arg::v) && i < 64) {
     if (k->args.size() <= i) k->args.resize(i + 1);
     a = &k->args[i];
     if (cache && a->set && a->sz == sz && a->gen == gen && memcmp(a->v, v, sz) == 0) return CL_SUCCESS;
@@ -2495,7 +2499,8 @@ struct ClRt {
     ze_context_desc_t cd{ZE_STYPE_CONTEXT_DESC, nullptr, 0};
     ZE_CHECK(zeContextCreate(drvh, &cd, &zrt::ctx));  // (every GPU of the driver: host memory they all reach)
     zrt::driver = drvh;
-    ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, 0, 0, zrt::unordered() ? 0u : 2u /* in order */, 2 /* asynchronous */, 0};
+    ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, 0, 0,
+                               zrt::unordered() ? 0u : 2u /* in order */, 2 /* asynchronous */, 0};
     ZE_CHECK(zeCommandListCreateImmediate(zrt::ctx, zrt::dev0.dev, &qd, &zrt::dev0.cl));
     ze_fail_hook = [] { zrt::print_memory(zlog::ERR); };  // (after a fatal error: E lines, kept at -lv 0)
     ze_pci_address(zrt::dev0.dev, zrt::dev0.pci, sizeof zrt::dev0.pci);
