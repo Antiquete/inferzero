@@ -381,6 +381,16 @@ struct GdnConvEpi {
   float eps = 0.0f;
 };
 GdnConvEpi gdn_epi_;
+// Inkling 2's conv of the attention output in its one-token GEMV's epilogue (2026-12-14, decode.cl -DINK_CONV): the
+// engine arms it around ink_o with ink_conv1's buffers, plan_gemv takes it where the plain form runs, mm_gemv launches
+// it and sets ran, and the engine then skips ink_conv1. Each row's conv is its own channel's: no counter
+struct InkConvEpi {
+  bool armed = false, ran = false;
+  cl_mem cw = nullptr, state = nullptr, out = nullptr, add = nullptr;
+  int NC = 0, C_rows = 0;
+  float scale = 0.0f;
+};
+InkConvEpi ink_epi_;
 cl_mem gdn_cnt_ = nullptr;
 int gdn_cnt_n_ = 0;
 static bool gdn_conv_epi_on() {
@@ -418,6 +428,8 @@ void plan_gemv(const GpuWeight& w, gemm::GemvParams& g) const {
   //  IQ4_XS, 2026-12-05), not the head or host pieces, and a sub-group's rows within one group of 128. mm_gemv checks
   //  the work-group's rows at the launch)
   g.gdn_conv = gdn_epi_.armed && !q2mm_ && !g.head && g.split == 1 && 128 % g.srows == 0 && !w.host;
+  // (Inkling's conv likewise: the plain form only, the rows written once by the launch)
+  g.ink_conv = ink_epi_.armed && !q2mm_ && !g.fused && !g.head && g.split == 1 && !w.host;
   // (both read once: no string copied or switch read a call; before, they were read only when the kernel was built)
   const bool grf256 = gemv_grf256();
   // (the fused two-pass GEMV (-DQ2F) at 4 or more rows a sub-group on 8-lane GPUs (Xe-HPG, Xe-LPG): 256 registers.
@@ -493,7 +505,7 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
   const int fz = g.fused ? 1 : 0;
   const bool vk = g.vk;
   const int grows = g.srows, split = g.split;
-  if (!w.g1k[fz] || (g.gdn_conv && !w.g1kc)) {
+  if (!w.g1k[fz] || (g.gdn_conv && !w.g1kc) || (g.ink_conv && !w.g1ki)) {
     // (ARC_GV_PROBE=1 / 2: a measurement, not for use, the output is wrong. 1: gemv reads the weights and skips the
     //  decode (bandwidth of the access pattern); 2: it decodes the row's first superblocks again and again, no
     //  streaming (the decode's own speed). Compare the `gemm_gate / up / down` rows of --prof-gen. Every type on the
@@ -517,11 +529,14 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
     if (!w.g1k[fz]) w.g1k[fz] = kernel("decode", defs, vk ? "gemv_v" : "gemv");
     // (the same kernel with the DeltaNet conv in its epilogue: gdn_epi_, decode.cl -DGDN_CONV)
     if (g.gdn_conv && !w.g1kc) w.g1kc = kernel("decode", defs + " -DGDN_CONV", vk ? "gemv_v" : "gemv");
+    // (with Inkling's conv in its epilogue: ink_epi_, decode.cl -DINK_CONV)
+    if (g.ink_conv && !w.g1ki) w.g1ki = kernel("decode", defs + " -DINK_CONV", vk ? "gemv_v" : "gemv");
   }
   int N = w.N, K = w.K, M = Mp;
   rd_bytes += raw_bytes(w);
   if (q2_fuse_ && a > 1) throw std::logic_error(std::string("fused two-pass GEMV with an epilogue: ") + name);
-  cl_kernel k = g.gdn_conv ? w.g1kc : w.g1k[fz];
+  const bool iconv = g.ink_conv && c_off == 0 && a == 0 && N == ink_epi_.C_rows;
+  cl_kernel k = g.gdn_conv ? w.g1kc : iconv ? w.g1ki : w.g1k[fz];
   q2_fused_ = q2_fuse_;
   // (a matrix in host memory, plan_tight: the GEMV in pieces of whole rows, each reading at most ARC_HOST_GEMV_MB
   //  (default 4) of host memory, so no launch reads over PCIe for long. #99, an Arc A380's 4B at a 131K context,
@@ -568,6 +583,13 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
     gdn_epi_.armed = false;  // (one launch takes it: a later pass of the same call never runs the conv again)
     // (--prof's bytes: gdn_conv's own, the history read and written, the taps, the qkv row read and the conv row written)
     conv_bytes = (uint64_t)e.C * (3 * 4 * 2 + 16 + 4 + 4);
+  }
+  if (iconv) {  // (after gemv's 11 arguments: decode.cl INK_ARG)
+    const InkConvEpi& e = ink_epi_;
+    set_args(k, 11, e.cw, e.state, e.out, e.NC, e.scale, e.add);
+    ink_epi_.ran = true;
+    ink_epi_.armed = false;
+    conv_bytes = (uint64_t)N * (4 * (2 * e.NC - 1) + 4 + 8);  // (--prof's bytes: taps, state, output, the add)
   }
   // (ARC_PROF_GVTYPE=1, profiling: each one-token GEMV's row of --prof-gen split by weight type, "gemm_gate Q4_K")
   static const bool by_type = getenv("ARC_PROF_GVTYPE") && atoi(getenv("ARC_PROF_GVTYPE")) != 0;

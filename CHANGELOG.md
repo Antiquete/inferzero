@@ -2,6 +2,10 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **Inkling 2 on Alchemist: the attention output's convolution in the step before it** (skipzx-lab, #PR): one
+  token's `ink_conv1` and its add to the stream run in `ink_o`'s launch, the same output bit for bit, 40 launches a
+  token fewer. An A770 +0.7 % (44.25 -> 44.56 tok/s). A Pro B60 doesn't gain, so it stays off on Battlemage.
+  `ARC_INK_O_CONV=1` / `0` on any GPU; `ARC_INK_FUSE=0` turns it off with the other Inkling fusions.
 - **A switch for faster generation on discrete cards, `ARC_ZE_UNORDERED=1`, off by default** (skipzx-lab, #192):
   small steps that don't depend on each other run side by side instead of one after another, the same output bit for
   bit. Only Inkling 2 gains so far: +5.0 % on an A770 (44.3 -> 46.5 tok/s), +3.5 % on a Pro B60 (54.3 -> 56.2). It

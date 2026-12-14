@@ -1387,10 +1387,26 @@
       }
     }
     ink_dump("att", ip, ink_att_, (size_t)T * H * D, T);
-    ink_mm("ink_o", L.o, ink_att_, ink_ao_, T, Mp);
     // a block's first layer: the stream before it joins the blocks, the attention output starts a new one; else the
     // output is added to the stream (in the conv's launch, ink_conv's add)
     const bool bstart = ip % k.block == 0;
+    // (2026-12-14: one token outside a block's first layer, the conv and its add in ink_o's epilogue, decode.cl
+    //  -DINK_CONV, where the GEMV runs its plain form: one launch and one wait fewer, the same values; else ink_conv1)
+    // (on Alchemist, GpuDefaults::ink_o_conv; ARC_INK_O_CONV=1 / 0 on / off on any GPU, ARC_INK_FUSE=0 off)
+    static const bool o_conv_on = [&] {
+      const char* v = getenv("ARC_INK_O_CONV");
+      const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
+      return !unfused && (v ? atoi(v) != 0 : gemm_defaults().ink_o_conv);
+    }();
+    if (T == 1 && !bstart && o_conv_on && !dsp_save(S, 2) && !ink_sin_) {
+      ink_epi_ = {};
+      ink_epi_.armed = true;
+      ink_epi_.cw = L.post_conv, ink_epi_.state = S.conv[2], ink_epi_.out = ink_tmp_, ink_epi_.add = ink_cur_;
+      ink_epi_.NC = ink_.nc, ink_epi_.C_rows = E, ink_epi_.scale = 1.0f / std::sqrt((float)(ink_.nc + 1));
+    }
+    ink_mm("ink_o", L.o, ink_att_, ink_ao_, T, Mp);
+    const bool o_conv = ink_epi_.ran;
+    ink_epi_ = {};
     if (bstart) {
       // (2026-12-03: the stream pushed to block nb and the conv's output made the stream in the conv's launch, where
       //  two copies followed it; a later pass's bank block moved out before its first overwrite, ink_chain_nb_)
@@ -1403,7 +1419,7 @@
       ++nb;
     } else {
       if (ink_sin_) throw std::logic_error("inkling2: the stream's start outside a block's first layer");
-      ink_conv(ink_ao_, L.post_conv, nullptr, S.conv[2], ink_tmp_, E, T, ink_cur_, dsp_save(S, 2));
+      if (!o_conv) ink_conv(ink_ao_, L.post_conv, nullptr, S.conv[2], ink_tmp_, E, T, ink_cur_, dsp_save(S, 2));
       ink_dump("ao", ip, ink_tmp_, (size_t)T * E, T);
     }
     // the MoE: its input a mix over the blocks (with the new one) and the stream, the controller, ffn_norm

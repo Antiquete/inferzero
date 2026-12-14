@@ -80,6 +80,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, Inkling 2's attention-output convolution in `ink_o`'s GEMV (`-DINK_CONV`, on Alchemist; skipzx-lab,
+  #PR)** (`zero/kernels/ink_conv.h.cl`, new: `ink_conv1_c` moved out of `ops_inkling.cl` into a part in front of it and
+  of `decode.cl`; `INK_ARG` / `INK_ROW` in `gemv` and `gemv_v`; `InkConvEpi` in `zero/gemm/strategies/gemv.h`;
+  `GpuDefaults::ink_o_conv`). Before: one token's `ink_o` writes the attention output, then `ink_conv1` convolves each
+  channel with its state and adds it to the stream, a launch and a wait of its own. After: row r's lane runs
+  `ink_conv1_c` on the row's sum after the unchanged store, and the add. A channel's convolution reads only its own
+  value and state, so no counter and no last work-group. The plain GEMV only (not split-K, two passes, the head or host
+  pieces), outside a block's first layer and DSpark's verification pass; elsewhere `ink_conv1` as before.
+  - Inkling 2 Mini IQ3_S, tg128, before / after / after / before, tok/s: A770 44.22 / 44.64 / 44.47 / 44.27 (+0.7 %);
+    Pro B60 54.27 / 54.21 / 54.22 / 54.28 (-0.1 %), so on by default on Alchemist only.
+  - Launches a token 1,443 -> 1,403; `--prof-gen` on the A770: `ink_o` 21.0 -> 22.9 us a launch.
+  - Bit for bit equal to main: Inkling's logits on the A770 (default, `ARC_INK_FUSE=0`) and the B60 (default,
+    `ARC_INK_O_CONV=1`, `ARC_INK_FUSE=0`); `--dspark` the same text and drafts; Qwen4 Q2_K_XL on the A770 (every GEMV
+    builds with the new part in front).
+
 - **2026-12-14, launch groups without barriers between their launches (`ARC_ZE_UNORDERED=1`, off by default;
   skipzx-lab, #192)** (`zrt::LaunchGroup`, `order_barrier`, `group_check` in `zero/clrt.h`; `bench/order_probe.cpp`).
   Before: in-order immediate lists, so every launch waits for the one before. With the switch: lists without that flag
