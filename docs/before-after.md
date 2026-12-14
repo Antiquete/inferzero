@@ -80,6 +80,33 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, the host's searches through a logits row vectorized (`src/logits_scan.h`: `first_max`, `exp_sum`,
+  `top_k`; from metalchef1's B60 runs, #121)** (`zero/engine_drafters.h`, `zero/engine_dspark.h`, `zero/runz.cpp`,
+  `tools/sampler.h`, `zero/asr_qwen3.h`, `src/whisper.h`):
+  - Before: `std::max_element`, a loop and `std::exp` over 248,320 floats a row. After: AVX2, the same index (the first
+    of equal values); the sum of exponentials within 2e-6. A CPU without AVX2 gets plain loops.
+  - The search alone, the laptop's CPU idle, ms a row, the median of three runs of `tests/test_logits_scan.cpp`:
+
+    | | MSVC (Windows) | g++ 13, AVX2 (Linux, WSL) | g++ 13, no AVX2 |
+    |---|---|---|---|
+    | The largest value, `std::max_element` -> `first_max` | 0.102 -> 0.057 | 0.562 -> 0.063 | 0.562 -> 0.236 |
+    | The sum, `std::exp` -> `exp_sum` | 0.681 -> 0.143 | 0.472 -> 0.126 | 0.473 -> 0.532 |
+    | The 16 largest, the loop -> `top_k` | 0.149 -> 0.083 | 0.143 -> 0.050 | 0.143 -> 0.134 |
+
+  - A whole run, Windows only: the laptop, Qwen4 35B-A3B UD-IQ4_XS, fast mode, `--mtp --n 200 --ctx 2048`, main without
+    and with the change in turns (A B A B B A), the mean of three, ms:
+
+    | Prompt | Drafting | Drafting and verification |
+    |---|---|---|
+    | Code, 163 drafts | 1,380 -> 1,323 (-4.1 %) | 6,235 -> 6,165 (-1.1 %) |
+    | Story, 245 drafts | 2,001 -> 1,951 (-2.5 %) | 10,128 -> 10,066 (-0.6 %) |
+
+    Every drafting time with the change is below every one without it. Not measured: a whole run on Linux, and the
+    B60's Xeon the finding came from.
+  - The same tokens, the same dumped logits and the same drafts on both prompts: plain, `--mtp`, `--mtp` with
+    `ARC_MTP_VOCAB=32768`. Qwen4, the 35B and Inkling: the logits' hashes as the release's. Two simulated shards with
+    `--mtp`: the same tokens as plain. Launch budget: 6 models, 0 over. No more memory.
+
 - **2026-12-14, experts off the card read by the GPU from the RAM tier, no routing waits (`ARC_XHOST=1`, opt-in;
   skipzx-lab, #182)** (`zero/xcache.h` all_in, xhost_note, fill; `zero/engine_stream.h` xhost_record,
   xhost_token_start; `zero/engine_moe.h`):

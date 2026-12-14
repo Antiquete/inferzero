@@ -77,12 +77,10 @@
       gemma_draft_step(t, h, pos);
       CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_TRUE, 0, (size_t)hp.n_vocab * 4, mtp_logits_host_.data(), 0,
                                    nullptr, nullptr));
-      const auto mx = std::max_element(mtp_logits_host_.begin(), mtp_logits_host_.end());
-      const int d = (int)(mx - mtp_logits_host_.begin());
+      const int d = (int)logit_scan::first_max(mtp_logits_host_.data(), mtp_logits_host_.size());
       drafts.push_back(d);
       if ((int)drafts.size() >= max_drafts) break;
-      double z = 0;
-      for (float l : mtp_logits_host_) z += std::exp((double)l - *mx);
+      const double z = logit_scan::exp_sum(mtp_logits_host_.data(), mtp_logits_host_.size(), mtp_logits_host_[d]);
       if (1.0 / z < opt.mtp_min_p) break;  // not confident: verify fewer drafts
       t = d;
       h = d_h_;
@@ -416,18 +414,6 @@
  public:
   bool last_draft_dflash() const { return dfl_used_; }  // the drafts of the last mtp_draft came from DFlash2
  private:
-  // sum of exp(l[i] - mx) over n logits (mx their maximum): the drafts' confidence. float exp in blocks of 4096 (the
-  // compiler vectorizes it), the blocks summed in double; was one double exp per vocabulary entry, 2-3 ms per draft
-  static double softmax_den(const float* l, size_t n, float mx) {
-    double z = 0;
-    for (size_t i0 = 0; i0 < n; i0 += 4096) {
-      const size_t i1 = std::min(n, i0 + 4096);
-      float zs = 0.0f;
-      for (size_t i = i0; i < i1; ++i) zs += std::exp(l[i] - mx);
-      z += zs;
-    }
-    return z;
-  }
   std::vector<int> dflash_draft(int tok, int max_drafts) {
     const int E = hp.n_embd, B = dfl_B_, saved = cur_T_, start = pos, V = hp.n_vocab, F = dfl_F_;
     const int QW = dfl_nh_ * 128, KW = dfl_nkv_ * 128, ldd = 2 * dfl_K_ * (E / dfl_G_);
@@ -515,17 +501,7 @@
     double path_p = 1.0;
     for (int t = 0; t < std::min(nd, max_drafts); ++t) {
       const float* l = &dfl_lg_[(size_t)t * V];
-      {
-        // the K largest logits in one pass (kept sorted, largest first; almost every logit fails the first test)
-        int n = 0;
-        for (int i = 0; i < V; ++i) {
-          const float v = l[i];
-          if (n == K && v <= l[idx[K - 1]]) continue;
-          int j = n < K ? n++ : K - 1;
-          while (j > 0 && l[idx[j - 1]] < v) { idx[j] = idx[j - 1]; --j; }
-          idx[j] = i;
-        }
-      }
+      logit_scan::top_k(l, V, K, idx.data());
       const float* h = &dfl_hph_[(size_t)t * rk];
       float ph[1024];
       for (int r = 0; r < rk; ++r) ph[r] = bf16_to_f32(dfl_pred_[(size_t)prev * rk + r]) * h[r];
@@ -541,7 +517,7 @@
       if (min_p > 0) {
         float mx = l[idx[0]];
         for (int k = 1; k < K; ++k) mx = std::max(mx, l[idx[k]]);
-        const double z = softmax_den(l, V, mx);
+        const double z = logit_scan::exp_sum(l, V, mx);
         path_p *= std::exp((double)l[bt] - mx) / z;
         if (t > 0 && path_p < min_p) break;  // (the first draft always goes)
       }
@@ -709,7 +685,7 @@
   // The confidence test for a further draft (opt.mtp_min_p) then reads the probability within the N. Qwen's MTP block
   // and Flash Next's; not Gemma's drafter or DFlash2, not a split model's shards
   GpuWeight draft_head_;        // (empty when off)
-  std::vector<int> draft_ids_;  // (row i of draft_head_ is token draft_ids_[i])
+  std::vector<int> draft_ids_;  // (row i of draft_head_ is token draft_ids_[i], ascending)
   static int mtp_vocab_var() {
     static const int n = getenv("ARC_MTP_VOCAB") ? std::max(0, atoi(getenv("ARC_MTP_VOCAB"))) : 0;
     return n;
@@ -759,6 +735,7 @@
     }
     for (int id : ranked) take(id);
     for (int id = 0; id < V && (int)ids.size() < N; ++id) take(id);  // (past the list: the lowest ids, BPE's first merges)
+    std::sort(ids.begin(), ids.end());  // (so the first of equal logits is the lowest id, as in the full head)
     const size_t rb = nbytes / (size_t)V;
     std::vector<uint8_t> sub((size_t)N * rb);
     for (int i = 0; i < N; ++i) memcpy(sub.data() + (size_t)i * rb, data + (size_t)ids[i] * rb, rb);
@@ -886,14 +863,13 @@
         }
       }
       CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_TRUE, 0, nl * 4, mtp_logits_host_.data(), 0, nullptr, nullptr));
-      const auto first = mtp_logits_host_.begin(), last = first + nl;
-      auto mx = first;
-      for (auto it = first + 1; it != last; ++it)
-        if (*it > *mx) mx = it;  // (the first of equal values: the lowest id in this slice)
-      const int d = mtp_global_argmax(*mx, (int)(mx - first), false);
+      const size_t at = logit_scan::first_max(mtp_logits_host_.data(), nl);  // (of equal values the lowest id here)
+      const float mx = mtp_logits_host_[at];
+      const int d = mtp_global_argmax(mx, (int)at, false);
       drafts.push_back(d);
       if ((int)drafts.size() >= max_drafts) break;
-      if (mtp_stop_agree(*mx, softmax_den(&*first, nl, *mx))) break;  // (not confident: one draft only)
+      // (not confident: one draft only)
+      if (mtp_stop_agree(mx, logit_scan::exp_sum(mtp_logits_host_.data(), nl, mx))) break;
     }
     collect_profile();
     if (mtp_trace_on()) {
@@ -967,18 +943,14 @@
     const size_t nl = draft_head_on() ? (size_t)draft_head_.N : (size_t)hp.n_vocab;
     for (int k = 0;; ++k) {
       CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_TRUE, 0, nl * 4, mtp_logits_host_.data(), 0, nullptr, nullptr));
-      const auto first = mtp_logits_host_.begin(), last = first + nl;
-      auto mx = first;
-      for (auto it = first + 1; it != last; ++it) {
-        const int id = draft_head_on() ? draft_ids_[(size_t)(it - first)] : (int)(it - first);
-        const int best_id = draft_head_on() ? draft_ids_[(size_t)(mx - first)] : (int)(mx - first);
-        if (*it > *mx || (*it == *mx && id < best_id)) mx = it;
-      }
-      const int local_id = draft_head_on() ? draft_ids_[(size_t)(mx - first)] : (int)(mx - first);
-      const int d = tp_on() ? mtp_global_argmax(*mx, local_id, draft_head_on()) : local_id;
+      // (the first of equal values is the lowest id: draft_ids_ is ascending too)
+      const size_t at = logit_scan::first_max(mtp_logits_host_.data(), nl);
+      const float mx = mtp_logits_host_[at];
+      const int local_id = draft_head_on() ? draft_ids_[at] : (int)at;
+      const int d = tp_on() ? mtp_global_argmax(mx, local_id, draft_head_on()) : local_id;
       drafts.push_back(d);
       if ((int)drafts.size() >= max_drafts) break;
-      const double z = softmax_den(&*first, nl, *mx);
+      const double z = logit_scan::exp_sum(mtp_logits_host_.data(), nl, mx);
       // A vocab-sharded head has only a local softmax denominator; making this decision
       // per shard can desynchronize the next draft collective. Keep all TP ranks in lockstep.
       if (!tp_on() && 1.0 / z < opt.mtp_min_p) break;  // not confident: verify one draft only

@@ -18,6 +18,7 @@
 #include "xram_plan.h"  // (the RAM tier's room and its runtime guard, pure functions: engine_stream.h, tests/test_xram_plan.cpp)
 #include "../src/json.h"
 #include "../src/load_progress.h"
+#include "../src/logits_scan.h"  // (a logits row's first maximum, its sum of exponentials, its k largest: the drafters)
 #include <algorithm>
 #include <array>
 #include <chrono>
