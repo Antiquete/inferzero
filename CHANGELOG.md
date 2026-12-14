@@ -9,6 +9,10 @@
   not yet started on several real cards.
 - **Fixed: `zero-server start -GpuOrder 1,0` and `-TensorSplit 3,1` typed at a PowerShell prompt** were refused
   ("got 1 0"). Through `zero-server.cmd` they worked before and still do.
+- **Fixed: `serverz` uses the kernels and web page of its own release** (catduckgnaf, #172), also when it is started in
+  another release's folder. It looked in the current folder first, so there it ran the other release's kernels, or
+  stopped at the start. Now its own folder comes first and the current folder last; `--kernels` and `--webui` are used
+  as given.
 
 ## 2026-12-14: released as 2026.12.14.01
 
