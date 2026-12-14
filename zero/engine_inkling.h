@@ -1373,8 +1373,8 @@
           ink_rung("ink_attn", kp, (size_t)HKV * T, (size_t)16 * G * ps);
         } else if (attn_pp && T > 8 && D == 128 && nrel <= 32 && pp_sgr * pp_tt <= 16 * pp_nr) {
           if (!ink_attn_pp_said_ && (ink_attn_pp_said_ = true))
-            zlog::eprintf("inferzero: Inkling 2: the prompt attention one sub-group for %s and %s, %d rows a work-group "
-                          "(%s)\n", pp_nr == 1 ? "a row" : (std::to_string(pp_nr) + " rows").c_str(),
+            zlog::eprintf("inferzero: Inkling 2: the prompt attention one sub-group for %s and %s, %d rows a "
+                          "work-group (%s)\n", pp_nr == 1 ? "a row" : (std::to_string(pp_nr) + " rows").c_str(),
                           pp_nh == 1 ? "a head" : (std::to_string(pp_nh) + " heads").c_str(), pp_tt,
                           attn_pp_env == 1 ? "ARC_INK_ATTN_PP=1"
                                            : (std::string(ink_kind()) + "; ARC_INK_ATTN_PP=0 off").c_str());

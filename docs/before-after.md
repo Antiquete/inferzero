@@ -80,6 +80,29 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Inkling 2, the prompt's attention: the 3 q heads of a KV head in one sub-group, sharing its K / V
+  loads** (`ink_attn_pp` `-DIAP_NH=3`; the attention plan's `gq`, default 3 on Meteor Lake, 1 on every other kind
+  until a card measures it). Each head's steps keep their order, so the output is the same bit for bit (the 125H, a
+  code prompt and one past the 1,024-key window, 128 tokens after each, every form below). The 125H, UD-IQ4_XS, pp4096,
+  `--prof`, the six forms in turns, then in reverse:
+
+  | heads x rows a sub-group | `ink_attn`, ms | the prompt, tok/s | spills a thread |
+  |---|---:|---:|---:|
+  | 1 x 1 (before) | 4,264 / 4,262 | 268 / 269 | 0 |
+  | **3 x 1** | **4,092 / 4,143** | **272 / 271** | 0 |
+  | 3 x 2, one key at a time | 4,955 / 4,963 | 257 / 257 | 1,472 bytes |
+  | 3 x 2, two keys at a time | 6,603 / 6,629 | 233 / 232 | 3,520 |
+  | 3 x 3, one key at a time | 13,345 / 13,353 | 168 / 168 | 6,112 |
+  | 1 x 3 | 5,399 / 5,406 | 250 / 250 | 0 |
+
+  - 3 x 1: `ink_attn` -3.4 %, the prompt +1.1 %. The evening before, 6 runs in turns: `ink_attn` -4.6 %.
+  - Rows together (`rows=2` / `3`, `-DIAP_NR`) are slower here, also where nothing spills (1 x 3): the loads are not
+    what limits this iGPU. The form stays opt-in: on the B-series' 64-byte registers it does not spill up to 3 x 3
+    (ocloc 26.40, bmg-g21, 256 registers) and its K / V come from VRAM. Not measured there yet.
+  - Registers: 256 above one query a sub-group on 32-byte registers, above three on 64-byte ones; above three queries on
+    32-byte registers the keys go one at a time.
+  - Memory: unchanged.
+
 - **2026-12-14, launch groups without barriers between their launches (`ARC_ZE_UNORDERED=1`, off by default;
   skipzx-lab, #192)** (`zrt::LaunchGroup`, `order_barrier`, `group_check` in `zero/clrt.h`; `bench/order_probe.cpp`).
   Before: in-order immediate lists, so every launch waits for the one before. With the switch: lists without that flag

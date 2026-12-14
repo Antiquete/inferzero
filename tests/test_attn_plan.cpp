@@ -527,8 +527,9 @@ int main() {
     std::string notes;
     const gemm::AttnPlan c = gemm::plan_attention(in, env_of(g2), &notes);
     const bool lpg = in.kind == gemm::Kind::XeLPG;
-    check(d.ink_gq == (lpg ? 3 : 1) && d.ink_grf256 == lpg && a.ink_gq == 3 && a.ink_grf256 == !reg64 && b.ink_gq == 3 && !b.ink_grf256 &&
-              c.ink_gq == 1 && notes.find("gq=2 taken as 1") != std::string::npos,
+    check(d.ink_gq == (lpg ? 3 : 1) && d.ink_grf256 == lpg && a.ink_gq == 3 &&
+              a.ink_grf256 == !reg64 && b.ink_gq == 3 && !b.ink_grf256 && c.ink_gq == 1 &&
+              notes.find("gq=2 taken as 1") != std::string::npos,
           std::string("Inkling's prompt attention, ") + hw.what);
     // (2026-12-15: rows=2 shares them over two rows too, 256 registers on every kind; past 4 it is lowered and said)
     Sw r2, r9;
