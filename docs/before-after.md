@@ -80,6 +80,48 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-14, Inkling 2's one-token norms, controllers and convolutions side by side (skipzx-lab, #125)**
+  (`zero/engine_inkling.h` ink_layer, ink_control3; `zero/kernels/ops_inkling.cl` ink_rmsnorm_quant3, ink_rms2_quant3,
+  ink_ctrl_fused3, ink_conv1x2):
+  - Before: a visit of a layer ran in[0]'s norm, then in[0]'s GEMVs, then in[1]'s and in[2]'s norms one at a time
+    (they shared `aq_`); a later loop pass ran the three inputs' controllers one after another (norm, `ctrl_down`,
+    gain / forget / apply each); K's and V's convolutions were two launches. Each of the norms is one work-group on one
+    Xe core, ~13 us a launch on an A770. After, one token only: the three norms in one launch (three work-groups),
+    in[1]'s and in[2]'s int8 rows in small buffers of their own (16 rows x 2E), `aq_` / `asc_` / `absum_` pointing at
+    them for k / kcp and v / vcp; the three controllers' norms in one launch and their gain / forget / apply in another,
+    the three `ctrl_down` GEMVs unchanged; K and V in one launch. Each old kernel's body became an inline row function
+    that the old and the new kernel both call: the same arithmetic.
+  - Logits: `--dump-logits` of the code prompt and 32 generated tokens, the same bytes as main on an A770 and a B60.
+    `--dspark` (128 tokens): the same tokens and acceptance. serverz, a 150-token chat answer at temperature 0: the
+    same text.
+  - Launches a token (`ARC_LAUNCH_STATS=1`, `--bench-pp 512 --n 32`), A770: 1,643 -> 1,443. Spills
+    (`tools/kernel_isa.sh`, ocloc 26.40): none in the four new kernels on dg2-g10 or bmg-g21.
+  - Inkling 2 Mini GSQ-RCO IQ3_S, `--bench-pp 128 --n 128`, main and the branch in turns (A B B A), tok/s:
+
+    | | main | branch | |
+    |---|---:|---:|---:|
+    | A770, defaults (x2) | 42.32 | 44.31 | +4.7 % |
+    | A770, `ARC_BATCH=0` | 43.82 | 45.17 | +3.1 % |
+    | Pro B60, defaults (x2) | 52.39 | 54.31 | +3.7 % |
+
+    Each commit alone, on the A770 (main / commit / commit / main, tg128, and the launches a token):
+
+    | | launches | main | commit | |
+    |---|---:|---:|---:|---:|
+    | 1. `ink_conv1x2` | 1,643 -> 1,595 | 42.29 / 42.33 | 42.37 / 42.36 | +0.1 % |
+    | 2. `ink_rmsnorm_quant3` (with 1) | -> 1,539 | 42.34 / 42.37 | 43.25 / 43.32 | +2.2 % |
+    | 3. `ink_control3` (with 1, 2) | -> 1,443 | 42.32 / 42.31 | 44.28 / 44.31 | +4.7 % |
+
+    The convolutions' launch is a cheap element-wise one (~5 us): merging such launches gains little on Alchemist,
+    where the GPU is never idle between them. The norms are one work-group each (~13 us): those pay. Kept in as the
+    smallest of the three; it can be taken out alone.
+
+    Per 64 tokens on the A770 (`--prof-gen`): `ink_rmsnorm_quant` 126.3 -> 83.2 ms, `ink_rms2_quant` 75.7 -> 43.4,
+    `ink_ctrl_fused` 59.5 -> 40.7, `ink_conv1` 49.0 -> 38.1.
+  - Not done: the laptop's launch budget row (Inkling 2 Mini UD-IQ4_XS, 1,555) needs its new count from the laptop;
+    an integrated GPU's speed. Kept out: `ink_rmsnorm_quant`'s row in local memory instead of read back from `out`, 5 %
+    slower on the A770.
+
 - **2026-12-14, the host's searches through a logits row vectorized (`src/logits_scan.h`: `first_max`, `exp_sum`,
   `top_k`; from metalchef1's B60 runs, #121)** (`zero/engine_drafters.h`, `zero/engine_dspark.h`, `zero/runz.cpp`,
   `tools/sampler.h`, `zero/asr_qwen3.h`, `src/whisper.h`):

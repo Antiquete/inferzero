@@ -2,6 +2,12 @@
 
 ## 2026-12-14, after 2026.12.14.01 (unreleased)
 
+- **Inkling 2 generates 3-5 % faster on discrete Arc cards**, the same output bit for bit (skipzx-lab, #125). Some of
+  a token's small steps that ran one after another now run side by side in one launch: the three attention inputs'
+  norms, their three controllers, and the K and V convolutions (1,643 -> 1,443 launches a token on an A770). Inkling 2
+  Mini IQ3_S, 128 tokens: an A770 42.3 -> 44.3 tok/s (45.2 with `ARC_BATCH=0`), a Pro B60 52.4 -> 54.3. Drafting with
+  `--dspark` is unchanged (its checking passes take several tokens at once). `ARC_INK_FUSE=0` turns it off with the
+  other Inkling fusions. Not measured on an integrated GPU.
 - **Drafting finds its next word faster on the CPU**, the same output. After each draft the CPU searches the model's
   whole vocabulary (248,320 values for Qwen4); that search now uses the CPU's vector instructions everywhere. On the
   Core Ultra 5 125H laptop with Windows, Qwen4 with `--mtp`: a drafted step about 1 % faster on code and 0.5 % on a
