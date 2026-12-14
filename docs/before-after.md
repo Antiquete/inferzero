@@ -80,11 +80,15 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
-- **2026-12-14, Alchemist with the `xe` driver: `ARC_BATCH` 64 -> 0 by default (skipzx-lab, #125)**
-  (`zero/clrt.h` kmd_xe, batch_default_kind):
-  - Before: kernels recorded into lists of up to 64 on every Alchemist card. After: on Linux with the `xe` kernel driver
-    (`/sys/bus/pci/devices/<address>/driver`), each kernel goes to the immediate list; `i915`, Windows and every other
-    kind as before.
+- **2026-12-14, MoE models on Alchemist with the `xe` driver: `ARC_BATCH` 64 -> 0 by default (skipzx-lab, #194)**
+  (`zero/clrt.h` kmd_xe, Dev::batch_gpu; `zero/engine.h` Engine::batch_for_model; `tools/server_whisper_asr.h`):
+  - Before: kernels recorded into lists of up to 64 on every Alchemist card. After: a MoE model on Linux with the `xe`
+    kernel driver (`/sys/bus/pci/devices/<address>/driver`) sends each kernel to the immediate list. Dense models,
+    `i915`, Windows and every other kind as before. Set at each load after `load_hparams()`, both ways (a server that
+    switches models puts 64 back for a dense one), for the engine's own GPU; the server's Qwen3-ASR engine
+    (`EngineOptions::side`) leaves it alone.
+  - The dense model on `xe`, 64 / 0 / 0 / 64: Qwen3.8 27B UD-Q3_K_XL tg128 after 128 22.92 / 22.58 / 22.66 / 22.93,
+    after 4,096 22.61 / 22.31 / 22.29 / 22.58 (-1.4 %): it keeps 64.
   - A770 (`xe`, Linux), tg128 after 128, tok/s, `ARC_BATCH` 64 / 0 / 8 / 16 / 32 / 32 / 16 / 8 / 0 / 64:
     | model | 64 | 0 | 8 | 16 | 32 | 32 | 16 | 8 | 0 | 64 |
     |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|

@@ -219,6 +219,8 @@ struct Dev {
   ze_command_list_handle_t rec = nullptr;
   // (this GPU's own ARC_BATCH default, from its own kind: tiered placement P0, 2026-11-20; -1 until known)
   int batch_def = -1;
+  int batch_gpu = -1;  // (batch_def as the GPU's kind set it, before a model's choice: Engine::init, #194)
+  int batch_said = -1;  // (the model's choice last logged: one line a change, not one per engine init)
   // (a GPU of another Level Zero driver than GPU 0's, a layer split's stage (#57: a B60 and an A770 on two drivers):
   //  that driver's context, which its memory, modules, lists and events are made in; null: the shared ctx)
   ze_context_handle_t zctx = nullptr;
@@ -469,14 +471,9 @@ inline bool kmd_xe(ze_device_handle_t dev) {
   return !ec && t.filename() == "xe";
 #endif
 }
-// (Alchemist with the xe driver: 0 since 2026-12-14. Three A770s on xe gained from ARC_BATCH=0 on MoE models (Qwen4
-//  +10-19 %, the 3.6 35B +14-17 %; skipzx-lab's, tg128, A B B A: Qwen4 GSQ-RCO Q2_K_XL 52.1 -> 61.1, 3.6 35B UD-IQ3_XXS
-//  70.0 -> 82.5, Inkling 2 Mini 44.3 -> 45.1; 8 to 256 all slower than 0, #125); the cards that lost at 0 run i915
-//  (casteng's A770, hakangit's A750), so they keep 64)
-inline int batch_default_kind(uint32_t id, bool integrated, bool sg8, ze_device_handle_t dev = nullptr) {
+inline int batch_default_kind(uint32_t id, bool integrated, bool sg8) {
   const gemm::Kind k = gemm::kind_of(id, integrated, false, sg8);
   if (k == gemm::Kind::XeLPGPlus) return 64;
-  if (k == gemm::Kind::XeHPG && dev && kmd_xe(dev)) return 0;
   return sg8 && !integrated ? 64 : 0;  // (Alchemist, and a discrete GPU with 8-lane sub-groups not known by its ID)
 }
 // A GPU's kind from its handle, for choices a split model makes over all its GPUs (TpEngine::choose_sums). Its ID
@@ -500,7 +497,7 @@ inline int batch_default_for(ze_device_handle_t dev) {
   bool sg8 = false;
   for (uint32_t i = 0; i < cp.numSubGroupSizes && i < ZE_SUBGROUPSIZE_COUNT; ++i) sg8 = sg8 || cp.subGroupSizes[i] == 8;
   if (getenv("ARC_NO_SG8") && atoi(getenv("ARC_NO_SG8")) != 0) sg8 = false;
-  return batch_default_kind(p.deviceId, (p.flags & 1u) != 0, sg8, dev);  // (flags bit 0: integrated)
+  return batch_default_kind(p.deviceId, (p.flags & 1u) != 0, sg8);  // (flags bit 0: integrated)
 }
 struct BatchFns {
   struct ListDesc { ze_structure_type_t stype; const void* pNext; uint32_t ordinal, flags; };
@@ -2189,7 +2186,7 @@ struct ClRt {
       //  batch_default_for, on Windows and Linux. Until 2026-11-21 (release .21.06) this line was Windows-only, so
       //  .21.05's Linux default reached only a split model's other GPUs: one A750 stayed unbatched, hakangit, #72)
       // (only from GPU 0's own engine: a layer split's stage on another kind reads its own sg8 here)
-      if (zrt::dev0.batch_def < 0 && zrt::D().dev == zrt::dev0.dev) zrt::dev0.batch_def = have0 ? zrt::batch_default_kind(p0.deviceId, (p0.flags & 1u) != 0, sg8, zrt::dev0.dev) : 0;
+      if (zrt::dev0.batch_def < 0 && zrt::D().dev == zrt::dev0.dev) zrt::dev0.batch_def = have0 ? zrt::batch_default_kind(p0.deviceId, (p0.flags & 1u) != 0, sg8) : 0;
     }
     {  // CL_DEVICE_EXTENSIONS: DPAS from OpenCL C (Engine::xmx_check decides whether it is used); ARC_NO_XMX=1: off
       std::string ext(16384, '\0');
