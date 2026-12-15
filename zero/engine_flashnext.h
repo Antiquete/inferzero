@@ -171,6 +171,14 @@
       a.ldc = ldc, a.T = T, a.Mp = Mp, a.tiles_from = 0;
       linear_f32("hc_gemm_f32", a);
     };
+    // (hco_ = the mean over the streams of xn * sigmoid(gate), and its int8 rows; fused: hco_ holds it, the rows only)
+    auto gate_mean = [&](bool fused) {
+      cl_kernel k = kernel("ops", chunk_grf(T) + (fused ? "-DHC_MEAN" : ""), "hc_gate_mean_quant");
+      int e = E, hc = HC, mm = Mp, tt = T, a32 = act32;
+      set_args(k, 0, hc_xn_, hc_gate_, e, hc, mm, tt, hco_, aq_, asc_, absum_, a32);
+      size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
+      run("hc_mix", k, 2, gws, lws);
+    };
     if (w8) {
       static bool w8_logged = false;
       if (!w8_logged) {
@@ -188,29 +196,51 @@
         }
         linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, false);
       }
-      for (int pass = 0; pass < npass; ++pass) {
+      // (one pass of the up projection's int8 rows: the values, or with pass 1 their rounding residual)
+      auto lo_quant = [&](int pass, cl_mem aq, cl_mem asc, cl_mem absum) {
         cl_kernel k = kernel("ops", "", pass ? "hc_lo_quant_res" : "hc_lo_quant");
         int lr = LR, ld = LD, kp = KP, hc = HC, mm = Mp, tt = T, a32 = 0;
-        set_args(k, 0, hc_lo_, lr, ld, kp, hc, mm, tt, aq_, asc_, absum_, a32);
+        set_args(k, 0, hc_lo_, lr, ld, kp, hc, mm, tt, aq, asc, absum, a32);
         size_t gws[2] = {(size_t)16 * KP / 256, (size_t)Mp}, lws[2] = {16, 1};
         run("hc_lo", k, 2, gws, lws);
-        if (up.type == GGML_Q8_0) {
-          linear("hc_up", up, Mp, hc_gate_, W, 0, pass, false);
-        } else {
-          cl_kernel kq = kernel("ops", "-DHCF_ROWS=16", "hc_gemm_q8s");
-          int kk = KP, nn = W, lc = W, mm2 = Mp, ac = pass;
-          set_args(kq, 0, aq_, asc_, kk, up.raw, nn, hc_gate_, lc, mm2, ac);
-          size_t g2[2] = {(size_t)256 * ((W + 255) / 256), (size_t)(Mp + 15) / 16}, l2[2] = {256, 1};
-          run("hc_up", kq, 2, g2, l2);
+      };
+      auto up_mean = [&] {  // (the separate launches: each pass's up GEMM, then the gated mean)
+        for (int pass = 0; pass < npass; ++pass) {
+          lo_quant(pass, aq_, asc_, absum_);
+          if (up.type == GGML_Q8_0) {
+            linear("hc_up", up, Mp, hc_gate_, W, 0, pass, false);
+          } else {
+            cl_kernel kq = kernel("ops", "-DHCF_ROWS=16", "hc_gemm_q8s");
+            int kk = KP, nn = W, lc = W, mm2 = Mp, ac = pass;
+            set_args(kq, 0, aq_, asc_, kk, up.raw, nn, hc_gate_, lc, mm2, ac);
+            size_t g2[2] = {(size_t)256 * ((W + 255) / 256), (size_t)(Mp + 15) / 16}, l2[2] = {256, 1};
+            run("hc_up", kq, 2, g2, l2);
+          }
         }
-      }
+        gate_mean(false);
+      };
+      // (both in one launch, ARC_HC_UPMIX: zero/gemm/strategies/mixer.h. Its two passes' rows at once: where the model
+      //  has no two-pass layout, the residual's go behind the values', KP bytes a token in buffers of K = HC x E)
+      const HcUpmixPlan ux = plan_hc_upmix(up, KP, Mp);
+      int& ux_state = hc_upmix_state_[hc_upmix_key(up, ux)];
+      cl_kernel kx = ux.tm && ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
+      if (ux.tm && !kx) ux_state = -1;
+      if (!kx) return up_mean();
+      const size_t M = max_chunk;
+      const cl_mem a1 = from(aq_, q2mm_ ? q2_aq_ : M * KP), s1 = from(asc_, q2mm_ ? q2_sc_ : M * 4);
+      std::optional<zrt::LaunchReal> real_;  // (the first use's check, for real under runz --spill-dry: zero/clrt.h)
+      if (!ux_state) real_.emplace();
+      lo_quant(0, aq_, asc_, absum_);
+      if (!q2mm_) lo_quant(1, a1, s1, from(absum_, M * 32));
+      hc_upmix(kx, up, ux, Mp, aq_, asc_, a1, s1);
+      gate_mean(true);
+      if (!ux_state) hc_upmix_first_use(hc_upmix_key(up, ux), Mp, act32, up_mean);
+      return;
     } else if (f32_down) {
       gemm_f32(hc_xn_, HC * E, HC * E, 0, down, LD, hc_lo_, LD);
     } else
       linear("hc_down", down, Mp, hc_lo_, LD, 0, 0, act32);
-    if (w8) {
-      // (both projections done above)
-    } else if (f32_up) {
+    if (f32_up) {
       gemm_f32(hc_lo_, LD, KP, 1, up, W, hc_gate_, W);
     } else {
       {
@@ -230,13 +260,7 @@
         linear("hc_up", up, Mp, hc_gate_, W, 0, 1, act32);
       }
     }
-    {
-      cl_kernel k = kernel("ops", chunk_grf(T), "hc_gate_mean_quant");
-      int e = E, hc = HC, mm = Mp, tt = T, a32 = act32;
-      set_args(k, 0, hc_xn_, hc_gate_, e, hc, mm, tt, hco_, aq_, asc_, absum_, a32);
-      size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
-      run("hc_mix", k, 2, gws, lws);
-    }
+    gate_mean(false);
   }
   // x_ streams += 2 sigmoid(inject / hc_n) * block output (hco_), inject = columns hc_lr.. of hc_lo_ (row stride ld)
   // tag: 2 il + block, for the mixer after it (ARC_HC_RINV); -1 none
