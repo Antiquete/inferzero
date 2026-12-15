@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-16, after 2026.12.16.01 (unreleased)
+## 2026-12-16: released as 2026.12.16.02
 
 - **MTP drafting for Flash Next on a tensor split** (`--gpus N --mtp`, off by default; catduckgnaf, #199): on four Pro
   B50s in precise mode, code goes from 37.2 to 50.6 tok/s (+36 %) and prose from 37.2 to 39.7 (+6.6 %). On four cards
@@ -25,12 +25,13 @@
   spill. Nothing changes where the switches are not set. The output is the same bit for bit.
 - **A faster DeltaNet step for long prompts on the B-series, a switch to measure: `ARC_GDN_AHEAD=1`** (off by default),
   for the Qwen3.5 / 3.6 / 3.8 and Qwen4 models. It works out small matrix products ahead of the step that has to run in
-  order. Timed alone on a Pro B60, the step takes 25 % less time; for a whole Qwen4 prompt in fast mode that would be
-  about 2.7 %, not measured yet. The output is as accurate as before but not bit for bit, and it takes no extra VRAM.
-  The engine checks it at the start and keeps the old form if the results differ.
+  order. On a Pro B60, Qwen4's prompt in fast mode goes from 2,425 to 2,529 tok/s at 4K (+4.3 %) and from 2,191 to
+  2,225 at 16K (+1.6 %, with runs that swing about as much). The output is as accurate as before but
+  not bit for bit, and it takes no extra VRAM. The engine checks it at the start and keeps the old form if the results
+  differ.
 - **`pp_kit` times a third form of the DeltaNet** for B-series owners: the step that runs in order with 16 rows of the
-  state at a time instead of 8, so each value read from memory is used twice. It spills a little to memory on these
-  cards, so only the timing can say whether it wins. The engine does not use it: `bin\pp_kit.exe gdn`.
+  state at a time instead of 8, so each value read from memory is used twice. On a Pro B60 it is slower
+  than the 8-row form, 9.30 ms against 6.97, so the engine does not use it.
 - **`pp_kit attn`: the fast mode's sparse attention in new forms to time**, for owners of B-series cards and the
   B390 (`bin\pp_kit.exe attn`, no model needed). It times today's kernel, the same kernel with its sums on the GPU's
   XMX units (the same output bit for bit), and the XMX attention of the other models taught to skip the keys a token
@@ -99,12 +100,6 @@
   generation +4.7 % on a Qwen3.5-type 35B MoE (86.1 -> 90.1 tok/s) and +5.0 % on Qwen4 35B-A3B (53.9 -> 56.6); a
   512-token prompt +3.2 % and +1.8 %. We measured no loss of accuracy on simulated splits. Flash Next is unchanged: its
   shared expert has a width the split doesn't take.
-- **Flash Next (`qwen4exp`) MTP drafting on the tensor split (`--gpus N --mtp`, opt-in)** (catduckgnaf, #135): GPU
-  0 now runs Flash Next's standalone (`--mtp-model`) or bundled MTP layer (including QSA attention) and the head's
-  mixer while each shard scores its vocabulary slice, keeping the fit check and single-warning fallback when GPU 0
-  lacks room. On 4 Pro B50s (precise mode, warmed A B B A, 128 tokens): code +36.1 % (37.2 -> 50.6 tok/s, 75.7 %
-  accepted), prose +6.6 % (37.2 -> 39.7 tok/s, 50.4 % accepted). Also sizes `fa_cnt_` and MTP KV geometry using the
-  unsplit head counts on sharded attention.
 - **An option for MoE models that don't fit the card, `ARC_W8_RESIDENT=0`, off by default** (rwbautech-coder, #186):
   more experts stay on the card, the same output. An A770 with Qwen4 35B-A3B in a session of 24 requests: 17 % fewer
   expert reads, +3 % generation; the first answer after a start is 1.5-2 s slower. One GPU; not Gemma, DeepSeek-V4.1 or
