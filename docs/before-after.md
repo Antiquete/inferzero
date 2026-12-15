@@ -99,7 +99,8 @@ That property is what every speed change is held to:
   - The likely cause, from reading the compiled kernels (ocloc 26.40), not yet confirmed on a card: the int8 rows
     of the mean are made again from the stored mean, and there the compiler folded another product into the residual's
     subtraction than in the full kernel on bmg-g21 / bmg-g31 / lnl-m / ptl-h. Fast mode keeps no residual, so it
-    matched. With the mean stored again, as the full kernel does, the fold is the same; on mtl-h / arl-h / dg2-g10 it was the same before.
+    matched. With the mean stored again, as the full kernel does, the fold is the same; on mtl-h / arl-h / dg2-g10
+    it was the same before.
   - The fused norm is now the default only in the mixers whose `hc_upmix` reads the streams; elsewhere the combine and
     the norm run on their own. `ARC_HC_CNORM=1` still forces it everywhere.
   - Check on the laptop's 125H, Qwen4 UD-IQ4_XS, 480 tokens and 4 steps, fast and precise: the same logits by default,
