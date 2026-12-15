@@ -1,6 +1,7 @@
 // bench/pp_kit.cpp's third part: the fast mode's sparse prompt attention (QSA) of Qwen4 35B-A3B. attn_q8 -DQSA as the
 // engine runs it, the same with its integer sums on XMX (attn_x.cl, bit for bit), attn_fx with the mask
-// (bench/pp_kit_attn.cl) and, for scale, attn_fx over every key; and the block scores at 8 / 16 rows a work-group
+// (bench/pp_kit_attn.cl) and, for scale, attn_fx over every key, as the engine has it and with its sub-group number the
+// same in every lane by construction (fx_uniform); and the block scores at 8 / 16 rows a work-group
 // (ARC_QSA_RT). A part of that file.
 #pragma once
 
@@ -123,6 +124,18 @@ struct Qsa {  // one layer's inputs: M rows at positions p0 .., nkv KV heads of 
   }
 };
 
+// attn_fx with its sub-group number read through a shuffle from lane 0, as attn_fxq does: the compiler then knows that
+// it is one value for the 16 lanes. That took attn_fxq's last spilled bytes away (ocloc 26.40); whether it takes the
+// 2.1-2.5 KB that attn_fx spills with the Windows drivers (#117), and whether that is any faster, a card has to say
+static std::string fx_uniform(std::string s) {
+  const std::string was = "sg = lid / 16, lane = lid % 16;",
+                    now = "sg = intel_sub_group_shuffle(lid / 16, 0), lane = get_sub_group_local_id();";
+  const size_t at = s.find(was);
+  if (at == std::string::npos || s.find(was, at + 1) != std::string::npos)
+    throw std::runtime_error("pp_kit: attn_fx.cl's sub-group number is not where this tool looks for it");
+  return s.replace(at, was.size(), now);
+}
+
 static bool attn_part(ClRt& cl, bool emu) {
   // (the ops parts in the engine's order, zero/clrt.h KernelParts::kOps, up to the kernel's own)
   auto part = [](const char* f) { return read_file(std::string("zero/kernels/") + f) + "\n"; };
@@ -133,21 +146,25 @@ static bool attn_part(ClRt& cl, bool emu) {
   const std::string dq = std::string(kBase) + " -DHPG=8 -DHS=4 -DTPW=16 -DSB=1 -DQSA -DQR=4";
   const std::string dx = std::string(kBase) + " -DHD=256 -DHPG=8 -DQR=4" + e;
   enum { Q8, FXQ, FX };
-  struct Form { const char* name; int kind; bool pf; int nt, nh; cl_kernel k; };
-  const std::string fxs = tile + read_file("bench/pp_kit_attn.cl") + "\n", fxa = fxs + part("attn_fx.cl");
-  auto fx = [&](int nt, int nh, bool pf, bool masked) {
+  // (twin: the form whose output this one must give bit for bit, by its place in the list; -1 none)
+  struct Form { const char* name; int kind; bool pf; int nt, nh; cl_kernel k; int twin = -1; };
+  const std::string fxs = tile + read_file("bench/pp_kit_attn.cl") + "\n", fxa = fxs + part("attn_fx.cl"),
+                    fxu = fxs + fx_uniform(part("attn_fx.cl"));
+  auto fx = [&](int nt, int nh, bool pf, bool masked, bool uniform = false) {
     const std::string d = dx + " -DNT=" + std::to_string(nt) + " -DNH=" + std::to_string(nh) + (pf ? " -DFX_PF" : "");
-    return cl.kernel(cl.build(masked ? fxs : fxa, d), masked ? "attn_fxq" : "attn_fx");
+    return cl.kernel(cl.build(masked ? fxs : uniform ? fxu : fxa, d), masked ? "attn_fxq" : "attn_fx");
   };
   std::vector<Form> forms = {
       {"attn_q8 (the engine)", Q8, false, 16, 2, cl.kernel(cl.build(q8, dq), "attn_q8")},
       {"attn_q8, XMX sums", Q8, false, 16, 2,
-       cl.kernel(cl.build(tile + part("attn_x.cl") + q8, dq + " -DATTN_XMX" + e), "attn_q8")},
+       cl.kernel(cl.build(tile + part("attn_x.cl") + q8, dq + " -DATTN_XMX" + e), "attn_q8"), 0},
       {"attn_fx, mask, 16 x 2", FXQ, true, 16, 2, fx(16, 2, true, true)},
       {"attn_fx, mask, 32 x 1", FXQ, true, 32, 1, fx(32, 1, true, true)},
       {"  16 x 2, no prefetch", FXQ, false, 16, 2, fx(16, 2, false, true)},
       {"attn_fx, all keys, 16 x 2", FX, true, 16, 2, fx(16, 2, true, false)},
-      {"attn_fx, all keys, 32 x 1", FX, true, 32, 1, fx(32, 1, true, false)}};
+      {"  16 x 2, uniform number", FX, true, 16, 2, fx(16, 2, true, false, true), 5},
+      {"attn_fx, all keys, 32 x 1", FX, true, 32, 1, fx(32, 1, true, false)},
+      {"  32 x 1, uniform number", FX, true, 32, 1, fx(32, 1, true, false, true), 7}};
   printf("\n== sparse attention of a prompt chunk (Qwen4 35B-A3B, fast mode): spill bytes:");
   for (const Form& f : forms) printf(" %zu", cl.spill_bytes(f.k));
   printf(" (the forms in the order below)\n");
@@ -217,7 +234,7 @@ static bool attn_part(ClRt& cl, bool emu) {
   }
   const std::vector<double> rule = d.rule(false), every = d.rule(true);
   Bufs b = make(d);
-  std::vector<float> first;
+  std::vector<std::vector<float>> outs;
   printf("check: %zu (row, key) pairs, %zu of them to be seen; then the outputs against the exact rule\n", pairs, seen);
   for (size_t fi = 0; fi < forms.size(); ++fi) {
     run(forms[fi], d, b);
@@ -228,12 +245,13 @@ static bool attn_part(ClRt& cl, bool emu) {
       worst = std::isfinite(o[i]) ? std::max(worst, std::fabs(o[i] - r[i])) : INFINITY;
       big = std::max(big, std::fabs(r[i]));
     }
-    if (!fi) first = o;
-    const bool same = fi != 1 || memcmp(first.data(), o.data(), o.size() * 4) == 0;
+    const int twin = forms[fi].twin;
+    const bool same = twin < 0 || memcmp(outs[twin].data(), o.data(), o.size() * 4) == 0;
+    outs.push_back(o);
     const bool fine = bad[fi] == 0 && worst / big < 2e-2 && same;
     ok = ok && fine;
     printf("  %-26s %d keys wrong, outputs within %.1e of the largest%s  %s\n", forms[fi].name, bad[fi], worst / big,
-           fi != 1 ? "" : same ? ", bit for bit the engine's" : ", NOT the engine's bits", fine ? "ok" : "WRONG");
+           twin < 0 ? "" : same ? ", bit for bit the engine's form" : ", NOT the engine's bits", fine ? "ok" : "WRONG");
   }
   drop(b);
   if (!ok) {
