@@ -1,8 +1,7 @@
 // Three questions about a long prompt on a discrete card, answered in a few minutes without a model (QUEUE: Qwen4's
 // prompt on one B70). Synthetic data; every form is checked before it is timed.
 //   gdn   the DeltaNet of a prompt chunk: gdn_recur (the engine's) against zero/kernels/gdn_ahead.cl, whose small
-//         products are made ahead in launches of their own. Both against the rule in double on the CPU;
-//         and its state step with 16 state rows a sub-group instead of 8 (bench/pp_kit_gdn16.cl)
+//         products are made ahead in launches of their own. Both against the rule in double on the CPU
 //   moe   a layer's gate experts on XMX: gemm.cl's 16-slot tiles (the engine's) against tiles of 16 / 32 / 64 slots
 //         that read the weights once a tile, over the slot counts of a Qwen4 prompt chunk
 //   attn  the fast mode's sparse attention (QSA): attn_q8 (the engine's) against its XMX sums and against attn_fx with
@@ -98,11 +97,9 @@ static double rel_err(const std::vector<float>& a, const std::vector<double>& re
 static bool gdn_part(ClRt& cl, bool emu) {
   const bool sg8 = !getenv("PK_SG16");
   const std::string defs = std::string(kBase) + " -DFUSE_GATES";
-  const std::string src = read_file("zero/kernels/gemm/tile.h.cl") + read_file("zero/kernels/gdn_ahead.cl") +
-                          read_file("bench/pp_kit_gdn16.cl");
+  const std::string src = read_file("zero/kernels/gemm/tile.h.cl") + read_file("zero/kernels/gdn_ahead.cl");
   cl_program pn = cl.build(src, std::string(kBase) + (emu ? " -DGDN_XMX_EMU" : ""));
-  cl_kernel kkq = cl.kernel(pn, "gdn_kq"), kabt = cl.kernel(pn, "gdn_abt"), kst = cl.kernel(pn, "gdn_state"),
-            kst16 = cl.kernel(pn, "gdn_state16");
+  cl_kernel kkq = cl.kernel(pn, "gdn_kq"), kabt = cl.kernel(pn, "gdn_abt"), kst = cl.kernel(pn, "gdn_state");
   // (gdn_recur at the lanes the engine gives it: 8 where the GPU has them, else 16)
   size_t sizes[8] = {}, got = 0;
   clGetDeviceInfo(cl.device, CL_DEVICE_SUB_GROUP_SIZES_INTEL, sizeof(sizes), sizes, &got);
@@ -110,8 +107,8 @@ static bool gdn_part(ClRt& cl, bool emu) {
   for (size_t i = 0; i < got / sizeof(size_t); ++i) has8 = has8 || sizes[i] == 8;
   cl_program p0 = cl.build(read_file("zero/kernels/ops.cl"), defs + (has8 && sg8 ? "" : " -DNO_SG8"));
   cl_kernel k0 = cl.kernel(p0, "gdn_recur");
-  printf("\n== DeltaNet: spill bytes: gdn_recur %zu, gdn_kq %zu, gdn_abt %zu, gdn_state %zu, gdn_state16 %zu\n",
-         cl.spill_bytes(k0), cl.spill_bytes(kkq), cl.spill_bytes(kabt), cl.spill_bytes(kst), cl.spill_bytes(kst16));
+  printf("\n== DeltaNet: spill bytes: gdn_recur %zu, gdn_kq %zu, gdn_abt %zu, gdn_state %zu\n",
+         cl.spill_bytes(k0), cl.spill_bytes(kkq), cl.spill_bytes(kabt), cl.spill_bytes(kst));
 
   bool ok = true;
   auto go = [&](const Gdn& d, int seg, int iters, bool check) {
@@ -128,7 +125,7 @@ static bool gdn_part(ClRt& cl, bool emu) {
     std::vector<double> ro, rs;
     if (check) d.reference(ro, rs);
     auto best = [](const std::vector<double>& v) { return *std::min_element(v.begin(), v.end()); };
-    for (int form = 0; form < 3; ++form) {  // (2: the state step with 16 rows a sub-group)
+    for (int form = 0; form < 2; ++form) {
       std::vector<double> tot, part[3];
       for (int it = 0; it <= iters; ++it) {
         if (check)
@@ -142,12 +139,10 @@ static bool gdn_part(ClRt& cl, bool emu) {
             const int t = std::min(seg, d.T - c0), nb = (t + 31) / 32;
             set_args(kkq, 0, bx, d.C, d.nk, c0, t, nb, bkq);
             set_args(kabt, 0, bx, d.C, d.nk, d.nv, c0, t, nb, bkq, bab, bdt, bsa, babt);
-            cl_kernel ks = form == 2 ? kst16 : kst;
-            const size_t wg = form == 2 ? 128 : 256;
-            set_args(ks, 0, bx, d.C, d.nk, d.nv, c0, t, nb, bkq, babt, bS, bo);
+            set_args(kst, 0, bx, d.C, d.nk, d.nv, c0, t, nb, bkq, babt, bS, bo);
             ev.push_back(enqueue(cl, {"gdn_kq", kkq, 1, {(size_t)d.nk * nb * 16, 0}, {16, 0}}));
             ev.push_back(enqueue(cl, {"gdn_abt", kabt, 1, {(size_t)d.nv * nb * 16, 0}, {16, 0}}));
-            ev.push_back(enqueue(cl, {"gdn_state", ks, 1, {(size_t)d.nv * wg, 0}, {wg, 0}}));
+            ev.push_back(enqueue(cl, {"gdn_state", kst, 1, {(size_t)d.nv * 256, 0}, {256, 0}}));
           }
         }
         CL_CHECK(clFinish(cl.queue));
@@ -169,14 +164,14 @@ static bool gdn_part(ClRt& cl, bool emu) {
         ok = ok && fine;
         printf("check, %d tokens in pieces of %d, %-9s: outputs %.1e, state %.1e of their size from the "
                "exact rule  %s\n",
-               d.T, form ? seg : d.T, form == 2 ? "new, 16" : form ? "new" : "gdn_recur",
+               d.T, form ? seg : d.T, form ? "new" : "gdn_recur",
                eo, es, fine ? "ok" : "WRONG");
       } else if (form == 0) {
         printf("gdn_recur                     %8.2f ms  (best %.2f)\n", median(tot), best(tot));
       } else {
         printf("%-12s pieces of %-5d %9.2f ms  (best %.2f): kq %.2f + abt %.2f + state %.2f; "
                "%.0f MiB of buffers\n",
-               form == 2 ? "new, 16 rows" : "new", seg, median(tot), best(tot), median(part[0]), median(part[1]),
+               "new", seg, median(tot), best(tot), median(part[0]), median(part[1]),
                median(part[2]), (double)(kqb + abb) / 1048576.0);
       }
     }

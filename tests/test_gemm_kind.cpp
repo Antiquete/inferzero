@@ -65,6 +65,10 @@ int main() {
           d(K::Xe3LPG, 0).moe_rg_fold && d(K::Xe3LPG, 0).moe_rg_kq && d(K::Xe3LPG, 0).hc_upmix &&
           !d(K::Xe2LPG, 0).moe_rg_xmx && !d(K::Xe2LPG, 0).moe_rg_fold && !d(K::XeLPG, 896).moe_rg_xmx &&
           !d(K::XeLPG, 896).moe_rg_fold && !d(K::XeHPG, 4096).moe_rg_xmx);
+  def("the DeltaNet's products made ahead on the B-series only, in pieces of 2,048",
+      d(K::Xe2HPG, 1280).gdn_ahead == 2048 && d(K::Xe2HPG, 2048).gdn_ahead == 2048 && !d(K::Xe3LPG, 0).gdn_ahead &&
+          !d(K::Xe2LPG, 0).gdn_ahead && !d(K::XeHPG, 4096).gdn_ahead && !d(K::XeLPG, 896).gdn_ahead &&
+          !d(K::XeLPGPlus, 1024).gdn_ahead && !d(K::XeLP, 0).gdn_ahead && !d(K::XeHPC, 0).gdn_ahead);
   def("2 rows on Alchemist only", d(K::XeHPG, 4096).gemv_v_rows == 2 && d(K::Xe2HPG, 1280).gemv_v_rows == 0 &&
                                       d(K::XeLPG, 896).gemv_v_rows == 0);
   def("the one-token GEMV at 256 on the 140T only",

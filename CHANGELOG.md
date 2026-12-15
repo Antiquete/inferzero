@@ -1,5 +1,17 @@
 # Changelog
 
+## after 2026.12.16.02 (unreleased)
+
+- **Long prompts are a little faster on the B-series: `ARC_GDN_AHEAD` is on by default** for the Qwen3.5 / 3.6 / 3.8
+  models and Qwen4. On a Pro B60, Qwen4's prompt in fast mode goes from 2,425 to 2,529 tok/s at 4K (+4.3 %) and from
+  2,191 to 2,225 at 16K (+1.6 %, with runs that swing about as much).
+  - **The output's last bits change on the B-series.** With the same prompt and settings, a long answer may take another
+    turn than in the last release. It is as accurate as before: checked against the exact model on Qwen4, the Qwen3.8
+    27B, the Qwen3.6 35B and the Qwen3.5 4B. `ARC_GDN_AHEAD=0` brings the old form and its output back.
+  - Flash Next keeps the old form: its accuracy was not checked with the new one. `ARC_GDN_AHEAD=1` turns it on there.
+  - Other GPUs: nothing changes.
+- **`pp_kit gdn` no longer times the form with 16 rows at a time**, which was slower on a Pro B60.
+
 ## 2026-12-16: released as 2026.12.16.02
 
 - **MTP drafting for Flash Next on a tensor split** (`--gpus N --mtp`, off by default; catduckgnaf, #199): on four Pro

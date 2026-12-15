@@ -80,6 +80,41 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the DeltaNet's products made ahead (`ARC_GDN_AHEAD`) on by default on the B-series**
+  (`zero/gemm/kind_defaults.h` `gdn_ahead`, `zero/xe2/engine_xe2.h`), KL-checked, **not bit for bit**:
+  - A Pro B60 (skipzx-lab, #121, driver 26.40.40196.8), Qwen4 35B-A3B GSQ-RCO Q2_K_XL, fast mode, tok/s, the order off /
+    on / on / off, two runs each:
+
+    | | off | on | on | off | means |
+    |---|---|---|---|---|---|
+    | pp4096 | 2,449.1 / 2,450.8 | 2,545.5 / 2,552.8 | 2,528.7 / 2,487.4 | 2,415.4 / 2,384.6 | 2,425.0 -> 2,528.6, +4.3 % |
+    | pp16384 | 2,203.9 / 2,207.2 | 2,196.1 / 2,205.0 | 2,249.7 / 2,250.6 | 2,174.9 / 2,178.6 | 2,191.2 -> 2,225.4, +1.6 % |
+
+    At 16K the first pair shows no gain; the runs swing about as much as the difference.
+  - KL against f32, Qwen3.8 27B GSQ-RCO IQ3_S, the five texts and 2,400 positions of the opt-in's entry, the laptop's
+    125H with DPAS emulated:
+
+    | | `gdn_recur` | `ARC_GDN_AHEAD=1` | `gdn_chunk` (the control) |
+    |---|---|---|---|
+    | mean, the largest | 0.00056, 0.0219 | 0.00059, 0.0221 | 0.00057, 0.0179 |
+    | the same top token, without near-ties | 99.8 % | 100.0 % (2,293 of 2,294) | 99.9 % |
+
+    Each text alone is 0.00001-0.00007 higher with it on; `gdn_chunk`'s texts move by -0.00011 to +0.00007.
+  - The default goes by what was checked: Qwen3.5 / 3.6 / 3.8 (`qwen35`, `qwen35moe`) and Qwen4. **Flash Next was not
+    KL-checked** (no model file at hand), so it keeps `gdn_recur`, as would any DeltaNet model added later;
+    `ARC_GDN_AHEAD=1` turns it on there. `=0`, or `ARC_GDN_CHUNK` set, turns the default off.
+  - `=0` gives the former logits bit for bit (Qwen3.5 4B, a test build with the default on and DPAS emulated), and that
+    build's default gives those of `=1`. The laptop's own logits are main's.
+  - VRAM unchanged. Not run: Qwen4's precise mode and dense models' speed on a card, the B50, B65, B70, B570 and B580.
+- **2026-12-16, `pp_kit gdn`'s state step with 16 rows a sub-group: slower, removed** (`bench/pp_kit_gdn16.cl`; the same
+  Pro B60, one layer of 8,192 tokens, no spills). `gdn_recur` took 9.30-9.31 ms each time:
+
+    | pieces of | 8,192 | 2,048 | 1,024 |
+    |---|---|---|---|
+    | 8 rows (the engine's) | 7.33 ms | 6.97 | 7.06 |
+    | 16 rows | 9.16 | 9.30 | 9.26 |
+
+    The state step alone: 4.45-4.89 ms with 8 rows, 6.73-6.75 with 16.
 - **2026-12-16, a two-pass model's prompt experts on XMX and folded by default on Xe3-LPG (`ARC_MOE_RG_XMX`,
   `ARC_MOE_RG_FOLD`)** (`zero/gemm/kind_defaults.h`), bit for bit:
   - Before: `moe_rg` with DP4a, a launch a pass. After: the B-series' defaults of 2026-12-08, its sums on XMX and both
@@ -160,7 +195,7 @@ That property is what every speed change is held to:
     order, with no waiting for T). Pieces of 2,048 tokens with `1`; another multiple of 32 as the switch's value.
   - One layer of 8,192 tokens on a Pro B60 (#121, `bench/pp_kit`, no model, no spills): `gdn_recur` 9.31 ms; pieces of
     2,048 6.98 (-25 %), of 1,024 7.08, one piece 7.35. `gdn_recur` is 10.9 % of its fast prompt, so about 2.7 % of the
-    prompt is expected. Not measured in the engine yet.
+    prompt is expected. Measured in the engine later that day: the entry of the B-series default, above.
   - KL against f32, Qwen4 35B-A3B UD-IQ4_XS, five texts of 480 tokens (prose, code, USAGE.md, a technical text, web UI
     code), 2,400 positions, the laptop's 125H with DPAS emulated; `gdn_chunk` (`ARC_GDN_CHUNK=1`) is the control,
     another form that only rounds differently. Mean, the largest, the same top token without near-ties:
@@ -183,8 +218,8 @@ That property is what every speed change is held to:
   - Other models, 480 tokens each, KL off -> on: Qwen3.6 35B UD-IQ4_XS 0.0042 -> 0.0050, on two simulated GPUs 0.0047 ->
     0.0052; Qwen3.5 4B UD-Q4_K_XL 0.0017 -> 0.0018; the same top token unchanged (98.3, 98.5 and 99.8 %). Qwen4 precise,
     48 tokens with `--mtp`: the same text as without it.
-  - Not run: real XMX in the engine, the Qwen3.8 27B, Flash Next, real cards in a split. Batched passes and verification
-    rows keep `gdn_recur`.
+  - Not run here: Flash Next, real cards in a split (the Qwen3.8 27B and a Pro B60: the default's entry, above).
+    Batched passes and verification rows keep `gdn_recur`.
 - **2026-12-15, MTP drafting on a layer split (`--gpus N --split layer --mtp`, opt-in; lact-lab, #203, #161)**
   (`zero/mgpu/engine_pp.h`, `zero/engine_drafters.h`, `zero/runz.cpp`):
   - Before: a layer split decoded plainly, with a line that said so. After: the last stage (GPU 0) holds the MTP block

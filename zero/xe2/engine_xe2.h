@@ -631,19 +631,30 @@
   // ---- the DeltaNet of a prompt chunk with its small products made ahead (ARC_GDN_AHEAD, zero/kernels/gdn_ahead.cl;
   // 16-lane XMX, ARC_GDN_XEMU emulates it): three launches for each piece of so many tokens, 1 = 2,048 (a Pro B60, one
   // layer of 8,192 tokens by bench/pp_kit: gdn_recur 9.31 ms, pieces of 2,048 6.98, 1,024 7.08, 8,192 7.35; #121).
-  // Off by default: not bit for bit gdn_recur's (the sums in another order), KL-checked. Checked at start as gdnx_
+  // The kind's default (gemm::KindEntry::gdn_ahead, the B-series since 2026-12-16), =0 off: not bit for bit gdn_recur's
+  // (the sums in another order), KL-checked. Checked at start as gdnx_
   static constexpr int kGdnAheadMin = 256;
   static constexpr size_t kGdnaKq = 12288 * 4, kGdnaAb = 2176 * 4;  // (bytes a block of 32 tokens: KQ_REC, AB_REC)
   std::string gdna_src_;
   bool gdna_ = false;
-  static int gdn_ahead() {
+  // (ARC_GDN_AHEAD: the piece's tokens, 0 off, -1 not set)
+  static int gdn_ahead_env() {
     static const int n = [] {
-      const int v = getenv("ARC_GDN_AHEAD") ? atoi(getenv("ARC_GDN_AHEAD")) : 0;
+      if (!getenv("ARC_GDN_AHEAD")) return -1;
+      const int v = atoi(getenv("ARC_GDN_AHEAD"));
       if (v == 0 || (v >= 64 && v % 32 == 0)) return v;
       if (v != 1) zlog::eprintf("inferzero: ARC_GDN_AHEAD=%d: not a multiple of 32 from 64 up: 2048\n", v);
       return 2048;
     }();
     return n;
+  }
+  // The default is for the models whose KL was checked with it: the Qwen3.5 / 3.6 / 3.8 family and Qwen4. Flash Next,
+  // and any DeltaNet model added later, keeps gdn_recur until its KL is run. Not where ARC_GDN_CHUNK asks for another
+  int gdn_ahead() const {
+    const int env = gdn_ahead_env();
+    if (env >= 0) return env;
+    const bool checked = hp.arch == "qwen35" || hp.arch == "qwen35moe" || hp.qwen4;
+    return checked && !gdn_chunk_on() ? gemm_defaults().gdn_ahead : 0;
   }
   std::string gdna_defs() const {
     return std::string("-cl-intel-256-GRF-per-thread") + (gdn_xemu() ? " -DGDN_XMX_EMU" : "");
@@ -675,8 +686,9 @@
   void gdna_init() {
     if (!gdn_ahead()) return;
     if (!(gdn_xemu() || (cl_.xmx && !cl_.sg8))) {
-      static std::once_flag said;
-      std::call_once(said, [] { zlog::eprintf("inferzero: ARC_GDN_AHEAD needs 16-lane XMX: gdn_recur\n"); });
+      static std::once_flag said;  // (said where asked for; the default is only not taken)
+      if (gdn_ahead_env() > 0)
+        std::call_once(said, [] { zlog::eprintf("inferzero: ARC_GDN_AHEAD needs 16-lane XMX: gdn_recur\n"); });
       return;
     }
     static std::mutex mu;
