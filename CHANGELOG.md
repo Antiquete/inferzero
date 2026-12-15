@@ -2,6 +2,10 @@
 
 ## 2026-12-16, after 2026.12.16.01 (unreleased)
 
+- **A register switch set to 128 now really keeps 128** (`ARC_GEMM_GRF=128`, `ARC_MOE_GRF=128` and the other kernel
+  families' switches). Where such a kernel spilled to memory, the engine quietly built it again with 256 registers, so a
+  test of 128 against 256 compared 256 with itself (seen on a Pro B50, #124). It now stays at 128 and the log names the
+  spill. Nothing changes where the switches are not set. The output is the same bit for bit.
 - **A faster DeltaNet step for long prompts on the B-series, a switch to measure: `ARC_GDN_AHEAD=1`** (off by default),
   for the Qwen3.5 / 3.6 / 3.8 and Qwen4 models. It works out small matrix products ahead of the step that has to run in
   order. Timed alone on a Pro B60, the step takes 25 % less time; for a whole Qwen4 prompt in fast mode that would be
