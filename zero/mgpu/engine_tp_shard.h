@@ -120,15 +120,18 @@
     const auto& w = tp_weights(N);
     return w.empty() ? "even (default)" : std::string(getenv("ARC_TP_WEIGHTS"));
   }
+  // rank r's even share of `total` in whole units, without consulting ARC_TP_WEIGHTS.
+  static TpRange tp_even_range(int64_t total, int64_t unit, int N, int r) {
+    const int64_t units = total / unit;
+    const int64_t base = units / N, extra = units % N;
+    const int64_t b = r * base + std::min<int64_t>(r, extra), e = b + base + (r < extra ? 1 : 0);
+    return {b * unit, e * unit};
+  }
   // rank r's part of `total` in whole units. Without weights, retain the historical partition bit for bit.
   static TpRange tp_range(int64_t total, int64_t unit, int N, int r) {
     const int64_t units = total / unit;
     const auto& weights = tp_weights(N);
-    if (weights.empty()) {
-      const int64_t base = units / N, extra = units % N;
-      const int64_t b = r * base + std::min<int64_t>(r, extra), e = b + base + (r < extra ? 1 : 0);
-      return {b * unit, e * unit};
-    }
+    if (weights.empty()) return tp_even_range(total, unit, N, r);
     if (units < N) {
       LOG_ERR("ARC_TP_WEIGHTS cannot split %lld units across %d GPUs\n", (long long)units, N);
       throw std::runtime_error("weighted tensor split would leave a GPU without a unit");
@@ -288,11 +291,11 @@
       auto qsplit_ok = [&]() {
         if (nkv <= 0 || nkv >= N || hp.n_head % nkv) return false;
         for (int g = 0; g < nkv; ++g) {
-          const TpRange gp = tp_range(N, 1, nkv, g);
+          const TpRange gp = tp_even_range(N, 1, nkv, g);
           const int c = (int)(gp.second - gp.first);
           if (c < 1 || hpg_g < c) return false;
           for (int s = 0; s < c; ++s) {
-            const TpRange q = tp_range(hpg_g, 1, c, s);
+            const TpRange q = tp_even_range(hpg_g, 1, c, s);
             if (((q.second - q.first) * hp.head_dim) % 256) return false;
           }
         }
@@ -302,8 +305,9 @@
         tp_att_whole_ = false;
         tp_att_qsplit_ = true;
         int g = 0;
-        while (tp_range(N, 1, nkv, g).second <= r) ++g;
-        const TpRange gp = tp_range(N, 1, nkv, g), q = tp_range(hpg_g, 1, (int)(gp.second - gp.first), r - (int)gp.first);
+        while (tp_even_range(N, 1, nkv, g).second <= r) ++g;
+        const TpRange gp = tp_even_range(N, 1, nkv, g),
+                      q = tp_even_range(hpg_g, 1, (int)(gp.second - gp.first), r - (int)gp.first);
         tpq_ = {(int64_t)g * hpg_g + q.first, (int64_t)g * hpg_g + q.second};
         tpkv_ = {g, g + 1};
       }

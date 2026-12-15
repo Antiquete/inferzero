@@ -2,6 +2,9 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **`ARC_TP_ATT_QSPLIT=1` works together with `ARC_TP_WEIGHTS`** (catduckgnaf): the load threw before, because the
+  q-head split passed the weights list (one per GPU) to two divisions that are not over GPUs: the GPUs over the
+  kv-heads, and each kv-head's q-heads over its GPUs. Both now divide evenly, as without weights.
 - **Qwen4 reads prompts faster on Core Ultra 1xx laptops (Xe-LPG), the same output bit for bit**: two steps, +6.8 % and
   then +12 % in fast mode on a 4K prompt on a Core Ultra 5 125H, and +3.9 % in precise mode. Values that went through
   memory several times between small steps now stay on the chip, with no extra VRAM. Other GPUs keep the old forms
