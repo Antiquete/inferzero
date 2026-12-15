@@ -382,6 +382,7 @@ ARC_TP_PIPE	multi-GPU	no	kind	registry row
 ARC_TP_PIPE_PIECES	multi-GPU	no	docs	registry row
 ARC_TP_RG_GU	the experts	yes	kind	catalog + tuner
 ARC_TP_RS_MIN	multi-GPU	no	kind	registry row
+ARC_TP_SH_SPLIT	multi-GPU	no	docs	registry row
 ARC_TP_SIM	tests	no	kind,test	stays hidden: test / log / profile
 ARC_TP_STAGE_PRE	multi-GPU	no	docs	registry row
 ARC_TP_SUM	multi-GPU	no	kind	registry row

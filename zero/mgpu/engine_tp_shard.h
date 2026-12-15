@@ -56,11 +56,12 @@
   const std::vector<float>& batch_logits_host() const { return batch_logits_host_; }  // (rows of n_logits())
 
  private:
-  struct TpGlobal { int nk = 0, nv = 0, nh = 0, nkv = 0, ff = 0, vocab = 0; };
+  struct TpGlobal { int nk = 0, nv = 0, nh = 0, nkv = 0, ff = 0, ffs = 0, vocab = 0; };
   TpGlobal tpg_;
   using TpRange = std::pair<int64_t, int64_t>;
-  TpRange tpk_, tpkv_, tpf_, tpv_;  // this shard's k-heads, kv-heads, FFN columns, vocabulary rows: [begin, end)
+  TpRange tpk_, tpkv_, tpf_, tpf_sh_, tpv_;  // this shard's heads, FFN / shared-expert columns, vocabulary
   TpRange tpe_{0, 0};               // (MoE) this shard's routed experts
+  bool tp_sh_split_ = false;        // (ARC_TP_SH_SPLIT: shared expert columns divided by 256-column tiles)
   bool tp_att_whole_ = false;       // (attention layers whole on every shard: fewer kv-heads than GPUs)
   // (fewer kv-heads than GPUs, but the GPUs divide them evenly and each kv-head's q-heads too: each shard holds a part
   //  of one kv-head's q-heads, that kv-head's K / V in full (on N / kv-heads shards), wo's columns of its q-heads, and
@@ -176,15 +177,16 @@
   struct MtpDims {
     Engine& e;
     bool sw, was;
-    int nh, nkv, ff, nk, nv, di;
+    int nh, nkv, ff, ffs, nk, nv, di;
     explicit MtpDims(Engine& x)
         : e(x), sw(x.opt.tp_size > 1 && !x.mtp_tp_local_), was(x.mtp_tp_local_), nh(x.hp.n_head), nkv(x.hp.n_head_kv),
-          ff(x.hp.n_ff), nk(x.hp.ssm_nk), nv(x.hp.ssm_nv), di(x.hp.ssm_d_inner) {
+          ff(x.hp.n_ff), ffs(x.hp.n_ff_shexp), nk(x.hp.ssm_nk), nv(x.hp.ssm_nv), di(x.hp.ssm_d_inner) {
       if (!sw) return;
       e.mtp_tp_local_ = true;
       e.hp.n_head = e.tpg_.nh;
       e.hp.n_head_kv = e.tpg_.nkv;
       e.hp.n_ff = e.tpg_.ff;
+      e.hp.n_ff_shexp = e.tpg_.ffs;
       e.hp.ssm_nk = e.tpg_.nk;
       e.hp.ssm_nv = e.tpg_.nv;
       e.hp.ssm_d_inner = e.tpg_.nv * e.hp.ssm_d_state;
@@ -195,6 +197,7 @@
       e.hp.n_head = nh;
       e.hp.n_head_kv = nkv;
       e.hp.n_ff = ff;
+      e.hp.n_ff_shexp = ffs;
       e.hp.ssm_nk = nk;
       e.hp.ssm_nv = nv;
       e.hp.ssm_d_inner = di;
@@ -258,7 +261,7 @@
       throw std::runtime_error("multi-GPU (--gpus) runs Qwen3.5 / 3.6 / 3.8 models (dense, the 35B-A3B MoE, Flash Next) and DeepSeek-V4.1 only for now (this is " +
                                hp.arch + ")");
     if (r < 0 || r >= N) throw std::runtime_error("tensor parallel: bad rank");
-    tpg_ = {hp.ssm_nk, hp.ssm_nv, hp.n_head, hp.n_head_kv, hp.n_ff, hp.n_vocab};
+    tpg_ = {hp.ssm_nk, hp.ssm_nv, hp.n_head, hp.n_head_kv, hp.n_ff, hp.n_ff_shexp, hp.n_vocab};
     auto need = [&](bool ok, const char* what) {
       if (!ok)
         throw std::runtime_error("this model cannot be split over " + std::to_string(N) + " GPUs (" + what +
@@ -322,6 +325,20 @@
     }
     need(hp.n_vocab % 16 == 0 && hp.n_vocab / 16 >= N, "vocabulary");  // (each GPU some rows of it: MG8)
     tpk_ = tp_range(hp.ssm_nk, 2, N, r);
+    tpf_sh_ = {0, tpg_.ffs};
+    static const bool want_sh_split = getenv("ARC_TP_SH_SPLIT") && atoi(getenv("ARC_TP_SH_SPLIT")) != 0;
+    if (want_sh_split && moe && !hp.gemma && !hp.inkling && tpg_.ffs >= 512 && tpg_.ffs % 256 == 0) {
+      tp_sh_split_ = true;
+      tpf_sh_ = tp_range(tpg_.ffs, 256, N, r);
+      hp.n_ff_shexp = (int)(tpf_sh_.second - tpf_sh_.first);
+    }
+    if (want_sh_split) {
+      if (tp_sh_split_)
+        zlog::eprintf("inferzero: GPU %d of %d: shared expert columns %lld-%lld of %d\n", r, N,
+                      (long long)tpf_sh_.first, (long long)tpf_sh_.second, tpg_.ffs);
+      else
+        zlog::eprintf("inferzero: ARC_TP_SH_SPLIT left shared expert whole (width %d is unsupported)\n", tpg_.ffs);
+    }
     tpkv_ = tp_att_whole_ ? TpRange{0, hp.n_head_kv}
             : tp_att_kv_ ? TpRange{tp_att_idle_ ? 0 : r, tp_att_idle_ ? 1 : r + 1}
             : tp_att_qsplit_ ? tpkv_  // (set with tpq_ above)
@@ -386,7 +403,7 @@
   void tp_moe_combine(int T) {
     const int E = hp.n_embd;
     if (!tp_part_) tp_part_ = buf((size_t)max_chunk * E * 4);
-    int N = E, nu = hp.n_expert_used, shared = opt.tp_rank == 0 ? 1 : 0;
+    int N = E, nu = hp.n_expert_used, shared = tp_sh_split_ ? (hp.n_ff_shexp > 0 ? 1 : 0) : opt.tp_rank == 0 ? 1 : 0;
     set_args(k_tp_moe_combine_, 0, tp_part_, msh_, sgate_, my_, minv_, N, nu, shared);
     size_t gws[2] = {((size_t)E + 255) / 256 * 256, (size_t)T}, lws[2] = {256, 1};
     run("moe_combine", k_tp_moe_combine_, 2, gws, lws);
@@ -466,6 +483,11 @@
       if (s == "attn_k.weight" || s == "attn_v.weight") return tp_slice(t, {{g0 * hd, g1 * hd}}, {});
       if (s == "attn_output.weight") return tp_slice(t, {}, {{q0 * hd, q1 * hd}});
     }
+    if (il < hp.n_layer && tp_sh_split_) {
+      if (s == "ffn_gate_shexp.weight" || s == "ffn_up_shexp.weight")
+        return tp_slice(t, {{tpf_sh_.first, tpf_sh_.second}}, {});
+      if (s == "ffn_down_shexp.weight") return tp_slice(t, {}, {{tpf_sh_.first, tpf_sh_.second}});
+    }
     if (il <= hp.n_layer && !hp.moe) {
       const int64_t f0 = tpf_.first, f1 = tpf_.second;
       if (s == "ffn_gate.weight" || s == "ffn_up.weight") return tp_slice(t, {{f0, f1}}, {});
@@ -519,6 +541,9 @@
         return part(tpg_.nkv, 1);
       }
     }
+    if (tp_sh_split_ && il < hp.n_layer &&
+        (s == "ffn_gate_shexp.weight" || s == "ffn_up_shexp.weight" || s == "ffn_down_shexp.weight"))
+      return part(tpg_.ffs, 256);
     if (!hp.moe && (s == "ffn_gate.weight" || s == "ffn_up.weight" || s == "ffn_down.weight")) return part(tpg_.ff, 256);
     // (a rank's routed experts, tpe_'s range: runz's report only. plan_weights sizes a MoE model's experts by its own
     //  rules, so the plan's share, rank -1, stays 1 for them as before)
