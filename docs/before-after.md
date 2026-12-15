@@ -80,6 +80,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, the q-head split with a weighted tensor split (`ARC_TP_ATT_QSPLIT=1` + `ARC_TP_WEIGHTS`,
+  catduckgnaf, #205)** (`zero/mgpu/engine_tp_shard.h` `tp_even_range`):
+  - Before: the load stopped with "ARC_TP_WEIGHTS count does not match tensor split": the list, one weight a GPU, was
+    also read for two divisions that are not over the GPUs (the GPUs over the KV heads, a KV head's q heads over its
+    GPUs). After: those two divide evenly, the rest keeps the weights.
+  - Without weights: the same logits as before, the switch on and off (Qwen3.6 35B UD-IQ4_XS, three simulated GPUs).
+  - With `2,1,1` on three simulated GPUs, the same file, 480 tokens + 4 steps, KL against f32, prompt / decode path:
+    weights alone 0.0044 / 0.0053, with the q-head split 0.0043 / 0.0051; same top token 98.1 / 98.3 % and 97.6 /
+    98.7 %. Main's even split on this text: 98.3 / 97.8 %.
+  - Not run: GPUs of different kinds, the speed. VRAM: unchanged without both switches.
 - **2026-12-15, Qwen4's two mixer steps (`ARC_HC_UPMIX`, `ARC_HC_CNORM`) on by default on Alchemist and the B-series,
   and the precise mode's difference on a B580** (`zero/gemm/kind_defaults.h`, `zero/engine_flashnext.h` `hc_mix`,
   `zero/kernels/ops_flashnext.cl` `hc_gate_mean_quant -DHC_MEAN`), bit for bit:

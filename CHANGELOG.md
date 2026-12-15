@@ -2,6 +2,9 @@
 
 ## 2026-12-15, after 2026.12.15.01 (unreleased)
 
+- **Fixed: `ARC_TP_ATT_QSPLIT=1` together with `ARC_TP_WEIGHTS` stopped the load** (catduckgnaf, #205), on a model split
+  over unequal shares of three or more GPUs. The two work together now; without weights the output is the same bit for
+  bit.
 - **Qwen4 reads prompts faster on Arc B-series and Alchemist cards, the same output bit for bit**: the two steps that
   2026.12.15.01 turned on for Core Ultra 1xx laptops are now on there by default too. Measured by owners at 4K / 16K:
   a B580 +10.8 / +12.3 % in fast mode, an A770 +4.1 / +4.6 % in fast and +2.1 / +1.9 % in precise mode.
