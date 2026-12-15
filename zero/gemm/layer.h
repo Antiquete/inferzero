@@ -326,5 +326,6 @@ std::set<std::string> gemm_outside_;
 #include "strategies/gemv.h"  // (the GEMV strategies: one token, 2-8 rows, gate + up; zero/gemm/strategies/)
 #include "strategies/tile.h"  // (the W8 tile strategy of prompt chunks)
 #include "strategies/f32.h"  // (the f32 / BF16 strategy: f32_small)
+#include "strategies/mixer.h"  // (the HC mixers' up projection and gated mean in one launch: hc_upmix)
 #include "strategies/expert.h"  // (the expert strategy: a MoE layer's routes, tiles and kernels; ExpertTiles)
 #include "strategies/attn.h"  // (the attention strategy: the Qwen models' attention plan, ARC_ATTN_PLAN)
