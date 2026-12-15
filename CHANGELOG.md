@@ -12,7 +12,8 @@
   - Other GPUs: nothing changes.
 - **`pp_kit gdn` no longer times the form with 16 rows at a time**, which was slower on a Pro B60.
 - **Fixed: `pp_kit attn` stopped on B-series cards and the B390** with
-  "required subgroup size 8 ... unsupported" and OpenCL error -11, before it timed anything (skipzx-lab, #121). `pp_kit gdn` and `moe` were not affected.
+  "required subgroup size 8 ... unsupported" and OpenCL error -11, before it timed anything (skipzx-lab, #121).
+  `pp_kit gdn` and `moe` were not affected.
 - **Inkling 2 no longer reads a whole long prompt again when only its end changed** (skipzx-lab, #209): another question
   about the same document, or an agent's message that grows. The server keeps checkpoints of the model's state in RAM
   while it reads a long prompt, as it already does for Qwen4, and goes on from the last one before the change. With
