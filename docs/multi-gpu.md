@@ -318,8 +318,10 @@ fit in what is left of GPU 0's share, the run goes on without drafting and says 
 (29.1 -> 41.9 tok/s) and +39.5 % on a summary; the text the same with and without drafting. On a MoE model the
 verify pass routes to more experts per row: Ornith 35B-A3B lost 12-15 % at 3 drafts and gained up to 18 % at 1
 (`--mtp-drafts 1`). `ARC_MTP_TRACE=1` prints the placement and the draft ids per shard. **Qwen4-35B-A3B too since
-2026-12-14 (#183):** GPU 0 also runs the head's mixer over the streams and sends that one row. Flash Next's MTP head
-stays off on a split, with a line that says so (not tested there).
+2026-12-14 (#183):** GPU 0 also runs the head's mixer over the streams and sends that one row. **Flash Next too
+(`--gpus N --mtp`, opt-in, #135):** GPU 0 runs the standalone (`--mtp-model`) or bundled MTP layer (including QSA
+attention) and the head's mixer, with the same fit check and single-warning fallback. Four Pro B50s, precise mode,
+128 tokens, warmed A B B A: code +36.1 % (37.2 -> 50.6 tok/s), prose +6.6 % (37.2 -> 39.7 tok/s).
 
 DFlash2 drafting and the NPU are off in a split model. Copy drafting (`serverz --mtp --copy-draft`) works on
 the tensor split since 2026-12-10 (#140 by catduckgnaf): the drafts come from the context, so no drafter runs, and
@@ -512,8 +514,9 @@ in the same sum; a GPU without columns skips it. Three Pro B50s: generation +4.7
   - a 35B-A3B (Ornith) over 3 is 2.6 % slower with it than with `ARC_TP_ATT_KVSPLIT=1`, so it isn't for that model.
 - **Or by kv-head over the first GPUs (`ARC_TP_ATT_KVSPLIT=1`, 2026-12-02, opt-in, PR #112).** For more GPUs than
   kv-heads where the q-head split does not fit, as the 35B over 3: the first GPUs take one kv-head each with its
-  q-heads (2 GPUs read half the K / V each where 3 read all of it); the rest keep one kv-head's shape, weights and
-  cache but skip the attention and add zeros to the sum (10 more sums per token). Where both fit, the q-head split
+  q-heads (2 GPUs read half the K / V each where 3 read all of it); the rest keep one kv-head's shape but hold
+  neither the attention weights nor a KV cache (since 2026-12-15, #202: their room goes to the expert cache and
+  `--ctx auto`), skip the attention and add zeros to the sum (10 more sums per token). Where both fit, the q-head split
   is used. 3 Pro B50s, 35B-A3B: 64K prompt +11 % (1,660 -> 1,852 tok/s), generation 47-54 -> 61 tok/s, 0.57 GiB less
   per GPU; 4K prompt 3.5 % slower. Off it gives the same logits byte for byte. On: KL 0.0045, the same top token
   97.8 % of the time (near-ties left out), under the 98 % rule: so it stays off. Worth it for long prompts over 3
@@ -568,8 +571,9 @@ identical. Sums per token: 2 per layer over 2 GPUs (96), 84 over 3 or 4 (the att
 the 35B already has). Over 4 B60s each holds a quarter of the experts, which fits; over 2 the cache holds what fits of
 each half and streams the rest, as one GPU does with all of them.
 
-**Off in a split model:** Flash Next's MTP head (Qwen4's works, above), DFlash2 drafting (as for every split model),
-and the sums beside the next chunk (`ARC_TP_OVERLAP`, dense models only).
+**Off in a split model:** DFlash2 drafting (as for every split model) and the sums beside the next chunk
+(`ARC_TP_OVERLAP`, dense models only). Flash Next's MTP head runs opt-in with `--mtp` on GPU 0 (see "MTP drafting
+on the tensor split" above).
 
 **Cost left on every GPU:** the mixers are ~0.9 GB of Q8_0 per token read by each GPU (97 mixers of ~9 MB), as much as
 the routed experts of a token on one GPU; the next step for speed, if the B60s show it, is to divide each mixer's up

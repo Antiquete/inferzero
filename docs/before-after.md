@@ -80,6 +80,27 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, Flash Next's MTP head on the tensor split (`--gpus N --mtp`, opt-in; catduckgnaf, #199, #135)**
+  (`zero/mgpu/engine_tp_shard.h` `mtp_split_place`, `zero/engine_qwen.h`, `zero/engine_sessions.h` `kv_layers`,
+  `zero/engine_slots.h` `mtp_kv_bytes`):
+  - Before: refused, with a line that said so. After: GPU 0 runs the head, as Qwen4's since #183; its fit check counts
+    the pooled keys too, and the caches take the head's own kv-heads, which a split doesn't divide.
+  - Four Pro B50s, IQ2_XS with a Q4_0 head, precise, 128 tokens, A B B A: code 37.13 / 50.35 / 50.82 / 37.22 tok/s (+36.1
+    %, 75.7 % accepted), prose 37.46 / 39.76 / 39.64 / 37.01 (+6.6 %, 50.4 % accepted).
+  - Without `--mtp`: the same logits as before on four GPUs, with `ARC_TP_ATT_QSPLIT=1` too.
+  - A 4,495-token prompt, precise, 64 tokens, with against without: the same text on 1, 2 and 3 GPUs. On four it turns at
+    token 39, where the two best logits are 0.038 apart and rows move by up to 0.059; with `ARC_TP_ATT_QSPLIT=1` at token
+    56, where one row moved by 0.56 (likely another QSA block chosen; not shown).
+  - Fast mode, two GPUs: turns at token 19 (0.044 apart). On one GPU, fast mode's verification rows already differ from
+    one-row passes by up to 1.19, with the same text.
+  - Not run: fast mode's speed, a head inside the model's own file.
+- **2026-12-16, the shards that skip the attention hold no weights or KV cache for it (`ARC_TP_ATT_KVSPLIT=1`;
+  catduckgnaf, #206, #202)** (`zero/engine_load.h`, `zero/engine_slots.h` `ctx_bytes`, `zero/engine_sessions.h`
+  `kv_layers`), bit for bit:
+  - Logits before and after on Pro B50s, Ornith 35B-A3B Q4_K_M: the same on 3 simulated and 4 real GPUs, with `--mtp` on
+    3 and 4, and with `--copy-draft` on 4. Server answers with reused prefixes (2,941 of 2,946 tokens): the same text.
+  - VRAM: less. Ornith 122B IQ2_XXS, four B50s, `-c 262144 --slots 4`: the two such GPUs 11.30 -> 4.70 GiB of model and
+    buffers, their experts on the card 40 -> 100 %.
 - **2026-12-16, a register switch set to 128 by hand stays at 128** (`zero/clrt.h` `grf128_asked`; a Pro B50's 27B,
   catduckgnaf, #124), bit for bit:
   - Before: the rebuild on spill (`ARC_SPILL_REBUILD`) spared only the kernels `ARC_GRF` names. With
@@ -457,6 +478,48 @@ That property is what every speed change is held to:
     result in double: relative error at most 1.2e-6, as `ink_attn_pp`'s.
   - With it off: the logits bit for bit as before (two prompts, 54 and 5,861 tokens).
   - Off by default on every kind until the A770's and the B60's owners measure it; memory unchanged.
+- **2026-12-14, Flash Next's MTP head on the tensor split (`--gpus N --mtp`, opt-in; catduckgnaf, #135)**
+  (`zero/mgpu/engine_tp_shard.h` `mtp_split_place`; `zero/engine_qwen.h` `qsa_float_attention`;
+  `zero/engine_sessions.h` `kv_layers`; `zero/engine_slots.h` `mtp_kv_bytes`):
+  - Before: `mtp_split_place()` refused HC MTP whenever `hp.qwen4` was false. After: Flash Next (`qwen4exp`) MTP
+    drafts on GPU 0 (standalone `--mtp-model` via `adopt_mtp_file()` or bundled), counting MTP QSA pooled-key bytes in
+    `mtp_split_place()`, guarding `pin_bytes(hp.n_layer)` on expert tensor presence, and sizing `fa_cnt_`,
+    `kv_layers()`, and `mtp_kv_bytes()` with `std::max(..., mtp_g_nh_ / mtp_g_nkv_)` for unsplit MTP on sharded
+    attention (`--gpus 2`, `ARC_TP_ATT_QSPLIT=1`). Keeps the same fit check and single-warning fallback when GPU 0
+    lacks room.
+  - Speed (4 Pro B50s, Linux, driver `26.44.40734.8`, `Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ2_XS` +
+    `mtp-Qwen3.8-Flash-Next-Q4_0.gguf`, precise mode, `--gpus 4 --ctx 8192 --chunk 1024 --n 128`,
+    `ARC_GPU_ORDER=0,1,2,3 ARC_TP_P2P=0 ARC_TP_PIPE_PIECES=4`, warmed A B B A):
+    - Code (`draft_prompt_code.txt`): `37.13 / 50.35 / 50.82 / 37.22` tok/s (`37.17 -> 50.59`, **+36.1 %**, `driftA`
+      `0.24 %`; `87/115 = 75.7 %`, `3.12` tok/pass; 1-GPU baseline `87/116 = 75.0 %`, `3.12` tok/pass).
+    - Prose (`draft_prompt_story.txt`): `37.46 / 39.76 / 39.64 / 37.01` tok/s (`37.23 -> 39.70`, **+6.6 %**, `driftA`
+      `1.21 %`; `70/139 = 50.4 %`, `2.23` tok/pass; 1-GPU baseline `68/138 = 49.3 %`, `2.13` tok/pass).
+  - Parity & checks:
+    - Default-off (`--mtp` off) bit-identical (`--dump-logits`, `--gpus 4 --ctx 4096 --n 32`) against `0f5dc452` on
+      both default and `ARC_TP_ATT_QSPLIT=1` (exact SHA-256 match).
+    - Precise mode greedy text identical plain vs `--mtp` on `ARC_TP_SIM=1` 2 shards (`fit=1`, `21/30 = 70.0 %`,
+      32/32) and 3 shards (`fit=0`, single-warning fallback, 32/32), and on real cards: `--gpus 2` (`75.4 %`),
+      `--gpus 3` (`76.8 %`), `--gpus 4` default (`76.8 %`), and `--gpus 4` `ARC_TP_ATT_QSPLIT=1` (`76.8 %`), 64/64
+      each, plus 128/128 on all 4-GPU code and prose A/B/B/A arms, with `0` cross-rank `MTP_DRAFT_IDS` mismatches and
+      `0` kernel faults.
+    - Fast mode (`ARC_FN_PRECISE=0`): `--gpus 4` `ARC_TP_ATT_QSPLIT=1` matched `64/64` (`44/53 = 83.0 %`, `0` draft
+      mismatches). On 2 shards (`ARC_TP_SIM=1` and real `--gpus 2`), plain vs `--mtp` diverged at token 19 (`47380` vs
+      `1919`, identical prefill top-10, `0` draft ID mismatches; 1-GPU fast plain with `ARC_XCPU=0` also chose
+      `1919`).
+    - Fast mode's token 19 on 2 GPUs: the plain run's top two logits there are 0.044 apart. The same token is 1919 on
+      one GPU (fast, `ARC_XCPU=0`), in precise mode on 2 GPUs, and with `--mtp`. `ARC_TP_SUM=f32` gives the plain run
+      the same logits there. On one GPU, fast mode's verification rows differ from one-row passes by up to 1.19 (the
+      largest of any logit over 64 rows) while the greedy text still matches 64/64. So it's fast mode's own spread,
+      not the split or the drafts.
+    - A 4,495-token prompt (past QSA's 2,048 keys), precise mode, `--ctx 5120 --chunk 1024 --n 64`, plain vs `--mtp`:
+      64/64 on one GPU (`ARC_XCPU=0`), on 2 simulated shards and on 2 and 3 real GPUs, with 0 cross-rank draft
+      mismatches. On 4 GPUs it diverges at token 39 (default) and 56 (`ARC_TP_ATT_QSPLIT=1`). Each run gives the same
+      logits run to run, and with `--mtp-drafts 1` the default run still turns at 39. Before the first turn, the top
+      token's logit moves by up to 0.029 (1 GPU), 0.035 (2), 0.011 (3) and 0.059 (4). The default run turns where the
+      top two are 0.038 apart, inside that. The q-split run stays within 0.0065 until one row (56) moves by 0.56 and
+      turns a 0.14 gap: likely a QSA block chosen differently at that row, not shown.
+    - Not tested: fast-mode 4-GPU A/B/B/A speed, or bundled Flash Next heads.
+
 - **2026-12-15, Inkling 2's prompt attention: 3 q heads a sub-group by default on Alchemist and the B-series too**
   (`KindAttn::ink_pp_gq` 1 -> 3 for `XeHPG` and `Xe2HPG`; the form of the row below, the same output bit for bit).
   Measured by skipzx-lab (Linux, 0f5dc452, Inkling 2 Mini GSQ-RCO IQ3_S, `--bench-pp N --n 0 --prof`, the forms in

@@ -2,6 +2,13 @@
 
 ## 2026-12-16, after 2026.12.16.01 (unreleased)
 
+- **MTP drafting for Flash Next on a tensor split** (`--gpus N --mtp`, off by default; catduckgnaf, #199): on four Pro
+  B50s in precise mode, code goes from 37.2 to 50.6 tok/s (+36 %) and prose from 37.2 to 39.7 (+6.6 %). On four cards
+  the text can turn at a near tie between two words, as one-row and several-row passes round differently.
+- **More room on the GPUs that skip the attention** (`ARC_TP_ATT_KVSPLIT=1`, for MoE models on three or more GPUs;
+  catduckgnaf, #206): they no longer hold its weights or a KV cache, the same output bit for bit. A 122B MoE on four Pro
+  B50s at 262,144 tokens and 4 slots: the two such GPUs go from 11.30 to 4.70 GiB, and from 40 to 100 % of their experts
+  on the card.
 - **A register switch set to 128 now really keeps 128** (`ARC_GEMM_GRF=128`, `ARC_MOE_GRF=128` and the other kernel
   families' switches). Where such a kernel spilled to memory, the engine quietly built it again with 256 registers, so a
   test of 128 against 256 compared 256 with itself (seen on a Pro B50, #124). It now stays at 128 and the log names the
@@ -76,6 +83,12 @@
   generation +4.7 % on a Qwen3.5-type 35B MoE (86.1 -> 90.1 tok/s) and +5.0 % on Qwen4 35B-A3B (53.9 -> 56.6); a
   512-token prompt +3.2 % and +1.8 %. We measured no loss of accuracy on simulated splits. Flash Next is unchanged: its
   shared expert has a width the split doesn't take.
+- **Flash Next (`qwen4exp`) MTP drafting on the tensor split (`--gpus N --mtp`, opt-in)** (catduckgnaf, #135): GPU
+  0 now runs Flash Next's standalone (`--mtp-model`) or bundled MTP layer (including QSA attention) and the head's
+  mixer while each shard scores its vocabulary slice, keeping the fit check and single-warning fallback when GPU 0
+  lacks room. On 4 Pro B50s (precise mode, warmed A B B A, 128 tokens): code +36.1 % (37.2 -> 50.6 tok/s, 75.7 %
+  accepted), prose +6.6 % (37.2 -> 39.7 tok/s, 50.4 % accepted). Also sizes `fa_cnt_` and MTP KV geometry using the
+  unsplit head counts on sharded attention.
 - **An option for MoE models that don't fit the card, `ARC_W8_RESIDENT=0`, off by default** (rwbautech-coder, #186):
   more experts stay on the card, the same output. An A770 with Qwen4 35B-A3B in a session of 24 requests: 17 % fewer
   expert reads, +3 % generation; the first answer after a start is 1.5-2 s slower. One GPU; not Gemma, DeepSeek-V4.1 or
