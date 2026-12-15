@@ -80,6 +80,40 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Qwen4's mixers in prompt chunks: the combine inside the next mixer's norm, and `xn` no longer stored
+  (`ARC_HC_CNORM`; on by default on Xe-LPG, opt-in elsewhere), bit for bit** (`zero/engine_flashnext.h` `hc_mix`,
+  `zero/kernels/ops_flashnext.cl` `hc_norm_quant -DHN_*`, `hc_x.cl` `hc_upmix -DHX_RES`):
+  - Before: `hc_combine` read and wrote the four streams, the norm read them twice and wrote the normed copy `xn`
+    (32 KB a token), fast mode read `xn` again for the rounding residual, and `hc_upmix` read it once more.
+  - After: one launch adds the block's output, sums the norm and writes the streams and the int8 rows with their
+    residual. Where `hc_upmix` runs (`ARC_HC_UPMIX`), it makes `xn` from the streams and their stored 1 / rms.
+  - Where a chunk goes through the layers in order, the FFN's combine joins the next layer's mixer too; with
+    layer-major prompts of several chunks only the attention's combine is fused.
+  - No new VRAM: the 1 / rms and fast mode's residual rows lie in the gate buffer, which `hc_upmix` leaves free.
+  - Traffic, calculated, the streams, `xn`, the block output and the int8 rows written, a token and mixer, the norm's
+    second read counted: precise 216 -> 160 KB, fast 248 -> 160 KB.
+  - Speed, the laptop's 125H, Qwen4 35B-A3B UD-IQ4_XS, `--bench-pp 4096`, the mean of each process's last two runs,
+    `ARC_HC_UPMIX` on in all:
+
+    | | off | on | on | off | |
+    |---|---|---|---|---|---|
+    | fast mode | 466.6 | 534.5 | 534.0 | 484.9 tok/s | +12 % |
+    | precise mode | 269.1 | 279.3 | 278.6 | 268.2 tok/s | +3.9 % |
+
+    The launches replaced (`--prof`, one run each; the norm, the combine and `hc_upmix`): fast 2,033 -> 1,200 ms,
+    precise 1,751 -> 1,489 ms.
+  - Launches of a 512-token chunk on the laptop: 2,129 -> 2,051 (`tests/launch_budget.txt`).
+  - Check, the same logits off and on, Qwen4 UD-IQ4_XS, fast and precise: two 480-token texts, an 8,600-token prompt in
+    chunks of 8,192 and 2,048 tokens, a simulated split over 2 GPUs; and equal to `ARC_HC_UPMIX=0` with both steps off
+    (8,192-token chunks, the split). Layer-major prompts of several chunks, fast mode: `ARC_W8_RESIDENT=0` and
+    `ARC_TP_LM=1` on the simulated split.
+  - `tests/test_hc.cpp`: the fused norm's eight forms against `hc_combine`, `hc_norm_quant` and `hc_xn_quant_res`,
+    `hc_upmix` from the streams against the stored `xn`, with infinities in the rows past the prompt's end.
+  - Spills: none (ocloc 26.40, bmg-g21 / bmg-g31 / lnl-m / ptl-h / dg2-g10 / mtl-h / arl-h / tgllp: the norm's plain,
+    precise and fast forms, `hc_upmix -DHX_RES` with Q8_0, Q8S and chained rows).
+  - Not run: the XMX form on a GPU that has it (`test_hc` emulates its DPAS), Flash Next, whose combine joins the norm
+    the same way but whose `xn` stays.
+
 - **2026-12-15, Qwen4's mixers in prompt chunks: the up projection and the gated mean in one launch
   (`ARC_HC_UPMIX`; on by default on Xe-LPG, opt-in elsewhere), bit for bit** (`zero/gemm/strategies/mixer.h`,
   `zero/kernels/hc_x.cl` `hc_upmix`, `zero/engine_flashnext.h` `hc_mix`, `ops_flashnext.cl` `-DHC_MEAN`):

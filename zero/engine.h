@@ -2367,8 +2367,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
       else layer_attn(L, T, Mp);
       // (ARC_HC_CFUSE: one row's combine done inside the FFN mixer right after it, hc_mix's cmb_ld; not with the debug
-      //  rows, which read the streams between)
-      const bool cfuse = hc_cfuse_ok(T) && !dbg_rows;
+      //  rows, which read the streams between. A prompt chunk's inside the mixer's norm: ARC_HC_CNORM)
+      const bool cfuse = hc_ctake_ok(T) && !dbg_rows;
       if (!cfuse) hc_combine(L.hc_down[0].N, T, 2 * L.il);
       if (dbg_rows) dbg_row(T - 1);
       hc_mix(L.hc_norm[1], L.hc_down[1], L.hc_up[1], T, Mp, 1, 0, 2 * L.il, cfuse ? L.hc_down[0].N : -1);

@@ -34,6 +34,15 @@
   bool hc_cfuse_ok(int T) const {
     return hc_cfuse_on() && T == 1 && hc_shape_ok() && hp.hce() <= 10240 && hc_lr_pad() <= 1024;
   }
+  // ARC_HC_CNORM=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm): a prompt chunk's combine done inside the next
+  // mixer's norm (hc_norm_quant -DHN_ADD). Where hc_upmix runs, xn is not stored: hc_upmix computes it from the
+  // streams and their 1 / rms (-DHN_RINV, -DHX_RES), and without the two-pass layout the norm writes the rows' rounding
+  // residual too (-DHN_RES). The 1 / rms and those rows lie in hc_gate_, which hc_upmix leaves free. Bit for bit
+  bool hc_cnorm_ok(int T) const {
+    static const int env = getenv("ARC_HC_CNORM") ? (atoi(getenv("ARC_HC_CNORM")) != 0 ? 1 : 0) : -1;
+    return (env >= 0 ? env == 1 : gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
+  }
+  bool hc_ctake_ok(int T) const { return hc_cfuse_ok(T) || hc_cnorm_ok(T); }
   // ARC_HC_LFUSE (2026-12-09, default on, =0 off): a layer's FFN combine left to the next layer's attention mixer
   // (run_layer): hc_pend_ld_ its row stride (-1: none), hc_pend_il_ its layer. hc_lfuse_seq_ is false in the chunked
   // prompt loop, where other chunks' layers run between a layer and the next one of the same rows
@@ -41,7 +50,7 @@
   bool hc_lfuse_seq_ = true;
   bool hc_lfuse_ok(const Layer& L, int T) const {
     static const bool on = !getenv("ARC_HC_LFUSE") || atoi(getenv("ARC_HC_LFUSE")) != 0;
-    return on && hc_lfuse_seq_ && hc_cfuse_ok(T) && &L != &layers_.back() && L.il + 1 != hp.ple_layer &&
+    return on && hc_lfuse_seq_ && hc_ctake_ok(T) && &L != &layers_.back() && L.il + 1 != hp.ple_layer &&
            (&L + 1)->il == L.il + 1;
   }
   std::string hc_shape_defs(int N) const {
@@ -63,7 +72,7 @@
               int cmb_ld = -1) {
     const int E = hp.n_embd, HC = hp.hc_n, W = hp.hce(), LD = down.N, LR = hp.hc_lr, KP = hc_lr_pad();
     float eps = hp.eps;
-    if (cmb_ld >= 0 && !(hc_cfuse_ok(T) && r0 == 0)) {
+    if (cmb_ld >= 0 && !(hc_ctake_ok(T) && r0 == 0)) {
       hc_combine(cmb_ld, T, want);
       cmb_ld = -1;
     }
@@ -137,12 +146,36 @@
       }
     }
     const int a32m = w8 ? 0 : act32;  // (the mixers' activation scales: per 256 with ARC_HC_W8)
+    // (the up projection and the mean in one launch, ARC_HC_UPMIX: zero/gemm/strategies/mixer.h. res: from the streams,
+    //  ARC_HC_CNORM, until that form's first-use check says no)
+    HcUpmixPlan ux;
+    int* ux_state = nullptr;
+    cl_kernel kx = nullptr;
+    if (w8) {
+      ux = plan_hc_upmix(up, KP, Mp);
+      ux.res = ux.tm && hc_cnorm_ok(T) && r0 == 0 && hc_upmix_state_[hc_upmix_key(up, ux, true)] >= 0;
+      ux_state = &hc_upmix_state_[hc_upmix_key(up, ux, ux.res)];
+      kx = ux.tm && *ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
+      if (ux.tm && !kx) *ux_state = -1;
+    }
+    std::optional<zrt::LaunchReal> real_;  // (the first use's check, for real under runz --spill-dry: zero/clrt.h)
+    if (kx && !*ux_state) real_.emplace();
+    const bool xres = kx && ux.res, nres = xres && !q2mm_;  // (nres: the residual's rows made by the norm too)
+    // (hc_gate_'s parts: the residual's rows, scales and sums, then the 1 / rms)
+    const size_t gq = (size_t)max_chunk * W, gs = gq + (size_t)max_chunk * (W / 256) * 4,
+                 gr = gs + (size_t)max_chunk * (W / 16) * 2;
     {
-      cl_kernel k = kernel("ops", "", "hc_norm_quant");
-      int rr = r0, e = E, hc = HC, mm = Mp, tt = T, a32 = a32m;
+      const bool noxn = xres && *ux_state > 0;
+      const std::string defs = std::string(cmb ? " -DHN_ADD" : "") + (xres ? " -DHN_RINV" : "") +
+                               (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "");
+      cl_kernel k = kernel("ops", defs, "hc_norm_quant");
+      int rr = r0, e = E, hc = HC, mm = Mp, tt = T, a32 = a32m, off = LR, a = 13;
       set_args(k, 0, x_, rr, normw, e, hc, mm, tt, eps, hc_xn_, aq_, asc_, absum_, a32);
+      if (cmb) set_args(k, a, hco_, hc_lo_, cmb_ld, off), a += 4;
+      if (xres) set_args(k, a, from(hc_gate_, gr)), a += 1;
+      if (nres) set_args(k, a, hc_gate_, from(hc_gate_, gq), from(hc_gate_, gs));
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
-      run("hc_norm", k, 2, gws, lws);
+      run(cmb ? "hc_cnorm" : "hc_norm", k, 2, gws, lws);
     }
     // (ARC_HC_F32=1: the prompt chunk's mixers with f32 activations as single tokens have them, hc_gemm_f32; Flash Next
     //  is sensitive there: the f32 reference with int8 mixer inputs drifts by KL 0.06 on its own)
@@ -187,7 +220,14 @@
       }
       const int K1 = HC * E, npass = q2mm_ ? 1 : 2;  // (a two-pass model: each call takes both)
       for (int pass = 0; pass < npass; ++pass) {
-        if (pass) {  // (the residual of hc_norm_quant's rows, quantized the same way)
+        struct Rows {  // (the norm made the residual's rows: this pass reads them)
+          Engine& e;
+          cl_mem a, s, b;
+          ~Rows() { e.aq_ = a, e.asc_ = s, e.absum_ = b; }
+        } rows{*this, aq_, asc_, absum_};
+        if (pass && nres) {
+          aq_ = hc_gate_, asc_ = from(hc_gate_, gq), absum_ = from(hc_gate_, gs);
+        } else if (pass) {  // (the residual of hc_norm_quant's rows, quantized the same way)
           cl_kernel k = kernel("ops", "", "hc_xn_quant_res");
           int kk = K1, mm = Mp, tt = T, a32 = 0;
           set_args(k, 0, hc_xn_, kk, mm, tt, aq_, asc_, absum_, a32);
@@ -219,22 +259,16 @@
         }
         gate_mean(false);
       };
-      // (both in one launch, ARC_HC_UPMIX: zero/gemm/strategies/mixer.h. Its two passes' rows at once: where the model
-      //  has no two-pass layout, the residual's go behind the values', KP bytes a token in buffers of K = HC x E)
-      const HcUpmixPlan ux = plan_hc_upmix(up, KP, Mp);
-      int& ux_state = hc_upmix_state_[hc_upmix_key(up, ux)];
-      cl_kernel kx = ux.tm && ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
-      if (ux.tm && !kx) ux_state = -1;
       if (!kx) return up_mean();
+      // (hc_upmix takes the two passes' rows at once: where the model has no two-pass layout, the residual's go behind
+      //  the values', KP bytes a token in buffers of K = HC x E)
       const size_t M = max_chunk;
       const cl_mem a1 = from(aq_, q2mm_ ? q2_aq_ : M * KP), s1 = from(asc_, q2mm_ ? q2_sc_ : M * 4);
-      std::optional<zrt::LaunchReal> real_;  // (the first use's check, for real under runz --spill-dry: zero/clrt.h)
-      if (!ux_state) real_.emplace();
       lo_quant(0, aq_, asc_, absum_);
       if (!q2mm_) lo_quant(1, a1, s1, from(absum_, M * 32));
-      hc_upmix(kx, up, ux, Mp, aq_, asc_, a1, s1);
+      hc_upmix(kx, up, ux, Mp, aq_, asc_, a1, s1, normw, xres ? from(hc_gate_, gr) : nullptr);
       gate_mean(true);
-      if (!ux_state) hc_upmix_first_use(hc_upmix_key(up, ux), Mp, act32, up_mean);
+      if (!*ux_state) hc_upmix_first_use(hc_upmix_key(up, ux, ux.res), Mp, act32, up_mean);
       return;
     } else if (f32_down) {
       gemm_f32(hc_xn_, HC * E, HC * E, 0, down, LD, hc_lo_, LD);

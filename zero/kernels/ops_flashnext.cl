@@ -2,26 +2,72 @@
 // it, whose definitions it uses. Qwen3.8 Flash Next: hyper-connections, the PLE n-gram table, QSA sparse attention, and the fused
 // single-token mixers (hc_down1 / hc_up1).
 
+// v = the rounding residual of quant_store16's int8 values (v - q * amax / 127, the same values and scale)
+inline void quant_res16(float* v, int act32) {
+  float amax = 0.0f;
+#pragma unroll
+  for (int i = 0; i < 16; ++i) amax = fmax(amax, fabs(v[i]));
+  if (act32) amax = fmax(amax, intel_sub_group_shuffle_xor(amax, 1));
+  else amax = sub_group_reduce_max(amax);
+  const float inv = amax > 0.0f ? 127.0f / amax : 0.0f, d = amax / 127.0f;
+#pragma unroll
+  for (int i = 0; i < 16; ++i) v[i] = fma(-(float)convert_int_rte(v[i] * inv), d, v[i]);
+}
+
 // ---- Qwen3.8 Flash Next (qwen4exp) hyper-connections (docs/flash-next-spec.md). The residual of a token is HC
 // streams of E floats ([M][HC*E], stream c at c*E); E is a multiple of 256, so every superblock of a row lies in
 // one stream.
 
 // xn = per-stream RMS norm of res times w ([HC][E]), stored as f32 and quantized for the low-rank down projection
 // (K = HC*E); source rows r0 + m. grid (256, M), local (256, 1); rows >= M_valid store zeros.
+// The options of a prompt chunk's fused form (ARC_HC_CNORM, engine_flashnext.h), each with its arguments at the end:
+//  -DHN_ADD: the combine just before this mixer (hc_combine: res += 2 sigmoid(inject / HC) * out) done here: the sums
+//    read the streams' new values, the second loop (after the sums' barrier, each work-item its own values) stores
+//    them;
+//  -DHN_RINV: the streams' 1 / rms stored, [HC][M], zero for rows >= M_valid; -DHN_NOXN: xn not stored (hc_upmix
+//    -DHX_RES computes it from res, w and these);
+//  -DHN_RES: the int8 rows' rounding residual quantized into rows of its own, as hc_xn_quant_res does from xn.
+#ifdef HN_ADD
+#define HN_X(j) (xr[j] + wc[(j) / E] * out[(size_t)m * E + (j) % E])
+#else
+#define HN_X(j) xr[j]
+#endif
 __attribute__((intel_reqd_sub_group_size(SG)))
-__kernel void hc_norm_quant(__global const float* res, int r0, __global const float* w, int E, int HC, int M,
+__kernel void hc_norm_quant(__global float* res, int r0, __global const float* w, int E, int HC, int M,
                             int M_valid, float eps, __global float* xn, __global char* aq, __global float* asc,
-                            __global ushort* absum, int act32) {
+                            __global ushort* absum, int act32
+#ifdef HN_ADD
+                            , __global const float* out, __global const float* inject, int ld, int off
+#endif
+#ifdef HN_RINV
+                            , __global float* rinv
+#endif
+#ifdef HN_RES
+                            , __global char* rq, __global float* rqs, __global ushort* rqb
+#endif
+                            ) {
   const int m = get_group_id(1), HCE = HC * E, lane = get_sub_group_local_id(), sg = get_sub_group_id();
   const bool valid = m < M_valid;
-  __global const float* xr = res + (size_t)(r0 + m) * HCE;
+  __global float* xr = res + (size_t)(r0 + m) * HCE;
   __local float rs[16];
+#ifdef HN_ADD
+  __local float wc[16];
+  if (valid && get_local_id(0) < HC)
+    wc[get_local_id(0)] = 2.0f / (1.0f + exp(-inject[(size_t)m * ld + off + get_local_id(0)] / (float)HC));
+  barrier(CLK_LOCAL_MEM_FENCE);
+#endif
   for (int c = 0; c < HC; ++c) {
     float ss = 0.0f;
     if (valid)
-      for (int i = get_local_id(0); i < E; i += get_local_size(0)) ss += xr[c * E + i] * xr[c * E + i];
+      for (int i = get_local_id(0); i < E; i += get_local_size(0)) {
+        const float x = HN_X(c * E + i);
+        ss += x * x;
+      }
     ss = work_group_reduce_add(ss);
     if (get_local_id(0) == 0) rs[c] = rsqrt(ss / E + eps);
+#ifdef HN_RINV
+    if (get_local_id(0) == 0) rinv[(size_t)c * M + m] = valid ? rsqrt(ss / E + eps) : 0.0f;
+#endif
   }
   barrier(CLK_LOCAL_MEM_FENCE);
   for (int s = sg; s < HCE / 256; s += get_num_sub_groups()) {
@@ -29,10 +75,24 @@ __kernel void hc_norm_quant(__global const float* res, int r0, __global const fl
     const float r = rs[c];
     float v[16];
 #pragma unroll
-    for (int i = 0; i < 16; ++i) v[i] = valid ? xr[base + i] * r * w[base + i] : 0.0f;
+    for (int i = 0; i < 16; ++i) {
+#ifdef HN_ADD
+      const float x = valid ? HN_X(base + i) : 0.0f;
+      if (valid) xr[base + i] = x;
+#else
+      const float x = valid ? xr[base + i] : 0.0f;
+#endif
+      v[i] = valid ? x * r * w[base + i] : 0.0f;
+    }
+#ifndef HN_NOXN
 #pragma unroll
     for (int i = 0; i < 16; ++i) xn[(size_t)m * HCE + base + i] = v[i];
+#endif
     quant_store16(v, s, m, M, HCE, aq, asc, absum, act32);
+#ifdef HN_RES
+    quant_res16(v, act32);
+    quant_store16(v, s, m, M, HCE, rq, rqs, rqb, act32);
+#endif
   }
 }
 

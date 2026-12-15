@@ -220,6 +220,118 @@ int main(int argc, char** argv) {
       }
     }
   }
+  // ARC_HC_CNORM: hc_norm_quant -DHN_ADD ... bit for bit hc_combine, the plain hc_norm_quant and hc_xn_quant_res; then
+  // hc_upmix -DHX_RES (xn from the streams and their 1 / rms) bit for bit the form that reads xn. Rows past the tokens
+  // hold infinities, which no output may show
+  {
+    const int CM = 32, CV = 27, CE = 2048, CW = HC * CE, LD = 272, OFF = 256, CK = 256;
+    auto r0v = rnd((size_t)CM * CW, 2.0f), nw = rnd(CW, 0.3f), bo = rnd((size_t)CM * CE, 1.0f);
+    auto lo = rnd((size_t)CM * LD, 4.0f);
+    for (size_t i = (size_t)CV * CW; i < r0v.size(); ++i) r0v[i] = INFINITY;
+    auto mem = [&](size_t n) {
+      std::vector<uint8_t> z(n, 0x5a);
+      return cl.buffer(CL_MEM_READ_WRITE, n, z.data());
+    };
+    auto buf_of = [&](const std::vector<float>& v) {
+      return cl.buffer(CL_MEM_READ_WRITE, v.size() * 4, (void*)v.data());
+    };
+    auto read = [&](cl_mem b, size_t n) {
+      std::vector<uint8_t> v(n);
+      CL_CHECK(clEnqueueReadBuffer(cl.queue, b, CL_TRUE, 0, n, v.data(), 0, nullptr, nullptr));
+      return v;
+    };
+    auto go = [&](cl_kernel k, size_t g0, size_t g1, size_t l0) {
+      size_t g[2] = {g0, g1}, l[2] = {l0, 1};
+      CL_CHECK(clEnqueueNDRangeKernel(cl.queue, k, 2, nullptr, g, l, 0, nullptr, nullptr));
+    };
+    const size_t nq = (size_t)CM * CW, ns = (size_t)CM * (CW / 256) * 4, nb = (size_t)CM * (CW / 16) * 2;
+    cl_mem bw = buf_of(nw), bout = buf_of(bo), blo = buf_of(lo);
+    int rr = 0, e = CE, hc = HC, mm = CM, mv = CV, a32 = 0, ld = LD, off = OFF, kk = CW;
+    float ep = eps;
+    const std::string base = "-cl-std=CL3.0 -cl-mad-enable ";
+    cl_mem bres = nullptr, bxn = nullptr, brinv = mem((size_t)CM * HC * 4);
+    // (q2: the two-pass layout, the residual's rows behind the values'; else hc_xn_quant_res's / -DHN_RES's own)
+    for (int q2 = 0; q2 < 2; ++q2) {
+      const std::string d = q2 ? " -DQ2_AQ=" + std::to_string(nq) + " -DQ2_SC=" + std::to_string(ns / 4) +
+                                     " -DQ2_AB=" + std::to_string(nb / 2)
+                               : std::string();
+      struct Out { cl_mem x, xn, q, s, b, rq, rs, rb; };
+      auto outs = [&] {
+        return Out{buf_of(r0v), mem(nq * 4), mem(nq * 2), mem(ns * 2), mem(nb * 2), mem(nq), mem(ns), mem(nb)};
+      };
+      cl_program ps = cl.build(ops_src(), base + d);
+      for (int add = 0; add < 2; ++add) {
+        const Out a = outs();
+        if (add) {
+          cl_kernel k = cl.kernel(ps, "hc_combine");
+          set_args(k, 0, a.x, bout, blo, ld, off, e, hc);
+          size_t g[2] = {(size_t)CW, (size_t)CV};
+          CL_CHECK(clEnqueueNDRangeKernel(cl.queue, k, 2, nullptr, g, nullptr, 0, nullptr, nullptr));
+        }
+        cl_kernel kn = cl.kernel(ps, "hc_norm_quant");
+        set_args(kn, 0, a.x, rr, bw, e, hc, mm, mv, ep, a.xn, a.q, a.s, a.b, a32);
+        go(kn, 256, CM, 256);
+        if (!q2) {
+          cl_kernel k = cl.kernel(ps, "hc_xn_quant_res");
+          set_args(k, 0, a.xn, kk, mm, mv, a.rq, a.rs, a.rb, a32);
+          go(k, (size_t)CW / 16, CM, 16);
+        }
+        for (int noxn = 0; noxn < 2; ++noxn) {
+          const Out f = outs();
+          const std::string forms = std::string(add ? "-DHN_ADD " : "") + "-DHN_RINV" + (noxn ? " -DHN_NOXN" : "") +
+                                    (q2 ? "" : " -DHN_RES");
+          cl_program pf = cl.build(ops_src(), base + forms + d);
+          cl_kernel k = cl.kernel(pf, "hc_norm_quant");
+          set_args(k, 0, f.x, rr, bw, e, hc, mm, mv, ep, f.xn, f.q, f.s, f.b, a32);
+          int n = 13;
+          if (add) set_args(k, n, bout, blo, ld, off), n += 4;
+          set_args(k, n, brinv);
+          if (!q2) set_args(k, n + 1, f.rq, f.rs, f.rb);
+          go(k, 256, CM, 256);
+          const bool same = read(a.x, nq * 4) == read(f.x, nq * 4) && read(a.q, nq * 2) == read(f.q, nq * 2) &&
+                            read(a.s, ns * 2) == read(f.s, ns * 2) && read(a.b, nb * 2) == read(f.b, nb * 2) &&
+                            (q2 || (read(a.rq, nq) == read(f.rq, nq) && read(a.rs, ns) == read(f.rs, ns) &&
+                                    read(a.rb, nb) == read(f.rb, nb))) &&
+                            (noxn || read(a.xn, nq * 4) == read(f.xn, nq * 4));
+          printf("hc_norm_quant fused%s%s%s: the separate launches bit for bit %s\n", add ? ", the combine" : "",
+                 noxn ? ", no xn" : "", q2 ? ", two-pass layout" : ", the residual's rows", same ? "OK" : "FAIL");
+          fails += !same;
+        }
+        bres = a.x, bxn = a.xn;
+      }
+    }
+    // (the streams after the combine, their xn and the last launch's 1 / rms)
+    std::vector<int8_t> wv((size_t)CW * 320), q((size_t)CM * CK);
+    for (auto& x : wv) x = (int8_t)((int)(rng() % 255) - 127);
+    for (auto& x : q) x = (int8_t)((int)(rng() % 255) - 127);
+    for (int n = 0; n < CW; ++n)
+      for (int g = 0; g < 16; ++g) ((float*)&wv[(size_t)n * 320])[g] = 0.0001f * (1 + (n + g) % 90);
+    std::vector<float> sc(CM, 0.01f);
+    cl_mem bwv = cl.buffer(CL_MEM_READ_WRITE, wv.size(), wv.data());
+    cl_mem bq = cl.buffer(CL_MEM_READ_WRITE, q.size(), q.data());
+    cl_mem bsc = buf_of(sc);
+    const std::string hx = read_file("zero/kernels/gemm/tile.h.cl") + "\n" + read_file("zero/kernels/hc_x.cl");
+    for (int form : {8, 16, 32, -16, -32}) {
+      const int tm = std::abs(form);
+      const std::string d = base + (tm > 8 ? "-cl-intel-256-GRF-per-thread " : "") + "-DHX_Q8S -DHX_TM=" +
+                            std::to_string(tm) + (form < 0 ? " -DHX_XMX -DTILE_EMU" : "");
+      std::vector<uint8_t> r[2];
+      for (int rs = 0; rs < 2; ++rs) {
+        cl_kernel k = cl.kernel(cl.build(hx, d + (rs ? " -DHX_RES" : "")), "hc_upmix");
+        cl_mem out = mem((size_t)CM * CE * 4);
+        set_args(k, 0, bwv, bwv, bq, bsc, bq, bsc, rs ? bres : bxn, e, hc, out);
+        if (rs) set_args(k, 10, bw, brinv);
+        go(k, CE, CM / tm, 16);
+        r[rs] = read(out, (size_t)CM * CE * 4);
+      }
+      double sum = 0;
+      for (int i = 0; i < CV * CE; ++i) sum += std::fabs(((const float*)r[0].data())[i]);
+      const bool same = r[0] == r[1] && sum > 0 && std::isfinite(sum);
+      printf("hc_upmix from the streams, %d tokens, %s: the stored xn's mean bit for bit %s\n", tm,
+             form < 0 ? "DPAS emulated" : "DP4a", same ? "OK" : "FAIL");
+      fails += !same;
+    }
+  }
   // hc_combine
   {
     auto out = rnd((size_t)M * E, 1.0f), inj = rnd((size_t)M * HC, 4.0f);

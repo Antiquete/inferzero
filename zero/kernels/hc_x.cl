@@ -102,12 +102,18 @@ inline float8 hx_scales(__global const float* a) {
 // mixed [M][E] = mean over the streams c of xn[m][c][i] * sigmoid(gate[m][c][i]), gate = W x a, in two int8 passes:
 // aq0 / asc0 the rows' values [M][256] and scales [M], aq1 / asc1 their rounding residual's. xn's rows past the chunk's
 // tokens are zeros (hc_norm_quant), so the mean's are too.
+// -DHX_RES (ARC_HC_CNORM): xn not stored: xn is the streams themselves (r0 = 0), times rinv [HC][M] and nw [HC][E],
+// which hc_norm_quant -DHN_RINV computed and read.
 // grid (E, M / HX_TM), local (16, n): the sub-groups along y share their columns' weights in L1.
 __attribute__((intel_reqd_sub_group_size(SG)))
 __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* restrict wh,
                        __global const char* restrict aq0, __global const float* restrict asc0,
                        __global const char* restrict aq1, __global const float* restrict asc1,
-                       __global const float* restrict xn, int E, int HC, __global float* restrict mixed) {
+                       __global const float* restrict xn, int E, int HC, __global float* restrict mixed
+#ifdef HX_RES
+                       , __global const float* restrict nw, __global const float* restrict rinv
+#endif
+                       ) {
   const int gc = get_group_id(0), m0 = get_global_id(1) * HX_TM, lane = get_sub_group_local_id(), HCE = HC * E;
   const float inv_hc = 1.0f / (float)HC;
   float8 acc[HX_T8];
@@ -123,6 +129,9 @@ __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* re
     const int g = (c * E) / SG + gc;
     __global const uint* wd = wh + (size_t)g * 8 * SG;
     __global const uint* wv = wq + (size_t)g * (64 * SG);
+#endif
+#ifdef HX_RES
+    const float nwv = as_float(intel_sub_group_block_read((__global const uint*)(nw + c * E + gc * SG)));
 #endif
     float8 s0[HX_T8], s1[HX_T8];
 #pragma unroll
@@ -174,7 +183,13 @@ __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* re
 #endif
       __global const float* x = xn + (size_t)mt * HCE + c * E + gc * SG;
       const float8 xv = (float8)(HX_XN(0), HX_XN(1), HX_XN(2), HX_XN(3), HX_XN(4), HX_XN(5), HX_XN(6), HX_XN(7));
-      acc[t] += xv / (1.0f + exp(-gate));
+#ifdef HX_RES  // (hc_norm_quant's xn: the stream x 1 / rms x w; rows past the tokens, 1 / rms 0, are zeros)
+      const float8 r = hx_scales(rinv + (size_t)c * get_global_size(1) * HX_TM + mt);
+      const float8 xs = select(xv * r * nwv, (float8)(0.0f), isequal(r, (float8)(0.0f)));
+#else
+      const float8 xs = xv;
+#endif
+      acc[t] += xs / (1.0f + exp(-gate));
     }
   }
 #pragma unroll
