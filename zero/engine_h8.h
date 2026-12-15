@@ -348,7 +348,8 @@
     const PlanFrom plan_from(this, plan_loc);  // (ARC_GEMM_PLAN=1: the model file's line, zero/gemm_plan.h)
     XwRole xr(this, next.role);  // (the input in the order of the GEMM that reads it)
     const int hb = h8_block(K);
-    if (!h8_norm_env(hb) || h8_q2() || !h8_share_ || !h8_row() || h8f_defs_.empty() || wide_rows(T) || !h8_takes(next, Mp) ||
+    if (outch_ >= 0 || !h8_norm_env(hb) || h8_q2() || !h8_share_ || !h8_row() || h8f_defs_.empty() || wide_rows(T) ||
+        !h8_takes(next, Mp) ||
         next.K != K || K % 256 || K % hb || K / hb > 16 || (size_t)K * 4 + 64 > 60 * 1024) {  // (the row in local memory)
       rmsnorm_quant(x, row_off, w, K, Mp, T, act32);
       return;

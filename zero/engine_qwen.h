@@ -22,8 +22,8 @@
     //  -DCONV_UPD runs below (fused gates, not a verification or batched pass), one GPU, the one-pass activations.
     //  plan_gemv decides whether the GEMV's form takes it; run says whether it ran)
     auto qkv_gemv = [&](const char* name, const GpuWeight& w, cl_mem out, int ldc) {
-      const bool arm = cur_T_ == 1 && gdn_conv_epi_on() && gdn_fuse_ && !spec_ && batch_.empty() && !tp_on() &&
-                       C % 128 == 0;
+      const bool arm = outch_ < 0 && cur_T_ == 1 && gdn_conv_epi_on() && gdn_fuse_ && !spec_ && batch_.empty() &&
+                       !tp_on() && C % 128 == 0;
       if (arm) {
         if (!gdn_cnt_ || gdn_cnt_n_ < C / 128) {
           const std::vector<int> z((size_t)C / 128, 0);
@@ -829,7 +829,8 @@
     const int E = hp.n_embd, F = hp.n_ff;
     const int a_in = act32_for(false);
     // prompt chunks: the up GEMM applies silu(gate) * up in its epilogue (no split-K for K = n_embd <= 8192)
-    const int fused = cur_T_ > 8 && E <= 8192 && !q2mm_ && !h8_q2() && L.up.N ? 1 : 0;  // (two passes: no fused epilogue)
+    // (two passes, or ARC_OUTCH's column: no fused epilogue)
+    const int fused = cur_T_ > 8 && E <= 8192 && !q2mm_ && !h8_q2() && outch_ < 0 && L.up.N ? 1 : 0;
     if (!fused) rmsnorm_quant(x_, 0, L.post_norm, E, Mp, T, a_in);
     if (!L.up.N) {  // (gate and up stacked, rows [gate | up] as below: one matmul; Qwen3 dense, see load_weights)
       linear("gemm_gateup", L.gate, Mp, big_, 2 * F, 0, 0, a_in);

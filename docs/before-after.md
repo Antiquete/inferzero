@@ -80,6 +80,34 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, `ARC_OUTCH=1`: the residual's outlier channel kept exact (opt-in; accuracy only, at a cost)**
+  (`zero/engine_outch.h`, `zero/kernels/ops.cl` `rmsnorm_quant -DOUTCH`, `zero/gemm/layer.h`). One channel of the
+  Qwen3.5 / 3.6 / 3.8 residual is ~70 x the others' rms (the 27B's 3994); the int8 activations' scale per 32 values
+  rounds its neighbours by its size. On, the norm rounds the row as if that value were 0 and every product that reads
+  the row adds it times the weight's column. The channel is found from the norms' weights at load (one log line).
+  Dense Qwen3.5 / 3.6 / 3.8 on one GPU without drafting only; elsewhere it says so and changes nothing (a model the
+  server's catalog loads with its MTP head drafts: start it with `-m` and no `--mtp`).
+  - The 27B GSQ-RCO IQ3_S on the laptop (Core Ultra 5 125H), KL against f32 (`ref_forward`), the mean over each
+    text's positions, prompt / decode; texts 1-3 chosen first, 4 (`tools/server.cpp`) and 5
+    (`docs/lessons-intel-arc-igpu.md`), their first 1,000 tokens, chosen after; **over 0.015** in bold:
+
+    | text | int8 (today) | `ARC_OUTCH=1` | `ARC_OUTCH=1 --attn-f32` |
+    |---|---:|---:|---:|
+    | 1 | **0.0175** / **0.0347** | 0.0047 / 0.0108 | **0.0151** / 0.0130 |
+    | 2 | 0.0005 / 0.0004 | 0.0003 / 0.0004 | 0.0002 / 0.0003 |
+    | 3 | 0.0081 / **0.0229** | 0.0102 / **0.0235** | 0.0069 / 0.0055 |
+    | 4 | 0.0007 / 0.0005 | 0.0005 / 0.0004 | 0.0003 / 0.0004 |
+    | 5 | 0.0005 / 0.0005 | 0.0004 / 0.0004 | 0.0003 / 0.0003 |
+
+    Texts 1 and 3's means are set by a few positions (their largest 9-11); the top token without near-ties is 98.6 %
+    or more in all three columns.
+  - The cost, the same laptop, one build, the three in turns A B C C B A (prompt: the mean of 3 runs a turn):
+    after 512 tokens pp 112.4 / 108.1 (-3.8 %) / 103.5 (-7.9 %) tok/s, tg128 5.23 / 4.93 / 4.80 (within the
+    laptop's drift: today's own two turns 5.42 / 5.04); after 4,096 pp 141.4 / 129.8 (-8.2 %) / 112.9 (-20.2 %),
+    tg128 4.90 / 4.88 / 3.87 (-21 %). Launches a token 837 / 1,147 / 1,131. GPU memory at a 32K context 14.08 /
+    14.10 / 15.08 GiB (`--attn-f32`'s float cache).
+  - Off: the logits bit for bit as before (the 27B, a 35-token and a 2,978-token prompt; the 9B, 2,978 tokens).
+  - Not a default: the owners' coding task tests (`task_run`) decide whether the KL's difference shows in answers.
 - **2026-12-15, Inkling 2's f32 products for the owners to time: the router and sinks on the shared f32 strategy
   (`ARC_INK_F32SG=2`; KL), the controller's tile as `ARC_INK_CTRL_TILE=RTxRE` (bit for bit); both opt-in**
   (`zero/engine_inkling.h` `ink_mm`, `ink_ctrl_tile`; `zero/gemm/kind_defaults.h` `ink_ctrl_rt` / `ink_ctrl_re`, 8 x 2

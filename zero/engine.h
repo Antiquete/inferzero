@@ -62,6 +62,7 @@ struct GpuWeight {
   mutable int g1rows = 0, gurows = 0;
   mutable int g1srows = 0, g1split = 1;  // (g1k[0]'s rows per sub-group and ARC_GEMV_SPLITK's sub-groups per row group)
   mutable bool g1vk = false, guvk = false;
+  cl_mem outch = nullptr;  // (ARC_OUTCH=1: the column of the residual's outlier channel, zero/engine_outch.h)
 };
 
 struct Hparams {
@@ -1019,6 +1020,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       alloc_buffers();
       mem_bufs_ = gpu_bytes - g0;
     }
+    outch_init();  // (ARC_OUTCH=1: the matrices' columns, zero/engine_outch.h)
     kv_drift_check();  // (a tight model: plan_tight's KV estimate against what was allocated, engine_sessions.h)
     h8_e2e_check();  // (one H8 prompt GEMM replayed end to end on random rows, engine_h8.h)
     npu_setup();  // (ARC_NPU=1 only)
@@ -2646,6 +2648,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 #include "engine_qwen.h"  // (Qwen layers)
 #include "mgpu/engine_tp_shard.h"  // (multi-GPU, zero/mgpu/: this engine as one shard of a model split over GPUs)
 #include "xe2/engine_xe2.h"  // (tuning switches for GPUs with XMX, zero/xe2/; off on the iGPUs)
+#include "engine_outch.h"  // (the residual's outlier channel kept exact, ARC_OUTCH=1, opt-in)
 #include "engine_h8.h"  // (H8 prompt GEMMs, QUEUE 31.12: Hadamard-rotated int8, ARC_H8=1)
 #include "cpu/engine_hostcpu.h"  // (the weights in host memory computed by the CPU for one token, ARC_HOST_CPU=1)
 #include "cpu/engine_xcpu.h"  // (one token's expert-cache misses computed by the CPU, ARC_XCPU)

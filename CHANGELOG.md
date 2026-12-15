@@ -2,6 +2,11 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **`ARC_OUTCH=1`, off by default, for accuracy tests only**: Qwen3.5 / 3.6 / 3.8 dense models keep one unusually
+  large channel of their activations exact instead of rounding it with its neighbours. On the 27B it brings the
+  error against full precision down on four of five test texts, at a cost of 4-8 % of the prompt's speed on a
+  laptop (with `--attn-f32` also on, 20 %). One GPU, no drafting; the owners' coding task tests decide whether it
+  matters for answers.
 - **Two settings for owners to time Inkling 2's prompt, both off by default**: `ARC_INK_F32SG=2` computes the expert
   router and the attention sinks in a faster form (a Core Ultra 5 125H +4 % on a 4K prompt, their time -75 % / -63 %;
   as accurate, not bit for bit). `ARC_INK_CTRL_TILE=8x3` (or another rows x outputs size) changes how the loop
