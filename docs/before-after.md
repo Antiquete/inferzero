@@ -81,7 +81,7 @@ That property is what every speed change is held to:
 ## Changes, newest first
 
 - **2026-12-15, Qwen4's mixers in prompt chunks: the combine inside the next mixer's norm, and `xn` no longer stored
-  (`ARC_HC_CNORM`; on by default on Xe-LPG, opt-in elsewhere), bit for bit** (`zero/engine_flashnext.h` `hc_mix`,
+  (`ARC_HC_CNORM`; on by default for Qwen4 on Xe-LPG, opt-in elsewhere), bit for bit** (`zero/engine_flashnext.h` `hc_mix`,
   `zero/kernels/ops_flashnext.cl` `hc_norm_quant -DHN_*`, `hc_x.cl` `hc_upmix -DHX_RES`):
   - Before: `hc_combine` read and wrote the four streams, the norm read them twice and wrote the normed copy `xn`
     (32 KB a token), fast mode read `xn` again for the rounding residual, and `hc_upmix` read it once more.
