@@ -752,6 +752,7 @@ void moe_rg(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     //  messages on every kind, and the laptop's GPU was reset (device lost) in that folded Q4_K check, 2026-12-08;
     //  fixed in the Researcher's review))
     //  ARC_MOE_RG_FOLD=0 / 1, else the kind's default: gemm::KindEntry::moe_rg_fold, on the B-series since 2026-12-08
+    //  and Xe3-LPG since 2026-12-16
     static const int fold_sw = getenv("ARC_MOE_RG_FOLD") ? (atoi(getenv("ARC_MOE_RG_FOLD")) != 0 ? 1 : 0) : -1;
     const bool fold_env = fold_sw >= 0 ? fold_sw == 1 : gemm_defaults().moe_rg_fold;
     const bool q2two = q2_ && q2mm_;

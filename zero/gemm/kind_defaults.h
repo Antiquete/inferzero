@@ -177,8 +177,9 @@ struct KindEntry {
   // since 2026-12-08 (the B60's numbers above: + XMX +4.5 % / +3.8 %, + FOLD a further +8.4 % / +7.2 % at 4K / 16K, both
   // IQ4_XS and Q4_K on XMX). The switch, 0 or 1, still wins. The default takes XMX only where moe_rg runs anyway (a
   // two-pass model's chunks, chunks under 1,152 tokens, down projections): moe_rg in place of decode + GEMM stays
-  // ARC_MOE_RG_XMX=1's (a Pro B70's 35B was slower so, 2026-11-17). Off elsewhere until a card measures them (the
-  // B390's owner has an A B B A to run)
+  // ARC_MOE_RG_XMX=1's (a Pro B70's 35B was slower so, 2026-11-17). On Xe3-LPG too since 2026-12-16 (a B390, #126,
+  // Windows, Qwen4 UD-IQ4_XS precise pp4096, five settings there and back: 514 -> 589 tok/s with XMX, 616 with the fold
+  // too, +20 %). Off elsewhere until a card measures them
   bool moe_rg_xmx = false, moe_rg_fold = false;
   // the HC mixers as int8 GEMMs in two passes (ARC_HC_W8, zero/engine_flashnext.h; KL-checked: Qwen4 precise 0.0038
   // prose / 0.0017 code against f32): on the B-series and Xe3-LPG since 2026-12-08 (a B580, #123: the mixers' kernels at
@@ -224,7 +225,7 @@ inline const KindEntry& kind_entry(Kind k) {
       {Kind::XeLPGPlus, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPGPlus, true, 16, false, false, true,
        16, {}, true, true},
       {Kind::Xe2LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXmx16, true, 16, false, false, true},
-      {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, false, false, true, 16, {},
+      {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, true, true, true, 16, {},
        true, true},
       {Kind::XeHPG, true, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeHPG, true, 16, false, false, true, 16, {},
        true, true},
