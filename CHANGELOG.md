@@ -1,5 +1,15 @@
 # Changelog
 
+## after 2026.12.16.02 (unreleased)
+
+- **Inkling 2 no longer reads a whole long prompt again when only its end changed** (skipzx-lab, #209): another question
+  about the same document, or an agent's message that grows. The server keeps checkpoints of the model's state in RAM
+  while it reads a long prompt, as it already does for Qwen4, and goes on from the last one before the change. With
+  28,684 of a 30,500-token prompt unchanged, the first token came after 2.9 s instead of 33.4 s on a Pro B60, and after
+  2.6 s instead of 36.0 s on an A770. The answers are the same. One GPU, in `serverz`.
+  - It takes up to 1 GiB of RAM (`ARC_PROMPT_CKPT_GB`; 0 turns it off), which an automatically sized RAM tier for the
+    experts then leaves free.
+
 ## 2026-12-16: released as 2026.12.16.02
 
 - **MTP drafting for Flash Next on a tensor split** (`--gpus N --mtp`, off by default; catduckgnaf, #199): on four Pro

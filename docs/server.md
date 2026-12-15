@@ -181,7 +181,7 @@
   folders do not replace (27B: ~290 MB each); other clients' prompts: the 8 used last. All models together
   stay under `--prefix-cache-gb` (default 8; least recently used go first); `--no-prefix-cache` turns it off.
   Files: `<folder>-<folder hash>-<prompt hash>-<tokens>.arcp`.
-- Prompt checkpoints (models with DeltaNet layers, Qwen4 among them): such a model can resume a
+- Prompt checkpoints (models with DeltaNet layers, Qwen4 among them, and Inkling 2): such a model can resume a
   cached prompt only where its recurrent states were kept. Besides the system prompt's end and the turn starts, the
   server keeps them in host RAM at the chunk boundaries of a long prompt after the system prompt. A request that
   shares a long start with the last one (a classifier's conversation that changes at its end, a user message that

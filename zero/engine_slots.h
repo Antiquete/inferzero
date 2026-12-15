@@ -306,13 +306,14 @@
   // rows before a checkpoint stay where they are: it is valid while the tokens before it are the cache's.
   // Their RAM comes from the load's plan (unplanned, they grew by up to 1 GiB beside a RAM tier sized from the same
   // free RAM, enough to page a 16-32 GB machine):
-  //  - ckpt_reserve(): this GPU's part of opt.ckpt_gb (a split model: / N), for a model with DeltaNet layers only;
+  //  - ckpt_reserve(): this GPU's part of opt.ckpt_gb (a split model: / N), for a model with DeltaNet layers or
+  //    Inkling 2 (its short convolutions' states and sliding rings: ink_snapshot_host);
   //    the automatic RAM tier leaves it free and a hand-set one is capped below it (open_experts);
   //  - ckpt_cap(): that, capped at the end of the load to the RAM free then, less the tier's part not filled yet and
   //    2 GiB for the system (as a hand-set tier's cap), with a line; the server keeps a slot's checkpoints under it /
   //    the slots.
   uint64_t ckpt_reserve() const {
-    if (opt.ckpt_gb <= 0 || hp.ssm_d_state <= 0) return 0;
+    if (opt.ckpt_gb <= 0 || (hp.ssm_d_state <= 0 && !hp.inkling)) return 0;  // (Inkling 2: its conv states and rings)
     const int N = tp_on() ? std::max(1, opt.tp_size) : 1;
     return (uint64_t)(opt.ckpt_gb * 1073741824.0 / N);
   }

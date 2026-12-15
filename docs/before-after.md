@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, prompt checkpoints for Inkling 2 (`ARC_PROMPT_CKPT_GB`; skipzx-lab, #209)** (`zero/engine_slots.h`
+  `ckpt_reserve`, `zero/engine_prompt.h` `ckpt_one_bytes`), the same answers:
+  - Before: only models with DeltaNet layers took checkpoints, so a request that changed past the system prompt read all
+    of it again. After: Inkling 2 takes them too: its short convolutions' states, the sliding rings' window and the
+    drafter's feature row. One GPU, `serverz`.
+  - The first token of a second request that shares 28,684 of 30,522 tokens with the first, Inkling 2 Mini GSQ-RCO
+    IQ3_S, driver 26.40.40196.8: a Pro B60 33.4 -> 2.9 s, an A770 (`ARC_INK_KV=k8v4`) 36.0 -> 2.6 s. The third request,
+    the first one again, gave the first's 300 tokens on both cards.
+  - The laptop's 125H, UD-IQ4_XS, 10,295 tokens, 200 generated at temperature 0, question 1, 2, 1:
+    - the third answer is the first's, resumed at token 8,213; both questions' answers are those of
+      `ARC_PROMPT_CKPT_GB=0` and of main. The same with `--dspark`, and with a budget that holds one checkpoint;
+    - the second question's first token: 40.6 -> 10.0 s;
+    - checkpoints on / off / off / on: the whole prompt 42.3 / 41.6 / 39.2 / 38.9 s, generation 10.85 / 10.96 / 11.00 /
+      11.03 tok/s: no cost seen.
+  - Host RAM: 163.7 MiB a checkpoint (171.7 with the drafter), as `ckpt_one_bytes` says; two held 327 and 343 MiB. A
+    chunk of 2,048 tokens offers five places; with 0.35 GiB the server kept two, the last one among them. The budget
+    (1 GiB by default) is left free by an automatically sized RAM tier, as for the DeltaNet models. No GPU memory.
+  - Qwen3.5 4B: the same answers, checkpoints and cached tokens as main.
+  - Not run: `--gpus N`; more than 10,295 tokens on the laptop.
 - **2026-12-16, a two-pass model's prompt experts on XMX and folded by default on Xe3-LPG (`ARC_MOE_RG_XMX`,
   `ARC_MOE_RG_FOLD`)** (`zero/gemm/kind_defaults.h`), bit for bit:
   - Before: `moe_rg` with DP4a, a launch a pass. After: the B-series' defaults of 2026-12-08, its sums on XMX and both
