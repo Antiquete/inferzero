@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-14, after 2026.12.14.02 (unreleased)
+## 2026-12-15: released as 2026.12.15.01
 
 - **Qwen4 reads prompts faster on Core Ultra 1xx laptops (Xe-LPG), the same output bit for bit**: two steps, +6.8 % and
   then +12 % in fast mode on a 4K prompt on a Core Ultra 5 125H, and +3.9 % in precise mode. Values that went through
