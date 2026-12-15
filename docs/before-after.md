@@ -89,9 +89,10 @@ That property is what every speed change is held to:
     `ARC_GEMV_MT_GRF`, `ARC_H8_GRF`, `ARC_GEMM_XW_GRF`, `ARC_X16_GRF`, `ARC_ATTN_FX_GRF`, `ARC_ATTN_DEC_GRF`,
     `ARC_MOE_RG_GRF`. The spill line is printed as for any kernel; the narrower forms still apply, at 128.
   - The laptop's 125H: `gemm` (4,192 bytes a thread), its expert tiles (4.4-5.9 KB, the route forced), `attn_decode`
-    (3,808), the H8 kernels (11-13 KB) and `moe_rg` (1.5-5.3 KB) were rebuilt at 256 before and stay at 128 now. Logits of 480 tokens, the Qwen3.6 35B and the Qwen3.5
-    4B: the same with the switches unset and set, before and after. Not run: `ARC_GEMV_GRF`, `ARC_GEMV_MT_GRF`,
-    `ARC_GEMM_XW_GRF`, `ARC_X16_GRF` and `ARC_ATTN_FX_GRF` on a form that spills.
+    (3,808), the H8 kernels (11-13 KB) and `moe_rg` (1.5-5.3 KB) were rebuilt at 256 before and stay at 128 now.
+    Logits of 480 tokens, the Qwen3.6 35B and the Qwen3.5 4B: the same with the switches unset and set, before and
+    after. Not run: `ARC_GEMV_GRF`, `ARC_GEMV_MT_GRF`, `ARC_GEMM_XW_GRF`, `ARC_X16_GRF` and `ARC_ATTN_FX_GRF` on a
+    form that spills.
   - Speed: defaults unchanged. What 128 does on the B50 is open again.
 - **2026-12-16, `ARC_INK_DOWN_RG=1` on a Pro B60** (skipzx-lab, #121, Inkling 2 Mini IQ3_S): slower, so it stays off.
   pp4096 1,317.3 -> 1,249.2 tok/s (-5.2 %), bit for bit, no spills; `moe_down` 293 ms in 96 launches at 32.4 TOPS -> 537
