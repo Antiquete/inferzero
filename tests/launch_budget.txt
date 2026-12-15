@@ -28,7 +28,10 @@ Qwen3.6-35B-A3B-UD-IQ4_XS.gguf	Intel(R) Arc(TM) Graphics 0x7d55	592	241	1232	-	2
 # 2026-12-13: 1,435 -> 1,555: the depth mix in two launches instead of one for up to 8 rows, 120 mixes a token (#171).
 # Raised on purpose: generation +4.4 % on this laptop from it alone (12.47 -> 13.02 tok/s), bit for bit.
 # 2026-12-14: 1,555 -> 1,355: one token's three norms, three controllers and two convolutions side by side (#187).
-Inkling-2-Mini-UD-IQ4_XS.gguf	Intel(R) Arc(TM) Graphics 0x7d55	1355	385	2341	-	1 2 3 4 6 8 7	3977216	1763462944	5830
+# 2026-12-15: a chunk's activation bytes 1,763,462,944 -> 2,231,389,984: the router and the sinks go through the f32
+# strategy by default (ARC_INK_F32SG=2), which counts them; ink_mm_f32_sg read the same inputs uncounted. The added
+# 467,927,040 bytes are theirs once: (2,304 + 128 + 2,304 + 24) floats x 512 rows x 48 layer passes.
+Inkling-2-Mini-UD-IQ4_XS.gguf	Intel(R) Arc(TM) Graphics 0x7d55	1355	385	2341	-	1 2 3 4 6 8 7	3977216	2231389984	5830
 # Qwen4-35B-A3B: measured 2026-12-04 on step 0's path (c39c52ac, the reference port; Flash Next's floor rule: 10 a layer,
 # 2 for the per-layer embeddings, 1 for the head). Its activation bytes since 2026-12-05 count its f32 / BF16 products
 # too (the f32 strategy: the PLE key / value, the f32 router, gemm_ab, the HC mixers' hc_gemm_f32).
