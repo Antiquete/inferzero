@@ -1,11 +1,13 @@
-// Two questions about a long prompt on a discrete card, answered in a few minutes without a model (QUEUE: Qwen4's
+// Three questions about a long prompt on a discrete card, answered in a few minutes without a model (QUEUE: Qwen4's
 // prompt on one B70). Synthetic data; every form is checked before it is timed.
 //   gdn   the DeltaNet of a prompt chunk: gdn_recur (the engine's) against zero/kernels/gdn_ahead.cl, whose small
 //         products are made ahead in launches of their own. Both against the rule in double on the CPU;
 //         and its state step with 16 state rows a sub-group instead of 8 (bench/pp_kit_gdn16.cl)
 //   moe   a layer's gate experts on XMX: gemm.cl's 16-slot tiles (the engine's) against tiles of 16 / 32 / 64 slots
 //         that read the weights once a tile, over the slot counts of a Qwen4 prompt chunk
-// usage: pp_kit [gdn|moe|all]   from the repository's (or the package's) root: it reads zero/kernels and bench
+//   attn  the fast mode's sparse attention (QSA): attn_q8 (the engine's) against its XMX sums and against attn_fx with
+//         the mask (bench/pp_kit_attn.cl), on masks shaped like the model's
+// usage: pp_kit [gdn|moe|attn|all]   from the repository's (or the package's) root: it reads zero/kernels and bench
 // env: PK_T (tokens of the DeltaNet's chunk, 8192), PK_ITERS (timed passes, 12), PK_EMU=1 (no XMX: DPAS emulated, the
 //      check alone means anything)
 #include "../src/clrt.h"
@@ -195,11 +197,12 @@ static bool gdn_part(ClRt& cl, bool emu) {
 }
 
 #include "pp_kit_moe.h"
+#include "pp_kit_attn.h"
 
 int main(int argc, char** argv) {
   const std::string what = argc > 1 ? argv[1] : "all";
-  if (what != "gdn" && what != "moe" && what != "all") {
-    printf("usage: pp_kit [gdn|moe|all]\n");
+  if (what != "gdn" && what != "moe" && what != "attn" && what != "all") {
+    printf("usage: pp_kit [gdn|moe|attn|all]\n");
     return 2;
   }
   ClRt cl;
@@ -220,8 +223,9 @@ int main(int argc, char** argv) {
   }
   if (emu) printf("DPAS emulated (PK_EMU=1): the checks count, the times don't\n");
   bool ok = true;
-  if (what != "moe") ok = gdn_part(cl, emu) && ok;
-  if (what != "gdn") ok = moe_part(cl, emu) && ok;
+  if (what == "gdn" || what == "all") ok = gdn_part(cl, emu) && ok;
+  if (what == "moe" || what == "all") ok = moe_part(cl, emu) && ok;
+  if (what == "attn" || what == "all") ok = attn_part(cl, emu) && ok;
   printf("\npp_kit: %s\n", ok ? "done, every check ok" : "done, SOMETHING FAILED, see above");
   return ok ? 0 : 1;
 }
