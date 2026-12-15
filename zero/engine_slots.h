@@ -79,7 +79,7 @@
         }
     } else {
       int nl = mtp_block_ ? 1 : 0;
-      for (const Layer& L : layers_) nl += !hp.recurrent(L.il);
+      for (const Layer& L : layers_) nl += !hp.recurrent(L.il) && !tp_att_idle_;  // (an idle shard: none, #202)
       n += (size_t)nl * ((size_t)hp.n_head_kv * c * kv_pos_bytes() + v4w_bytes());  // (+ ARC_KV_V4R_WIN's window)
       n += (size_t)stage_qsa_count() * qsa_blocks(c) * hp.qsa_dim * 4;  // QSA pooled keys
     }

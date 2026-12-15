@@ -2402,7 +2402,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       return;
     }
     if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
-    else if (tp_att_idle_) tp_attn_idle();  // (ARC_TP_ATT_KVSPLIT: skip attention compute; this shard still holds one kv-head's weights and KV cache)
+    else if (tp_att_idle_) tp_attn_idle();  // (ARC_TP_ATT_KVSPLIT: no attention here, nor its weights or KV cache)
     else layer_attn(L, T, Mp);
     if (dbg_rows) dbg_row(T - 1);
     if (hp.moe) layer_moe(L, T, Mp);
