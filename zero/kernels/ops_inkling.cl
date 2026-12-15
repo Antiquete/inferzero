@@ -709,6 +709,128 @@ __kernel void ink_attn_pp(__global const float* q, __global const float* r, __gl
   }
 }
 
+// ---- ARC_ATTN_PLAN=tile=1 / 2 (opt-in, 2026-12-15): ink_attn_pp with 16 keys a tile. ink_attn_pp takes two exp() and
+// rescales every sum for each key; here a tile's 16 scores come first (one sub_group_reduce_add a key and head, lane j
+// keeps key j's), then one online-softmax step for all of them (TILE_SM_STEP's, the scores in the log2 domain), then
+// the tile's V rows times their weights. Static count of the loop, ocloc 26.40, 3 heads, issue cycles a key and head:
+// bmg-g21 108 -> 55, dg2-g10 158 -> 90. Another order of sums and native_exp2: KL-checked, not bit for bit. The same
+// arguments, work-groups and IAP_NH as ink_attn_pp; one row a sub-group.
+// Keys past the row's own position in the last tile: their rows are loaded again from the last key's slot, their score
+// is -INFINITY and their weight 0 (set, not computed), so they add nothing to z or the sums.
+// IAT_PF (tile=2): the tile's V rows fetched into L1 beside its K rows, 256 bytes a message, where the compiler has the
+// block prefetch. Alchemist's has none; a fetch a lane there spilled (dg2-g10, 256 registers: 664 scratch messages).
+#if defined(IAT_PF) && defined(cl_intel_subgroup_buffer_prefetch)
+#define IAT_FETCH(p) intel_sub_group_block_prefetch_ui4(p)
+#else
+#define IAT_FETCH(p)
+#endif
+#ifndef IAT_KB
+#define IAT_KB 4  // (rows loaded together, a divisor of 16)
+#endif
+__attribute__((intel_reqd_sub_group_size(16)))
+__kernel void ink_attn_pt(__global const float* q, __global const float* r, __global const float* sink,
+                          __global const float* gate, __global const half* kc, __global const half* vc,
+                          __global const float* bias, int ext, int NREL, __global float* out, int H, int HKV, int pos0,
+                          int window, int cap, int T, int RW) {
+  const int G = H / HKV, SGR = G / IAP_NH, sg = get_sub_group_id(), lane = get_sub_group_local_id();
+  const int kvh = get_group_id(0) % HKV, t = (get_group_id(0) / HKV) * RW + sg / SGR;
+  const int h0 = kvh * G + sg % SGR * IAP_NH;  // (the sub-group's first query head)
+  if (sg >= SGR * RW || t >= T) return;  // (no barrier below: a sub-group may leave)
+  const int pos = pos0 + t, lo = window > 0 ? max(0, pos - window + 1) : 0;
+  const float l2e = 1.44269504f, inv = rsqrt((float)INK_D) * l2e;
+  __global const half* kh = kc + (size_t)kvh * cap * INK_D;
+  __global const half* vh = vc + (size_t)kvh * cap * INK_D;
+  float sk[IAP_NH], r0[IAP_NH], r1[IAP_NH], m[IAP_NH], z[IAP_NH];
+  float8 q8[IAP_NH], acc[IAP_NH];
+#pragma unroll
+  for (int i = 0; i < IAP_NH; ++i) {
+    const size_t th = (size_t)t * H + h0 + i;
+    __global const float* rr = r + th * NREL;
+    sk[i] = sink[th] * l2e;
+    r0[i] = lane < NREL ? rr[lane] * l2e : 0.0f;
+    r1[i] = lane + 16 < NREL ? rr[lane + 16] * l2e : 0.0f;
+    q8[i] = vload8(lane, q + th * INK_D) * inv;
+    m[i] = 0.0f, z[i] = 1.0f;  // (the zero sink logit)
+    acc[i] = (float8)0.0f;
+  }
+  for (int ub = lo; ub <= pos; ub += 16) {  // (uniform over the sub-group)
+    const int slot = ub % cap, last = min(15, pos - ub);  // (cap >= 16: a tile wraps at most once)
+    float sv[IAP_NH];
+#pragma unroll
+    for (int i = 0; i < IAP_NH; ++i) sv[i] = -INFINITY;
+#pragma unroll
+    for (int jb = 0; jb < 16; jb += IAT_KB) {
+      uint4 kr[IAT_KB];
+#pragma unroll
+      for (int j = 0; j < IAT_KB; ++j) {
+        int s = slot + min(jb + j, last);
+        s = s >= cap ? s - cap : s;
+        kr[j] = vload4(lane, (__global const uint*)(kh + (size_t)s * INK_D));
+        IAT_FETCH((__global const uint*)(vh + (size_t)s * INK_D));
+      }
+#pragma unroll
+      for (int j = 0; j < IAT_KB; ++j) {
+        const float8 kv = vload_half8(0, (__private const half*)&kr[j]);
+        const int dist = pos - (ub + jb + j);
+        float b0 = 0.0f, b1 = 0.0f;
+        if (dist >= 0 && dist < ext) {  // (bias[dist] . r inside ext, 0 past it; uniform)
+          __global const float* br = bias + (size_t)dist * NREL;
+          if (lane < NREL) b0 = br[lane];
+          if (lane + 16 < NREL) b1 = br[lane + 16];
+        }
+#pragma unroll
+        for (int i = 0; i < IAP_NH; ++i) {
+          float pd = b0 * r0[i];
+          pd += b1 * r1[i];
+          pd += q8[i].s0 * kv.s0;
+          pd += q8[i].s1 * kv.s1;
+          pd += q8[i].s2 * kv.s2;
+          pd += q8[i].s3 * kv.s3;
+          pd += q8[i].s4 * kv.s4;
+          pd += q8[i].s5 * kv.s5;
+          pd += q8[i].s6 * kv.s6;
+          pd += q8[i].s7 * kv.s7;
+          const float s = sub_group_reduce_add(pd) - sk[i];
+          if (lane == jb + j && dist >= 0) sv[i] = s;
+        }
+      }
+    }
+    float pk[IAP_NH];
+#pragma unroll
+    for (int i = 0; i < IAP_NH; ++i) {
+      const float tm = sub_group_reduce_max(sv[i]);
+      if (tm > m[i]) {
+        const float corr = TILE_EXP2(m[i] - tm);
+        z[i] *= corr, acc[i] *= corr, m[i] = tm;
+      }
+      pk[i] = lane <= last ? TILE_EXP2(sv[i] - m[i]) : 0.0f;
+      z[i] += sub_group_reduce_add(pk[i]);
+    }
+#pragma unroll
+    for (int jb = 0; jb < 16; jb += IAT_KB) {
+      uint4 vr[IAT_KB];
+#pragma unroll
+      for (int j = 0; j < IAT_KB; ++j) {
+        int s = slot + min(jb + j, last);
+        s = s >= cap ? s - cap : s;
+        vr[j] = vload4(lane, (__global const uint*)(vh + (size_t)s * INK_D));
+      }
+#pragma unroll
+      for (int j = 0; j < IAT_KB; ++j) {
+        const float8 vv = vload_half8(0, (__private const half*)&vr[j]);
+#pragma unroll
+        for (int i = 0; i < IAP_NH; ++i) acc[i] = mad((float8)sub_group_broadcast(pk[i], jb + j), vv, acc[i]);
+      }
+    }
+  }
+#pragma unroll
+  for (int i = 0; i < IAP_NH; ++i) {
+    const size_t o = ((size_t)t * H + h0 + i) * INK_D;
+    const float8 g8 = vload8(lane, gate + o);
+    vstore8(acc[i] / z[i] * (1.0f / (1.0f + exp(-g8))), lane, out + o);
+  }
+}
+
 // ---- ARC_INK_ATTN_PS=S (opt-in, 2026-11-24): ink_attn_pp with each row's keys split into S slices. The laptop's
 // 125H, Inkling UD-IQ4_XS, pp4096 (chunks of 2048): ink_attn 8.3-8.5 s, 22-23 % of the prompt, against 0.17 s at
 // pp512: ink_attn_pp walks all of a row's keys serially in one sub-group, and the global layers' rows grow with the

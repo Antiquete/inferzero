@@ -2,6 +2,10 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **Inkling 2 can read prompts faster with `ARC_ATTN_PLAN=tile=1`, off by default**: its prompt attention takes 16
+  keys at a time instead of one. A Core Ultra 5 125H +10.8 % on a 4K prompt (261 -> 289 tok/s); the output is as
+  accurate as before (KL against f32 0.0037 / 0.0046 against 0.0039 / 0.0046), not bit for bit. `tile=2` also
+  fetches values ahead, on the B-series and Xe2 / Xe3 integrated GPUs. Discrete cards wait for their owners' runs.
 - **An option for MoE models that don't fit the card, `ARC_W8_RESIDENT=0`, off by default** (rwbautech-coder, #186):
   more experts stay on the card, the same output. An A770 with Qwen4 35B-A3B in a session of 24 requests: 17 % fewer
   expert reads, +3 % generation; the first answer after a start is 1.5-2 s slower. One GPU; not Gemma, DeepSeek-V4.1 or

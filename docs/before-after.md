@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Inkling 2's prompt attention with 16 keys a tile (opt-in, `ARC_ATTN_PLAN=tile=1`; KL)**
+  (`ink_attn_pt` in `zero/kernels/ops_inkling.cl`, `zero/gemm/attn_plan.h`, `zero/engine_inkling.h`). Each
+  sub-group takes a tile of 16 keys: the scores first, one softmax step a tile, then the V rows; `ink_attn_pp`
+  takes one key at a time. `tile=2` also fetches V ahead, on kinds with 64-byte registers (Alchemist's compiler
+  has no such fetch; on 32-byte-register kinds such as the laptop `tile=2` runs as `tile=1`). One row a sub-group.
+  - The laptop (Core Ultra 5 125H), Inkling 2 Mini UD-IQ4_XS, `--bench-pp 4096 --n 0 --prof`, off / on / on / off,
+    the mean of 3 runs each: 254.9-258.1 and 263.4-266.8 -> 287.0-290.3 tok/s, **260.8 -> 288.9 (+10.8 %)**;
+    `ink_attn` 4,123 -> 2,474 ms (-40 %).
+  - KL against f32 (`ref_forward`, `--kl-ref`), today's form -> `tile=1`: code (`tools/server.cpp`, 1,536 tokens,
+    positions 512-1,535, past the 1,024-key window) 0.00392 -> 0.00371, max 0.120 -> 0.117, top token without
+    near-ties 99.5 -> 99.0 %; prose (`docs/lessons-intel-arc-igpu.md`, 1,000 tokens, positions 200-999) 0.00459 ->
+    0.00455, max 0.095 -> 0.174 (one position), 98.8 -> 98.7 %.
+  - `tests/test_ink_attn` (new, in `run_tests`): six edge cases (fewer keys than a tile, keys past the window's
+    end, the ring wrapping, an odd ring, all scores below the sink, large scores) at 16 and 24 heads, against a CPU
+    result in double: relative error at most 1.2e-6, as `ink_attn_pp`'s.
+  - With it off: the logits bit for bit as before (two prompts, 54 and 5,861 tokens).
+  - Off by default on every kind until the A770's and the B60's owners measure it; memory unchanged.
 - **2026-12-15, Inkling 2's prompt attention: 3 q heads a sub-group by default on Alchemist and the B-series too**
   (`KindAttn::ink_pp_gq` 1 -> 3 for `XeHPG` and `Xe2HPG`; the form of the row below, the same output bit for bit).
   Measured by skipzx-lab (Linux, 0f5dc452, Inkling 2 Mini GSQ-RCO IQ3_S, `--bench-pp N --n 0 --prof`, the forms in
