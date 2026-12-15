@@ -2,6 +2,9 @@
 
 ## 2026-12-15, after 2026.12.15.01 (unreleased)
 
+- **`ARC_TP_ATT_KVSPLIT=1`: the GPUs that skip the attention no longer hold its weights or KV cache** (catduckgnaf,
+  #202), the same output bit for bit. Their room goes to the expert cache: Ornith 1.5 122B IQ2_XXS on 4 Pro B50s at
+  `-c 262144 --slots 4`, the two idle GPUs' model + buffers 11.30 -> 4.70 GiB and their experts cached 40 -> 100 %.
 - **Fixed: `ARC_TP_ATT_QSPLIT=1` together with `ARC_TP_WEIGHTS` stopped the load** (catduckgnaf, #205), on a model split
   over unequal shares of three or more GPUs. The two work together now; without weights the output is the same bit for
   bit.

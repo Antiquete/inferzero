@@ -503,8 +503,9 @@ in the same sum; a GPU without columns skips it. Three Pro B50s: generation +4.7
   - a 35B-A3B (Ornith) over 3 is 2.6 % slower with it than with `ARC_TP_ATT_KVSPLIT=1`, so it isn't for that model.
 - **Or by kv-head over the first GPUs (`ARC_TP_ATT_KVSPLIT=1`, 2026-12-02, opt-in, PR #112).** For more GPUs than
   kv-heads where the q-head split does not fit, as the 35B over 3: the first GPUs take one kv-head each with its
-  q-heads (2 GPUs read half the K / V each where 3 read all of it); the rest keep one kv-head's shape, weights and
-  cache but skip the attention and add zeros to the sum (10 more sums per token). Where both fit, the q-head split
+  q-heads (2 GPUs read half the K / V each where 3 read all of it); the rest keep one kv-head's shape but hold
+  neither the attention weights nor a KV cache (since 2026-12-15, #202: their room goes to the expert cache and
+  `--ctx auto`), skip the attention and add zeros to the sum (10 more sums per token). Where both fit, the q-head split
   is used. 3 Pro B50s, 35B-A3B: 64K prompt +11 % (1,660 -> 1,852 tok/s), generation 47-54 -> 61 tok/s, 0.57 GiB less
   per GPU; 4K prompt 3.5 % slower. Off it gives the same logits byte for byte. On: KL 0.0045, the same top token
   97.8 % of the time (near-ties left out), under the 98 % rule: so it stays off. Worth it for long prompts over 3

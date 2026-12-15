@@ -1138,10 +1138,13 @@
           L.abin = buf(rows * 2 * hp.ssm_nv * 4);
           mem_mtp_ += gpu_bytes - g0;  // (the state of a verification pass, for rejected drafts)
         }
-      } else {
-        // ARC_TP_ATT_KVSPLIT: idle shards still load their one kv-head's weights and KV cache; attention compute is skipped.
+      } else if (!tp_att_idle_) {
         load_attn(L, p);
       }
+      // (ARC_TP_ATT_KVSPLIT: a shard past the kv-heads (tp_att_idle_) skips the attention, tp_attn_idle, so it loads
+      //  neither the layer's attention weights nor its KV cache; ctx_bytes counts none, and the expert cache and
+      //  --ctx auto get the room. hp.n_head_kv stays 1 there, so no kernel changes. The KV walkers (kv_layers,
+      //  zero_context, the slots' roles) skip the layers without buffers, as every shard still takes part. #202)
       if (hp.moe) {
         load_moe(L, p);
       } else if ((hp.qwen3 || (float_type(f_.get(p + "ffn_gate.weight").type) && !getenv("ARC_NO_GU_FLT"))) &&

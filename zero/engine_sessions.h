@@ -330,7 +330,7 @@
     for (auto& L : layers_) {
       if (hp.swa_rings) {
         if (L.kv_src < 0) v.push_back({&L, L.nkv, L.hd, L.cap, L.hd / 64});
-      } else if (!hp.recurrent(L.il)) {
+      } else if (!hp.recurrent(L.il) && (L.kq || L.kc)) {  // (an idle shard's attention layers hold no cache, #202)
         v.push_back({&L, hp.n_head_kv, hp.head_dim, ctx, 1});
       }
     }
