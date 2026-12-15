@@ -186,7 +186,7 @@ Every type the engine reads today (`src/quants.h`, `is_w8_type`), on every matri
 - **packed formats:** the GSQ 2-bit experts;
 - **plain floats:** BF16, F16 and F32 matrices, which go through Q8_0 or stay f32 where the engine keeps them.
 
-Through the engine's matrix calls, these come for free: a model that calls `matmul` / `matmul1` gets every type and
+Through the engine's matrix calls, these come for free: a model that calls `linear` gets every type and
 every GPU path below. What has to be checked is the model's own steps around them, on the files people actually use.
 Test at least the uploaders' common mixes (unsloth's UD-Q4_K_XL / UD-Q8_K_XL, bartowski's or ggml-org's Q4_K_M /
 IQ4_XS / Q8_0), and one file per type family the model's own kernels touch.
@@ -301,8 +301,12 @@ Inkling 2 Mini is the most recent model added, and the example to follow (`zero/
 - **Several GPUs:** the shard's tensors in `zero/mgpu/engine_tp_shard.h`, its server calls in `tp_mirror.h`, the
   layer split's stage boundaries where the model needs them.
 - **Kernels: reuse first.**
-  - **Matrix products** go through `matmul` / `matmul1`. They choose the GEMM / GEMV for each type and GPU, XMX and
-    H8 among them.
+  - **Matrix products** go through the shared GEMM layer (`zero/gemm/`): `linear`, `linear_f32`, and `layer_moe` for
+    the experts. It chooses the GEMM / GEMV for each type and GPU, XMX and H8 among them.
+  - **Attention** takes its route from the attention plan (`attn_route`, `attn_plan`, `attn_note` in
+    `zero/gemm/strategies/attn.h`), as `zero/engine_qwen.h` does.
+  - **Settings per GPU kind** go in `zero/gemm/kind_defaults.h`; the model's file has no `if` on a GPU kind.
+  - `ARC_GEMM_PLAN=1` prints the route of each product and attention. Each should have a catalog entry.
   - **Norms, quantization, attention, DeltaNet, and the MoE routing and expert kernels** exist in `gemm.cl`,
     `decode.cl`, `ops*.cl` and `moe.cl`. Read them before writing one.
   - **Only steps no existing kernel covers** (a new activation, a norm of the model's own) go in a new part,
@@ -358,10 +362,12 @@ Inkling 2 Mini is the most recent model added, and the example to follow (`zero/
 Large work lands as a series of pull requests on the model's branch, each reviewed. The model is listed in the
 launchers and the README only when 3.2 holds.
 
-**A redesign is planned:** one shared GEMM layer, the steps around it fused per GPU, and fewer switches. It will
-change how `engine.h` calls the matrix products and how the kernel files are laid out. To keep the model's rebase
-small, keep everything model-specific in its own files behind the hooks, call `matmul` / `matmul1` and the engine's
-helpers rather than kernels directly, and rebase on `main` often ([docs/pull-requests.md](docs/pull-requests.md)).
+**A new model is built on the shared design** ([docs/design-shared-gemm.md](docs/design-shared-gemm.md)): one shared
+GEMM layer, the steps around it fused per GPU, and fewer switches. The older models are still moving to it, so the
+code around the matrix products and the kernel files still changes. Keep everything model-specific in its own files
+behind the hooks, use the shared calls of 3.3 rather than kernels directly, and rebase on `main` often
+([docs/pull-requests.md](docs/pull-requests.md)). Where a shared part lacks something the model needs, ask on the
+issue before writing a separate version.
 
 ## Talk
 

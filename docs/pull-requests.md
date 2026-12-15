@@ -20,9 +20,9 @@ to and the audit list. A new model follows CONTRIBUTING.md section 3 as well.
   passing its checks on its own.
 - **From an up-to-date `main`.** Rebase, don't merge `main` into your branch. Rebase again before the review and
   before the merge.
-- **The redesign:** one shared GEMM layer, the steps around it fused per GPU, and fewer switches are planned. They will
+- **The redesign:** one shared GEMM layer, the steps around it fused per GPU, and fewer switches are under way. They
   move how `zero/engine.h` calls the matrix products and how the kernel files are laid out. Keep new code behind the
-  engine's own calls (`matmul` / `matmul1` and the helpers) and in files of its own, so a rebase stays small. A pull
+  engine's own calls (`linear`, `layer_moe`, the attention plan and the helpers) and in files of its own, so a rebase stays small. A pull
   request that conflicts with the redesign is rebased before merging; ask in it if a conflict isn't clear.
 
 ## 3. What the pull request contains
