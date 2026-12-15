@@ -28,7 +28,8 @@
   B390 (`bin\pp_kit.exe attn`, no model needed). It times today's kernel, the same kernel with its sums on the GPU's
   XMX units (the same output bit for bit), and the XMX attention of the other models taught to skip the keys a token
   does not look at; and the step that scores the keys, 16 tokens at a time instead of 8 (`ARC_QSA_RT=16`). The tool
-  checks every form first. The engine uses none of them by default.
+  checks every form first. The engine uses none of them by default. It also times the XMX attention as it is against a
+  one-line change that may stop it spilling to memory with the Windows drivers (#117), the same output bit for bit.
 - **The fix for Qwen4's precise mode on the B-series is confirmed on a Pro B60 too**: the same output bit for bit, and a
   4K prompt 2.9 % faster.
 
