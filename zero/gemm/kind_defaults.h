@@ -201,7 +201,8 @@ struct KindEntry {
   // Xe-LPG's qin, kMoeXeLPG) until the kind's sweep (bench/gpu_sweep -MoeDec) measures one faster. Last, as moe_rg_tm's note asks
   KindMoe moe{};
   // the HC mixers' up projection and gated mean in one launch (ARC_HC_UPMIX, zero/gemm/strategies/mixer.h; bit for
-  // bit): off until a card of the kind measures it
+  // bit): on Xe-LPG since 2026-12-15 (the laptop's 125H, Qwen4 UD-IQ4_XS fast pp4096 A B B A 436.8 / 464.7 / 470.3 /
+  // 439.0 tok/s, +6.8 %); off until a card of the kind measures it
   bool hc_upmix = false;
 };
 
@@ -209,7 +210,8 @@ struct KindEntry {
 inline const KindEntry& kind_entry(Kind k) {
   static const KindEntry e[(int)Kind::Count] = {
       {Kind::XeLP, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLP},
-      {Kind::XeLPG, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPG, true, 16, false, false, true, 16, kMoeXeLPG},
+      {Kind::XeLPG, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPG, true, 16, false, false, true, 16,
+       kMoeXeLPG, true},
       {Kind::XeLPGPlus, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPGPlus, true, 16, false, false, true},
       {Kind::Xe2LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXmx16, true, 16, false, false, true},
       {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, false, false, true},

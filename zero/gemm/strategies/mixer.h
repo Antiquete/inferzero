@@ -53,21 +53,24 @@ int hc_upmix_key(const GpuWeight& up, const HcUpmixPlan& p) const {
 
 cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
   const bool q8s = up.type == kHcQ8S;
-  const std::string defs = std::string(p.g256 ? "-cl-intel-256-GRF-per-thread " : "") + "-DHX_TM=" + std::to_string(p.tm) +
+  const std::string grf = p.g256 ? "-cl-intel-256-GRF-per-thread " : "";
+  const std::string defs = grf + "-DHX_TM=" + std::to_string(p.tm) +
                            (p.xmx ? " -DHX_XMX" : "") + (q8s ? " -DHX_Q8S" : "") + (q8s && q2mm_ ? " -DHX_CHAIN" : "");
   struct Soft { bool& f; bool was; ~Soft() { f = was; } } soft{cl_.soft_fail, cl_.soft_fail};
   cl_.soft_fail = true;
   try {
     return kernel("hcx", defs, "hc_upmix");
   } catch (const std::exception& e) {
-    zlog::eprintf("inferzero: hc_upmix does not build (%s): the mixers' separate launches kept (please report)\n", e.what());
+    zlog::eprintf("inferzero: hc_upmix does not build (%s): the mixers' separate launches kept (please report)\n",
+                  e.what());
     return nullptr;
   }
 }
 
 // hco_ [Mp][E] = the gated mean of hc_xn_ under the up projection of the two int8 passes a0 / s0 (the values) and a1 /
 // s1 (their residual's)
-void hc_upmix(cl_kernel k, const GpuWeight& up, const HcUpmixPlan& p, int Mp, cl_mem a0, cl_mem s0, cl_mem a1, cl_mem s1) {
+void hc_upmix(cl_kernel k, const GpuWeight& up, const HcUpmixPlan& p, int Mp, cl_mem a0, cl_mem s0, cl_mem a1,
+              cl_mem s1) {
   const GemmRouteScope rs(*this, gemm::Route::Tile);
   const int E = hp.n_embd, HC = hp.hc_n, W = up.N;
   cl_mem wq = up.raw, wh = up.raw;
@@ -79,7 +82,8 @@ void hc_upmix(cl_kernel k, const GpuWeight& up, const HcUpmixPlan& p, int Mp, cl
   while (wgy < 4 && rows % (wgy * 2) == 0) wgy *= 2;
   size_t gws[2] = {(size_t)E, (size_t)rows}, lws[2] = {16, (size_t)wgy};
   const uint64_t act = 2ull * Mp * (256 + 4) + 4ull * Mp * W + 4ull * Mp * E;
-  if (zrt::launch_stats) gemm::act_bytes_n.fetch_add(act, std::memory_order_relaxed);
+  // (the activation-bytes budget counts the planned products: Q8_0 rows' up was one, hc_gemm_q8s never was)
+  if (zrt::launch_stats && up.type == GGML_Q8_0) gemm::act_bytes_n.fetch_add(act, std::memory_order_relaxed);
   launch_bytes((uint64_t)W * (up.type == kHcQ8S ? 320 : 288) + act, 4ull * Mp * W * 256, p.xmx);
   run("hc_upmix", k, 2, gws, lws);
 }
@@ -109,7 +113,9 @@ void hc_upmix_first_use(int key, int Mp, int act32, const Old& run_old) {
   const auto b = results();
   const bool same = a == b;
   hc_upmix_state_[key] = same ? 1 : -1;
-  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows): %s\n",
+  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows): "
+                "%s\n",
                 key / 4, key & 1 ? "XMX" : "DP4a", key & 2 ? "Q8S" : "Q8_0",
-                same ? "the separate launches' results bit for bit" : "DIFFERS: the separate launches kept (please report)");
+                same ? "the separate launches' results bit for bit"
+                     : "DIFFERS: the separate launches kept (please report)");
 }

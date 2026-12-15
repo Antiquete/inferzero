@@ -228,7 +228,7 @@
       if (!kx) return up_mean();
       const size_t M = max_chunk;
       const cl_mem a1 = from(aq_, q2mm_ ? q2_aq_ : M * KP), s1 = from(asc_, q2mm_ ? q2_sc_ : M * 4);
-      std::optional<zrt::LaunchReal> real_;  // (the first use's check, run for real under runz --spill-dry: zero/clrt.h)
+      std::optional<zrt::LaunchReal> real_;  // (the first use's check, for real under runz --spill-dry: zero/clrt.h)
       if (!ux_state) real_.emplace();
       lo_quant(0, aq_, asc_, absum_);
       if (!q2mm_) lo_quant(1, a1, s1, from(absum_, M * 32));

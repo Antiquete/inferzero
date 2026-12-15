@@ -80,6 +80,30 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Qwen4's mixers in prompt chunks: the up projection and the gated mean in one launch
+  (`ARC_HC_UPMIX`; on by default on Xe-LPG, opt-in elsewhere), bit for bit** (`zero/gemm/strategies/mixer.h`,
+  `zero/kernels/hc_x.cl` `hc_upmix`, `zero/engine_flashnext.h` `hc_mix`, `ops_flashnext.cl` `-DHC_MEAN`):
+  - Before: the up projection's first int8 pass wrote the gates (4 streams x 2,048 floats, 32 KB a token and mixer), its
+    second pass read and wrote them, and the mean read them.
+  - After: one launch computes both passes and the mean; the gates stay in registers, so ~128 KB a token and mixer of
+    reads and writes go. Only with `ARC_HC_W8`'s int8 mixers. The gate buffer stays: the old form is the fallback.
+  - Speed, the laptop's 125H, Qwen4 35B-A3B UD-IQ4_XS, `--bench-pp 4096`, the mean of each process's last two runs:
+
+    | | off | on | |
+    |---|---|---|---|
+    | fast mode, A B B A | 436.8 / 439.0 | 464.7 / 470.3 tok/s | +6.8 % |
+    | precise mode, A B B A then B A A B | 269.4 / 255.2 / 260.7 / 256.5 | 269.5 / 269.3 / 267.7 / 255.1 | +1.9 %, inside the laptop's drift |
+
+    The launches replaced (`--prof`, one run each): fast 1,096 -> 663 ms, precise 1,210 -> 721 ms.
+  - Check: the same logits off and on, fast and precise: two 480-token texts, an 8,600-token prompt in 8,192-token
+    chunks, a simulated split over 2 GPUs (precise); 8, 16 and 32 tokens a sub-group alike. Off: an earlier main's
+    (708861f7) logits. Q8_0 rows (UD-Q4_K_XL's) by `tests/test_hc.cpp` on random data only.
+  - Each form is compared with the separate launches at its first use (the mean, the int8 rows and scales of both
+    passes); a difference keeps them, with a line in the log.
+  - Spills: none in any kind's default form (ocloc 26.40, bmg-g21 / bmg-g31 / lnl-m / ptl-h / dg2-g10 / mtl-h / arl-h /
+    tgllp, both row types).
+  - Not run: the XMX form (no such GPU here), Flash Next.
+
 - **2026-12-15, MoE models on several GPUs: the shared expert divided by columns (`ARC_TP_SH_SPLIT=1`, opt-in;
   catduckgnaf, #184)** (`zero/mgpu/engine_tp_shard.h` `tpf_sh_`, `tp_moe_combine`; `zero/engine_stream.h` the router and
   shared-expert load; `zero/engine_moe.h`):

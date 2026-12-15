@@ -1,8 +1,9 @@
-// The hyper-connection mixers of a prompt chunk (Qwen4, Qwen3.8 Flash Next), the up projection and the gated mean in one
-// launch (zero/gemm/strategies/mixer.h, ARC_HC_UPMIX): a file of its own, so the ops parts' caches stay.
+// The hyper-connection mixers of a prompt chunk (Qwen4, Qwen3.8 Flash Next), the up projection and the gated mean in
+// one launch (zero/gemm/strategies/mixer.h, ARC_HC_UPMIX): a file of its own, so the ops parts' caches stay.
 //
-// Before: the up GEMM wrote the gates ([M][HC * E] floats, 32 KB a token with Qwen4), its second pass read and wrote them
-// again, and hc_gate_mean_quant (ops_flashnext.cl) read them. Here a sub-group computes the gates of its 16 values of
+// Before: the up GEMM wrote the gates ([M][HC * E] floats, 32 KB a token with Qwen4), its second pass read and wrote
+// them again, and hc_gate_mean_quant (ops_flashnext.cl) read them.
+// Here a sub-group computes the gates of its 16 values of
 // all HC streams in registers and adds each stream to the mean at once, so the gates never go to memory.
 //
 // Bit for bit the separate launches' (gemm.cl QTYPE 8 or hc_gemm_q8s, then hc_gate_mean_quant): the integer sums are
@@ -33,7 +34,8 @@
 #define HX_NC 2
 #endif
 #ifdef HX_XMX
-#define HX_ROW(p, o) as_short(intel_sub_group_block_read_us((__global const ushort*)(a + (size_t)(m0 + (p)) * 256 + (o))))
+#define HX_ROW(p, o) \
+  as_short(intel_sub_group_block_read_us((__global const ushort*)(a + (size_t)(m0 + (p)) * 256 + (o))))
 #define HX_ROWS(o) (short8)(HX_ROW(0, o), HX_ROW(1, o), HX_ROW(2, o), HX_ROW(3, o), \
                             HX_ROW(4, o), HX_ROW(5, o), HX_ROW(6, o), HX_ROW(7, o))
 inline void hx_sums(__global const char* a, int m0, const uint8 lo, const uint8 hi, float8* c) {
@@ -165,7 +167,8 @@ __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* re
 #elif defined(HX_Q8S)
       const float8 gate = s0[t] + s1[t];
 #else  // (gemm.cl: the row's scale after the superblock's sum)
-      const float8 gate = fma(hx_scales(asc0 + mt), s0[t], (float8)(0.0f)) + fma(hx_scales(asc1 + mt), s1[t], (float8)(0.0f));
+      const float8 gate = fma(hx_scales(asc0 + mt), s0[t], (float8)(0.0f)) +
+                          fma(hx_scales(asc1 + mt), s1[t], (float8)(0.0f));
 #endif
       __global const float* x = xn + (size_t)mt * HCE + c * E + gc * SG;
       const float8 xv = (float8)(HX_XN(0), HX_XN(1), HX_XN(2), HX_XN(3), HX_XN(4), HX_XN(5), HX_XN(6), HX_XN(7));

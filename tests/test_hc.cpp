@@ -1,5 +1,6 @@
 // Checks the hyper-connection kernels of zero/kernels/ops.cl (Qwen3.8 Flash Next) against a CPU computation on
-// random data: hc_norm_quant, hc_lo_quant, hc_gate_mean_quant, hc_combine; and hc_upmix (hc_x.cl) against the separate kernels. usage: test_hc [kernel_file]
+// random data: hc_norm_quant, hc_lo_quant, hc_gate_mean_quant, hc_combine;
+// and hc_upmix (hc_x.cl) against the separate kernels. usage: test_hc [kernel_file]
 #include "../src/clrt.h"
 #include "../src/quants.h"
 #include <cmath>
@@ -151,8 +152,10 @@ int main(int argc, char** argv) {
     cl_mem ba[2] = {rows(a0.data(), a0.size()), rows(a1.data(), a1.size())};
     cl_mem bs[2] = {rows(s0.data(), s0.size() * 4), rows(s1.data(), s1.size() * 4)};
     cl_mem bx = rows(uxn.data(), uxn.size() * 4), bab = rows(ab.data(), ab.size() * 2);
-    cl_mem bg = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * UW * 4), bm = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * UE * 4);
-    cl_mem bq = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * UE), bqs = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * (UE / 32) * 4);
+    cl_mem bg = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * UW * 4);
+    cl_mem bm = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * UE * 4);
+    cl_mem bq = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * UE);
+    cl_mem bqs = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * (UE / 32) * 4);
     cl_mem bqa = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * (UE / 16) * 2);
     const std::string std_opts = "-cl-std=CL3.0 -cl-mad-enable ";
     cl_program pg = cl.build(read_file("zero/kernels/gemm.cl"), std_opts + "-cl-intel-256-GRF-per-thread -DQTYPE=8");

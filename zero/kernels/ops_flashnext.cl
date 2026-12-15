@@ -228,8 +228,9 @@ __kernel void hc_gemm_q8s(__global const char* aq, __global const float* asc, in
 
 // The block input: mixed = mean over the streams of xn * sigmoid(gate) ([M][E], f32 and quantized for the block's
 // projections, K = E). grid (256, M), local (256, 1).
-// -DHC_MEAN: mixed holds the mean already (hc_x.cl hc_upmix), only its int8 rows are made, from the sum over the streams
-// (mean * HC, exact: HC a power of two) times 1 / HC as below: the compiler folds that product into the two-pass
+// -DHC_MEAN: mixed holds the mean already (hc_x.cl hc_upmix), only its int8 rows are made, from the sum over the
+// streams (mean * HC, exact: HC a power of two) times 1 / HC as below: the compiler folds that product into the
+// two-pass
 // residual's subtraction (quant_store16), so quantizing the mean itself gave residuals a last bit apart
 __attribute__((intel_reqd_sub_group_size(SG)))
 __kernel void hc_gate_mean_quant(__global const float* xn, __global const float* gate, int E, int HC, int M,
