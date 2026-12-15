@@ -31,9 +31,20 @@ int main(int argc, char** argv) {
     check("a chat's AGENTS.md keeps its name", dl::file_name("AGENTS.md", "", false) == "AGENTS.md");
     check("shortcuts refused",
           dl::refused_name("a.LNK") && dl::refused_name("Desktop.ini") && dl::refused_name("x.url"));
+    // (a dot or a space at the end: Windows drops them when it saves the file)
+    for (const char* n : {"evil.lnk.", "evil.url ", "evil.lnk. .", "desktop.ini.", "Desktop.ini .."})
+      check((std::string("refused: \"") + n + "\"").c_str(), dl::refused_name(dl::file_name(n, "", false)));
+    for (const char* n : {"AGENTS.md.", "claude.md ", "AGENTS.md. ."})
+      check((std::string("instructions not replaced: \"") + n + "\"").c_str(),
+            dl::file_name(n, "", true).rfind("downloaded ", 0) == 0, dl::file_name(n, "", true));
+    check("a program all the same", dl::program(dl::file_name("setup.exe.", "", false)));
+    const std::string cut = files::safe_name(std::string(79, 'a') + ".. and more of a long name");
+    check("no dot at the end after the cut", cut == std::string(79, 'a'), cut);
     check("others not", !dl::refused_name("a.zip") && !dl::refused_name("setup.exe"));
     check("programs marked", dl::program("Setup.EXE") && dl::program("a.ps1") && !dl::program("a.zip"));
     check("over 4 GB refused", dl::no_room(data, (int64_t)dl::kMax + 1).find("at most 4.0 GB") != std::string::npos);
+    const std::string gone = dl::no_room(data / "gone", 1);
+    check("an unreadable disk is not called full", gone.find("cannot be read") != std::string::npos, gone);
   }
   {
     files::Fnv a, b;
@@ -44,7 +55,7 @@ int main(int argc, char** argv) {
   }
   const std::string chat = "c1234567890ab";
   files::Store& st = files::store();
-  const fs::path dir = st.chat_folder(chat);
+  const fs::path dir = app_dir();
   auto take = [&](const std::string& bytes, const std::string& name) {
     const fs::path tmp = dir / (std::string(dl::kTmp) + "t.tmp");
     write(tmp, bytes);

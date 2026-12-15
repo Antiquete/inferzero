@@ -5,9 +5,10 @@
 //   {..., "save": true, "filename", "bytes"}         saves what was asked about: newline-delimited JSON,
 //                                                    {"got": n, "bytes": N} about once a second, then
 //                                                    {"done": {...}} or {"error": "..."}
-// The bytes go to a hidden temporary file beside the target as they arrive (never the whole file in RAM), renamed
-// when whole. Limits: 4 GB a file, 5 GB left free on that disk, 2 at once, 2 hours, 30 s without a byte. Nothing is
-// opened or run; on Windows the file is marked as coming from the internet, so Windows warns before running it.
+// The bytes go to a temporary file as they arrive (never the whole file in RAM), moved into place when whole; for a
+// chat it is in the data folder, as a chat's own folder is renamed when the chat gets its title. Limits: 4 GB a file,
+// 5 GB left free on that disk, 2 at once, 2 hours, 30 s without a byte. Nothing is opened or run; on Windows the file
+// is marked as coming from the internet, so Windows warns before running it.
 // Addresses as web_fetch's: public hosts and web ports only, on every redirect (tools/web_tools.h).
 #pragma once
 #include "../src/http.h"
@@ -52,15 +53,13 @@ inline bool program(const std::string& name) {
       "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "jar", "apk", "sh", "run", "deb", "rpm", "appimage"};
   return ext.count(files::ext_of(name)) > 0;
 }
-inline uint64_t disk_free(const fs::path& dir) {
-  std::error_code ec;
-  const auto s = fs::space(dir, ec);
-  return ec ? 0 : (uint64_t)s.available;
-}
 // why a file of n bytes (-1: not said) may not be saved in dir; "" when it may
 inline std::string no_room(const fs::path& dir, int64_t n) {
   if (n > (int64_t)kMax) return "the file is " + size_text((uint64_t)n) + ": at most " + size_text(kMax);
-  const uint64_t avail = disk_free(dir), need = n > 0 ? (uint64_t)n : 0;
+  std::error_code ec;
+  const auto disk = fs::space(dir, ec);
+  if (ec) return "the free disk space of " + dir.string() + " cannot be read: " + ec.message();
+  const uint64_t avail = (uint64_t)disk.available, need = n > 0 ? (uint64_t)n : 0;
   if (avail < kKeepFree + need)
     return "not enough disk space: " + size_text(avail) + " free, and " + size_text(kKeepFree) + " must stay free" +
            (n > 0 ? " after the file's " + size_text(need) : std::string());
@@ -118,13 +117,7 @@ void web_download(const HttpRequest& rq, HttpResponse& rs, bool on, KindFn&& kin
     }
     slot.in = true;
   }
-  fs::path dir;
-  try {
-    // (asking makes no folder: the data folder is on the same disk as the chats)
-    dir = in_project ? fs::path(project.folder) : save ? files::store().chat_folder(chat) : fs::path(app_dir());
-  } catch (const std::exception& e) {
-    return fail(500, e.what());
-  }
+  const fs::path dir = in_project ? fs::path(project.folder) : fs::path(app_dir());  // (the temporary file's)
   if (std::string why = no_room(dir, -1); !why.empty()) return fail(507, why);
 
   static std::atomic<uint64_t> seq{0};
@@ -164,8 +157,7 @@ void web_download(const HttpRequest& rq, HttpResponse& rs, bool on, KindFn&& kin
     got += n;
     if (got - checked >= 64u << 20) {
       checked = got;
-      if (disk_free(dir) < kKeepFree)
-        return refuse(507, "stopped: less than " + size_text(kKeepFree) + " would stay free"), false;
+      if (const std::string w = no_room(dir, -1); !w.empty()) return refuse(507, "stopped: " + w), false;
     }
     if (const auto now = std::chrono::steady_clock::now(); now - last > std::chrono::milliseconds(700)) {
       last = now;
@@ -217,7 +209,7 @@ void web_download(const HttpRequest& rq, HttpResponse& rs, bool on, KindFn&& kin
     r.set("folder", in_project ? project.folder : std::string());
     return rs.send(200, "application/json", r.dump());
   }
-  if (pg.cut) return stop(413, "the file is larger than " + size_text(kMax) + ": not saved");
+  if (pg.cut || pg.too_big) return stop(413, "the file is larger than " + size_text(kMax) + ": not saved");
   if (pg.timed_out || (length >= 0 && got != (uint64_t)length))
     return stop(504, "the file did not arrive whole (" + size_text(got) +
                          (length >= 0 ? " of " + size_text((uint64_t)length) : "") +

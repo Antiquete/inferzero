@@ -188,7 +188,8 @@ inline bool device_name(const std::string& s) {
 // every exe runs with the UTF-8 code page, tools/utf8.manifest, and a download sends the name in filename*, see
 // /files/); other ASCII bytes, a broken UTF-8 sequence, C1 controls and the invisible or direction-changing characters
 // (U+200B-U+200F, U+2028-U+202E, U+2066-U+2069, U+FEFF) become "_". At most 80 bytes, cut between characters; a
-// device name ("CON.txt", "nul", "COM1.csv") gets a "_" in front
+// device name ("CON.txt", "nul", "COM1.csv") gets a "_" in front. No dot or space at the end: Windows drops them, so
+// "a.lnk." would be saved as a.lnk after every check of its extension had passed
 inline std::string safe_name(const std::string& in) {
   std::string base = in.substr(in.find_last_of("/\\") == std::string::npos ? 0 : in.find_last_of("/\\") + 1), out;
   for (size_t k = 0; k < base.size();) {
@@ -216,11 +217,14 @@ inline std::string safe_name(const std::string& in) {
     k += ok ? (size_t)n : 1;
   }
   while (!out.empty() && (out[0] == '.' || out[0] == ' ')) out.erase(0, 1);
+  auto trim_end = [&] { while (!out.empty() && (out.back() == '.' || out.back() == ' ')) out.pop_back(); };
+  trim_end();
   if (out.size() > 80) {  // (an "extension" over 16 characters is none: 80 - its size would underflow)
     const std::string e = ext_of(out).size() <= 16 ? ext_of(out) : "";
     size_t cut = 80 - (e.empty() ? 0 : e.size() + 1);
     while (cut > 0 && ((unsigned char)out[cut] & 0xC0) == 0x80) --cut;  // (not inside a character)
     out = out.substr(0, cut) + (e.empty() ? "" : "." + e);
+    trim_end();
   }
   if (device_name(out.substr(0, out.find('.')))) out = "_" + out;
   return out.empty() ? "file" : out;
@@ -312,20 +316,14 @@ class Store {
     }
     return name;
   }
-  // the chat's folder, made when it has none yet
-  fs::path chat_folder(const std::string& chat) {
-    std::lock_guard<std::recursive_mutex> g(mu_);
-    scan();
-    return folder(chat, "");
-  }
   // a whole file already on the chats' disk (a download, tools/server_download.h) moved into the chat's folder; id: its
   // bytes' (Fnv). The same bytes already in the chat: that file, src deleted. Throws, src left, when it cannot
-  Info take(fs::path src, const std::string& name_in, const std::string& id, uint64_t bytes, const std::string& chat) {
+  Info take(const fs::path& src, const std::string& name_in, const std::string& id, uint64_t bytes,
+            const std::string& chat) {
     std::lock_guard<std::recursive_mutex> g(mu_);
     scan();
     const fs::path dir = folder(chat, "");
     std::error_code ec;
-    if (!fs::exists(src, ec)) src = dir / src.filename();  // (the chat's folder renamed while the file arrived)
     for (int pass = 0; pass < 2; ++pass) {  // (a copy is taken as these bytes only when it has them: see put)
       const auto v = copies(id);
       if (v.empty() || same_file(v[0].path, src)) break;
