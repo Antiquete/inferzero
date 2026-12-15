@@ -2,6 +2,9 @@
 
 ## 2026-12-16, after 2026.12.16.01 (unreleased)
 
+- **Qwen4's prompt is 25 % faster on an Arc B390** (Panther Lake) in fast mode and about 7 % in precise mode, at 4K,
+  with the same output bit for bit: the two mixer steps of 2026.12.15.01 (`ARC_HC_UPMIX`, `ARC_HC_CNORM`) are now on
+  by default there too.
 - **A register switch set to 128 now really keeps 128** (`ARC_GEMM_GRF=128`, `ARC_MOE_GRF=128` and the other kernel
   families' switches). Where such a kernel spilled to memory, the engine quietly built it again with 256 registers, so a
   test of 128 against 256 compared 256 with itself (seen on a Pro B50, #124). It now stays at 128 and the log names the
