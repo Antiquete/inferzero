@@ -23,7 +23,7 @@ static int hc_upmix_env() {
 // dg2-g10; 32 spills 103-217), 8 at 128 registers 0: Xe-LP's, which has no 256-register mode
 struct HcUpmixPlan {
   int tm = 0;
-  bool xmx = false, g256 = true;
+  bool xmx = false, g256 = true, res = false;  // (res: xn from the streams, -DHX_RES, ARC_HC_CNORM)
 };
 HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
   HcUpmixPlan p;
@@ -49,15 +49,16 @@ HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
 
 // each form's first-use check: 1 the same bits, -1 it differed or did not build (the separate launches kept)
 std::unordered_map<int, int> hc_upmix_state_;
-int hc_upmix_key(const GpuWeight& up, const HcUpmixPlan& p) const {
-  return p.tm * 4 + (up.type == kHcQ8S ? 2 : 0) + (p.xmx ? 1 : 0);
+int hc_upmix_key(const GpuWeight& up, const HcUpmixPlan& p, bool res) const {
+  return (res ? 256 : 0) + p.tm * 4 + (up.type == kHcQ8S ? 2 : 0) + (p.xmx ? 1 : 0);
 }
 
 cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
   const bool q8s = up.type == kHcQ8S;
   const std::string grf = p.g256 ? "-cl-intel-256-GRF-per-thread " : "";
   const std::string defs = grf + "-DHX_TM=" + std::to_string(p.tm) +
-                           (p.xmx ? " -DHX_XMX" : "") + (q8s ? " -DHX_Q8S" : "") + (q8s && q2mm_ ? " -DHX_CHAIN" : "");
+                           (p.xmx ? " -DHX_XMX" : "") + (q8s ? " -DHX_Q8S" : "") + (q8s && q2mm_ ? " -DHX_CHAIN" : "") +
+                           (p.res ? " -DHX_RES" : "");
   struct Soft { bool& f; bool was; ~Soft() { f = was; } } soft{cl_.soft_fail, cl_.soft_fail};
   cl_.soft_fail = true;
   try {
@@ -70,15 +71,16 @@ cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
 }
 
 // hco_ [Mp][E] = the gated mean of hc_xn_ under the up projection of the two int8 passes a0 / s0 (the values) and a1 /
-// s1 (their residual's)
+// s1 (their residual's); p.res: of the streams x_ times rinv [HC][Mp] and the norm's weights nw, hc_xn_ not read
 void hc_upmix(cl_kernel k, const GpuWeight& up, const HcUpmixPlan& p, int Mp, cl_mem a0, cl_mem s0, cl_mem a1,
-              cl_mem s1) {
+              cl_mem s1, cl_mem nw, cl_mem rinv) {
   const GemmRouteScope rs(*this, gemm::Route::Tile);
   const int E = hp.n_embd, HC = hp.hc_n, W = up.N;
   cl_mem wq = up.raw, wh = up.raw;
   if (up.type == GGML_Q8_0) w8_form("hc_up", up, wq, wh);
   int e = E, hc = HC;
-  set_args(k, 0, wq, wh, a0, s0, a1, s1, hc_xn_, e, hc, hco_);
+  set_args(k, 0, wq, wh, a0, s0, a1, s1, p.res ? x_ : hc_xn_, e, hc, hco_);
+  if (p.res) set_args(k, 10, nw, rinv);
   const int rows = Mp / p.tm;
   int wgy = 1;
   while (wgy < 4 && rows % (wgy * 2) == 0) wgy *= 2;
@@ -115,9 +117,10 @@ void hc_upmix_first_use(int key, int Mp, int act32, const Old& run_old) {
   const auto b = results();
   const bool same = a == b;
   hc_upmix_state_[key] = same ? 1 : -1;
-  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows): "
+  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows%s): "
                 "%s\n",
-                key / 4, key & 1 ? "XMX" : "DP4a", key & 2 ? "Q8S" : "Q8_0",
+                key % 256 / 4, key & 1 ? "XMX" : "DP4a", key & 2 ? "Q8S" : "Q8_0",
+                key >= 256 ? ", from the streams" : "",
                 same ? "the separate launches' results bit for bit"
                      : "DIFFERS: the separate launches kept (please report)");
 }
