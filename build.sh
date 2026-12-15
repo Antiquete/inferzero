@@ -9,7 +9,7 @@
 #                              gguf_dump: a model file's header and tensors, tools/gguf_dump.cpp; replay_probe:
 #                              kernel launches against replayed command lists, bench/replay_probe.cpp; gemm_check:
 #                              the GEMM layer's check on this card, tools/gemm_check.cpp, which the contributor kit
-#                              runs; task_gen, task_run: the task tests, docs/design-task-tests.md; pp_kit: two
+#                              runs; task_gen, task_run: the task tests, docs/design-task-tests.md; pp_kit: three
 #                              prompt kernels' new forms timed without a model, bench/pp_kit.cpp)
 # (ref_forward is built without -ffast-math, as the Windows build keeps it off /fp:fast: it is the reference)
 # Needs g++ 13 or newer (C++20) and an x86-64 CPU; with AVX2 / FMA / F16C (as the Windows build) or, without them,
