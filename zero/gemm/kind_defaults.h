@@ -78,15 +78,19 @@ struct KindAttn {
   // (Inkling's ink_attn_pp: the q heads of a KV head in a sub-group, the plan's gq, 2026-12-14. 1 until a card measures
   //  more faster; Xe-LPG, Alchemist and the B-series 3, below)
   int ink_pp_gq = 1;
+  // (Inkling's prompt attention with 16 keys a tile, ink_attn_pt, the plan's tile, 2026-12-15: 0 off, 1 on, 2 with V
+  //  fetched ahead. KL-checked, not bit for bit. 0 until a card measures it; Xe-LPG and Alchemist 1, the B-series 2)
+  int ink_pp_tile = 0;
 };
 // (Alchemist, no 16-lane XMX: attn_q8 on DP4a, attn_dsplit from 16,384 (a discrete card), attn_fa at 1 sub-group a
 //  work-group (fz 1) since 2026-12-11: hansong80's A770, #125, A B B A, Qwen4 35B precise tg128 +2.4 % after 512 and
 //  +2.6 % after 4K (attention -30 %); bit for bit. Its prompt chunks past 8,192 keys too since 2026-12-13
 //  (fa_fz_from): jinjnjn's A770 on Linux, #125, 8K flat, 16K +3.0 %, 32K +6.7 % (attention -17.6 %).
 //  Inkling's prompt attention with 3 q heads a sub-group since 2026-12-15 (ink_pp_gq): skipzx-lab's A770, #125,
-//  ink_attn 1,087 -> 878 ms in a 4K prompt, 9,640 -> 7,347 in a 16K one; bit for bit)
+//  ink_attn 1,087 -> 878 ms in a 4K prompt, 9,640 -> 7,347 in a 16K one; bit for bit. And 16 keys a tile the same day
+//  (ink_pp_tile, KL-checked): the same card, the prompt +11.1 % at 4K, +21.4 % at 16K)
 inline constexpr KindAttn kAttnXeHPG{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0,
-                                     0, 0, 512, 256, 8, 256, 16384, false, 0, false, 1, false, false, 8192, 3};
+                                     0, 0, 512, 256, 8, 256, 16384, false, 0, false, 1, false, false, 8192, 3, 1};
 // (Xe-LP, an iGPU or DG1: Alchemist's values with attn_fa at 1 q head a sub-group and fz 16)
 inline constexpr KindAttn kAttnXeLP{false, false, 1, 1, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, 16384, false};
 // (Meteor Lake, the 125H: attn_fa at 1 sub-group a work-group (fz 1) since 2026-12-11, the laptop A B B A: Qwen4 35B
@@ -94,9 +98,10 @@ inline constexpr KindAttn kAttnXeLP{false, false, 1, 1, 32, 2, false, 1, false, 
 //  Prompt chunks that end past 4,096 keys too since 2026-12-13: precise, attention at fz 16 / 1 in a 4K prompt 1.93 /
 //  2.24 s, 8K 9.8 / 8.8, 16K 35.8 / 26.5, 32K 101 / 69.
 //  Inkling's prompt attention with its 3 q heads a KV head in a sub-group since 2026-12-15 (ink_pp_gq): pp4096,
-//  ink_attn 4,264 / 4,092 / 4,143 / 4,262 ms at 1 / 3 / 3 / 1; bit for bit)
+//  ink_attn 4,264 / 4,092 / 4,143 / 4,262 ms at 1 / 3 / 3 / 1; bit for bit. And 16 keys a tile the same day
+//  (ink_pp_tile, KL-checked): pp4096 +10.8 %, ink_attn 4,123 -> 2,474 ms)
 inline constexpr KindAttn kAttnXeLPG{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0,
-                                     0, 0, 512, 256, 8, 256, -1, true, 0, true, 1, false, false, 4096, 3};
+                                     0, 0, 512, 256, 8, 256, -1, true, 0, true, 1, false, false, 4096, 3, 1};
 // (Arrow Lake H, the Arc 140T: Xe-LPG's values without k4, which no 140T has measured; vb since 2026-12-08, #127)
 inline constexpr KindAttn kAttnXeLPGPlus{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false, 0, true};
 inline constexpr KindAttn kAttnXmx16{true, true, 4, 4, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false};
@@ -105,9 +110,11 @@ inline constexpr KindAttn kAttnXmx16{true, true, 4, 4, 32, 2, false, 1, false, 0
 inline constexpr KindAttn kAttnXe3LPG{true, true, 4, 4, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false, 0, true};
 // (the B-series: the iGPUs' 16-lane XMX values, attn_fa's 8 q heads a sub-group on Linux.
 //  Inkling's prompt attention with 3 q heads a sub-group since 2026-12-15: skipzx-lab's Pro B60, #121, ink_attn
-//  2,380 -> 1,296 ms in a 4K prompt, 18,563 -> 10,097 in a 16K one; bit for bit)
+//  2,380 -> 1,296 ms in a 4K prompt, 18,563 -> 10,097 in a 16K one; bit for bit. And 16 keys a tile, V fetched
+//  ahead, the same day (ink_pp_tile, KL-checked), the same card: tile 1 +19.7 % at 4K and +29.3 % at 16K; tile 2
+//  against it -0.3 % and +1.0 %, taken for the long prompts)
 inline constexpr KindAttn kAttnXe2HPG{true, true, 4, 4, 32, 2, false, 1, false, 0, 0, 0,
-                                      0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3};
+                                      0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3, 2};
 inline constexpr KindAttn kAttnXeHPC{true, true, 4, 4, 32, 2, true, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false};
 
 // A kind's one-token MoE layer keys (zero/gemm/moe_plan.h, ARC_MOE_PLAN; plan-b60-generation step 2, 2026-12-11)
@@ -234,9 +241,12 @@ struct GpuDefaults {
   int ink_dec_kb = 4;        // Inkling's ink_attn_dec: keys loaded at a time, as ARC_INK_ATTN_DEC_KB
   bool ink_o_conv = false;   // Inkling's attention-output conv in ink_o's GEMV epilogue (-DINK_CONV), as ARC_INK_O_CONV
   // Inkling's controller tile for prompt chunks (ink_ctrl_fused_t): rows and outputs a work-item, -DICT_RT / -DICT_RE,
-  // as ARC_INK_CTRL_TILE=RTxRE; every value the same output bit for bit. 8 x 2 on every kind (the A770's best of six,
-  // 2026-12-12) until a card measures another
+  // as ARC_INK_CTRL_TILE=RTxRE; every value the same output bit for bit. 8 x 2 until a card measures another (Xe-LPG,
+  // Alchemist and the B-series below)
   int ink_ctrl_rt = 8, ink_ctrl_re = 2;
+  // Inkling's f32 products (the router, the sinks), as ARC_INK_F32SG: 0 a work-item an output, 1 a sub-group an output,
+  // 2 prompt chunks through the shared layer's f32 strategy. Each another sum order: KL-checked
+  int ink_f32sg = 1;
   bool moe_grf128 = false;  // moe_gemm's tiles in 128 registers: the entry's, where DPAS is offered
   // the W8 tile's layouts with mins (gemm.cl QTYPE 102 / 103) at their former tokens a step (TP 16 / 8): the kinds with
   // 64-byte registers (the entry's lanes16), where those forms never spilled (ocloc 26.40, bmg-g21 / bmg-g31 / lnl-m /
@@ -392,6 +402,14 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  without / with / with / without: an A770 44.22 / 44.64 / 44.47 / 44.27 tok/s; a Pro B60 54.27 / 54.21 / 54.22 /
   //  54.28, so not on Battlemage. Not measured on another kind)
   d.ink_o_conv = k == Kind::XeHPG;
+  // (Inkling's prompt, 2026-12-15, pp4096, skipzx-lab's A770 (#125) and Pro B60 (#121) and the laptop's 125H. The f32
+  //  strategy: +3.0 / +2.7 / +4 %, KL-checked. The controller tile's time against 8 x 2: 8 x 3 -10.3 / -15.5 / -10 %,
+  //  6 x 4 -5.4 / -19.8 / -9 %, bit for bit. Not measured on another kind)
+  if (k == Kind::XeLPG || k == Kind::XeHPG || k == Kind::Xe2HPG) {
+    const bool bseries = k == Kind::Xe2HPG;
+    d.ink_f32sg = 2;
+    d.ink_ctrl_rt = bseries ? 6 : 8, d.ink_ctrl_re = bseries ? 4 : 3;
+  }
 
   d.w8sb_unroll = e.lanes16;
   d.w8sb_q4k256 = e.lanes16 && k != Kind::Xe3LPG;

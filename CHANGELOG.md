@@ -7,14 +7,12 @@
   error against full precision down on four of five test texts, at a cost of 4-8 % of the prompt's speed on a
   laptop (with `--attn-f32` also on, 20 %). One GPU, no drafting; the owners' coding task tests decide whether it
   matters for answers.
-- **Two settings for owners to time Inkling 2's prompt, both off by default**: `ARC_INK_F32SG=2` computes the expert
-  router and the attention sinks in a faster form (a Core Ultra 5 125H +4 % on a 4K prompt, their time -75 % / -63 %;
-  as accurate, not bit for bit). `ARC_INK_CTRL_TILE=8x3` (or another rows x outputs size) changes how the loop
-  controller's work is split, with the same output bit for bit (the laptop's controller -10 % at 8x3).
-- **Inkling 2 can read prompts faster with `ARC_ATTN_PLAN=tile=1`, off by default**: its prompt attention takes 16
-  keys at a time instead of one. A Core Ultra 5 125H +10.8 % on a 4K prompt (261 -> 289 tok/s); the output is as
-  accurate as before (KL against f32 0.0037 / 0.0046 against 0.0039 / 0.0046), not bit for bit. `tile=2` also
-  fetches values ahead, on the B-series and Xe2 / Xe3 integrated GPUs. Discrete cards wait for their owners' runs.
+- **Inkling 2 reads prompts faster on the B-series, Alchemist and Meteor Lake**, by default: its prompt attention takes
+  16 keys at a time instead of one, and its router, sinks and loop controller run in faster forms. The attention alone
+  brings a Pro B60 +19 % at 4K and +31 % at 16K, an A770 +11 % and +21 %; the router and sinks about 3 % more (the two
+  cards' owner, skipzx-lab). The output is as accurate as before, not bit for bit. The old forms:
+  `ARC_ATTN_PLAN=tile=0`, `ARC_INK_F32SG=1`, `ARC_INK_CTRL_TILE=8x2`. Other GPU kinds keep them until a card measures
+  the new ones.
 - **An option for MoE models that don't fit the card, `ARC_W8_RESIDENT=0`, off by default** (rwbautech-coder, #186):
   more experts stay on the card, the same output. An A770 with Qwen4 35B-A3B in a session of 24 requests: 17 % fewer
   expert reads, +3 % generation; the first answer after a start is 1.5-2 s slower. One GPU; not Gemma, DeepSeek-V4.1 or
