@@ -2,6 +2,11 @@
 
 ## 2026-12-15, after 2026.12.15.01 (unreleased)
 
+- **MTP drafting on a model split by layers** (`--gpus N --split layer --mtp`; lact-lab, #203), off by default. On two
+  A770s the Qwen3.8 27B goes from 22.6 to 40.8 tok/s on code (+81 %) and to 28.3 on a story (+25 %), the Qwen3.5 9B
+  from 50.5 to 73.8 on code. A 35B MoE gains 12 % on code and loses 21 % on a story, and Qwen4 and Flash Next lose
+  speed, so try it on your own text. The server turns drafting off while it is slower, which kept the loss on stories
+  near 6 %. The text stays the same. Where the drafter does not fit in the VRAM, the run goes on without it and says so.
 - **Fixed: `ARC_TP_ATT_QSPLIT=1` together with `ARC_TP_WEIGHTS` stopped the load** (catduckgnaf, #205), on a model split
   over unequal shares of three or more GPUs. The two work together now; without weights the output is the same bit for
   bit.

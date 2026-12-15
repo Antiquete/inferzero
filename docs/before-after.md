@@ -80,6 +80,33 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, MTP drafting on a layer split (`--gpus N --split layer --mtp`, opt-in; lact-lab, #203, #161)**
+  (`zero/mgpu/engine_pp.h`, `zero/engine_drafters.h`, `zero/runz.cpp`):
+  - Before: a layer split decoded plainly, with a line that said so. After: the last stage (GPU 0) holds the MTP block
+    and drafts alone, every stage checks the drafts in one pass and puts its own state back for the rejected ones.
+  - Two A770 16 GB, Windows 11, A B B A after a warm-up, `tests/draft_prompt_code.txt` and `draft_prompt_story.txt`,
+    128 tokens (Flash Next 64, with an external `mtp-*.gguf`), tok/s:
+
+    | | Text | Plain | `--mtp` | | Drafts accepted |
+    |---|---|---:|---:|---:|---:|
+    | Qwen3.5 9B UD-Q4_K_XL | code | 50.5 | 73.8 | +46 % | 80 % |
+    | | story | 51.0 | 53.5 | +5 % | 51 % |
+    | Qwen3.8 27B IQ3_S | code | 22.6 | 40.8 | +81 % | 72 % |
+    | | story | 22.7 | 28.3 | +25 % | 55 % |
+    | Tiel-Coder 35B-A3B Q4_K_S | code | 72.0 | 80.7 | +12 % | 61 % |
+    | | story | 72.3 | 56.8 | -21 % | 38 % |
+    | Qwen4 35B-A3B IQ4_XS, precise | code | 49.9 | 47.5 | -5 % | 55 % |
+    | | story | 49.8 | 39.7 | -20 % | 42 % |
+    | Flash Next IQ3_S | code | 9.5 | 8.7 | -9 % | 75 % |
+
+  - Flash Next: the 1.88 GiB drafter takes GPU 0's expert cache from 29 to 14 %. In the server, which stops drafting
+    while it is slower, Tiel-Coder's stories lose 5-6 %.
+  - The output, two simulated stages on the laptop's 125H, 480 tokens + 48 generated: the plain layer split and one GPU,
+    with and without `--mtp`, give main's logits (Qwen3.5 4B, Qwen4 precise). `--mtp` against plain on the split: the
+    4B's logits bit for bit; Qwen4 the same text, its logits from the 16th generated token on apart by the same last
+    bits as with `--mtp` on one GPU (there at most 0.002, KL 6e-8; the cause not found).
+  - VRAM, only with `--mtp`: the MTP block on GPU 0, and 31-94 MiB a GPU for the rollback in the models above.
+  - Not run: three or more real GPUs, Linux, other GPU kinds than Alchemist.
 - **2026-12-15, the q-head split with a weighted tensor split (`ARC_TP_ATT_QSPLIT=1` + `ARC_TP_WEIGHTS`,
   catduckgnaf, #205)** (`zero/mgpu/engine_tp_shard.h` `tp_even_range`):
   - Before: the load stopped with "ARC_TP_WEIGHTS count does not match tensor split": the list, one weight a GPU, was
