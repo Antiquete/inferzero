@@ -325,6 +325,50 @@ bool gemv_gu(const GpuWeight& g, const GpuWeight& u, int Mp, cl_mem C,
   run("gemm_gate_up", k, 1, &g1, &l1);
   return true;
 }
+// three one-token GEMVs of the same type and shape, each with its own int8 input and output, in one launch (decode.cl
+// -DG3; 2026-12-14, Inkling 2's three controllers' ctrl_down: Q8_0, 64 rows, 4 work-groups a launch on an A770). Each
+// matrix's plan is its own launch's (plan_gemv) and the kernel its options plus -DG3: every row's sums bit for bit.
+// false (nothing launched) where it does not apply: not one token, the two-pass activations, host memory, the output
+// head, split-K, tiled IQ3_S, the DeltaNet conv's epilogue, or the three planned differently
+bool gemv_g3(const char* name, const GpuWeight* const w[3], cl_mem const aq[3], cl_mem const asc[3],
+             cl_mem const absum[3], cl_mem const C[3], int Mp,
+             const std::source_location plan_loc = std::source_location::current()) {
+  if (cur_T_ != 1 || q2mm_ || q2_fuse_ || gdn_epi_.armed) return false;
+  for (int i = 0; i < 3; ++i) {
+    const GpuWeight& x = *w[i];
+    if (!x.raw || x.host || x.iq3t || &x == &lm_head_ || x.type != w[0]->type || x.N != w[0]->N || x.K != w[0]->K)
+      return false;
+    if (i && x.raw == w[0]->raw) return false;
+  }
+  const PlanScope plan_scope(this, w[0], plan_loc);  // (ARC_GEMM_PLAN=1: the first weight stands for the three)
+  gemm::GemvParams g[3];
+  for (int i = 0; i < 3; ++i) plan_gemv(*w[i], g[i]);
+  for (int i = 0; i < 3; ++i)
+    if (g[i].split != 1 || g[i].fused || g[i].head || g[i].gdn_conv || g[i].ink_conv || g[i].vk != g[0].vk ||
+        g[i].srows != g[0].srows || g[i].grf256 != g[0].grf256 || g[i].pf != g[0].pf)
+      return false;
+  const int grows = g[0].srows, N = w[0]->N, K = w[0]->K, M = Mp;
+  if (N % grows) return false;  // (the second and third matrices' rows start sub-groups of their own)
+  if (!w[0]->g3k) w[0]->g3k = kernel("decode", gemv1_defs(*w[0], g[0]) + " -DG3", g[0].vk ? "gemv_v" : "gemv");
+  cl_kernel k = w[0]->g3k;
+  int c_off = 0, a = 0;
+  set_args(k, 0, w[0]->raw, N, K, tabs_, aq[0], asc[0], absum[0], M, C[0], c_off, a, w[1]->raw, w[2]->raw, aq[1],
+           asc[1], absum[1], aq[2], asc[2], absum[2], C[1], C[2]);
+  // (one matrix's launch's work-group: gemv_v stages its tables with the first 64 items of a work-group, 256)
+  const size_t sgs = (size_t)N / grows, l1 = g[0].vk ? 256 : gemv_wg(sgs);
+  size_t g1 = (3 * sgs * 16 + l1 - 1) / l1 * l1;
+  const uint64_t rb = raw_bytes(*w[0]) + raw_bytes(*w[1]) + raw_bytes(*w[2]);
+  rd_bytes += rb;
+  launch_bytes(3 * gemv_bytes(rb / 3, K, N, 1, a));
+  if (zrt::launch_stats) {  // (the activation-bytes budget, as matmul1 counts each of the three)
+    gemm::Plan p;
+    p.route = gemm::Route::Gemv, p.gemv = g[0];
+    gemm::act_bytes_n.fetch_add(3 * gemm::act_bytes(p, (uint64_t)K, (uint64_t)N, 1, (uint64_t)M, a),
+                                std::memory_order_relaxed);
+  }
+  run(name, k, 1, &g1, &l1);
+  return true;
+}
 // ARC_GEMV_SPLITK=1 (2026-11-18, PVC; off by default): gemv's rows per sub-group G and split S (decode.cl -DSPLITK:
 // S sub-groups share a row group, each taking every S-th step of its rows; their sums added in a fixed order, so
 // deterministic, but not bit-identical to the unsplit kernel). One sub-group walks its G rows' steps one after the
@@ -494,6 +538,33 @@ void plan_gemv_mt(const GpuWeight& w, int acc, gemm::GemvMtParams& m) const {
   m.head = &w == &lm_head_;  // (its softcap in the epilogue, head_defs)
 }
 
+// the one-token kernel's options for w and its plan g (mm_gemv; gemv_g3 adds -DG3 to the same: the same arithmetic)
+std::string gemv1_defs(const GpuWeight& w, const gemm::GemvParams& g) {
+  const int fz = g.fused ? 1 : 0;
+  const bool vk = g.vk;
+  const int grows = g.srows, split = g.split;
+  // (ARC_GV_PROBE=1 / 2: a measurement, not for use, the output is wrong. 1: gemv reads the weights and skips the
+  //  decode (bandwidth of the access pattern); 2: it decodes the row's first superblocks again and again, no
+  //  streaming (the decode's own speed). Compare the `gemm_gate / up / down` rows of --prof-gen. Every type on the
+  //  gemv path, not the output head; gemv_v's types (IQ3_XXS, IQ4_XS, IQ2, Q6_K) run as usual. Probe 1's
+  //  stand-in reads (stride 8 words across lanes) cost local-memory bank conflicts of their own: an upper bound)
+  static const int gv_probe = getenv("ARC_GV_PROBE") ? atoi(getenv("ARC_GV_PROBE")) : 0;
+  const std::string probe_def = gv_probe && !vk && !g.head ? " -DGV_PROBE=" + std::to_string(gv_probe) : std::string();
+  const std::string split_def = split > 1 ? " -DSPLITK=" + std::to_string(split) : std::string();
+  // (the output head's argmax in its own launch, -DHEAD_AMAX: engine_compact.h head_argmax)
+  if (g.head && !fz) am_head_ = split == 1 && amax_wanted();
+  const std::string am_def = g.head && !fz && am_head_ ? " -DHEAD_AMAX=" + std::to_string(amax_vocab()) : std::string();
+  // (ARC_GEMV_WIDE: in place of the reads-ahead option. Its =2 at more than 2 rows on Xe-LPG / Xe-LPG+ is built as =1:
+  //  that form spills there even with 256 registers, ocloc 26.40 mtl-h 37 scratch messages, arl-h 33)
+  int wide = !vk && split == 1 && !fz ? gemv_wide(w) : 0;
+  if (wide == 2 && grows > 2 && (gemm_kind() == gemm::Kind::XeLPG || gemm_kind() == gemm::Kind::XeLPGPlus)) wide = 1;
+  const std::string defs = std::string(g.grf256 ? "-cl-intel-256-GRF-per-thread " : "") + "-DQT=" +
+                           std::to_string(w.type) + " -DGROWS=" + std::to_string(grows) + head_defs(g.head) + am_def +
+                           probe_def + split_def + (g.fused ? " -DQ2F" + q2_defs_ : std::string()) +
+                           (wide ? " -DGEMV_WIDE=" + std::to_string(wide) : gemv_pf_def(g.pf)) + iq3t_def(w) +
+                           gv_words_def(w) + gv_mask_def(w, vk) + gv_sgn_def() + (fz ? std::string() : gv_deep_def(w, vk));
+  return defs;
+}
 // the one-token GEMV (gemv / gemv_v; a matrix in host memory the CPU does not take: the GEMV in pieces)
 // (g: the plan's values, plan_gemv above: rows per sub-group (gemv1_rows: enough sub-groups for small
 //  N, very tall matrices such as an lm_head of short rows do better with more again), split-K, the reads ahead)
@@ -506,26 +577,7 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
   const bool vk = g.vk;
   const int grows = g.srows, split = g.split;
   if (!w.g1k[fz] || (g.gdn_conv && !w.g1kc) || (g.ink_conv && !w.g1ki)) {
-    // (ARC_GV_PROBE=1 / 2: a measurement, not for use, the output is wrong. 1: gemv reads the weights and skips the
-    //  decode (bandwidth of the access pattern); 2: it decodes the row's first superblocks again and again, no
-    //  streaming (the decode's own speed). Compare the `gemm_gate / up / down` rows of --prof-gen. Every type on the
-    //  gemv path, not the output head; gemv_v's types (IQ3_XXS, IQ4_XS, IQ2, Q6_K) run as usual. Probe 1's
-    //  stand-in reads (stride 8 words across lanes) cost local-memory bank conflicts of their own: an upper bound)
-    static const int gv_probe = getenv("ARC_GV_PROBE") ? atoi(getenv("ARC_GV_PROBE")) : 0;
-    const std::string probe_def = gv_probe && !vk && !g.head ? " -DGV_PROBE=" + std::to_string(gv_probe) : std::string();
-    const std::string split_def = split > 1 ? " -DSPLITK=" + std::to_string(split) : std::string();
-    // (the output head's argmax in its own launch, -DHEAD_AMAX: engine_compact.h head_argmax)
-    if (g.head && !fz) am_head_ = split == 1 && amax_wanted();
-    const std::string am_def = g.head && !fz && am_head_ ? " -DHEAD_AMAX=" + std::to_string(amax_vocab()) : std::string();
-    // (ARC_GEMV_WIDE: in place of the reads-ahead option. Its =2 at more than 2 rows on Xe-LPG / Xe-LPG+ is built as =1:
-    //  that form spills there even with 256 registers, ocloc 26.40 mtl-h 37 scratch messages, arl-h 33)
-    int wide = !vk && split == 1 && !fz ? gemv_wide(w) : 0;
-    if (wide == 2 && grows > 2 && (gemm_kind() == gemm::Kind::XeLPG || gemm_kind() == gemm::Kind::XeLPGPlus)) wide = 1;
-    const std::string defs = std::string(g.grf256 ? "-cl-intel-256-GRF-per-thread " : "") + "-DQT=" +
-                             std::to_string(w.type) + " -DGROWS=" + std::to_string(grows) + head_defs(g.head) + am_def +
-                             probe_def + split_def + (g.fused ? " -DQ2F" + q2_defs_ : std::string()) +
-                             (wide ? " -DGEMV_WIDE=" + std::to_string(wide) : gemv_pf_def(g.pf)) + iq3t_def(w) +
-                             gv_words_def(w) + gv_mask_def(w, vk) + gv_sgn_def() + (fz ? std::string() : gv_deep_def(w, vk));
+    const std::string defs = gemv1_defs(w, g);
     if (!w.g1k[fz]) w.g1k[fz] = kernel("decode", defs, vk ? "gemv_v" : "gemv");
     // (the same kernel with the DeltaNet conv in its epilogue: gdn_epi_, decode.cl -DGDN_CONV)
     if (g.gdn_conv && !w.g1kc) w.g1kc = kernel("decode", defs + " -DGDN_CONV", vk ? "gemv_v" : "gemv");
