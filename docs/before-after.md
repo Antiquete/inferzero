@@ -80,6 +80,27 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, Flash Next's MTP head on the tensor split (`--gpus N --mtp`, opt-in; catduckgnaf, #199, #135)**
+  (`zero/mgpu/engine_tp_shard.h` `mtp_split_place`, `zero/engine_qwen.h`, `zero/engine_sessions.h` `kv_layers`,
+  `zero/engine_slots.h` `mtp_kv_bytes`):
+  - Before: refused, with a line that said so. After: GPU 0 runs the head, as Qwen4's since #183; its fit check counts
+    the pooled keys too, and the caches take the head's own kv-heads, which a split doesn't divide.
+  - Four Pro B50s, IQ2_XS with a Q4_0 head, precise, 128 tokens, A B B A: code 37.13 / 50.35 / 50.82 / 37.22 tok/s (+36.1
+    %, 75.7 % accepted), prose 37.46 / 39.76 / 39.64 / 37.01 (+6.6 %, 50.4 % accepted).
+  - Without `--mtp`: the same logits as before on four GPUs, with `ARC_TP_ATT_QSPLIT=1` too.
+  - A 4,495-token prompt, precise, 64 tokens, with against without: the same text on 1, 2 and 3 GPUs. On four it turns at
+    token 39, where the two best logits are 0.038 apart and rows move by up to 0.059; with `ARC_TP_ATT_QSPLIT=1` at token
+    56, where one row moved by 0.56 (likely another QSA block chosen; not shown).
+  - Fast mode, two GPUs: turns at token 19 (0.044 apart). On one GPU, fast mode's verification rows already differ from
+    one-row passes by up to 1.19, with the same text.
+  - Not run: fast mode's speed, a head inside the model's own file.
+- **2026-12-16, the shards that skip the attention hold no weights or KV cache for it (`ARC_TP_ATT_KVSPLIT=1`;
+  catduckgnaf, #206, #202)** (`zero/engine_load.h`, `zero/engine_slots.h` `ctx_bytes`, `zero/engine_sessions.h`
+  `kv_layers`), bit for bit:
+  - Logits before and after on Pro B50s, Ornith 35B-A3B Q4_K_M: the same on 3 simulated and 4 real GPUs, with `--mtp` on
+    3 and 4, and with `--copy-draft` on 4. Server answers with reused prefixes (2,941 of 2,946 tokens): the same text.
+  - VRAM: less. Ornith 122B IQ2_XXS, four B50s, `-c 262144 --slots 4`: the two such GPUs 11.30 -> 4.70 GiB of model and
+    buffers, their experts on the card 40 -> 100 %.
 - **2026-12-16, a register switch set to 128 by hand stays at 128** (`zero/clrt.h` `grf128_asked`; a Pro B50's 27B,
   catduckgnaf, #124), bit for bit:
   - Before: the rebuild on spill (`ARC_SPILL_REBUILD`) spared only the kernels `ARC_GRF` names. With

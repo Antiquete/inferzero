@@ -2,6 +2,13 @@
 
 ## 2026-12-16, after 2026.12.16.01 (unreleased)
 
+- **MTP drafting for Flash Next on a tensor split** (`--gpus N --mtp`, off by default; catduckgnaf, #199): on four Pro
+  B50s in precise mode, code goes from 37.2 to 50.6 tok/s (+36 %) and prose from 37.2 to 39.7 (+6.6 %). On four cards
+  the text can turn at a near tie between two words, as one-row and several-row passes round differently.
+- **More room on the GPUs that skip the attention** (`ARC_TP_ATT_KVSPLIT=1`, for MoE models on three or more GPUs;
+  catduckgnaf, #206): they no longer hold its weights or a KV cache, the same output bit for bit. A 122B MoE on four Pro
+  B50s at 262,144 tokens and 4 slots: the two such GPUs go from 11.30 to 4.70 GiB, and from 40 to 100 % of their experts
+  on the card.
 - **A register switch set to 128 now really keeps 128** (`ARC_GEMM_GRF=128`, `ARC_MOE_GRF=128` and the other kernel
   families' switches). Where such a kernel spilled to memory, the engine quietly built it again with 256 registers, so a
   test of 128 against 256 compared 256 with itself (seen on a Pro B50, #124). It now stays at 128 and the log names the
