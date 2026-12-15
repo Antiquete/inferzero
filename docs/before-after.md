@@ -101,6 +101,19 @@ That property is what every speed change is held to:
     3 and 4, and with `--copy-draft` on 4. Server answers with reused prefixes (2,941 of 2,946 tokens): the same text.
   - VRAM: less. Ornith 122B IQ2_XXS, four B50s, `-c 262144 --slots 4`: the two such GPUs 11.30 -> 4.70 GiB of model and
     buffers, their experts on the card 40 -> 100 %.
+- **2026-12-16, Qwen4's two mixer steps (`ARC_HC_UPMIX`, `ARC_HC_CNORM`) on by default on Panther Lake (Xe3-LPG)**
+  (`zero/gemm/kind_defaults.h`), bit for bit:
+  - A B390 (gee456, #126, Windows, driver 32.0.101.9175, 2026.12.16.01), Qwen4 35B-A3B UD-IQ4_XS, pp4096, tok/s, the
+    order off / first step / both / both / first / off, means of two warm runs each:
+
+    | | off | first step | both | off -> both |
+    |---|---|---|---|---|
+    | fast | 834 / 835 | 918 / 944 | 1,042 / 1,044 | +25 % |
+    | precise | 499 / 484 | 513 / 503 | 528 / 522 | +7 % |
+
+    Precise mode drifted down by 3 % over the series. `--prof`, fast: 4,920 -> 3,958 ms of GPU time.
+  - "Bit for bit" at the first use in every run; the logits of 3,584 tokens are equal off and on in both modes.
+  - VRAM unchanged. Not run: 16K, Linux. Lunar Lake (Xe2-LPG) stays off: not measured.
 - **2026-12-16, a register switch set to 128 by hand stays at 128** (`zero/clrt.h` `grf128_asked`; a Pro B50's 27B,
   catduckgnaf, #124), bit for bit:
   - Before: the rebuild on spill (`ARC_SPILL_REBUILD`) spared only the kernels `ARC_GRF` names. With

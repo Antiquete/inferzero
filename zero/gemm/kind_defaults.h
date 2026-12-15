@@ -202,7 +202,7 @@ struct KindEntry {
   KindMoe moe{};
   // the HC mixers' up projection and gated mean in one launch (ARC_HC_UPMIX, zero/gemm/strategies/mixer.h; bit for
   // bit): on Xe-LPG since 2026-12-15 (the laptop's 125H, Qwen4 UD-IQ4_XS fast pp4096 A B B A 436.8 / 464.7 / 470.3 /
-  // 439.0 tok/s, +6.8 %), on the 140T, Alchemist and the B-series with hc_cnorm; off until a card measures it
+  // 439.0 tok/s, +6.8 %), on the 140T, Alchemist, the B-series and Xe3-LPG with hc_cnorm; off until a card measures it
   bool hc_upmix = false;
   // the combine before a prompt chunk's HC mixer inside its norm, and xn not stored where hc_upmix runs (ARC_HC_CNORM,
   // zero/engine_flashnext.h, which takes this default for Qwen4 only; bit for bit): on Xe-LPG since 2026-12-15 (the
@@ -210,6 +210,7 @@ struct KindEntry {
   // on the 140T, Alchemist and the B-series since 2026-12-15 too, with hc_upmix: a 140T (#127) pp4096 fast +14.6 %,
   // precise +6.1 %; pp4096 / pp16384: an A770 (#125) fast +4.1 / +4.6 %, precise +2.1 / +1.9 %; a B580 (#123) fast
   // +10.8 / +12.3 %, precise +6.2 / +6.0 %, a Pro B60 (#121) fast +9.7 / +8.4 %, precise 4K +2.9 %;
+  // on Xe3-LPG since 2026-12-16: a B390 (#126) pp4096 fast +25 %, precise +7 %;
   // off until a card of the kind measures it
   bool hc_cnorm = false;
 };
@@ -223,7 +224,8 @@ inline const KindEntry& kind_entry(Kind k) {
       {Kind::XeLPGPlus, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPGPlus, true, 16, false, false, true,
        16, {}, true, true},
       {Kind::Xe2LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXmx16, true, 16, false, false, true},
-      {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, false, false, true},
+      {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, false, false, true, 16, {},
+       true, true},
       {Kind::XeHPG, true, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeHPG, true, 16, false, false, true, 16, {},
        true, true},
       {Kind::Xe2HPG, true, true, 1280, 16, 1, 17, 4, 8, 1, 4, 1, true, kAttnXe2HPG, true, 16, true, true, true, 16, {},
