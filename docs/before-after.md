@@ -90,9 +90,9 @@ That property is what every speed change is held to:
     weights alone 0.0044 / 0.0053, with the q-head split 0.0043 / 0.0051; same top token 98.1 / 98.3 % and 97.6 /
     98.7 %. Main's even split on this text: 98.3 / 97.8 %.
   - Not run: GPUs of different kinds, the speed. VRAM: unchanged without both switches.
-- **2026-12-15, Qwen4's two mixer steps (`ARC_HC_UPMIX`, `ARC_HC_CNORM`) on by default on Alchemist and the B-series,
-  and the precise mode's difference on a B580** (`zero/gemm/kind_defaults.h`, `zero/engine_flashnext.h` `hc_mix`,
-  `zero/kernels/ops_flashnext.cl` `hc_gate_mean_quant -DHC_MEAN`), bit for bit:
+- **2026-12-15, Qwen4's two mixer steps (`ARC_HC_UPMIX`, `ARC_HC_CNORM`) on by default on Alchemist, the B-series
+  and the Arc 140T, and the precise mode's difference on a B580** (`zero/gemm/kind_defaults.h`,
+  `zero/engine_flashnext.h` `hc_mix`, `zero/kernels/ops_flashnext.cl` `hc_gate_mean_quant -DHC_MEAN`), bit for bit:
   - Owners' runs of 2026.12.15.01, Qwen4 35B-A3B, `--bench-pp`, A B C C B A, tok/s:
 
     | | off | `ARC_HC_UPMIX=1` | both | |
@@ -101,11 +101,19 @@ That property is what every speed change is held to:
     | fast, 16K | 2,035 | 2,140 | 2,286 | +12.3 % |
     | precise, 4K | 1,242 | 1,241 | 1,228 | -1 % |
     | precise, 16K | 1,166 | 1,166 | 1,155 | -1 % |
+    | Pro B60 (#121, GSQ-RCO Q2_K_XL), fast, 4K | 2,252 | 2,416 | 2,458 | +9.1 % |
+    | fast, 16K | 2,040 | 2,155 | 2,212 | +8.4 % |
+    | precise, 4K / 16K | | | | -0.7 / -0.3 % |
+    | Arc 140T (#127, UD-Q4_K_XL), fast, 4K | 563.5 | 605.8 | 646.1 | +14.6 % |
+    | precise, 4K | 293.4 | 304.5 | 311.4 | +6.1 % |
     | A770 (#125, UD-Q4_K_M), fast, 4K / 16K | | | | +4.1 / +4.6 % |
     | precise, 4K / 16K | | | | +2.1 / +1.9 % |
 
-  - The B580 in precise mode: `hc_upmix` differed from the separate launches at its first use, so they were kept, and
-    the fused norm alone, which then still stores `xn`, was slower (`--prof`, 4K: 243 -> 280 ms with the combine).
+  - On the 140T the logits are equal off and on in both modes. On the B60, 16 and 32 tokens a sub-group are equal
+    within noise, so 32 stays.
+  - The B580 (and the B60) in precise mode: `hc_upmix` differed from the separate launches at its first use, so they
+    were kept, and the fused norm alone, which then still stores `xn`, was slower (`--prof`, 4K: 243 -> 280 ms with
+    the combine).
   - The likely cause, from reading the compiled kernels (ocloc 26.40), not yet confirmed on a card: the int8 rows
     of the mean are made again from the stored mean, and there the compiler folded another product into the residual's
     subtraction than in the full kernel on bmg-g21 / bmg-g31 / lnl-m / ptl-h. Fast mode keeps no residual, so it
