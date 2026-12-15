@@ -95,6 +95,7 @@ ARC_G4_RG_GU	the experts	yes	docs	catalog + tuner
 ARC_G4_RTILE	the experts	yes	docs	catalog + tuner
 ARC_GC_TRACE	logs, profiles and the KL tools	no	none	stays hidden: test / log / profile
 ARC_GDN_	DeltaNet	yes	sweep	catalog + tuner
+ARC_GDN_AHEAD	DeltaNet	yes	kind	opt-in (16-lane XMX, not bit for bit: KL-checked): the B-series to measure in the engine
 ARC_GDN_CHUNK	DeltaNet	yes	sweep,kind,test	catalog + tuner
 ARC_GDN_CONV_EPI	DeltaNet	yes	sweep,kind	opt-in everywhere: slower on Xe-LPG (2026-12-05); the B-series to measure (bit for bit)
 ARC_GDN_FUSE	DeltaNet	yes	test	stays hidden: test / log / profile

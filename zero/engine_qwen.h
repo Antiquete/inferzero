@@ -105,6 +105,12 @@
           run("conv_state_update", ku, 1, &g1, &l1);
         }
       }
+      // (ARC_GDN_AHEAD: in pieces, their small products made ahead in big_, whose rows the conv and its history have
+      //  read. Not a batched pass: big_ holds the other sequences' rows)
+      if (gdna_ && fuse && batch_.empty() && Tq >= kGdnAheadMin) {
+        gdna_run(cq, C, gq, nk, nv, L.S, Tq, oq, L.dt_bias, L.ssm_a, big_, gdn_ahead());
+        return;
+      }
       // (mode 3 without XMX, or its check failed: gdn_recur, not gdn_chunk, which the 125H runs 10-14x slower)
       if (gdn_chunk_on() && !spec_ && Tq >= kGdnChunkMin && (gdn_chunk_mode() != 3 || gdnx_)) {
         // (ARC_GDN_CHUNK=1, QUEUE F33.1: the chunked rule, 4 work-items per state row; a prompt only, a verification

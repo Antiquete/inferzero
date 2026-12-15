@@ -99,6 +99,7 @@ inline constexpr std::string_view kArcSwitches[] = {
     "ARC_G4_RTILE",
     "ARC_GC_TRACE",
     "ARC_GDN_",
+    "ARC_GDN_AHEAD",
     "ARC_GDN_CHUNK",
     "ARC_GDN_CONV_EPI",
     "ARC_GDN_FUSE",

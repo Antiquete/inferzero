@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-16, after 2026.12.16.01 (unreleased)
+
+- **A faster DeltaNet step for long prompts on the B-series, a switch to measure: `ARC_GDN_AHEAD=1`** (off by default),
+  for the Qwen3.5 / 3.6 / 3.8 and Qwen4 models. It works out small matrix products ahead of the step that has to run in
+  order. Timed alone on a Pro B60, the step takes 25 % less time; for a whole Qwen4 prompt in fast mode that would be
+  about 2.7 %, not measured yet. The output is as accurate as before but not bit for bit, and it takes no extra VRAM.
+  The engine checks it at the start and keeps the old form if the results differ.
+- **`pp_kit` times a third form of the DeltaNet** for B-series owners: the step that runs in order with 16 rows of the
+  state at a time instead of 8, so each value read from memory is used twice. It spills a little to memory on these
+  cards, so only the timing can say whether it wins. The engine does not use it: `bin\pp_kit.exe gdn`.
+- **The fix for Qwen4's precise mode on the B-series is confirmed on a Pro B60 too**: the same output bit for bit, and a
+  4K prompt 2.9 % faster.
+
 ## 2026-12-16: released as 2026.12.16.01
 
 - **MTP drafting on a model split by layers** (`--gpus N --split layer --mtp`; lact-lab, #203), off by default. On two
