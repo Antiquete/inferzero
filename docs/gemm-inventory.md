@@ -699,6 +699,8 @@ uncounted buffer the layer must add (first suspects: the JIT decode areas, H8's 
   the expert staging area (0.68 GiB of host USM) and a 0.1 GiB margin, and the plan counts that room; the memory line
   showed it as "left 0.78". Its buffers are the same in the dry plan and the load, buffer by buffer (`ARC_DUMP_BUFS=8`,
   the KV caches apart, which follow the context). The line now names it: "expert staging 0.78 + left 0.00".
+  On a discrete card the staging is system RAM, so since 2026-12-15 (#131) only an iGPU's cache leaves room for it;
+  `ARC_XSTAGE_VRAM=1` counts it on a discrete card as before.
 - **The 27B's plan line says "left -0.59":** its parts (kept free 1.17 + snapshots 0.29 + encoders 1.39 + weights
   10.94 + buffers 1.69 + context 5.53 = 21.01) exceed the 20.42 GiB device, yet the load fits (18.16 real). The
   printed line and the fit check count the encoders or the kept-free room differently. To look at after Phase 0.

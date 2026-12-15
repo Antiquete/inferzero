@@ -367,6 +367,13 @@
     xroom_ = room;
     return share;
   }
+  // the expert staging takes the GPU's own memory: an iGPU, whose host USM is its memory; a discrete card's is system
+  // RAM (expert_cache_want). ARC_XSTAGE_VRAM=1 counts it on a discrete card too, as before 2026-12-15 (#131)
+  static bool xstage_vram_env() {
+    static const bool on = getenv("ARC_XSTAGE_VRAM") && atoi(getenv("ARC_XSTAGE_VRAM")) != 0;
+    return on;
+  }
+  bool stage_on_card() const { return zrt::integrated() || xstage_vram_env(); }
   // the expert cache's bytes with what is allocated now (say: its lines on stderr)
   uint64_t expert_cache_want(bool say) {
     const double GiB = 1073741824.0;
@@ -401,9 +408,16 @@
       //  their room: DeepSeek-V4.1 over 4 B60s, 262K, the cache planned to 0.01 GiB of the limit, the engine's memory
       //  then 20.48 -> 20.53 GiB on the first prompt and a launch out of device memory, issue #4, 2026-11-14)
       const uint64_t tp_sums = tp_on() ? (uint64_t)max_chunk * (uint64_t)hp.n_embd * 10 : 0;
-      const uint64_t used = gpu_bytes + xc_->stage_bytes + (uint64_t)(0.1 * GiB) + snapshot_bytes() * std::max(opt.slots, 1) + opt.stream_reserve + tp_sums;
+      // (the expert staging is host USM (xcache.h init: zrt::host_alloc, zeMemAllocHost): the GPU's own memory only
+      //  on an iGPU. On a discrete card it is system RAM, which the RAM tier's plan counts (xram_known_mapped) and
+      //  the card's room does not: until 2026-12-15 it was taken from the cache here too, from October's iGPU-only
+      //  engine. The 122B IQ2_XXS over 4 B50s: 1,224 MiB of staging a card, 4.8 GiB of expert cache in all
+      //  (catduckgnaf, #131). ARC_XSTAGE_VRAM=1: counted on the card as before)
+      const uint64_t stage_dev = stage_on_card() ? xc_->stage_bytes : 0;
+      const uint64_t used = gpu_bytes + stage_dev + (uint64_t)(0.1 * GiB) + snapshot_bytes() * std::max(opt.slots, 1) +
+                            opt.stream_reserve + tp_sums;
       want = limit > used ? limit - used : 0;
-      xroom_ = xc_->stage_bytes + (uint64_t)(0.1 * GiB);  // (the room left beside the cache: the server's memory line)
+      xroom_ = stage_dev + (uint64_t)(0.1 * GiB);  // (the room left beside the cache: the server's memory line)
       // (a discrete card on Windows, 2026-12-07, #125: the cache at most what the WDDM budget leaves now, after what this
       //  process keeps on the card (the model's buffers, the driver's own; the engine's count if larger: a buffer not
       //  yet written may not be resident yet), what is still to come beside the cache, and the driver's slack. Read here,
@@ -454,9 +468,14 @@
       zlog::eprintf("inferzero: cache filled from the SSD: %.2f GB in %.1f s\n", xc_->warm_bytes / 1e9, xc_->warm_ms / 1000);
     }
     zrt::print_memory();
-    zlog::eprintf("inferzero: expert cache %.2f GiB (%.0f %% of %.2f GiB experts, %d slots), staging %.0f MiB, file %s\n",
+    // (where the staging counts: a discrete card's in host memory, beside the cache; ARC_XSTAGE_VRAM=1 on the card's)
+    const char* stage_at = zrt::integrated()  ? ""
+                           : xstage_vram_env() ? " counted on the GPU (ARC_XSTAGE_VRAM=1)"
+                                               : " in host memory";
+    zlog::eprintf("inferzero: expert cache %.2f GiB (%.0f %% of %.2f GiB experts, %d slots), staging %.0f MiB%s, "
+                  "file %s\n",
             xc_->cache_bytes / GiB, 100.0 * xc_->cache_bytes / all, all / GiB, xc_->slots(), xc_->stage_bytes / 1048576.0,
-            xc_->st.path.c_str());
+            stage_at, xc_->st.path.c_str());
     xcache_placement_check();
   }
   // (2026-11-23, #45: a discrete card nearly full of buffers can get part of a large allocation placed in system memory
