@@ -7,13 +7,14 @@
   bit.
 - **Qwen4 reads prompts faster on Arc B-series and Alchemist cards and on the Arc 140T, the same output bit for bit**:
   the two steps that 2026.12.15.01 turned on for Core Ultra 1xx laptops are now on there by default too. Measured by
-  owners at 4K / 16K: a B580 +10.8 / +12.3 % and a Pro B60 +9.1 / +8.4 % in fast mode, an A770 +4.1 / +4.6 % in fast and
-  +2.1 / +1.9 % in precise mode; an Arc 140T at 4K +14.6 % in fast and +6.1 % in precise mode.
+  owners at 4K / 16K: a B580 +10.8 / +12.3 % and a Pro B60 +9.7 / +8.4 % in fast mode, one A770 +4.1 / +4.6 % in fast
+  and +2.1 / +1.9 % in precise mode, a second A770, whose runs swing more, +12.0 / +2.8 % and +2.9 / +1.7 %; an Arc 140T
+  at 4K +14.6 % in fast and +6.1 % in precise mode.
   `ARC_HC_UPMIX=0 ARC_HC_CNORM=0` turns them off.
 - **Those two steps in precise mode on a B580 and a Pro B60**: the first one's results differed there in their last
-  bits, so the engine kept the old form, and the second alone cost up to 1 %. The likely cause, a subtraction the
-  compiler rounded differently, is fixed, and the second step now runs only where the first does. Not measured on a
-  B-series card yet; if the bits still differ, the log says so and the old form runs.
+  bits, so the engine kept the old form, and the second alone cost up to 1 %. Fixed: a B580 now gives the same output
+  bit for bit with both steps, +6.2 % at 4K and +6.0 % at 16K. A subtraction the compiler rounded differently was the
+  reason. The second step now runs only where the first does. The B60 has not run the fix yet.
 - **Inkling 2's prompts on the B-series, a switch to measure: `ARC_INK_DOWN_RG=1`** (off by default, the same output).
   It reads the experts' down weights straight from the file's format, once for 64 tokens instead of once per 16, and
   leaves the experts' other two matrices on their fast path. Layers stored as NVFP4 keep the old path.

@@ -209,7 +209,7 @@ struct KindEntry {
   // laptop's 125H, Qwen4 UD-IQ4_XS pp4096 A B B A, fast 466.6 / 534.5 / 534.0 / 484.9 tok/s, +12 %, precise +3.9 %);
   // on the 140T, Alchemist and the B-series since 2026-12-15 too, with hc_upmix: a 140T (#127) pp4096 fast +14.6 %,
   // precise +6.1 %; pp4096 / pp16384: an A770 (#125) fast +4.1 / +4.6 %, precise +2.1 / +1.9 %; a B580 (#123) fast
-  // +10.8 / +12.3 %, a Pro B60 (#121) fast +9.1 / +8.4 % (precise mode on the B-series not measured since its fix);
+  // +10.8 / +12.3 %, precise +6.2 / +6.0 %, a Pro B60 (#121) fast +9.7 / +8.4 % (precise not run since the fix);
   // off until a card of the kind measures it
   bool hc_cnorm = false;
 };
