@@ -467,8 +467,19 @@ That property is what every speed change is held to:
       mismatches). On 2 shards (`ARC_TP_SIM=1` and real `--gpus 2`), plain vs `--mtp` diverged at token 19 (`47380` vs
       `1919`, identical prefill top-10, `0` draft ID mismatches; 1-GPU fast plain with `ARC_XCPU=0` also chose
       `1919`).
-    - Not tested: fast-mode 4-GPU A/B/B/A speed, root-causing the 2-GPU fast-mode token-19 near-tie, prompts past QSA's
-      2,048-key sparse threshold with `--mtp`, or bundled Flash Next heads.
+    - Fast mode's token 19 on 2 GPUs: the plain run's top two logits there are 0.044 apart. The same token is 1919 on
+      one GPU (fast, `ARC_XCPU=0`), in precise mode on 2 GPUs, and with `--mtp`. `ARC_TP_SUM=f32` gives the plain run
+      the same logits there. On one GPU, fast mode's verification rows differ from one-row passes by up to 1.19 (the
+      largest of any logit over 64 rows) while the greedy text still matches 64/64. So it's fast mode's own spread,
+      not the split or the drafts.
+    - A 4,495-token prompt (past QSA's 2,048 keys), precise mode, `--ctx 5120 --chunk 1024 --n 64`, plain vs `--mtp`:
+      64/64 on one GPU (`ARC_XCPU=0`), on 2 simulated shards and on 2 and 3 real GPUs, with 0 cross-rank draft
+      mismatches. On 4 GPUs it diverges at token 39 (default) and 56 (`ARC_TP_ATT_QSPLIT=1`). Each run gives the same
+      logits run to run, and with `--mtp-drafts 1` the default run still turns at 39. Before the first turn, the top
+      token's logit moves by up to 0.029 (1 GPU), 0.035 (2), 0.011 (3) and 0.059 (4). The default run turns where the
+      top two are 0.038 apart, inside that. The q-split run stays within 0.0065 until one row (56) moves by 0.56 and
+      turns a 0.14 gap: likely a QSA block chosen differently at that row, not shown.
+    - Not tested: fast-mode 4-GPU A/B/B/A speed, or bundled Flash Next heads.
 
 - **2026-12-15, Inkling 2's prompt attention: 3 q heads a sub-group by default on Alchemist and the B-series too**
   (`KindAttn::ink_pp_gq` 1 -> 3 for `XeHPG` and `Xe2HPG`; the form of the row below, the same output bit for bit).
