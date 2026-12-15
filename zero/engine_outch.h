@@ -1,4 +1,4 @@
-// The residual's outlier channel kept exact (ARC_OUTCH=1, a prototype, off by default). Part of the Engine class.
+// The residual's outlier channel kept exact (ARC_OUTCH=1, opt-in, off by default). Part of the Engine class.
 //
 // One channel of a Qwen3.5 / 3.6 / 3.8 residual is ~70 x the rms of the others (the 27B's 3994). The int8 activations
 // take one scale per 32 values (H8: one a row after its rotation), so that value's neighbours are rounded by its
@@ -11,18 +11,19 @@
   cl_mem outch_kept_ = nullptr;
   cl_kernel k_outch_ = nullptr;
 
-  // The channel: the smallest |output_norm| weight, where three things hold, else today's path: it is below half the
-  // median, below 0.85 of the next smallest, and at least a tenth of the layers' norms have their smallest weight at the
-  // same channel (by chance one in n_embd would). Measured, 2026-12-14, as median / next / layers' norms: the 27B 0.36 /
-  // 0.77 / 46 of 130, the 9B 0.36 / 0.78 / 12 of 66, the 4B 0.22 / 0.62 / 19 of 66, the 35B 0.28 / 0.53 / 41 of 82;
-  // Inkling 2 Mini 0.01 / 0.70 / 0 of 44, which the first two alone would take. Before build_kernels: rmsnorm_quant is
-  // built for it
+  // The channel: the smallest |output_norm| weight, where three things hold, else today's path: it is below half
+  // the median, below 0.85 of the next smallest, and at least a tenth of the layers' norms have their smallest weight
+  // at the same channel (by chance one in n_embd would). Measured, 2026-12-14, as median / next / layers' norms: the
+  // 27B 0.36 / 0.77 / 46 of 130, the 9B 0.36 / 0.78 / 12 of 66, the 4B 0.22 / 0.62 / 19 of 66, the 35B 0.28 / 0.53 /
+  // 41 of 82; Inkling 2 Mini 0.01 / 0.70 / 0 of 44, which the first two alone would take. Before build_kernels:
+  // rmsnorm_quant is built for it
   void outch_find() {
     static const bool on = getenv("ARC_OUTCH") && atoi(getenv("ARC_OUTCH")) == 1;
     if (!on || opt.dry) return;
     const bool dense = hp.arch == "qwen35" && !hp.moe && !hp.hc;
     if (!dense || tp_on() || opt.pp_begin > 0 || opt.pp_end >= 0 || opt.mtp || !opt.dflash.empty() || hp.n_embd % 256) {
-      LOG_WRN("inferzero: ARC_OUTCH=1: only for the dense Qwen3.5 / 3.6 / 3.8 models on one GPU without drafting: off\n");
+      LOG_WRN("inferzero: ARC_OUTCH=1: only for the dense Qwen3.5 / 3.6 / 3.8 models on one GPU without drafting: "
+              "off\n");
       return;
     }
     const GgufTensor& t = T("output_norm.weight");
@@ -46,8 +47,8 @@
         if (const GgufTensor* x = f_.find("blk." + std::to_string(i) + n); x && x->nelements() == (uint64_t)hp.n_embd)
           ++norms, same += low(*x).ch == o.ch;
     const bool take = o.v < 0.5f * o.mid && o.v < 0.85f * o.next && same * 10 >= norms && norms > 0;
-    zlog::eprintf("inferzero: ARC_OUTCH=1: channel %d, |output_norm| %.2f of the median, %.2f of the next smallest, the "
-                  "smallest in %d of %d layer norms: %s\n", o.ch, o.v / o.mid, o.v / o.next, same, norms,
+    zlog::eprintf("inferzero: ARC_OUTCH=1: channel %d, |output_norm| %.2f of the median, %.2f of the next smallest, "
+                  "the smallest in %d of %d layer norms: %s\n", o.ch, o.v / o.mid, o.v / o.next, same, norms,
                   take ? "kept exact" : "no outlier, off");
     if (take) outch_ = o.ch;
   }

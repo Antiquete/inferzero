@@ -22,8 +22,8 @@
     //  -DCONV_UPD runs below (fused gates, not a verification or batched pass), one GPU, the one-pass activations.
     //  plan_gemv decides whether the GEMV's form takes it; run says whether it ran)
     auto qkv_gemv = [&](const char* name, const GpuWeight& w, cl_mem out, int ldc) {
-      const bool arm = outch_ < 0 && cur_T_ == 1 && gdn_conv_epi_on() && gdn_fuse_ && !spec_ && batch_.empty() && !tp_on() &&
-                       C % 128 == 0;
+      const bool arm = outch_ < 0 && cur_T_ == 1 && gdn_conv_epi_on() && gdn_fuse_ && !spec_ && batch_.empty() &&
+                       !tp_on() && C % 128 == 0;
       if (arm) {
         if (!gdn_cnt_ || gdn_cnt_n_ < C / 128) {
           const std::vector<int> z((size_t)C / 128, 0);

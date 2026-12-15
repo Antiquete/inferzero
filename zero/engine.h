@@ -2648,7 +2648,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 #include "engine_qwen.h"  // (Qwen layers)
 #include "mgpu/engine_tp_shard.h"  // (multi-GPU, zero/mgpu/: this engine as one shard of a model split over GPUs)
 #include "xe2/engine_xe2.h"  // (tuning switches for GPUs with XMX, zero/xe2/; off on the iGPUs)
-#include "engine_outch.h"  // (the residual's outlier channel kept exact, ARC_OUTCH=1, a prototype)
+#include "engine_outch.h"  // (the residual's outlier channel kept exact, ARC_OUTCH=1, opt-in)
 #include "engine_h8.h"  // (H8 prompt GEMMs, QUEUE 31.12: Hadamard-rotated int8, ARC_H8=1)
 #include "cpu/engine_hostcpu.h"  // (the weights in host memory computed by the CPU for one token, ARC_HOST_CPU=1)
 #include "cpu/engine_xcpu.h"  // (one token's expert-cache misses computed by the CPU, ARC_XCPU)
