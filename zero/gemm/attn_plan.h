@@ -169,8 +169,8 @@ struct AttnPlan {
   // three on the others
   int ink_gq = 1, ink_rows = 1, ink_kb = 2;  // (ink_kb: the keys loaded together, IAP_KB)
   bool ink_grf256 = false;
-  // (16 keys a tile, ink_attn_pt, opt-in: 0 off, 1 on, 2 with the tile's V rows fetched into L1 beside its K rows, only
-  //  on the kinds with 64-byte registers, whose compiler has the block prefetch; one row a sub-group)
+  // (16 keys a tile, ink_attn_pt, the kind's ink_pp_tile: 0 off, 1 on, 2 with the tile's V rows fetched into L1 beside
+  //  its K rows, only on the kinds with 64-byte registers, whose compiler has the block prefetch; one row a sub-group)
   int ink_tile = 0;
   // up to 8 rows (attn_decode_rows): the key split's target sub-groups and longest split, the register file, 8-word K
   // reads; attn_dsplit: ds (-1 the rules, 0 never, 1 every Qwen model in the 2-head form), from ds_hpg q heads a kv
@@ -384,7 +384,7 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
     }
     p.fa_gq = attn_gq_div(hpg, cap);
   }
-  // ---- Inkling's prompt attention: gq and grf by hand, else the kind's
+  // ---- Inkling's prompt attention: gq, tile and grf by hand, else the kind's
   if (in.inkling) {
     p.ink_gq = attn_gq_div(hpg, gq.set ? std::max(1, gq.v) : k.ink_pp_gq);
     if (gq.set && p.ink_gq != gq.v)
@@ -393,7 +393,8 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
     p.ink_rows = rows.set ? std::clamp(rows.v, 1, 4) : 1;
     if (rows.set && p.ink_rows != rows.v)
       note("rows=" + std::to_string(rows.v) + " taken as " + std::to_string(p.ink_rows) + ": from 1 to 4");
-    p.ink_tile = tile.set ? std::clamp(tile.v, 0, 2) : 0;
+    // (rows by hand: the form that has them)
+    p.ink_tile = tile.set ? std::clamp(tile.v, 0, 2) : p.ink_rows > 1 ? 0 : k.ink_pp_tile;
     if (tile.set && p.ink_tile != tile.v)
       note("tile=" + std::to_string(tile.v) + " taken as " + std::to_string(p.ink_tile) + ": from 0 to 2");
     // (3 heads on 32-byte registers: 217 / 300 scratch messages at 128 on dg2 / mtl, 0 at 256; on Xe2's 64-byte ones 0

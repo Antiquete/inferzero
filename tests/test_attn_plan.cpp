@@ -542,13 +542,17 @@ int main() {
               a.ink_kb == 2 && g.ink_rows == 4 &&
               notes.find("rows=9 taken as 4") != std::string::npos,
           std::string("Inkling's prompt attention, rows a sub-group, ") + hw.what);
-    // (tile=1 / 2, 2026-12-15: off by default, one row a sub-group, 256 registers on the 32-byte ones at any gq)
-    Sw t1, t9;
-    t1.plan = "gq=1,tile=1", t9.plan = "tile=9,rows=2";
+    // (tile, 2026-12-15: 1 by default on Xe-LPG and Alchemist, 2 on the B-series, 0 on the others; tile=0 and rows by
+    //  hand turn it off; one row a sub-group, 256 registers on the 32-byte ones at any gq)
+    Sw t0, t1, t9;
+    t0.plan = "tile=0", t1.plan = "gq=1,tile=1", t9.plan = "tile=9,rows=2";
+    const int tile = in.kind == gemm::Kind::Xe2HPG ? 2 : three ? 1 : 0;
+    const gemm::AttnPlan tz = gemm::plan_attention(in, env_of(t0));
     const gemm::AttnPlan ta = gemm::plan_attention(in, env_of(t1));
     notes.clear();
     const gemm::AttnPlan tb = gemm::plan_attention(in, env_of(t9), &notes);
-    check(d.ink_tile == 0 && ta.ink_tile == 1 && ta.ink_grf256 == !reg64 && tb.ink_tile == (reg64 ? 2 : 1) &&
+    check(d.ink_tile == tile && tz.ink_tile == 0 && tz.ink_gq == d.ink_gq && e.ink_tile == 0 &&
+              ta.ink_tile == 1 && ta.ink_grf256 == !reg64 && tb.ink_tile == (reg64 ? 2 : 1) &&
               tb.ink_rows == 1 && (notes.find("tile=2 taken as 1") != std::string::npos) == !reg64 &&
               notes.find("tile=9 taken as 2") != std::string::npos && notes.find("rows left out") != std::string::npos,
           std::string("Inkling's prompt attention, 16 keys a tile, ") + hw.what);
