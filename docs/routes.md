@@ -35,6 +35,9 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `engine_npu.h (inline)` | `npu_put` | Phase 2 (the 27B's `mtl-npu` setup) | the `npu` strategy's helpers; follow the W8 layout if the loaders change it | laptop (Meteor Lake NPU), golden with the NPU on | old default |
 | `engine_npu.h (inline)` | `npu_rowq` | Phase 2 (the 27B's `mtl-npu` setup) | the `npu` strategy's helpers; follow the W8 layout if the loaders change it | laptop (Meteor Lake NPU), golden with the NPU on | old default |
 | `engine_npu.h (inline)` | `npu_to16` | Phase 2 (the 27B's `mtl-npu` setup) | the `npu` strategy's helpers; follow the W8 layout if the loaders change it | laptop (Meteor Lake NPU), golden with the NPU on | old default |
+| `gdn_ahead.cl` | `gdn_abt` | Phase 2 | the DeltaNet chain, stays its own kernel | golden; XMX forms: contributors | opt-in (ARC_GDN_AHEAD) |
+| `gdn_ahead.cl` | `gdn_kq` | Phase 2 | the DeltaNet chain, stays its own kernel | golden; XMX forms: contributors | opt-in (ARC_GDN_AHEAD) |
+| `gdn_ahead.cl` | `gdn_state` | Phase 2 | the DeltaNet chain, stays its own kernel | golden; XMX forms: contributors | opt-in (ARC_GDN_AHEAD) |
 | `gdn_x.cl` | `gdn_chunk_x` | Phase 2 | the DeltaNet chain, stays its own kernel | golden; XMX forms: contributors | old default |
 | `gdn_x.cl` | `gdn_chunk_x8` | Phase 2 | the DeltaNet chain, stays its own kernel | golden; XMX forms: contributors | old default |
 | `gemm.cl` | `gemm` | Phase 1 wraps; Phase 2 (27B pilot) | dense GEMM strategies (`tile_dp4a`, `tile_xmx16`), the W8 / H8 GEMM forms | golden (laptop: DP4a, H8 on the 4B / 9B), gemm_check; XMX: contributors | old default |

@@ -183,6 +183,8 @@ foreach ($k in @("INK_CHUNK_AUTO")) { $overrides[$k] = $item7 }  # (fix/ink-igpu
 # (the tests' own switches: a fallback's or a fill's out-of-memory forced, fix/xmx-check-q8, fix/xcache-fill-oom)
 foreach ($k in @("XMX_Q8_TEST", "XFILL_OOM_TEST", "MOE_XW8_TEST")) { $overrides[$k] = $hid }
 $overrides["INK_ATTN_OWN"] = $hid  # (fix/ink-buf-alias: the attention rows in buffers of their own again, an A/B)
+# (feat/gdn-ahead: the DeltaNet's small products made ahead, opt-in until measured per GPU kind)
+$overrides["GDN_AHEAD"] = "opt-in (16-lane XMX, not bit for bit: KL-checked): the B-series to measure in the engine"
 # (phase2/gdn-conv: the DeltaNet conv in the qkvz GEMV's epilogue, opt-in until measured per GPU kind)
 $overrides["GDN_CONV_EPI"] = "opt-in everywhere: slower on Xe-LPG (2026-12-05); the B-series to measure (bit for bit)"
 # (phase2/gdn-norm: gated_norm_quant in one token's gdn_recur, opt-in until measured per GPU kind)

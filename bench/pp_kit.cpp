@@ -1,7 +1,7 @@
 // Two questions about a long prompt on a discrete card, answered in a few minutes without a model (QUEUE: Qwen4's
 // prompt on one B70). Synthetic data; every form is checked before it is timed.
-//   gdn   the DeltaNet of a prompt chunk: gdn_recur (the engine's) against bench/pp_kit_gdn.cl, whose small products
-//         are made ahead in launches of their own. Both against the rule in double on the CPU
+//   gdn   the DeltaNet of a prompt chunk: gdn_recur (the engine's) against zero/kernels/gdn_ahead.cl, whose small
+//         products are made ahead in launches of their own. Both against the rule in double on the CPU
 //   moe   a layer's gate experts on XMX: gemm.cl's 16-slot tiles (the engine's) against tiles of 16 / 32 / 64 slots
 //         that read the weights once a tile, over the slot counts of a Qwen4 prompt chunk
 // usage: pp_kit [gdn|moe|all]   from the repository's (or the package's) root: it reads zero/kernels and bench
@@ -95,7 +95,7 @@ static double rel_err(const std::vector<float>& a, const std::vector<double>& re
 static bool gdn_part(ClRt& cl, bool emu) {
   const bool sg8 = !getenv("PK_SG16");
   const std::string defs = std::string(kBase) + " -DFUSE_GATES";
-  const std::string src = read_file("zero/kernels/gemm/tile.h.cl") + read_file("bench/pp_kit_gdn.cl");
+  const std::string src = read_file("zero/kernels/gemm/tile.h.cl") + read_file("zero/kernels/gdn_ahead.cl");
   cl_program pn = cl.build(src, std::string(kBase) + (emu ? " -DGDN_XMX_EMU" : ""));
   cl_kernel kkq = cl.kernel(pn, "gdn_kq"), kabt = cl.kernel(pn, "gdn_abt"), kst = cl.kernel(pn, "gdn_state");
   // (gdn_recur at the lanes the engine gives it: 8 where the GPU has them, else 16)

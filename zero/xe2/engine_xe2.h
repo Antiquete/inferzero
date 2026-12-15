@@ -628,7 +628,74 @@
     }
     gdnx_ = it->second;
   }
-  bool gdnx_check() {
+  // ---- the DeltaNet of a prompt chunk with its small products made ahead (ARC_GDN_AHEAD, zero/kernels/gdn_ahead.cl;
+  // 16-lane XMX, ARC_GDN_XEMU emulates it): three launches for each piece of so many tokens, 1 = 2,048 (a Pro B60, one
+  // layer of 8,192 tokens by bench/pp_kit: gdn_recur 9.31 ms, pieces of 2,048 6.98, 1,024 7.08, 8,192 7.35; #121).
+  // Off by default: not bit for bit gdn_recur's (the sums in another order), KL-checked. Checked at start as gdnx_
+  static constexpr int kGdnAheadMin = 256;
+  static constexpr size_t kGdnaKq = 12288 * 4, kGdnaAb = 2176 * 4;  // (bytes a block of 32 tokens: KQ_REC, AB_REC)
+  std::string gdna_src_;
+  bool gdna_ = false;
+  static int gdn_ahead() {
+    static const int n = [] {
+      const int v = getenv("ARC_GDN_AHEAD") ? atoi(getenv("ARC_GDN_AHEAD")) : 0;
+      if (v == 0 || (v >= 64 && v % 32 == 0)) return v;
+      if (v != 1) zlog::eprintf("inferzero: ARC_GDN_AHEAD=%d: not a multiple of 32 from 64 up: 2048\n", v);
+      return 2048;
+    }();
+    return n;
+  }
+  std::string gdna_defs() const {
+    return std::string("-cl-intel-256-GRF-per-thread") + (gdn_xemu() ? " -DGDN_XMX_EMU" : "");
+  }
+  // x, ab (the raw projections), S, o as gdn_recur -DFUSE_GATES; work: the operands' room, the piece cut to fit it
+  void gdna_run(cl_mem x, int C, cl_mem ab, int nk, int nv, cl_mem S, int T, cl_mem o, cl_mem dtb, cl_mem ssa,
+                cl_mem work, int piece) {
+    const size_t block = nk * kGdnaKq + nv * kGdnaAb;
+    const int seg = (int)std::min<size_t>(piece / 32, work->size / block) * 32;
+    if (seg <= 0) throw std::logic_error("gdna_run: no room for a block");
+    cl_kernel kq = kernel("gdna", gdna_defs(), "gdn_kq"), kt = kernel("gdna", gdna_defs(), "gdn_abt"),
+              ks = kernel("gdna", gdna_defs(), "gdn_state");
+    for (int c0 = 0; c0 < T; c0 += seg) {
+      const int t = std::min(seg, T - c0), nb = (t + 31) / 32;
+      const cl_mem abt = from(work, (size_t)nk * (seg / 32) * kGdnaKq);
+      const uint64_t kb = (uint64_t)nk * nb * kGdnaKq, tb = (uint64_t)nv * nb * kGdnaAb;
+      const size_t one = 16, wg = 256, gq = (size_t)nk * nb * 16, gt = (size_t)nv * nb * 16, gs = (size_t)nv * 256;
+      set_args(kq, 0, x, C, nk, c0, t, nb, work);
+      launch_bytes(kb + (uint64_t)t * 2 * nk * 512);
+      run("gdn_kq", kq, 1, &gq, &one);
+      set_args(kt, 0, x, C, nk, nv, c0, t, nb, work, ab, dtb, ssa, abt);
+      launch_bytes(kb + tb + (uint64_t)t * (2 * nk * 512 + 2 * nv * 4));
+      run("gdn_abt", kt, 1, &gt, &one);
+      set_args(ks, 0, x, C, nk, nv, c0, t, nb, work, abt, S, o);
+      launch_bytes(kb + tb + 2ull * S->size + (uint64_t)t * 2 * nv * 512);
+      run("gdn_state", ks, 1, &gs, &wg);
+    }
+  }
+  void gdna_init() {
+    if (!gdn_ahead()) return;
+    if (!(gdn_xemu() || (cl_.xmx && !cl_.sg8))) {
+      static std::once_flag said;
+      std::call_once(said, [] { zlog::eprintf("inferzero: ARC_GDN_AHEAD needs 16-lane XMX: gdn_recur\n"); });
+      return;
+    }
+    static std::mutex mu;
+    static std::map<std::string, bool> known;
+    std::lock_guard<std::mutex> g(mu);
+    const std::string key = cl_.device_id + (gdn_xemu() ? "|emulated" : "");
+    auto it = known.find(key);
+    if (it == known.end()) {
+      it = known.emplace(key, gdnx_check(true)).first;
+      if (it->second)
+        zlog::eprintf("inferzero: DeltaNet with its products made ahead (ARC_GDN_AHEAD), pieces of %d tokens%s: "
+                      "checked against gdn_chunk\n", gdn_ahead(), gdn_xemu() ? ", DPAS emulated" : "");
+    }
+    gdna_ = it->second;
+  }
+  // (ahead: gdna_run in place of gdn_chunk_x, in pieces of 64 tokens; it takes the raw projections only)
+  bool gdnx_check(bool ahead = false) {
+    const char* what = ahead ? "the DeltaNet with its products made ahead" : "the chunked DeltaNet on XMX";
+    const char* other = ahead ? "gdn_recur" : "gdn_chunk";
     zrt::LaunchReal real_;  // (run for real under runz --spill-dry: zero/clrt.h)
     const int nk = 1, nv = 2, M = 100, C = 2 * nk * 128 + nv * 128;
     uint32_t seed = 977;
@@ -663,18 +730,24 @@
     double worst = 0.0;
     try {
       const cl_mem bx = mk(xh), bdt = mk(dtb), bsa = mk(ssa);
-      for (int fuse = 0; fuse < 2 && ok; ++fuse) {
+      for (int fuse = ahead ? 1 : 0; fuse < 2 && ok; ++fuse) {
         const cl_mem bab = mk(fuse ? raw : gated);
         std::vector<float> out[2], st[2];
         for (int x = 0; x < 2; ++x) {
           const cl_mem bS = mk(s0), bo = mk(std::vector<float>((size_t)M * nv * 128, 0.0f));
-          cl_kernel k = x == 0 ? kernel("ops", std::string("-cl-intel-256-GRF-per-thread") + (fuse ? " -DFUSE_GATES" : ""), "gdn_chunk")
-                               : kernel("gdnx", gdnx_defs(fuse != 0), gdnx_name());
-          int Ci = C, nki = nk, nvi = nv, Mi = M;
-          set_args(k, 0, bx, Ci, bab, nki, nvi, bS, Mi, bo, bS);
-          if (fuse) set_args(k, 9, bdt, bsa);
-          size_t g1 = x == 0 ? (size_t)nv * 2 * 256 : (size_t)nv * gdnx_wg(), l1 = x == 0 ? 256 : gdnx_wg();
-          run("gdnx_check", k, 1, &g1, &l1);
+          if (x == 1 && ahead) {
+            const size_t room = 2 * (nk * kGdnaKq + nv * kGdnaAb);
+            const cl_mem bk = mk(std::vector<float>(room / 4, 0.0f));
+            gdna_run(bx, C, bab, nk, nv, bS, M, bo, bdt, bsa, bk, 64);
+          } else {
+            const std::string d0 = std::string("-cl-intel-256-GRF-per-thread") + (fuse ? " -DFUSE_GATES" : "");
+            cl_kernel k = x == 0 ? kernel("ops", d0, "gdn_chunk") : kernel("gdnx", gdnx_defs(fuse != 0), gdnx_name());
+            int Ci = C, nki = nk, nvi = nv, Mi = M;
+            set_args(k, 0, bx, Ci, bab, nki, nvi, bS, Mi, bo, bS);
+            if (fuse) set_args(k, 9, bdt, bsa);
+            size_t g1 = x == 0 ? (size_t)nv * 2 * 256 : (size_t)nv * gdnx_wg(), l1 = x == 0 ? 256 : gdnx_wg();
+            run("gdnx_check", k, 1, &g1, &l1);
+          }
           out[x].resize((size_t)M * nv * 128);
           st[x].resize(s0.size());
           CL_CHECK(clEnqueueReadBuffer(cl_.queue, bo, CL_TRUE, 0, out[x].size() * 4, out[x].data(), 0, nullptr, nullptr));
@@ -697,16 +770,16 @@
       for (cl_mem& m : bufs) free_buf(m);
       throw;  // (a GPU that hangs: not a verdict on the kernel)
     } catch (const std::exception& e) {
-      zlog::eprintf("inferzero: the chunked DeltaNet on XMX does not build here (%s): gdn_chunk instead\n", e.what());
+      zlog::eprintf("inferzero: %s does not build here (%s): %s instead\n", what, e.what(), other);
       ok = false;
       worst = -1.0;
     }
     for (cl_mem& m : bufs) free_buf(m);
     if (!ok && worst >= 0.0)
-      zlog::eprintf("inferzero: the chunked DeltaNet on XMX differs from gdn_chunk (%.2e of the result): gdn_chunk "
-                      "instead (please report)\n", worst);
+      zlog::eprintf("inferzero: %s differs from gdn_chunk (%.2e of the result): %s instead (please report)\n", what,
+                    worst, other);
     else if (ok && gdn_xemu())
-      zlog::eprintf("inferzero: chunked DeltaNet XMX check: largest difference %.2e of the result\n", worst);
+      zlog::eprintf("inferzero: %s: largest difference %.2e of the result\n", what, worst);
     return ok;
   }
 

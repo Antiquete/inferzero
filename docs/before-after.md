@@ -80,6 +80,38 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the DeltaNet of a prompt chunk with its small products made ahead (`ARC_GDN_AHEAD=1`, opt-in, 16-lane
+  XMX)** (`zero/kernels/gdn_ahead.cl`, `zero/xe2/engine_xe2.h` `gdna_run`), KL-checked, not bit for bit:
+  - Before: `gdn_recur`, token after token. After, for prompt passes of 256+ tokens, three launches a piece: `gdn_kq`
+    (K and Q as DPAS operands), `gdn_abt` (a block's A, P and T, the blocks side by side) and `gdn_state` (the blocks in
+    order, with no waiting for T). Pieces of 2,048 tokens with `1`; another multiple of 32 as the switch's value.
+  - One layer of 8,192 tokens on a Pro B60 (#121, `bench/pp_kit`, no model, no spills): `gdn_recur` 9.31 ms; pieces of
+    2,048 6.98 (-25 %), of 1,024 7.08, one piece 7.35. `gdn_recur` is 10.9 % of its fast prompt, so about 2.7 % of the
+    prompt is expected. Not measured in the engine yet.
+  - KL against f32, Qwen4 35B-A3B UD-IQ4_XS, five texts of 480 tokens (prose, code, USAGE.md, a technical text, web UI
+    code), 2,400 positions, the laptop's 125H with DPAS emulated; `gdn_chunk` (`ARC_GDN_CHUNK=1`) is the control,
+    another form that only rounds differently. Mean, the largest, the same top token without near-ties:
+
+    | | `gdn_recur` | `ARC_GDN_AHEAD=1` | `gdn_chunk` |
+    |---|---|---|---|
+    | precise | 0.0076, 0.455, 98.0 % | 0.0060, 0.260, 98.1 % | 0.0053, 0.147, 98.3 % |
+    | fast | 0.0228, 2.240, 94.8 % | 0.0223, 1.032, 94.9 % | 0.0209, 0.692, 95.0 % |
+
+    Single texts go both ways (precise prose 0.0035 -> 0.0049, code 0.0052 -> 0.0015; fast code 0.0179 -> 0.0224).
+  - The 30 layers' states after the prompt, relative to `gdn_recur`'s, prose and code: 3e-6 apart in the first layer,
+    and in the late layers at most 8.3 / 8.8 % precise, 15.5 / 16.0 % fast; `gdn_chunk`'s at most 9.8 / 9.4 % and 15.9 /
+    16.9 %. The model amplifies any rounding, so late layers can't tell two forms apart. On equal inputs the new form's
+    state is 3.0e-6 from the exact rule (in double on the CPU), `gdn_recur`'s 5.2e-6.
+  - Off: the same logits as main in both modes. Pieces of 64 and of 2,048 tokens: the same logits.
+  - At the start the form is compared with `gdn_chunk` on random data (limit 1e-4 of the result, 1.1e-6 here); where it
+    differs or does not build, `gdn_recur` runs and the log says so.
+  - VRAM: unchanged. The operands (65 MiB for 2,048 tokens of Qwen4) lie in `big_`, whose rows the conv has read by
+    then; where it is smaller, the pieces are.
+  - Other models, 480 tokens each, KL off -> on: Qwen3.6 35B UD-IQ4_XS 0.0042 -> 0.0050, on two simulated GPUs 0.0047 ->
+    0.0052; Qwen3.5 4B UD-Q4_K_XL 0.0017 -> 0.0018; the same top token unchanged (98.3, 98.5 and 99.8 %). Qwen4 precise,
+    48 tokens with `--mtp`: the same text as without it.
+  - Not run: real XMX in the engine, the Qwen3.8 27B, Flash Next, real cards in a split. Batched passes and verification
+    rows keep `gdn_recur`.
 - **2026-12-15, MTP drafting on a layer split (`--gpus N --split layer --mtp`, opt-in; lact-lab, #203, #161)**
   (`zero/mgpu/engine_pp.h`, `zero/engine_drafters.h`, `zero/runz.cpp`):
   - Before: a layer split decoded plainly, with a line that said so. After: the last stage (GPU 0) holds the MTP block
@@ -144,6 +176,9 @@ That property is what every speed change is held to:
   - With the fix below (main e492208e), the B580 in precise mode, the same file, A B B A, off -> both: 4K 1,242 -> 1,320
     tok/s (+6.2 %), 16K 1,166 -> 1,236 (+6.0 %); `hc_upmix` on XMX, 32 tokens, from the streams, bit for bit in every
     run, the logits equal off and on. The -1 % rows above are the release's.
+  - The same fix on the Pro B60 (#121), precise, 4K: 1,013 -> 1,042 tok/s (+2.9 %), bit for bit.
+  - Pro B50s (#131, UD-IQ4_XS, Q8 rows with Q6_K's scales, XMX, 32 tokens), 2026.12.15.01, fast, 4K: +18.3 % on two
+    cards, +17.2 % on four; in precise mode `hc_upmix` differed there too, without the fix.
   - The second A770's runs swing: its gains are rough. Its logits are equal off and on.
 
   - On the 140T the logits are equal off and on in both modes. On the B60, 16 and 32 tokens a sub-group are equal
@@ -162,7 +197,7 @@ That property is what every speed change is held to:
     with both off, each on its own, the fused norm forced, and with `ARC_NO_SG8=1`; equal to the main before.
     `tests/test_hc.cpp` now compares the mean's int8 rows and residual from the stored mean with the full kernel's; it
     tests the compiler of the GPU it runs on, so only a 16-lane GPU's run could have caught this.
-  - Not run: the fixed form on the B60, the B70 and Alchemist. Its first-use check stays and says which form runs.
+  - Not run: the fixed form on B50s, the B70 and Alchemist. Its first-use check stays and says which form runs.
   - VRAM: unchanged.
 - **2026-12-15, Inkling 2's prompt down projection through moe_rg in tiles of 64, gate / up staying on decode + GEMM
   (`ARC_INK_DOWN_RG=1`, opt-in, 16-lane XMX), bit for bit** (`zero/gemm/strategies/expert.h` `plan_experts`):

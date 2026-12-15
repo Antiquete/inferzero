@@ -1,7 +1,7 @@
-// The DeltaNet of a prompt chunk with its small products made ahead (bench/pp_kit.cpp; not used by the engine yet).
-// gdn_chunk_x's rule and symbols (zero/kernels/gdn_x.cl, put behind gemm/tile.h.cl as this file is), in three launches.
-// There, each block of 32 tokens waits while one sub-group solves T = (I + A)^-1 through ~1,000 local-memory reads that
-// depend on each other; the state needs the blocks in order, A, P and T don't:
+// The DeltaNet of a prompt chunk with its small products made ahead (ARC_GDN_AHEAD, zero/xe2/engine_xe2.h gdna_run;
+// timed without a model by bench/pp_kit.cpp). gdn_chunk_x's rule and symbols (gdn_x.cl), in three launches; behind
+// gemm/tile.h.cl as that file is. There, each block of 32 tokens waits while one sub-group solves T = (I + A)^-1
+// through ~1,000 local-memory reads that depend on each other; the state needs the blocks in order, A, P and T don't:
 //   gdn_kq     a k-head and block a work-group: its k and q rows as DPAS operands (f16 hi / lo), k's transposed too
 //   gdn_abt    a v-head and block a work-group: the gates, A = K K^T, P = Q K^T, T
 //   gdn_state  a v-head a work-group of 16 sub-groups, 8 state rows each: the blocks in order, no barrier
