@@ -218,8 +218,8 @@ $overrides["HC_UPN"] = ("the default since 2026-12-07 with HC_RINV (bit for bit,
 $overrides["HC_RINV"] = ("the default since 2026-12-07 with HC_UPN (bit for bit; Xe-LPG, a B580 and a " +
   "B390 faster); =0 off")
 # (feat/b60-hc: the mixers' shape as constants and the attention combine inside the FFN mixer, opt-in until a B60 measures)
-$overrides["HC_UPMIX"] = "the default on Xe-LPG, Alchemist and the B-series since 2026-12-15 (bit for bit; the laptop " +
-  "+6.8 % fast pp4096, with ARC_HC_CNORM a B580 +10.8 %, an A770 +4.1 %), =0 off; " +
+$overrides["HC_UPMIX"] = "the default on Xe-LPG, Alchemist and the B-series since 2026-12-15 (bit for bit; the " +
+  "laptop +6.8 % fast pp4096, with ARC_HC_CNORM a B580 +10.8 %, an A770 +4.1 %), =0 off; " +
   "=1 elsewhere to try, then the default where it wins"
 $overrides["HC_CNORM"] = "the default for Qwen4 on Xe-LPG, Alchemist and the B-series since 2026-12-15 where " +
   "hc_upmix reads the streams (bit for bit; the laptop +12 % fast pp4096, +3.9 % precise), =0 off; " +
