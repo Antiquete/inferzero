@@ -80,6 +80,33 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Inkling 2's f32 products for the owners to time: the router and sinks on the shared f32 strategy
+  (`ARC_INK_F32SG=2`; KL), the controller's tile as `ARC_INK_CTRL_TILE=RTxRE` (bit for bit); both opt-in**
+  (`zero/engine_inkling.h` `ink_mm`, `ink_ctrl_tile`; `zero/gemm/kind_defaults.h` `ink_ctrl_rt` / `ink_ctrl_re`, 8 x 2
+  on every kind). Prompt chunks of more than 8 rows; one token and the drafts' rows unchanged.
+  - The laptop (Core Ultra 5 125H), Inkling 2 Mini UD-IQ4_XS, `--bench-pp 4096 --n 0 --prof`, each form in turns,
+    then in reverse (prompt tok/s, the mean of 3 runs a pass, and ms of the last profiled pass, the two passes):
+
+    | form | pp4096 | `ink_ctrl_fused` | `ink_router` | `ink_sink` |
+    |---|---:|---:|---:|---:|
+    | today's (8 x 2, `ink_mm_f32_sg`) | 261.7 / 264.9 | 1,344 / 1,339 | 600 / 592 | 122 / 122 |
+    | `ARC_INK_F32SG=2` | 274.1 / 274.2 | 1,340 / 1,296 | **146 / 144** | **47 / 44** |
+    | `CTRL_TILE=8x3` | 272.1 / 260.8 | **1,200 / 1,210** | | |
+    | `6x4` | 271.8 / 268.6 | 1,218 / 1,214 | | |
+    | `6x3` | 269.1 / 254.3 | 1,304 / 1,360 | | |
+    | `4x4` | 263.3 / 255.5 | 1,441 / 1,497 | | |
+    | `4x2` | 263.6 / 249.7 | 1,606 / 1,672 | | |
+    | `12x1` | 262.9 / 260.3 | 1,713 / 1,719 | | |
+    | `2x4` | 251.9 / 246.3 | 2,434 / 2,426 | | |
+
+    The prompt's tok/s drift by up to 6 % between the passes; the kernels' ms are steady. The router and sinks
+    -75 % / -63 % (~530 ms, +4 % prompt); the best tile, 8 x 3, -10 % of the controller (~140 ms).
+  - Bit for bit with every tile (8 x 2, 4 x 4, 4 x 2, 6 x 3, 8 x 3, 6 x 4, 2 x 4, 12 x 1) against main: the
+    5,861-token prompt and 128 tokens; the 54-token one at 4 x 4 and 6 x 4.
+  - `ARC_INK_F32SG=2`'s KL against f32 (the tile form's references), today's -> it: code (1,536 tokens, positions
+    512-1,535) 0.00392 -> 0.00424, top token without near-ties 99.5 -> 98.7 %; prose (1,000 tokens, 200-999) 0.00459
+    -> 0.00459, 98.8 -> 98.5 %. Within the limits; the code text a little worse.
+  - Defaults unchanged everywhere; the B60's and A770's owners to time both. Memory unchanged.
 - **2026-12-15, Inkling 2's prompt attention with 16 keys a tile (opt-in, `ARC_ATTN_PLAN=tile=1`; KL)**
   (`ink_attn_pt` in `zero/kernels/ops_inkling.cl`, `zero/gemm/attn_plan.h`, `zero/engine_inkling.h`). Each
   sub-group takes a tile of 16 keys: the scores first, one softmax step a tile, then the V rows; `ink_attn_pp`
