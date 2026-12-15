@@ -80,6 +80,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Inkling 2's prompt down projection through moe_rg in tiles of 64, gate / up staying on decode + GEMM
+  (`ARC_INK_DOWN_RG=1`, opt-in, 16-lane XMX), bit for bit** (`zero/gemm/strategies/expert.h` `plan_experts`):
+  - Before: all three expert matrices through `decode_w8` and the int8 GEMM in tiles of 16 slots. `moe_rg`'s XMX form
+    could only be had for the down with `ARC_INK_MOE_GEMM=0`, which puts gate / up on the slow per-tile path.
+  - After, with the switch: the down alone on that form, on the raw rows; no decode pass for it, a weight row read once
+    for 64 slots. Not for NVFP4 down layers (`moe_rg` folds their two scales per 32), nor chunks under 320 tokens.
+  - Why: a B70 (#122, IQ4_NL, pp4096, `ARC_INK_MOE_GEMM=0`) `moe_down` 643.6 -> 391.5 (tiles of 16) -> 326.5 ms (64), no
+    spill in its log. The down's share of the decode (160 ms for all three matrices) goes too. Estimated, not
+    measured: 8-9 % of the prompt's 4,212 ms.
+  - Checked on the laptop's 125H, DPAS emulated (`ARC_MOE_RG_XMX=1 ARC_MOE_RG_XEMU=1 ARC_NO_SG8=1`), UD-IQ4_XS, 999
+    prose and 1,535 code tokens, the last prompt row and 4 steps: the logits equal at 64 slots
+    (e8d1de0d..., 8dad96ac...), prose at 16 too.
+    Its 4 layers with an IQ4_NL or Q5_0 down take the route, the other 20 are NVFP4. No real XMX and no speed yet.
+  - ocloc 26.40, bmg-g21 / bmg-g31, 256 registers, with XCACHE, IQ4_NL / Q8_0 / Q2_0 / IQ4_XS / Q5_0 at 16 and 64
+    slots: 0 scratch messages. (A Pro B60's driver 26.40.40196 reported 28,352 bytes a thread for a form at 64, so
+    its log decides.)
+  - Layers that take it: all 24 of the GSQ-RCO IQ3_S file (down IQ4_NL in 21, Q2_0 in 3) and of ggml-org's IQ4_NL file.
+  - VRAM: the second tile list, a few KiB, only with the switch; the decode buffers stay, gate / up need them.
 - **2026-12-15, Qwen4's mixers in prompt chunks: the combine inside the next mixer's norm, and `xn` no longer stored
   (`ARC_HC_CNORM`; on by default for Qwen4 on Xe-LPG, opt-in elsewhere), bit for bit** (`zero/engine_flashnext.h` `hc_mix`,
   `zero/kernels/ops_flashnext.cl` `hc_norm_quant -DHN_*`, `hc_x.cl` `hc_upmix -DHX_RES`):
