@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-15, after 2026.12.15.01 (unreleased)
+
+- **`ARC_HC_CNORM` is on by default for Qwen4 only** (Core Ultra 1xx laptops). 2026.12.15.01 turned it on for Flash Next
+  there too, where nobody has run it yet; `ARC_HC_CNORM=1` still turns it on. Nothing changes for Qwen4.
+
 ## 2026-12-15: released as 2026.12.15.01
 
 - **Qwen4 reads prompts faster on Core Ultra 1xx laptops (Xe-LPG), the same output bit for bit**: two steps, +6.8 % and

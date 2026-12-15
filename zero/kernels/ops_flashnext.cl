@@ -69,6 +69,9 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
     if (get_local_id(0) == 0) rinv[(size_t)c * M + m] = valid ? rsqrt(ss / E + eps) : 0.0f;
 #endif
   }
+  // (-DHN_ADD: the loop below stores streams the one above read. A local fence is enough in practice: the
+  //  sums' reduction, done by here, needs those reads finished. With CLK_GLOBAL_MEM_FENCE added: the same logits, but
+  //  -4 % on the laptop, Qwen4 fast pp4096 542 -> 519 tok/s, the two in turns, 2026-12-15)
   barrier(CLK_LOCAL_MEM_FENCE);
   for (int s = sg; s < HCE / 256; s += get_num_sub_groups()) {
     const int base = s * 256 + 16 * lane, c = (s * 256) / E;
