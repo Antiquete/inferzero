@@ -991,7 +991,8 @@ function projSystem(id) {
     "lists its files (file_id \"project:...\"), read_file / search_file / digest_file read them, and the terminal starts " +
     "in its folder. create_file writes into this chat's own files; to put a file into the project folder, use run_command " +
     "(the user allows it)" + ($("web").checked ? "; web_download saves into the project folder" : "") +
-    ". remember keeps notes with this project." + (ins.trim() ? "\nThe project's instructions (" + (p.instructions_file || "AGENTS.md") + "):\n" + ins : "");
+    ". remember keeps notes with this project." +
+    (ins.trim() ? "\nThe project's instructions (" + (p.instructions_file || "AGENTS.md") + "):\n" + ins : "");
 }
 $("tempon").addEventListener("change", () => { $("temp").disabled = $("temp").hidden = !$("tempon").checked; savePrefs(); });
 $("theme").addEventListener("change", () => { applyTheme(); savePrefs(); });
@@ -3527,7 +3528,8 @@ function renderConvs() {
     const day = new Date(c.at || 0);
     d.querySelector(".time").textContent = day.toDateString() === new Date().toDateString() ? hhmm(c.at) : day.toLocaleDateString([], { day: "numeric", month: "short" });
     const job = jobs.get(c.id);
-    d.querySelector(".snip").textContent = job ? (job.asking ? "needs your OK" : job.waiting ? "waiting for a free slot…" : "answering…") : c.snippet || "";
+    d.querySelector(".snip").textContent = !job ? c.snippet || "" :
+      job.asking ? "needs your OK" : job.waiting ? "waiting for a free slot…" : "answering…";
     if (job) d.classList.add("busy");
     d.addEventListener("click", (e) => { if (!e.target.closest(".del")) openConv(c.id); });
     d.querySelector(".del").addEventListener("click", () => deleteConv(c));

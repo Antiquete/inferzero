@@ -2,6 +2,11 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **The web UI's model can download files.** With Web search on, the model can save a file of any type (archives,
+  installers, video, data; up to 4 GB) from a link into the chat, or into the project's folder in a project chat, and
+  then read it when it is a document, text or code. The chat shows the link, the name and the size, and nothing is
+  saved until you press Download. It is never opened or run; addresses on your own computer or home network stay
+  blocked, and 5 GB of disk stays free.
 - **`ARC_OUTCH=1`, off by default, for accuracy tests only**: Qwen3.5 / 3.6 / 3.8 dense models keep one unusually
   large channel of their activations exact instead of rounding it with its neighbours. On the 27B it brings the
   error against full precision down on four of five test texts, at a cost of 4-8 % of the prompt's speed on a

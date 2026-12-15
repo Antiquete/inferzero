@@ -29,7 +29,8 @@ int main(int argc, char** argv) {
     check("no name", dl::file_name("", "pdf", false) == "download.pdf", dl::file_name("", "pdf", false));
     check("a project's instructions are not replaced", dl::file_name("Agents.md", "", true) == "downloaded Agents.md");
     check("a chat's AGENTS.md keeps its name", dl::file_name("AGENTS.md", "", false) == "AGENTS.md");
-    check("shortcuts refused", dl::refused_name("a.LNK") && dl::refused_name("Desktop.ini") && dl::refused_name("x.url"));
+    check("shortcuts refused",
+          dl::refused_name("a.LNK") && dl::refused_name("Desktop.ini") && dl::refused_name("x.url"));
     check("others not", !dl::refused_name("a.zip") && !dl::refused_name("setup.exe"));
     check("programs marked", dl::program("Setup.EXE") && dl::program("a.ps1") && !dl::program("a.zip"));
     check("over 4 GB refused", dl::no_room(data, (int64_t)dl::kMax + 1).find("at most 4.0 GB") != std::string::npos);
@@ -39,7 +40,7 @@ int main(int argc, char** argv) {
     a.add("hello world", 11);
     b.add("hello", 5);
     b.add(" world", 6);
-    check("an id in parts", a.id() == b.id() && a.id() == files::Store::hash("hello world"), b.id());
+    check("an id in parts", a.id() == b.id() && a.id() == "e1d7a701437f78f9", a.id() + " / " + b.id());
   }
   const std::string chat = "c1234567890ab";
   files::Store& st = files::store();
@@ -47,7 +48,9 @@ int main(int argc, char** argv) {
   auto take = [&](const std::string& bytes, const std::string& name) {
     const fs::path tmp = dir / (std::string(dl::kTmp) + "t.tmp");
     write(tmp, bytes);
-    const files::Info i = st.take(tmp, name, files::Store::hash(bytes), bytes.size(), chat);
+    files::Fnv h;
+    h.add(bytes.data(), bytes.size());
+    const files::Info i = st.take(tmp, name, h.id(), bytes.size(), chat);
     check("no temporary file left", !fs::exists(tmp));
     return i;
   };

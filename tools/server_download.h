@@ -10,12 +10,14 @@
 // opened or run; on Windows the file is marked as coming from the internet, so Windows warns before running it.
 // Addresses as web_fetch's: public hosts and web ports only, on every redirect (tools/web_tools.h).
 #pragma once
+#include "../src/http.h"
 #include "server_files.h"
 #include "server_projects.h"
 #include "web_tools.h"
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 
 namespace dl {
