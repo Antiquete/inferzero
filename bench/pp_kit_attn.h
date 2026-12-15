@@ -143,7 +143,7 @@ static bool attn_part(ClRt& cl, bool emu) {
                     score = q8 + part("ops_attn_g.cl") + part("ops_vit.cl") + part("ops_flashnext.cl");
   const std::string e = emu ? " -DATTN_XMX_EMU" : "";
   // (attn_q8 as Engine::qsa_attention builds it: 8 q heads a KV head, 4 a sub-group, 16 tokens a work-group)
-  const std::string dq = std::string(kBase) + " -DHPG=8 -DHS=4 -DTPW=16 -DSB=1 -DQSA -DQR=4";
+  const std::string sg = sg_defs(cl), dq = std::string(kBase) + sg + " -DHPG=8 -DHS=4 -DTPW=16 -DSB=1 -DQSA -DQR=4";
   const std::string dx = std::string(kBase) + " -DHD=256 -DHPG=8 -DQR=4" + e;
   enum { Q8, FXQ, FX };
   // (twin: the form whose output this one must give bit for bit, by its place in the list; -1 none)
@@ -300,7 +300,7 @@ static bool attn_part(ClRt& cl, bool emu) {
     cl_mem bs = cl.buffer(CL_MEM_READ_WRITE, (size_t)R * lds * 4);
     const int rts[4] = {8, 16, 16, 8};
     for (int j = 0; j < 4; ++j) {
-      const std::string ds = "-cl-std=CL3.0 -cl-mad-enable -DQR=4 -DQH=4 -DQRT=" + std::to_string(rts[j]);
+      const std::string ds = "-cl-std=CL3.0 -cl-mad-enable" + sg + " -DQR=4 -DQH=4 -DQRT=" + std::to_string(rts[j]);
       cl_kernel k = cl.kernel(cl.build(score, ds), "qsa_score_rt");
       const int r0 = 0, pp = p0 + M - R;
       set_args(k, 0, bq, bp, r0, pp, R, bs, lds);

@@ -106,6 +106,22 @@ That property is what every speed change is held to:
   - `=0` gives the former logits bit for bit (Qwen3.5 4B, a test build with the default on and DPAS emulated), and that
     build's default gives those of `=1`. The laptop's own logits are main's.
   - VRAM unchanged. Not run: Qwen4's precise mode and dense models' speed on a card, the B50, B65, B70, B570 and B580.
+- **2026-12-16, the fast mode's sparse prompt attention as flash attention, timed alone** (`pp_kit attn`, no model; a
+  Pro B60, driver 26.40, #121; the median of 12, every check ok, no spills). One layer of Qwen4 35B-A3B, GPU time in ms:
+
+    | tokens | 0-4,096 | 0-8,192 | 8,192-16,384 |
+    |---|---|---|---|
+    | `attn_q8` (the engine's) | 7.40 | 25.53 | 59.26 |
+    | `attn_q8`, its sums on XMX | 5.50 | 19.33 | 46.47 |
+    | `attn_fx` with QSA's mask, 16 x 2 | **3.28** | **12.37** | **33.51** |
+    | the same, 32 x 1 | 3.48 | 12.56 | 35.18 |
+    | the same, 16 x 2 without prefetch | 6.66 | 22.96 | 55.27 |
+    | `attn_fx` over every key, 16 x 2 (a bound, another model) | 3.05 | 11.52 | 33.64 |
+
+  - The masked form takes 43-56 % less than the engine's. Most of it rests on the prefetch.
+  - The block scores with 16 rows a work-group (`ARC_QSA_RT=16`) are slower there than with 8, the default: 0.22-0.24 ms
+    against 0.09-0.15 for 256 rows at 4K, 0.43 against 0.32 at 16K.
+  - `attn_fx` with its sub-group number made uniform is 1-2 % slower there, where neither form spills.
 - **2026-12-16, `pp_kit gdn`'s state step with 16 rows a sub-group: slower, removed** (`bench/pp_kit_gdn16.cl`; the same
   Pro B60, one layer of 8,192 tokens, no spills). `gdn_recur` took 9.30-9.31 ms each time:
 
