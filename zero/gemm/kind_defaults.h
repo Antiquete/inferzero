@@ -205,7 +205,8 @@ struct KindEntry {
   // 439.0 tok/s, +6.8 %); off until a card of the kind measures it
   bool hc_upmix = false;
   // the combine before a prompt chunk's HC mixer inside its norm, and xn not stored where hc_upmix runs (ARC_HC_CNORM,
-  // zero/engine_flashnext.h; bit for bit): off until a card of the kind measures it
+  // zero/engine_flashnext.h; bit for bit): on Xe-LPG since 2026-12-15 (the laptop's 125H, Qwen4 UD-IQ4_XS pp4096 A B B
+  // A, fast 466.6 / 534.5 / 534.0 / 484.9 tok/s, +12 %, precise +3.9 %); off until a card of the kind measures it
   bool hc_cnorm = false;
 };
 
@@ -214,7 +215,7 @@ inline const KindEntry& kind_entry(Kind k) {
   static const KindEntry e[(int)Kind::Count] = {
       {Kind::XeLP, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLP},
       {Kind::XeLPG, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPG, true, 16, false, false, true, 16,
-       kMoeXeLPG, true},
+       kMoeXeLPG, true, true},
       {Kind::XeLPGPlus, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPGPlus, true, 16, false, false, true},
       {Kind::Xe2LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXmx16, true, 16, false, false, true},
       {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, false, false, true},

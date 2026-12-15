@@ -278,8 +278,9 @@ int main(int argc, char** argv) {
         }
         for (int noxn = 0; noxn < 2; ++noxn) {
           const Out f = outs();
-          cl_program pf = cl.build(ops_src(), base + (add ? "-DHN_ADD " : "") + "-DHN_RINV" + (noxn ? " -DHN_NOXN" : "") +
-                                                  (q2 ? "" : " -DHN_RES") + d);
+          const std::string forms = std::string(add ? "-DHN_ADD " : "") + "-DHN_RINV" + (noxn ? " -DHN_NOXN" : "") +
+                                    (q2 ? "" : " -DHN_RES");
+          cl_program pf = cl.build(ops_src(), base + forms + d);
           cl_kernel k = cl.kernel(pf, "hc_norm_quant");
           set_args(k, 0, f.x, rr, bw, e, hc, mm, mv, ep, f.xn, f.q, f.s, f.b, a32);
           int n = 13;
@@ -306,7 +307,8 @@ int main(int argc, char** argv) {
     for (int n = 0; n < CW; ++n)
       for (int g = 0; g < 16; ++g) ((float*)&wv[(size_t)n * 320])[g] = 0.0001f * (1 + (n + g) % 90);
     std::vector<float> sc(CM, 0.01f);
-    cl_mem bwv = cl.buffer(CL_MEM_READ_WRITE, wv.size(), wv.data()), bq = cl.buffer(CL_MEM_READ_WRITE, q.size(), q.data());
+    cl_mem bwv = cl.buffer(CL_MEM_READ_WRITE, wv.size(), wv.data());
+    cl_mem bq = cl.buffer(CL_MEM_READ_WRITE, q.size(), q.data());
     cl_mem bsc = buf_of(sc);
     const std::string hx = read_file("zero/kernels/gemm/tile.h.cl") + "\n" + read_file("zero/kernels/hc_x.cl");
     for (int form : {8, 16, 32, -16, -32}) {

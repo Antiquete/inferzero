@@ -22,7 +22,8 @@ inline void quant_res16(float* v, int act32) {
 // (K = HC*E); source rows r0 + m. grid (256, M), local (256, 1); rows >= M_valid store zeros.
 // The options of a prompt chunk's fused form (ARC_HC_CNORM, engine_flashnext.h), each with its arguments at the end:
 //  -DHN_ADD: the combine just before this mixer (hc_combine: res += 2 sigmoid(inject / HC) * out) done here: the sums
-//    read the streams' new values, the second loop (after the sums' barrier, each work-item its own values) stores them;
+//    read the streams' new values, the second loop (after the sums' barrier, each work-item its own values) stores
+//    them;
 //  -DHN_RINV: the streams' 1 / rms stored, [HC][M], zero for rows >= M_valid; -DHN_NOXN: xn not stored (hc_upmix
 //    -DHX_RES computes it from res, w and these);
 //  -DHN_RES: the int8 rows' rounding residual quantized into rows of its own, as hc_xn_quant_res does from xn.

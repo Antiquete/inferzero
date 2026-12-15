@@ -35,9 +35,9 @@
     return hc_cfuse_on() && T == 1 && hc_shape_ok() && hp.hce() <= 10240 && hc_lr_pad() <= 1024;
   }
   // ARC_HC_CNORM=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm): a prompt chunk's combine done inside the next
-  // mixer's norm (hc_norm_quant -DHN_ADD), and where hc_upmix runs, xn not stored: hc_upmix computes it from the streams
-  // and their 1 / rms (-DHN_RINV, -DHX_RES), and without the two-pass layout the norm writes the rows' rounding residual
-  // too (-DHN_RES). The 1 / rms and those rows lie in hc_gate_, which hc_upmix leaves free. Bit for bit
+  // mixer's norm (hc_norm_quant -DHN_ADD). Where hc_upmix runs, xn is not stored: hc_upmix computes it from the
+  // streams and their 1 / rms (-DHN_RINV, -DHX_RES), and without the two-pass layout the norm writes the rows' rounding
+  // residual too (-DHN_RES). The 1 / rms and those rows lie in hc_gate_, which hc_upmix leaves free. Bit for bit
   bool hc_cnorm_ok(int T) const {
     static const int env = getenv("ARC_HC_CNORM") ? (atoi(getenv("ARC_HC_CNORM")) != 0 ? 1 : 0) : -1;
     return (env >= 0 ? env == 1 : gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;

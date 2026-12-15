@@ -2,10 +2,10 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
-- **Qwen4 reads prompts faster in fast mode on Core Ultra 1xx laptops (Xe-LPG), the same output bit for bit**: +6.8 % on
-  a 4K prompt (438 -> 467 tok/s on a Core Ultra 5 125H). A step that sent 32 KB a token through memory several times now
-  keeps it on the chip. In precise mode the gain is too small to tell there. Other GPUs keep the old form until a card
-  measures the new one: `ARC_HC_UPMIX=1`; `=0` turns it off.
+- **Qwen4 reads prompts faster on Core Ultra 1xx laptops (Xe-LPG), the same output bit for bit**: two steps, +6.8 % and
+  then +12 % in fast mode on a 4K prompt on a Core Ultra 5 125H, and +3.9 % in precise mode. Values that went through
+  memory several times between small steps now stay on the chip, with no extra VRAM. Other GPUs keep the old forms
+  until a card measures the new ones: `ARC_HC_UPMIX=1` and `ARC_HC_CNORM=1`; `=0` turns each off.
 - **The web UI's model can download files.** With Web search on, the model can save a file of any type (archives,
   installers, video, data; up to 4 GB) from a link into the chat, or into the project's folder in a project chat, and
   then read it when it is a document, text or code. The chat shows the link, the name and the size, and nothing is
