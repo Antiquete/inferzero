@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Inkling 2, one token: the three controllers' `ctrl_down` GEMVs in one launch, bit for bit**
+  (skipzx-lab, #197; `gemv_g3` and `gemv1_defs` in `zero/gemm/strategies/gemv.h`, `-DG3` in `zero/kernels/decode.cl`,
+  `ink_control3`). Before, three launches one after another, each Q8_0 at 64 rows: 4 work-groups on an A770, 13.6 us, 6 %
+  of its bandwidth. Now one launch of 12 work-groups: rows [N, 2N) and [2N, 3N) read the second and third matrix and
+  input and write the second and third output. The options are the plain GEMV's plus `-DG3`. Two passes, split-K, tiled
+  IQ3_S, host memory, the output head and matrices planned differently keep the three launches.
+
+  | tg128 after 128, tok/s | main / new / new / main | |
+  |---|---:|---:|
+  | A770 | 45.47 / 46.21 / 46.25 / 45.45 | +1.7 % |
+  | A770, `ARC_ZE_UNORDERED=1` | 46.76 / 47.57 / 47.63 / 46.77 | +1.8 % |
+  | Pro B60 | 54.27 / 55.42 / 55.37 / 54.29 | +2.1 % |
+
+  - 48 launches a token fewer (the laptop 1,355 -> 1,307); `ink_ctrl_down` over 64 tokens: the A770 83.6 -> 40.2 ms, the
+    laptop 94.4 -> 59.5. The laptop's tg256, eight runs in turns, drifted upwards by more than the change: not slower,
+    no gain claimed.
+  - The same logits as main: Inkling on the A770, the B60 and the laptop (54 and 5,861 tokens); on the laptop also the
+    4B, the 9B, the 27B and Qwen4, as the options' move to `gemv1_defs` touches every one-token GEMV. No spill (ocloc
+    26.40, dg2-g10 and bmg-g21). Memory unchanged.
 - **2026-12-15, Inkling 2's prompt forms on by default, per GPU kind (KL)** (`zero/gemm/kind_defaults.h`
   `ink_pp_tile`, `ink_f32sg`, `ink_ctrl_rt` / `_re`; the three forms are the rows below):
 

@@ -13,6 +13,8 @@
   cards' owner, skipzx-lab). The output is as accurate as before, not bit for bit. The old forms:
   `ARC_ATTN_PLAN=tile=0`, `ARC_INK_F32SG=1`, `ARC_INK_CTRL_TILE=8x2`. Other GPU kinds keep them until a card measures
   the new ones.
+- **Inkling 2 generates about 2 % faster on every GPU** (skipzx-lab, #197), the same output bit for bit: three small
+  products of one step now run side by side. An A770 45.5 -> 46.2 tok/s, a Pro B60 54.3 -> 55.4.
 - **An option for MoE models that don't fit the card, `ARC_W8_RESIDENT=0`, off by default** (rwbautech-coder, #186):
   more experts stay on the card, the same output. An A770 with Qwen4 35B-A3B in a session of 24 requests: 17 % fewer
   expert reads, +3 % generation; the first answer after a start is 1.5-2 s slower. One GPU; not Gemma, DeepSeek-V4.1 or
