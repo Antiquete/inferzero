@@ -8,7 +8,7 @@
 //         the mask (bench/pp_kit_attn.cl), on masks shaped like the model's
 // usage: pp_kit [gdn|moe|attn|all]   from the repository's (or the package's) root: it reads zero/kernels and bench
 // env: PK_T (tokens of the DeltaNet's chunk, 8192), PK_ITERS (timed passes, 12), PK_EMU=1 (no XMX: DPAS emulated, the
-//      check alone means anything)
+//      check alone means anything), PK_SG16=1 (the kernels of a GPU without 8-lane sub-groups)
 #include "../src/clrt.h"
 #include <algorithm>
 #include <cmath>
@@ -18,6 +18,16 @@
 
 static int env(const char* k, int def) { return getenv(k) ? atoi(getenv(k)) : def; }
 static const char* kBase = "-cl-std=CL3.0 -cl-mad-enable -cl-intel-256-GRF-per-thread";
+
+// the engine's option for ops.cl on a GPU without 8-lane sub-groups (the B-series, Xe3), whose compiler refuses the
+// 8-lane kernels: every program that holds an ops part needs it, whichever kernel is taken. From the sizes the GPU
+// reports; PK_SG16=1 sets it anywhere (tests)
+static std::string sg_defs(ClRt& cl) {
+  size_t sizes[8] = {}, got = 0;
+  clGetDeviceInfo(cl.device, CL_DEVICE_SUB_GROUP_SIZES_INTEL, sizeof(sizes), sizes, &got);
+  size_t* end = sizes + got / sizeof(size_t);
+  return std::find(sizes, end, (size_t)8) != end && !getenv("PK_SG16") ? "" : " -DNO_SG8";
+}
 
 static double median(std::vector<double> v) {
   std::sort(v.begin(), v.end());
@@ -95,17 +105,12 @@ static double rel_err(const std::vector<float>& a, const std::vector<double>& re
 }
 
 static bool gdn_part(ClRt& cl, bool emu) {
-  const bool sg8 = !getenv("PK_SG16");
   const std::string defs = std::string(kBase) + " -DFUSE_GATES";
   const std::string src = read_file("zero/kernels/gemm/tile.h.cl") + read_file("zero/kernels/gdn_ahead.cl");
   cl_program pn = cl.build(src, std::string(kBase) + (emu ? " -DGDN_XMX_EMU" : ""));
   cl_kernel kkq = cl.kernel(pn, "gdn_kq"), kabt = cl.kernel(pn, "gdn_abt"), kst = cl.kernel(pn, "gdn_state");
   // (gdn_recur at the lanes the engine gives it: 8 where the GPU has them, else 16)
-  size_t sizes[8] = {}, got = 0;
-  clGetDeviceInfo(cl.device, CL_DEVICE_SUB_GROUP_SIZES_INTEL, sizeof(sizes), sizes, &got);
-  bool has8 = false;
-  for (size_t i = 0; i < got / sizeof(size_t); ++i) has8 = has8 || sizes[i] == 8;
-  cl_program p0 = cl.build(read_file("zero/kernels/ops.cl"), defs + (has8 && sg8 ? "" : " -DNO_SG8"));
+  cl_program p0 = cl.build(read_file("zero/kernels/ops.cl"), defs + sg_defs(cl));
   cl_kernel k0 = cl.kernel(p0, "gdn_recur");
   printf("\n== DeltaNet: spill bytes: gdn_recur %zu, gdn_kq %zu, gdn_abt %zu, gdn_state %zu\n",
          cl.spill_bytes(k0), cl.spill_bytes(kkq), cl.spill_bytes(kabt), cl.spill_bytes(kst));
