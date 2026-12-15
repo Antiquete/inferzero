@@ -102,7 +102,10 @@ That property is what every speed change is held to:
     passes); a difference keeps them, with a line in the log.
   - Spills: none in any kind's default form (ocloc 26.40, bmg-g21 / bmg-g31 / lnl-m / ptl-h / dg2-g10 / mtl-h / arl-h /
     tgllp, both row types).
-  - Not run: the XMX form (no such GPU here), Flash Next.
+  - The XMX form: its DPAS emulated only (`test_hc`, `-DTILE_EMU`, both row types, 16 and 32 tokens); no such GPU here.
+  - Qwen4 only: Flash Next's low rank pads to 512 and the kernel takes 256, so its mixers stay as they were.
+  - The launch budget's activation bytes do not show the saving on Q8S rows (UD-IQ4_XS): that counter never saw
+    `hc_gemm_q8s`, so `hc_upmix` is counted for Q8_0 rows only and the row is unchanged.
 
 - **2026-12-15, MoE models on several GPUs: the shared expert divided by columns (`ARC_TP_SH_SPLIT=1`, opt-in;
   catduckgnaf, #184)** (`zero/mgpu/engine_tp_shard.h` `tpf_sh_`, `tp_moe_combine`; `zero/engine_stream.h` the router and

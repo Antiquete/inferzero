@@ -29,7 +29,7 @@ $rules = @(
   @('^decode_moe\.cl$', '.', 'item 7 (Inkling 2 Mini and the 35B)', '`expert_small` and ExpertTiles strategies', 'golden 35B / Inkling, gemm_check experts'),
   @('^hc_x\.cl$', '.', 'Phase 2 (the Qwen4 pilot, its blocks)',
     'the HC mixers'' up projection and gated mean in one launch, `zero/gemm/strategies/mixer.h`',
-    'test_hc, golden Qwen4; contributor with Flash Next'),
+    'test_hc, golden Qwen4'),
   @('^moe_xw8\.cl$', '.', 'item 7 (8-lane XMX: the 140T, Alchemist)',
     'ExpertTiles strategy, the experts'' wide tile', 'contributors (A770, 140T)'),
   @('^moe\.cl$', '^moe_(gateup|down)$', 'item 7', 'deleted once no supported model uses GSQ legacy (owner: the 35B 2-bit GSQ file)', 'golden with a GSQ file'),

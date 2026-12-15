@@ -1,16 +1,18 @@
-// The hyper-connection mixers of a prompt chunk (Qwen4, Qwen3.8 Flash Next), the up projection and the gated mean in
-// one launch (zero/gemm/strategies/mixer.h, ARC_HC_UPMIX): a file of its own, so the ops parts' caches stay.
+// The hyper-connection mixers of a prompt chunk (Qwen4 only: Flash Next's low rank pads to two superblocks), the up
+// projection and the gated mean in one launch (zero/gemm/strategies/mixer.h, ARC_HC_UPMIX): a file of its own, so the
+// ops parts' caches stay.
 //
 // Before: the up GEMM wrote the gates ([M][HC * E] floats, 32 KB a token with Qwen4), its second pass read and wrote
 // them again, and hc_gate_mean_quant (ops_flashnext.cl) read them.
-// Here a sub-group computes the gates of its 16 values of
-// all HC streams in registers and adds each stream to the mean at once, so the gates never go to memory.
+// Here a sub-group computes the gates of its 16 values of all HC streams in registers and adds each stream to the mean
+// at once, so the gates never go to memory.
 //
 // Bit for bit the separate launches' (gemm.cl QTYPE 8 or hc_gemm_q8s, then hc_gate_mean_quant): the integer sums are
 // exact, and the scales are applied with the same expressions in the same order. The mean's int8 rows are
 // left to hc_gate_mean_quant -DHC_MEAN.
 //
-// Options: -DHX_TM=16 / 32 / 64 tokens a sub-group; -DHX_XMX: the int8 products on 16-lane DPAS, else DP4a;
+// Options: -DHX_TM=8 / 16 / 32 tokens a sub-group; -DHX_XMX: the int8 products on 16-lane DPAS (with -DTILE_EMU
+// emulated, test_hc's check), else DP4a;
 // -DHX_Q8S: the rows engine_load.h hc_q8s_rows writes (an f32 scale per 16 values, 320 bytes), else the W8 form of
 // Q8_0 (gemm.cl QTYPE 8: 16 columns interleaved, a scale per 32 values); -DHX_CHAIN: the second pass's products
 // added to the first pass's sum one by one (hc_gemm_q8s on a two-pass model), else summed alone and then added.

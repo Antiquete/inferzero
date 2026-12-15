@@ -1,8 +1,9 @@
 // A part of class Engine (zero/engine.h), included inside the class body by zero/gemm/layer.h: the hyper-connection
-// mixers' up projection and gated mean of a prompt chunk in one launch (kernels/hc_x.cl hc_upmix; Qwen4, Qwen3.8 Flash
-// Next), in place of the int8 up GEMM's two passes and hc_gate_mean_quant (engine_flashnext.h hc_mix, ARC_HC_W8). The
-// gates, HC x E floats a token, stay in registers: before, the first pass wrote them, the second read and wrote them
-// and the mean read them. Bit for bit the separate launches', checked at each form's first use.
+// mixers' up projection and gated mean of a prompt chunk in one launch (kernels/hc_x.cl hc_upmix), in place of the int8
+// up GEMM's two passes and hc_gate_mean_quant (engine_flashnext.h hc_mix, ARC_HC_W8). Qwen4 only: Flash Next's low rank
+// pads to 512, the kernel takes 256. The gates, HC x E floats a token, stay in registers: before, the first pass wrote
+// them, the second read and wrote them and the mean read them. Bit for bit the separate launches', checked at each
+// form's first use.
 // ARC_HC_UPMIX=1 / 0, else the kind's default (gemm::GpuDefaults::hc_upmix); =8 / 16 / 32: on, with so many tokens a
 // sub-group.
 static int hc_upmix_env() {
@@ -28,10 +29,11 @@ HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
   HcUpmixPlan p;
   const int env = hc_upmix_env();
   if (env == 0 || (env < 0 && !gemm_defaults().hc_upmix)) return p;
-  // (the kernel takes one superblock a row and whole sub-groups of columns; Q8_0 rows in gemm.cl's layout, so only
-  //  where the planner sends the product to that tile)
+  // (the kernel takes one superblock a row and whole sub-groups of columns)
+  if (KP != 256 || up.K != 256 || hp.n_embd % 256 || up.N != hp.hce() || Mp % 8) return p;
   // (the streams a power of two: the mean's int8 rows are made from mean * HC, which must be exact)
-  if (KP != 256 || up.K != 256 || hp.n_embd % 256 || (hp.hc_n & (hp.hc_n - 1)) || up.N != hp.hce() || Mp % 8) return p;
+  if (hp.hc_n & (hp.hc_n - 1)) return p;
+  // (Q8_0 rows in gemm.cl's layout, so only where the planner sends the product to that tile)
   if (up.type == GGML_Q8_0) {
     if (x16_ || up.gemm_qtype != GGML_Q8_0 || plan_dense(up, Mp, 0, false).route != gemm::Route::Tile) return p;
   } else if (up.type != kHcQ8S || !up.raw)

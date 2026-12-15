@@ -49,7 +49,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `h8.cl` | `h8r_act` | Phase 2 (the 4B / 9B take H8 on the iGPU; the 27B does not) | the H8 rotation as the GEMM prologue (activations) and the weight loader (weights) | golden 4B / 9B, gemm_check | old default |
 | `h8.cl` | `h8r_colmax` | Phase 2 (the 4B / 9B take H8 on the iGPU; the 27B does not) | the H8 rotation as the GEMM prologue (activations) and the weight loader (weights) | golden 4B / 9B, gemm_check | old default |
 | `h8.cl` | `h8r_weights` | Phase 2 (the 4B / 9B take H8 on the iGPU; the 27B does not) | the H8 rotation as the GEMM prologue (activations) and the weight loader (weights) | golden 4B / 9B, gemm_check | old default |
-| `hc_x.cl` | `hc_upmix` | Phase 2 (the Qwen4 pilot, its blocks) | the HC mixers' up projection and gated mean in one launch, `zero/gemm/strategies/mixer.h` | test_hc, golden Qwen4; contributor with Flash Next | old default |
+| `hc_x.cl` | `hc_upmix` | Phase 2 (the Qwen4 pilot, its blocks) | the HC mixers' up projection and gated mean in one launch, `zero/gemm/strategies/mixer.h` | test_hc, golden Qwen4 | old default |
 | `moe.cl` | `moe_combine` | item 7 | ExpertTiles prologue / epilogue: routing, scan, scatter, combine (every MoE model and the TP shards use them) | golden 35B / Inkling, test_route | old default |
 | `moe.cl` | `moe_down` | item 7 | deleted once no supported model uses GSQ legacy (owner: the 35B 2-bit GSQ file) | golden with a GSQ file | old default |
 | `moe.cl` | `moe_gateup` | item 7 | deleted once no supported model uses GSQ legacy (owner: the 35B 2-bit GSQ file) | golden with a GSQ file | old default |
