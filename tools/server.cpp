@@ -45,6 +45,7 @@
 #include "server_files.h"
 #include "server_memory.h"
 #include "server_projects.h"
+#include "server_download.h"  // (web_download: a file from a URL into the chat's or the project's folder)
 #include "pdf_render.h"  // (PDF pages as images, for OCR models: server_ocr.h)
 #include "doc_writer.h"
 #include "doc_template.h"
@@ -1631,8 +1632,9 @@ static int server_main(int argc, char** argv) {
             "                        used go first)\n"
             "  --no-swap             keep the loaded model (default: a request whose \"model\" is another model of\n"
             "                        --list-models, by id, name or file, makes the server load that one, context auto)\n"
-            "  --no-web-tools        no POST /v1/tools/web_search and /v1/tools/web_fetch (the web UI's search and page\n"
-            "                        tools; default: on, public http(s) addresses only)\n"
+            "  --no-web-tools        no POST /v1/tools/web_search, web_fetch, web_download (the web UI's\n"
+            "                        search, page and download tools; default: on, public http(s)\n"
+            "                        addresses only)\n"
             "  --whisper auto|DIR|off  speech to text for POST /v1/audio/transcriptions and /translations (OpenAI's\n"
             "                        API; docs/whisper-native.md): auto (or on) = faster-whisper large-v3 from the Hugging\n"
             "                        Face cache (large-v3-turbo when it is not there), DIR = a faster-whisper folder;\n"
@@ -2413,6 +2415,8 @@ static int server_main(int argc, char** argv) {
       };
       return file_tools(rq, rs, terminal, ctx, vis);
     }
+    if (rq.method == "POST" && rq.path == "/v1/tools/web_download")
+      return dl::web_download(rq, rs, web_tools, web_kind, web_file_name);
     // the web UI's tools (tools/web_tools.h): no model involved, so they answer while a model loads or generates
     if (rq.method == "POST" && (rq.path == "/v1/tools/web_search" || rq.path == "/v1/tools/web_fetch" || rq.path == "/v1/tools/web_view")) {
       auto fail = [&](int st, const std::string& m) {
