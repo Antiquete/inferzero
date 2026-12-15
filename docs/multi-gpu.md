@@ -34,6 +34,7 @@ Environment variables, read once per process (the one-GPU switches: [xe2-tuning.
 | `ARC_TP_OVERLAP=1`, `ARC_TP_LM=1` | off | the prompt sums beside the next chunk's work; `LM`: a dense split model with resident weights runs its prompts layer by layer without the overlap (to measure the two apart) |
 | `ARC_TP_ATT_QSPLIT=1` | off | a MoE model's attention divided by q-head where it would otherwise stay whole on every GPU, Flash Next and Qwen4 included ("Mixture of experts") |
 | `ARC_TP_ATT_KVSPLIT=1` | off | a MoE model's attention divided by kv-head over the first GPUs when there are more GPUs than kv-heads (the 35B over 3); the others skip it ("Mixture of experts"). The launchers' switch "Attention by kv-head (3+ GPUs)" (`-Opt kv_split`, `--opt kv_split`) |
+| `ARC_TP_SH_SPLIT=1` | off | a MoE model's shared expert divided by columns, in tiles of 256, where it is at least 512 wide and a multiple of 256 (the Qwen3.5 / 3.6 35B, Qwen4); other widths (Flash Next's 640) stay whole, with a line in the log. With more GPUs than tiles, the last ones hold none of it ("Mixture of experts"; #184 by catduckgnaf) |
 | `ARC_TP_WEIGHTS=a,b,...` | even shares | the tensor split's shares by weight, one positive number per GPU in rank order (`1.1,1.1,0.8`): each GPU's DeltaNet heads, FFN columns, experts and vocabulary rows in that proportion, for cards with different memory or speed. A wrong count or value stops the load with an error. `runz --gpus N` prints each GPU's weight bytes per block (2026-12-10, #139 / #137 by catduckgnaf) |
 | `ARC_TP_RG_GU=0` | on | a split MoE model's expert gate / up on `moe_rg`; `0`: per tile |
 | `ARC_TP_TIMEOUT=s` | 120 (5 to 3,600) | the failsafe's limit for a sum, counted again from each expert read from the SSD ("When a GPU hangs") |
@@ -456,7 +457,8 @@ all of them), then only its own (token, expert) pairs get slots and tiles (`tp_m
 the prompt routing, `tp_moe_tiles1` after a single token's). The expert kernels are the one-GPU ones. Each GPU's
 combine (`tp_moe_combine`) writes the sum of its experts, GPU 0 adding the gated shared expert (which every GPU
 computes), and the parts are summed as for the dense projections. Expert ids stay global everywhere (router, expert
-file, cache tables).
+file, cache tables). With `ARC_TP_SH_SPLIT=1` each GPU computes and adds its own columns of the shared expert instead,
+in the same sum; a GPU without columns skips it. Three Pro B50s: generation +4.7 % on a 35B and +5.0 % on Qwen4.
 
 - **Each GPU streams and caches only its experts.** The expert cache (`zero/xcache.h`) has a range: warm-up,
   prefetch, the sizes and the saved cache state (`<model>.gpu<r>of<N>.lru`) cover the GPU's own experts. Over 2 GPUs

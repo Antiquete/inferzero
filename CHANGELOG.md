@@ -21,6 +21,11 @@
 - **Inkling 2 generates about 2 % faster on two discrete cards** (skipzx-lab, #197), the same output bit for bit: three
   small products of one step now run side by side. An A770 45.5 -> 46.2 tok/s, a Pro B60 54.3 -> 55.4. On for every GPU;
   a Core Ultra 5 125H laptop is not slower, with no clear gain.
+- **An option for MoE models split over several GPUs, `ARC_TP_SH_SPLIT=1`, off by default** (catduckgnaf, #184): the
+  GPUs divide the shared expert, the part every token uses, instead of each computing all of it. On three Pro B50s:
+  generation +4.7 % on a Qwen3.5-type 35B MoE (86.1 -> 90.1 tok/s) and +5.0 % on Qwen4 35B-A3B (53.9 -> 56.6); a
+  512-token prompt +3.2 % and +1.8 %. We measured no loss of accuracy on simulated splits. Flash Next is unchanged: its
+  shared expert has a width the split doesn't take.
 - **An option for MoE models that don't fit the card, `ARC_W8_RESIDENT=0`, off by default** (rwbautech-coder, #186):
   more experts stay on the card, the same output. An A770 with Qwen4 35B-A3B in a session of 24 requests: 17 % fewer
   expert reads, +3 % generation; the first answer after a start is 1.5-2 s slower. One GPU; not Gemma, DeepSeek-V4.1 or

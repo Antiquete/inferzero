@@ -80,6 +80,38 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, MoE models on several GPUs: the shared expert divided by columns (`ARC_TP_SH_SPLIT=1`, opt-in;
+  catduckgnaf, #184)** (`zero/mgpu/engine_tp_shard.h` `tpf_sh_`, `tp_moe_combine`; `zero/engine_stream.h` the router and
+  shared-expert load; `zero/engine_moe.h`):
+  - Before: every GPU held and computed the whole shared expert, and only GPU 0's went into the sum.
+  - After, with the switch: each GPU holds its tiles of 256 columns and adds its part in the sum that was there already.
+    Widths of at least 512 that are multiples of 256; the others stay whole (Flash Next's 640). Over 3 GPUs a 512-wide
+    one leaves the third GPU without columns. MTP's own layer stays whole.
+  - Speed, three Pro B50s, `ARC_TP_P2P=0`, `--bench-pp 512 --n 128`, A B B A (catduckgnaf):
+
+    | | prompt 512 | generation | weights read a token |
+    |---|---|---|---|
+    | Ornith 1.5 35B-A3B Q4_K_M | 1,606 -> 1,658 tok/s (+3.2 %) | 86.1 -> 90.1 (+4.7 %) | 161.1 -> 84.9 MB |
+    | Qwen4 35B-A3B | 943 -> 960 (+1.8 %) | 53.9 -> 56.6 (+5.0 %) | 897.2 -> 763.5 MB |
+
+  - Switch off: bit for bit. The laptop, simulated splits (`ARC_TP_SIM=1`), UD-IQ4_XS: the same logits as before in 10
+    of 10 comparisons (Qwen3.6 35B on 1, 2 and 3 GPUs, Qwen4 on 1 and 3; a short and a ~3K-token prompt, `--n 32`).
+  - Switch on, against the f32 reference, the laptop. Qwen3.6 35B, three texts (prose, code, usage), 1,370 positions
+    without near-ties; KL mean / top token:
+
+    | | prompt | decode |
+    |---|---|---|
+    | 1 GPU | 0.0054 / 98.2 % | 0.0056 / 98.6 % |
+    | 2 GPUs, off -> on | 0.0054 / 98.2 % -> 0.0055 / 98.1 % | 0.0053 / 98.2 % -> 0.0058 / 97.7 % |
+    | 3 GPUs, off -> on | 0.0051 / 98.0 % -> 0.0051 / 98.3 % | 0.0053 / 98.0 % -> 0.0055 / 98.0 % |
+
+    Over both split sizes and both paths the top token differs at 104 of 5,480 positions off and 108 on. Two decode
+    cells are just under our 98 % line: 2 GPUs on (97.7 %), and 3 GPUs (97.96 %) with or without the switch.
+  - Qwen4 on 3 GPUs against f32, off -> on, KL mean: prompt 0.0068 -> 0.0068 (prose), 0.0024 -> 0.0067 (code); decode
+    0.0039 -> 0.0035, 0.0046 -> 0.0055. With `ARC_TP_SUM=f32` the code prompt is 0.0055 -> 0.0054. The author's 0.028
+    on a Qwen4 prompt (0.010 with f32 sums) is against one GPU, not f32.
+  - Launch budget: 0 over, 0 under (one GPU). Not measured: other cards, longer prompts' speed, the memory saved.
+
 - **2026-12-15, Inkling 2, one token: the three controllers' `ctrl_down` GEMVs in one launch, bit for bit**
   (skipzx-lab, #197; `gemv_g3` and `gemv1_defs` in `zero/gemm/strategies/gemv.h`, `-DG3` in `zero/kernels/decode.cl`,
   `ink_control3`). Before, three launches one after another, each Q8_0 at 64 rows: 4 work-groups on an A770, 13.6 us, 6 %
