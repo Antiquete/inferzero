@@ -292,9 +292,11 @@ __kernel void hc_gemm_q8s(__global const char* aq, __global const float* asc, in
 // The block input: mixed = mean over the streams of xn * sigmoid(gate) ([M][E], f32 and quantized for the block's
 // projections, K = E). grid (256, M), local (256, 1).
 // -DHC_MEAN: mixed holds the mean already (hc_x.cl hc_upmix), only its int8 rows are made, from the sum over the
-// streams (mean * HC, exact: HC a power of two) times 1 / HC as below: quantizing the mean itself gave
-// two-pass residuals a last bit apart, probably the compiler folding that product into quant_store16's subtraction
-// (the assembly not checked)
+// streams (mean * HC, exact: HC a power of two) times 1 / HC as below, and the same mean is stored again: the
+// compiler folds that product or the int8 value's into the two-pass residual's subtraction (quant_store16), and which
+// one depends on the product's other uses. Without the store, the 16-lane GPUs' compiler (ocloc 26.40) folded the
+// mean's here and the int8 value's in the full form: residuals a last bit apart (the likely cause of a B580's
+// difference in precise mode, #123, 2026-12-15)
 __attribute__((intel_reqd_sub_group_size(SG)))
 __kernel void hc_gate_mean_quant(__global const float* xn, __global const float* gate, int E, int HC, int M,
                                  int M_valid, __global float* mixed, __global char* aq, __global float* asc,
@@ -318,9 +320,7 @@ __kernel void hc_gate_mean_quant(__global const float* xn, __global const float*
 #endif
     float v[16];
     vstore16(acc * inv_hc, 0, v);
-#ifndef HC_MEAN
     vstore16(acc * inv_hc, 0, mixed + (size_t)m * E + base);
-#endif
     quant_store16(v, s, m, M, E, aq, asc, absum, act32);
   }
 }

@@ -2,6 +2,14 @@
 
 ## 2026-12-15, after 2026.12.15.01 (unreleased)
 
+- **Qwen4 reads prompts faster on Arc B-series and Alchemist cards, the same output bit for bit**: the two steps that
+  2026.12.15.01 turned on for Core Ultra 1xx laptops are now on there by default too. Measured by owners at 4K / 16K:
+  a B580 +10.8 / +12.3 % in fast mode, an A770 +4.1 / +4.6 % in fast and +2.1 / +1.9 % in precise mode.
+  `ARC_HC_UPMIX=0 ARC_HC_CNORM=0` turns them off.
+- **Those two steps in precise mode on a B580**: the first one's results differed there in their last bits, so the
+  engine kept the old form, and the second alone cost 1 %. The likely cause, a subtraction the compiler rounded
+  differently, is fixed, and the second step now runs only where the first does. Not measured on a B-series card yet; if
+  the bits still differ, the log says so and the old form runs.
 - **Inkling 2's prompts on the B-series, a switch to measure: `ARC_INK_DOWN_RG=1`** (off by default, the same output).
   It reads the experts' down weights straight from the file's format, once for 64 tokens instead of once per 16, and
   leaves the experts' other two matrices on their fast path. Layers stored as NVFP4 keep the old path.

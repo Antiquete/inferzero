@@ -38,9 +38,15 @@
   // there yet, and the fused norm has no check at run time; 2026-12-15): a prompt chunk's combine done inside the next
   // mixer's norm (hc_norm_quant -DHN_ADD). Where hc_upmix runs, xn is not stored: hc_upmix computes it from the
   // streams and their 1 / rms (-DHN_RINV, -DHX_RES), and without the two-pass layout the norm writes the rows' rounding
-  // residual too (-DHN_RES). The 1 / rms and those rows lie in hc_gate_, which hc_upmix leaves free. Bit for bit
-  bool hc_cnorm_ok(int T) const {
+  // residual too (-DHN_RES). The 1 / rms and those rows lie in hc_gate_, which hc_upmix leaves free. Bit for bit.
+  // By default only in the mixers whose hc_upmix reads the streams (hc_mix): a fused norm that stores xn too was slower
+  // than the two launches (a B580's precise mode, #123: 280 against 243 ms at 4K); =1 everywhere
+  static int hc_cnorm_env() {
     static const int env = getenv("ARC_HC_CNORM") ? (atoi(getenv("ARC_HC_CNORM")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_ok(int T) const {
+    const int env = hc_cnorm_env();
     return (env >= 0 ? env == 1 : hp.qwen4 && gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
   }
   bool hc_ctake_ok(int T) const { return hc_cfuse_ok(T) || hc_cnorm_ok(T); }
@@ -67,13 +73,31 @@
     static const int env = getenv("ARC_HC_DOWN_WAVE") ? (atoi(getenv("ARC_HC_DOWN_WAVE")) != 0 ? 1 : 0) : -1;
     return (env >= 0 ? env == 1 : gemm_defaults().hc_down_wave) && T == 1 && hc_flat_on() && N % 16 == 0 && N >= 272;
   }
+  // ARC_HC_W8 (1 on, 0 off, -1 the kind's), and whether a chunk's mixer takes its int8 GEMMs (see hc_mix)
+  static int hc_w8_env() {
+    static const int env = getenv("ARC_HC_W8") ? (atoi(getenv("ARC_HC_W8")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_w8_ok(const GpuWeight& down, const GpuWeight& up) const {
+    return (hc_w8_env() >= 0 ? hc_w8_env() == 1 : gemm_defaults().hc_w8) && hc_bf16() && down.type == GGML_Q8_0 &&
+           (up.type == kHcQ8S || up.type == GGML_Q8_0) && hp.hce() % 256 == 0 && hc_lr_pad() % 256 == 0;
+  }
   // cmb_ld >= 0: the combine before this mixer (hc_combine(cmb_ld, T)) is still to do; done inside the mixer where it
   // can be (ARC_HC_CFUSE), else first, as hc_combine
   void hc_mix(cl_mem normw, const GpuWeight& down, const GpuWeight& up, int T, int Mp, int act32, int r0, int want = -1,
               int cmb_ld = -1) {
     const int E = hp.n_embd, HC = hp.hc_n, W = hp.hce(), LD = down.N, LR = hp.hc_lr, KP = hc_lr_pad();
     float eps = hp.eps;
-    if (cmb_ld >= 0 && !(hc_ctake_ok(T) && r0 == 0)) {
+    const bool w8 = hc_w8_ok(down, up);
+    // (the up projection and the mean in one launch, ARC_HC_UPMIX: zero/gemm/strategies/mixer.h. res: from the streams,
+    //  ARC_HC_CNORM, until that form's first-use check says no)
+    HcUpmixPlan ux;
+    if (w8 && T > 8) {
+      ux = plan_hc_upmix(up, KP, Mp);
+      ux.res = ux.tm && hc_cnorm_ok(T) && r0 == 0 && hc_upmix_state_[hc_upmix_key(up, ux, true)] >= 0;
+    }
+    const bool take = hc_cfuse_ok(T) || (hc_cnorm_ok(T) && (ux.res || hc_cnorm_env() == 1));
+    if (cmb_ld >= 0 && !(take && r0 == 0)) {
       hc_combine(cmb_ld, T, want);
       cmb_ld = -1;
     }
@@ -134,11 +158,7 @@
     //  4-pass emulation, the rounding's floor, 0.0039 / 0.0013); one pass, emulated, 0.017 / 0.020: too coarse)
     //  ARC_HC_W8=0 / 1, else the kind's default: gemm::KindEntry::hc_w8, on the B-series and Xe3-LPG since 2026-12-08;
     //  the line below only where the switch asks for it)
-    static const int w8_sw = getenv("ARC_HC_W8") ? (atoi(getenv("ARC_HC_W8")) != 0 ? 1 : 0) : -1;
-    const bool w8_env = w8_sw >= 0 ? w8_sw == 1 : gemm_defaults().hc_w8;
-    const bool w8 = w8_env && hc_bf16() && down.type == GGML_Q8_0 && (up.type == kHcQ8S || up.type == GGML_Q8_0) &&
-                    (HC * E) % 256 == 0 && KP % 256 == 0;
-    if (w8_sw == 1 && !w8) {
+    if (hc_w8_env() == 1 && !w8) {
       static bool why_logged = false;
       if (!why_logged) {
         why_logged = true;
@@ -147,14 +167,9 @@
       }
     }
     const int a32m = w8 ? 0 : act32;  // (the mixers' activation scales: per 256 with ARC_HC_W8)
-    // (the up projection and the mean in one launch, ARC_HC_UPMIX: zero/gemm/strategies/mixer.h. res: from the streams,
-    //  ARC_HC_CNORM, until that form's first-use check says no)
-    HcUpmixPlan ux;
     int* ux_state = nullptr;
     cl_kernel kx = nullptr;
     if (w8) {
-      ux = plan_hc_upmix(up, KP, Mp);
-      ux.res = ux.tm && hc_cnorm_ok(T) && r0 == 0 && hc_upmix_state_[hc_upmix_key(up, ux, true)] >= 0;
       ux_state = &hc_upmix_state_[hc_upmix_key(up, ux, ux.res)];
       kx = ux.tm && *ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
       if (ux.tm && !kx) *ux_state = -1;
