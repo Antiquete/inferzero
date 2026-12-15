@@ -225,7 +225,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
     auto form = [&](int i) {
       return L.ex_type[i] == GGML_NVFP4 && xc_ && !nv_fold ? "Q8_16" : is_per32_type(L.ex_type[i]) ? "Q8_0" : "W8";
     };
-    const bool dn_ok = ink_gemm_part_ok(L, 2) && Fp % 256 == 0;
+    const bool dn_ok = ink_gemm_part_ok(L, 2) && Fp % 256 == 0;  // (ARC_INK_DOWN_RG's layers: its own line below)
     zlog::eprintf("inferzero: ARC_INK_MOE_GEMM: layer %d, experts gate %s / up %s / down %s: gate / up %s%s, down %s%s\n",
                   L.il, ggml_type_name(L.ex_type[0]), ggml_type_name(L.ex_type[1]), ggml_type_name(L.ex_type[2]),
                   ink_g ? "decode + GEMM " : !(ink_gemm_part_ok(L, 0) && ink_gemm_part_ok(L, 1))
@@ -267,8 +267,19 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   // (ARC_INK_MOE_GEMM: the down projection too, K = Fp = 1,280: the expert records' down rows are padded to whole
   //  superblocks with zero bytes, which decode to zero codes and zero scales, and moe_quant (-DFV) writes h's tail as
   //  zeros with scale 0, so the padded blocks add exact zeros. Ahead of moe_rg and the per-tile down)
-  const bool ink_dn = ink_g && ink_gemm_part_ok(L, 2) && Fp % 256 == 0;
-  const bool rg_down = !ink_dn && !down_tile && rg_ok && !q2dn && (rgx || q2g || T < rg_max || !gemm_ok);
+  // (ARC_INK_DOWN_RG=1, 2026-12-15, opt-in: that down projection through moe_rg's XMX form instead, on the raw rows in
+  //  tiles of 64 slots (moe_rg_tm_want; ARC_MOE_RG_TM decides if set), gate / up staying on decode + GEMM: the down's
+  //  decode pass goes, and a weight row is read once for 64 slots, not once per 16. The same int8 weights, scales and
+  //  order of sums as the GEMM's. Not NVFP4, which moe_rg folds per 32 and the GEMM reads exactly per 16)
+  const bool ink_rgd = ink_down_rg_on() && ink_g && T >= rg_min && F % 64 == 0 && L.ex_type[2] != GGML_NVFP4 &&
+                       moe_rg_type(L.ex_type[2]) && rgx_part(L, 2);
+  if (ink_rgd && !ink_down_rg_said_ && (ink_down_rg_said_ = true))
+    zlog::eprintf("inferzero: Inkling 2: the prompt's expert down projection through moe_rg on XMX in tiles of %d, "
+                  "gate / up through decode + GEMM (ARC_INK_DOWN_RG=1; not the layers whose down is NVFP4)\n",
+                  moe_rg_tm_want());
+  const bool ink_dn = ink_g && !ink_rgd && ink_gemm_part_ok(L, 2) && Fp % 256 == 0;
+  const bool rg_down = ink_rgd || (!ink_dn && !down_tile && rg_ok && !q2dn &&
+                                   (rgx || q2g || T < rg_max || !gemm_ok));
   const bool use_gemm = !use_rg && gemm_ok && tm == 16 && T >= gemm_min;
   // (ARC_MOE_GEMM_PAD: gate / up alone through decode + GEMM, padded experts; their down stays on moe_rg, rg_down)
   const bool use_gemm_gu = use_gemm || ink_g ||
@@ -671,6 +682,11 @@ static int ink_moe_gemm_env() {  // (-1 unset, 0 off, 1 on)
 bool ink_moe_gemm_on() const {
   return ink_moe_gemm_env() == 1 || (ink_moe_gemm_env() < 0 && (ink_disc4() || (hp.inkling && zrt::integrated())));
 }
+// (ARC_INK_DOWN_RG=1, plan_experts: Inkling 2's prompt down projection on moe_rg's XMX form, gate / up on the GEMM)
+bool ink_down_rg_on() const {
+  static const bool on = getenv("ARC_INK_DOWN_RG") && atoi(getenv("ARC_INK_DOWN_RG")) != 0;
+  return on && hp.inkling && !cl_.sg8;  // (the 64-slot tiles are the 16-lane form's)
+}
 // moe_rg's types: no per-block mins, not requantized by decode_w8 (IQ1_M: its own scale layout)
 // (ARC_MOE_RG_KQ=1, opt-in since 2026-12-07: Q4_K / Q5_K too, with their mins, decode_moe.cl RG_MIN. Unsloth's UD
 //  files mix them in (Qwen4 35B-A3B UD-IQ4_XS: the down projection Q4_K), so their layers took no moe_rg: Qwen4's
@@ -704,7 +720,7 @@ int moe_rg_tm_want() const {
     zlog::eprintf("inferzero: ARC_MOE_RG_TM=%d ignored (16, 32 or 64)\n", v);
     return 0;
   }();
-  const int v = env ? env : gemm_defaults().moe_rg_tm;
+  const int v = env ? env : ink_down_rg_on() ? 64 : gemm_defaults().moe_rg_tm;
   return (v == 32 || v == 64) && !cl_.sg8 && moe_rg_th() == 16 && moe_rgx_on() ? v : 16;
 }
 bool moe_rg_layer_ok(const Layer& L) const {
