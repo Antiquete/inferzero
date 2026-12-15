@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, a register switch set to 128 by hand stays at 128** (`zero/clrt.h` `grf128_asked`; a Pro B50's 27B,
+  catduckgnaf, #124), bit for bit:
+  - Before: the rebuild on spill (`ARC_SPILL_REBUILD`) spared only the kernels `ARC_GRF` names. With
+    `ARC_GEMM_GRF=128 ARC_MOE_GRF=128` the B50 ran four spilling `gemm` forms at 256, so its 128 and 256 runs were the
+    same (pp4096 1,065.9 / 1,054.5 / 1,048.7 / 1,035.9 tok/s, 128 / unset / unset / 128).
+  - After: not rebuilt where the kernel's family is set to 128: `ARC_GEMM_GRF`, `ARC_MOE_GRF`, `ARC_GEMV_GRF`,
+    `ARC_GEMV_MT_GRF`, `ARC_H8_GRF`, `ARC_GEMM_XW_GRF`, `ARC_X16_GRF`, `ARC_ATTN_FX_GRF`, `ARC_ATTN_DEC_GRF`,
+    `ARC_MOE_RG_GRF`. The spill line is printed as for any kernel; the narrower forms still apply, at 128.
+  - The laptop's 125H: `gemm` (4,192 bytes a thread), its expert tiles (4.4-5.9 KB, the route forced), `attn_decode`
+    (3,808), the H8 kernels (11-13 KB) and `moe_rg` (1.5-5.3 KB) were rebuilt at 256 before and stay at 128 now.
+    Logits of 480 tokens, the Qwen3.6 35B and the Qwen3.5 4B: the same with the switches unset and set, before and
+    after. Not run: `ARC_GEMV_GRF`, `ARC_GEMV_MT_GRF`, `ARC_GEMM_XW_GRF`, `ARC_X16_GRF` and `ARC_ATTN_FX_GRF` on a
+    form that spills.
+  - Speed: defaults unchanged. What 128 does on the B50 is open again.
+- **2026-12-16, `ARC_INK_DOWN_RG=1` on a Pro B60** (skipzx-lab, #121, Inkling 2 Mini IQ3_S): slower, so it stays off.
+  pp4096 1,317.3 -> 1,249.2 tok/s (-5.2 %), bit for bit, no spills; `moe_down` 293 ms in 96 launches at 32.4 TOPS -> 537
+  ms in 48 at 19.0.
 - **2026-12-16, the DeltaNet of a prompt chunk with its small products made ahead (`ARC_GDN_AHEAD=1`, opt-in, 16-lane
   XMX)** (`zero/kernels/gdn_ahead.cl`, `zero/xe2/engine_xe2.h` `gdna_run`), KL-checked, not bit for bit:
   - Before: `gdn_recur`, token after token. After, for prompt passes of 256+ tokens, three launches a piece: `gdn_kq`
@@ -179,6 +196,7 @@ That property is what every speed change is held to:
   - The same fix on the Pro B60 (#121), precise, 4K: 1,013 -> 1,042 tok/s (+2.9 %), bit for bit.
   - Pro B50s (#131, UD-IQ4_XS, Q8 rows with Q6_K's scales, XMX, 32 tokens), 2026.12.15.01, fast, 4K: +18.3 % on two
     cards, +17.2 % on four; in precise mode `hc_upmix` differed there too, without the fix.
+  - One Pro B50 (#124, the same file and release), both steps: fast +12.8 % at 4K, +12.1 % at 16K, the same logits.
   - The second A770's runs swing: its gains are rough. Its logits are equal off and on.
 
   - On the 140T the logits are equal off and on in both modes. On the B60, 16 and 32 tokens a sub-group are equal

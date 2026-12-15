@@ -248,7 +248,8 @@ inline std::atomic<int> spill_scan_phase{0};
 // options. Which forms spill depends on the driver's compiler (the 140T's moe_down_q Q6_K spilled 96 bytes with 26.05
 // and none with 26.40), so a table made with one compiler cannot cover every user's: the driver's own count decides.
 // The register file changes no arithmetic: bit for bit. Not on Xe-LP (no 256-register mode), not under runz
-// --spill-scan (it reports the forms as the engine asks them), and not for a kernel ARC_GRF decides (all=, or its name)
+// --spill-scan (it reports the forms as the engine asks them), not for a kernel ARC_GRF decides (all=, or its name),
+// and not for one whose family's switch asks for 128 (grf128_asked)
 inline bool spill_rebuild_on() {
   static const bool on = !getenv("ARC_SPILL_REBUILD") || atoi(getenv("ARC_SPILL_REBUILD")) != 0;
   return on && !spill_scan_on.load(std::memory_order_relaxed);
@@ -269,6 +270,29 @@ inline bool opt_prefix(const std::string& o, const std::string& t) {
   for (size_t p = o.find(t); p != std::string::npos; p = o.find(t, p + 1))
     if (p == 0 || o[p - 1] == ' ') return true;
   return false;
+}
+// Whether kernel `name`, built with o at 128 registers, is of a family whose switch asks for 128 by hand: such a kernel
+// stays at 128 where it spills, for its owner's A / B (a Pro B50's 27B with ARC_GEMM_GRF=128 ran four gemm forms at 256
+// all the same, catduckgnaf, #124). Only the 256 step is left out: the narrower forms keep the register file, and the
+// spill is said as for any kernel
+inline bool grf128_asked(const std::string& name, const std::string& o) {
+  static const auto is128 = [](const char* var) {
+    const char* e = getenv(var);
+    return e != nullptr && (std::string(e) == "128" || std::string(e) == "-128");  // (-128: ARC_H8_GRF's, on any GPU)
+  };
+  static const bool gemm = is128("ARC_GEMM_GRF"), moe = is128("ARC_MOE_GRF"), gemv = is128("ARC_GEMV_GRF"),
+                    gemv_mt = is128("ARC_GEMV_MT_GRF"), h8 = is128("ARC_H8_GRF"), xw = is128("ARC_GEMM_XW_GRF"),
+                    x16 = is128("ARC_X16_GRF"), fx = is128("ARC_ATTN_FX_GRF"), dec = is128("ARC_ATTN_DEC_GRF"),
+                    rg = is128("ARC_MOE_RG_GRF");
+  if (name == "gemm" || name == "gemm_x8") return opt_has(o, "-DMOE_TILES") ? moe : gemm;
+  if (name == "gemv" || name == "gemv_v") return gemv;
+  if (name == "gemv_mt" || name == "gemv_mt_v") return gemv_mt;
+  if (name == "gemm_xw" || name == "gemm_xw8") return xw;
+  if (name == "gemm_x16") return x16;
+  if (name == "attn_fx") return fx;
+  if (name == "attn_decode" || name == "attn_split" || name == "attn_dsplit") return dec;
+  if (name == "moe_rg") return rg;
+  return h8 && opt_prefix(o, "-DHB=");  // (h8_grf's kernels: h8.cl's, the rotated decode and norms)
 }
 // The rebuild on spill's second step, the narrower forms: a kernel that still spills with this driver at the register
 // file it ends with (256, or 128 where 256 was no better or does not exist) is built once more with a few defines that
@@ -2921,7 +2945,7 @@ struct ClRt {
     const auto better = [&](uint32_t s) { return test ? s <= kp.spillMemSize : s < sp; };
     ZProg* cur = prog;
     // 1. at 128 registers: the build at 256
-    if (zrt::grf_of(prog->opts) == 128 && !zrt::grf_xe_lp()) {
+    if (zrt::grf_of(prog->opts) == 128 && !zrt::grf_xe_lp() && !zrt::grf128_asked(k->name, prog->opts)) {
       ZProg* a = nullptr;
       {
         std::lock_guard<std::mutex> g(mu);
