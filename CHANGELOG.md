@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-15, after 2026.12.15.01 (unreleased)
+## 2026-12-16: released as 2026.12.16.01
 
 - **MTP drafting on a model split by layers** (`--gpus N --split layer --mtp`; lact-lab, #203), off by default. On two
   A770s the Qwen3.8 27B goes from 22.6 to 40.8 tok/s on code (+81 %) and to 28.3 on a story (+25 %), the Qwen3.5 9B
