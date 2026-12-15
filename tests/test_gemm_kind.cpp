@@ -60,6 +60,11 @@ int main() {
           d(K::Xe2HPG, 1280).moe_hc_rl_gu_1p == 4 && d(K::Xe2HPG, 2048).moe_hc_rl_gu_1p == 4);
   def("Xe2HPG unknown thread count keeps precise expert forms",
       d(K::Xe2HPG, 0).moe_hc_gr_gu_2p == 4 && d(K::Xe2HPG, 0).moe_hc_rl_dn == 4);
+  def("the prompt's moe_rg on XMX and folded on the B-series and Xe3-LPG only",
+      d(K::Xe2HPG, 1280).moe_rg_xmx && d(K::Xe2HPG, 1280).moe_rg_fold && d(K::Xe3LPG, 0).moe_rg_xmx &&
+          d(K::Xe3LPG, 0).moe_rg_fold && d(K::Xe3LPG, 0).moe_rg_kq && d(K::Xe3LPG, 0).hc_upmix &&
+          !d(K::Xe2LPG, 0).moe_rg_xmx && !d(K::Xe2LPG, 0).moe_rg_fold && !d(K::XeLPG, 896).moe_rg_xmx &&
+          !d(K::XeLPG, 896).moe_rg_fold && !d(K::XeHPG, 4096).moe_rg_xmx);
   def("2 rows on Alchemist only", d(K::XeHPG, 4096).gemv_v_rows == 2 && d(K::Xe2HPG, 1280).gemv_v_rows == 0 &&
                                       d(K::XeLPG, 896).gemv_v_rows == 0);
   def("the one-token GEMV at 256 on the 140T only",

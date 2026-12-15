@@ -80,6 +80,28 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, a two-pass model's prompt experts on XMX and folded by default on Xe3-LPG (`ARC_MOE_RG_XMX`,
+  `ARC_MOE_RG_FOLD`)** (`zero/gemm/kind_defaults.h`), bit for bit:
+  - Before: `moe_rg` with DP4a, a launch a pass. After: the B-series' defaults of 2026-12-08, its sums on XMX and both
+    passes of gate / up and down in one launch.
+  - A B390 (#126, Windows, 2026.12.16.01), Qwen4 35B-A3B UD-IQ4_XS, precise, pp4096, both mixer steps on, the settings
+    in the order 1 2 3 4 5 5 4 3 2 1, means of the warm runs:
+
+    | setting | tok/s | against 1 |
+    |---|---|---|
+    | 1 and 2, the default before | 514 / 510 | |
+    | 3, `ARC_MOE_RG_TH=8` | 448 | -13 % |
+    | 4, XMX | 589 | +15 % |
+    | 5, XMX + fold | 616 | +20 % |
+
+  - `--prof`, 1 against 5: `moe_down` 2,243 -> 1,243 ms, `moe_gateup` 1,752 -> 1,419 ms, all kernels about 7,960 ->
+    6,624 ms.
+  - The first-use check on that card: the same results as DP4a bit for bit for IQ4_XS and Q4_K experts.
+  - Fast mode's long chunks keep decode + GEMM: the default moves no layer to `moe_rg`, only `ARC_MOE_RG_XMX=1` does.
+    Checked on the laptop's 125H given these two defaults, the DPAS emulated: a 2,048-token chunk's plan in fast mode
+    (`ARC_GEMM_PLAN=1`) is the same line for line, and precise mode's logits are main's (480 tokens, 4 steps).
+  - Not measured: fast mode's chunks under 1,152 tokens, whose `moe_rg` takes the XMX form too; other models.
+  - VRAM: unchanged. Lunar Lake (Xe2-LPG) stays off: nobody measured it.
 - **2026-12-16, Flash Next's MTP head on the tensor split (`--gpus N --mtp`, opt-in; catduckgnaf, #199, #135)**
   (`zero/mgpu/engine_tp_shard.h` `mtp_split_place`, `zero/engine_qwen.h`, `zero/engine_sessions.h` `kv_layers`,
   `zero/engine_slots.h` `mtp_kv_bytes`):
@@ -249,7 +271,8 @@ That property is what every speed change is held to:
     with both off, each on its own, the fused norm forced, and with `ARC_NO_SG8=1`; equal to the main before.
     `tests/test_hc.cpp` now compares the mean's int8 rows and residual from the stored mean with the full kernel's; it
     tests the compiler of the GPU it runs on, so only a 16-lane GPU's run could have caught this.
-  - Not run: the fixed form on B50s, the B70 and Alchemist. Its first-use check stays and says which form runs.
+  - Two Pro B50s with the fix (#131, 2026.12.16.01, precise, 4K): 1,029.8 -> 1,115.6 tok/s (+8.3 %), bit for bit.
+  - Not run: the fixed form on the B70 and Alchemist. Its first-use check stays and says which form runs.
   - VRAM: unchanged.
 - **2026-12-15, Inkling 2's prompt down projection through moe_rg in tiles of 64, gate / up staying on decode + GEMM
   (`ARC_INK_DOWN_RG=1`, opt-in, 16-lane XMX), bit for bit** (`zero/gemm/strategies/expert.h` `plan_experts`):

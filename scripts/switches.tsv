@@ -286,7 +286,7 @@ ARC_MOE_PLAN	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_Q2_DOWN	the experts	yes	kind	opt-in (KL-checked: 0.0057 / 0.0033 prose / code against moe_rg's 0.0035 / 0.0018; the laptop +1.7 % pp4096 inside its drift): the Xe-LPG / 140T owners to measure, then the default where it wins
 ARC_MOE_Q2_GEMM	the experts	yes	kind	on for Xe-LPG and the 140T, Alchemist since 2026-12-10 (KL as moe_rg's; an A770 +12.6 % precise pp4096, +18.7 % with HC_W8, #125): Qwen4 precise mode's long chunks' gate / up through decode + GEMM, two passes on one decode; K-quant gate / up and every down stay on moe_rg; =0 off, =1 on other kinds
 ARC_MOE_Q2F_GRF	the experts	yes	kind	the default (fit: 128 for the types that spill nothing there) on Xe-LPG and the 140T since 2026-12-09 (bit for bit; the laptop's IQ4_XS gate / up -9 %), on Lunar Lake too since 2026-12-09 (a 140V's moe_down -18 %), on Alchemist too since 2026-12-10 (an A770's moe_gateup -11 %, #125), =256 off; =fit elsewhere to try (the 140T to confirm in an A B B A)
-ARC_MOE_RG_FOLD	the experts	yes	kind	the default on the B-series since 2026-12-08 (bit for bit; a B60 +8 % precise pp4096 on top of XMX), =0 off; opt-in elsewhere (the laptop's DP4a 2x slower in gate / up)
+ARC_MOE_RG_FOLD	the experts	yes	kind	the default on the B-series since 2026-12-08 (bit for bit; a B60 +8 % precise pp4096 on top of XMX) and the B390 since 2026-12-16 (+5 %), =0 off; opt-in elsewhere (the laptop's DP4a 2x slower in gate / up)
 ARC_MOE_RG_GRF	the experts	yes	kind	the default (128, the DP4a form) on Lunar Lake since 2026-12-09 (bit for bit; 0 scratch messages at 128, ocloc 26.40 lnl-m; a 140V +13 % precise pp4096), =256 off; =128 elsewhere to try
 ARC_MOE_RG_KQ	the experts	yes	kind	the default on Xe-LPG, Alchemist, the B-series and Xe3-LPG since 2026-12-08, Lunar Lake and the 140T since 2026-12-09 (KL-checked; a 140T +57 %, the laptop +23 %, a B390 +66 %, a 140V +90 % precise pp4096), =0 off; opt-in elsewhere until measured
 ARC_MOE_RG_MAX	the experts	yes	docs	catalog + tuner
@@ -295,7 +295,7 @@ ARC_MOE_RG_NY	the experts	yes	docs	catalog + tuner
 ARC_MOE_RG_TH	the experts	yes	kind	opt-in (=8; bit for bit; removes the 32-byte-register kinds' spills with ocloc 26.40, but the laptop 18 % slower): the 140T / A770 owners to measure, then the default where it wins
 ARC_MOE_RG_TM	the experts	yes	kind	opt-in (=32 / =64; 16-lane XMX, bit for bit, 0 scratch messages with ocloc 26.40): the B60 / B70 / B580 / B390 to measure, then the default where it wins
 ARC_MOE_RG_XEMU	tests	no	kind	stays hidden: test / log / profile
-ARC_MOE_RG_XMX	the experts	yes	sweep,kind	the default on the B-series since 2026-12-08 where moe_rg runs anyway (bit for bit; a B60 +4.5 % precise pp4096), =0 off; in place of decode + GEMM only with =1 (a B70 slower so, 2026-11-17)
+ARC_MOE_RG_XMX	the experts	yes	sweep,kind	the default on the B-series since 2026-12-08 and the B390 since 2026-12-16 where moe_rg runs anyway (bit for bit; precise pp4096: a B60 +4.5 %, a B390 +15 %), =0 off; in place of decode + GEMM only with =1 (a B70 slower so, 2026-11-17)
 ARC_MOE_RL_DN	the experts	yes	kind	catalog + tuner
 ARC_MOE_RL_GU	the experts	yes	kind	catalog + tuner
 ARC_MOE_SMALL_GRF	the experts	yes	kind	the default (256) on Alchemist since 2026-12-08 and on the 140T's prompt-chunk tiles (its 1-8 token forms at 128 since 2026-12-09: tof06 tg16 +26 %) (bit for bit; removes the per-tile expert forms' spills with driver 26.40), =128 off; =256 elsewhere to try (the laptop's 125H 4 % slower at 128-token chunks)
