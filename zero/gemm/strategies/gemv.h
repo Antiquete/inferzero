@@ -344,8 +344,8 @@ bool gemv_g3(const char* name, const GpuWeight* const w[3], cl_mem const aq[3], 
   gemm::GemvParams g[3];
   for (int i = 0; i < 3; ++i) plan_gemv(*w[i], g[i]);
   for (int i = 0; i < 3; ++i)
-    if (g[i].split != 1 || g[i].fused || g[i].head || g[i].gdn_conv || g[i].vk != g[0].vk || g[i].srows != g[0].srows ||
-        g[i].grf256 != g[0].grf256 || g[i].pf != g[0].pf)
+    if (g[i].split != 1 || g[i].fused || g[i].head || g[i].gdn_conv || g[i].ink_conv || g[i].vk != g[0].vk ||
+        g[i].srows != g[0].srows || g[i].grf256 != g[0].grf256 || g[i].pf != g[0].pf)
       return false;
   const int grows = g[0].srows, N = w[0]->N, K = w[0]->K, M = Mp;
   if (N % grows) return false;  // (the second and third matrices' rows start sub-groups of their own)
