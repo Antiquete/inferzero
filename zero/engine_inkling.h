@@ -771,7 +771,18 @@
     if (m.f) {
       // (I2 step 2: one sub-group an output where K is long enough to share: ink_mm_f32_sg; ARC_INK_F32SG=0 the
       //  one work-item an output of before. Another sum order: KL-checked)
-      static const bool sg = !(getenv("ARC_INK_F32SG") && atoi(getenv("ARC_INK_F32SG")) == 0);
+      static const int f32sg = getenv("ARC_INK_F32SG") ? atoi(getenv("ARC_INK_F32SG")) : 1;
+      static const bool sg = f32sg != 0;
+      // (ARC_INK_F32SG=2, 2026-12-15, opt-in: prompt chunks of more than 8 rows through the shared layer's f32
+      //  strategy, as Qwen's MoE router (engine_moe.h): gemv_bf16 at 4 rows x 4 tokens a sub-group. The sinks and the
+      //  router; one token and the drafts' rows keep ink_mm_f32_sg. Another sum order: KL-checked)
+      if (f32sg == 2 && T > 8 && m.K >= 256) {
+        gemm::F32In a;
+        a.in = x, a.ld_in = m.K, a.K = m.K, a.w = m.f, a.wtype = GGML_F32, a.N = m.N, a.C = y, a.ldc = m.N;
+        a.T = T, a.Mp = Mp, a.tiles_from = INT_MAX;
+        linear_f32(name, a);
+        return;
+      }
       linear_f32(name, [&] {
         if (sg && m.K >= 256) {
           cl_kernel ks = ink_k("ink_mm_f32_sg");
@@ -960,6 +971,26 @@
     ink_run1("ink_ctrl_fused", kf, (size_t)3 * E);  // (the same profile name)
     return true;
   }
+  // The controller tile's rows and outputs a work-item (ink_ctrl_fused_t): the kind's (GpuDefaults::ink_ctrl_rt / _re),
+  // or ARC_INK_CTRL_TILE=RTxRE (2026-12-15, for sweeps). Every value gives the same output bit for bit: each output is
+  // one work-item's two sums over k in the same order. Local memory holds (16 RT + 32 RE) x 65 floats, so 16 RT + 32 RE
+  // <= 252 (64 KiB); RT 1-16, RE 1-4. A value past those goes back to the kind's, with a note
+  std::pair<int, int> ink_ctrl_tile() {
+    static const std::pair<int, int> v = [this] {
+      const gemm::GpuDefaults& d = gemm_defaults();
+      std::pair<int, int> r{d.ink_ctrl_rt, d.ink_ctrl_re};
+      const char* e = getenv("ARC_INK_CTRL_TILE");
+      int rt = 0, re = 0;
+      if (!e || sscanf(e, "%dx%d", &rt, &re) != 2) return r;
+      if (rt < 1 || rt > 16 || re < 1 || re > 4 || 16 * rt + 32 * re > 252) {
+        LOG_WRN("inferzero: ARC_INK_CTRL_TILE=%s: rows 1-16, outputs 1-4 and 16 rows + 32 outputs <= 252 (local "
+                "memory); %dx%d taken\n", e, r.first, r.second);
+        return r;
+      }
+      return std::pair<int, int>{rt, re};
+    }();
+    return v;
+  }
   // the controller of input c (0..3: q, k, v, ffn) on x: x - tanh(forget) x + tanh(gain) message
   void ink_control(const InkLayer& L, cl_mem x, int c, int T, int Mp) {
     const int E = hp.n_embd;
@@ -991,10 +1022,12 @@
       static const int tile_env = getenv("ARC_INK_CTRL_TILE") ? (atoi(getenv("ARC_INK_CTRL_TILE")) != 0 ? 1 : 0) : -1;
       const bool tile = tile_env == 1 || (tile_env < 0 && (zrt::integrated() || ink_disc4()));  // (discrete: engine_xe2.h)
       if (tile && T > 8 && KR <= 64) {
-        cl_kernel kt = ink_k("ink_ctrl_fused_t");
+        const auto [rt, re] = ink_ctrl_tile();
+        cl_kernel kt = ink_k("ink_ctrl_fused_t", " -DICT_RT=" + std::to_string(rt) + " -DICT_RE=" + std::to_string(re));
         set_args(kt, 0, x, L.ctrl_forget[c].f, L.ctrl_gain[c].f, ink_lo_, ink_msgs_, moff, mst, EE, KR, TT);
-        // (each work-item 2 outputs x 8 rows: ICT_RE / ICT_RT in ops_inkling.cl)
-        size_t gws[2] = {((size_t)E + 31) / 32 * 16, ((size_t)T + 127) / 128 * 16}, lws[2] = {16, 16};
+        // (each work-item re outputs x rt rows: ICT_RE / ICT_RT in ops_inkling.cl)
+        const size_t ge = (size_t)16 * re, gt = (size_t)16 * rt;
+        size_t gws[2] = {((size_t)E + ge - 1) / ge * 16, ((size_t)T + gt - 1) / gt * 16}, lws[2] = {16, 16};
         run("ink_ctrl_fused", kt, 2, gws, lws);  // (the same profile name: --prof compares them directly)
         return;
       }
