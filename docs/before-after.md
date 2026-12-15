@@ -117,9 +117,9 @@ That property is what every speed change is held to:
     weights alone 0.0044 / 0.0053, with the q-head split 0.0043 / 0.0051; same top token 98.1 / 98.3 % and 97.6 /
     98.7 %. Main's even split on this text: 98.3 / 97.8 %.
   - Not run: GPUs of different kinds, the speed. VRAM: unchanged without both switches.
-- **2026-12-15, Qwen4's two mixer steps (`ARC_HC_UPMIX`, `ARC_HC_CNORM`) on by default on Alchemist and the B-series,
-  and the precise mode's difference on a B580** (`zero/gemm/kind_defaults.h`, `zero/engine_flashnext.h` `hc_mix`,
-  `zero/kernels/ops_flashnext.cl` `hc_gate_mean_quant -DHC_MEAN`), bit for bit:
+- **2026-12-15, Qwen4's two mixer steps (`ARC_HC_UPMIX`, `ARC_HC_CNORM`) on by default on Alchemist, the B-series
+  and the Arc 140T, and the precise mode's difference on a B580** (`zero/gemm/kind_defaults.h`,
+  `zero/engine_flashnext.h` `hc_mix`, `zero/kernels/ops_flashnext.cl` `hc_gate_mean_quant -DHC_MEAN`), bit for bit:
   - Owners' runs of 2026.12.15.01, Qwen4 35B-A3B, `--bench-pp`, A B C C B A, tok/s:
 
     | | off | `ARC_HC_UPMIX=1` | both | |
@@ -128,12 +128,30 @@ That property is what every speed change is held to:
     | fast, 16K | 2,035 | 2,140 | 2,286 | +12.3 % |
     | precise, 4K | 1,242 | 1,241 | 1,228 | -1 % |
     | precise, 16K | 1,166 | 1,166 | 1,155 | -1 % |
+    | Pro B60 (#121, GSQ-RCO Q2_K_XL), fast, 4K | 2,249 | 2,416 | 2,468 | +9.7 % |
+    | fast, 16K | 2,040 | 2,155 | 2,212 | +8.4 % |
+    | precise, 4K | 1,017 | 1,016 | 1,010 | -0.7 % |
+    | precise, 16K | | | | -0.3 % |
+    | Arc 140T (#127, UD-Q4_K_XL), fast, 4K | 563.5 | 605.8 | 646.1 | +14.6 % |
+    | precise, 4K | 293.4 | 304.5 | 311.4 | +6.1 % |
     | A770 (#125, UD-Q4_K_M), fast, 4K / 16K | | | | +4.1 / +4.6 % |
     | precise, 4K / 16K | | | | +2.1 / +1.9 % |
+    | a second A770 (#125, Linux, Q2_K_XL), fast, 4K | 1,581 | 1,750 | 1,771 | +12.0 % |
+    | fast, 16K | 1,645 | 1,725 | 1,691 | +2.8 % |
+    | precise, 4K | 832 | 877 | 856 | +2.9 % |
+    | precise, 16K | 730 | 755 | 743 | +1.7 % |
 
-  - The B580 in precise mode: `hc_upmix` differed from the separate launches at its first use, so they were kept, and
-    the fused norm alone, which then still stores `xn`, was slower (`--prof`, 4K: 243 -> 280 ms with the combine).
-  - The likely cause, from reading the compiled kernels (ocloc 26.40), not yet confirmed on a card: the int8 rows
+  - With the fix below (main e492208e), the B580 in precise mode, the same file, A B B A, off -> both: 4K 1,242 -> 1,320
+    tok/s (+6.2 %), 16K 1,166 -> 1,236 (+6.0 %); `hc_upmix` on XMX, 32 tokens, from the streams, bit for bit in every
+    run, the logits equal off and on. The -1 % rows above are the release's.
+  - The second A770's runs swing: its gains are rough. Its logits are equal off and on.
+
+  - On the 140T the logits are equal off and on in both modes. On the B60, 16 and 32 tokens a sub-group are equal
+    within noise, so 32 stays.
+  - The B580 (and the B60) in precise mode: `hc_upmix` differed from the separate launches at its first use, so they
+    were kept, and the fused norm alone, which then still stores `xn`, was slower (`--prof`, 4K: 243 -> 280 ms with
+    the combine).
+  - The cause, from reading the compiled kernels (ocloc 26.40); with it fixed, the B580 matches: the int8 rows
     of the mean are made again from the stored mean, and there the compiler folded another product into the residual's
     subtraction than in the full kernel on bmg-g21 / bmg-g31 / lnl-m / ptl-h. Fast mode keeps no residual, so it
     matched. With the mean stored again, as the full kernel does, the fold is the same; on mtl-h / arl-h / dg2-g10
@@ -144,7 +162,7 @@ That property is what every speed change is held to:
     with both off, each on its own, the fused norm forced, and with `ARC_NO_SG8=1`; equal to the main before.
     `tests/test_hc.cpp` now compares the mean's int8 rows and residual from the stored mean with the full kernel's; it
     tests the compiler of the GPU it runs on, so only a 16-lane GPU's run could have caught this.
-  - Not run: the fixed form on a 16-lane XMX GPU. Its first-use check stays and says which form runs.
+  - Not run: the fixed form on the B60, the B70 and Alchemist. Its first-use check stays and says which form runs.
   - VRAM: unchanged.
 - **2026-12-15, Inkling 2's prompt down projection through moe_rg in tiles of 64, gate / up staying on decode + GEMM
   (`ARC_INK_DOWN_RG=1`, opt-in, 16-lane XMX), bit for bit** (`zero/gemm/strategies/expert.h` `plan_experts`):
