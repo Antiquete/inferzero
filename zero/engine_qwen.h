@@ -660,7 +660,7 @@
     }
     if (fcomb) {
       if (!fa_cnt_) {  // (a count per row (8 at most) and head group (nh at most), all 0)
-        std::vector<int> z((size_t)8 * hp.n_head, 0);
+        std::vector<int> z((size_t)8 * std::max(hp.n_head, mtp_g_nh_), 0);
         fa_cnt_ = buf(z.size() * sizeof(int), z.data());
       }
       set_args(k, qlist ? 16 : 14, fa_cnt_);
