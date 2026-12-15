@@ -262,6 +262,11 @@ elseif (Test-Path .\bin\test_fa.exe) { Unit "float attention kernels (zero)" .\b
 # MoE routing kernels (softmax) vs a CPU computation (uses the GPU)
 if ($SkipGpu) { Skip "MoE routing kernels (zero)" "-SkipGpu" }
 elseif (Test-Path .\bin\test_route.exe) { Unit "MoE routing kernels (zero)" .\bin\test_route.exe @() "test_route: all passed" }
+# Inkling 2's prompt attention (ink_attn_pp, ink_attn_pt) at its edges vs a CPU computation in double (uses the GPU)
+if ($SkipGpu) { Skip "Inkling 2's prompt attention kernels (zero)" "-SkipGpu" }
+elseif (Test-Path .\bin\test_ink_attn.exe) {
+  Unit "Inkling 2's prompt attention kernels (zero)" .\bin\test_ink_attn.exe @() "ALL OK"
+}
 # the spill budget (docs/spills.md): runz --spill-scan of each model in tests\spill_budget.txt found in the HF cache, on
 # this GPU; a new spilling form or one that spills more is listed, not failed (-AllowNone: a card
 # with no rows yet passes, its forms printed to add them)
