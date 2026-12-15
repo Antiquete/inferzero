@@ -108,6 +108,15 @@ between two GPUs per chunk or token.
   Checked under `ARC_TP_SIM=1` (every stage on GPU 0) against one GPU, byte for byte over the prompt and every
   generated token: the 4B and the 27B, 2 and 3 stages, prompts of 40 and 2,290 tokens, chunk by chunk and layer-major
   (512-token chunks).
+- **MTP drafting (`--split layer --mtp`, since 2026-12-15, opt-in):** the last stage (GPU 0) alone loads the MTP block
+  or the external `mtp-*.gguf`, and drafts alone. Every stage checks the drafts in one pass (`verify()`, mirrored) and
+  keeps what it needs to take rejected ones back: its own DeltaNet, QSA and PLE state.
+  - **Where it does not fit:** a dry load per stage says so before the real one, and the run goes on without drafting,
+    with a warning.
+  - **In the log:** `MTP drafting on the split: on / off` and `MTP rollback state by stage:`; with `ARC_MTP_TRACE=1` also
+    `MTP_PLACEMENT` and `MTP_DRAFT_IDS`.
+  - **Not on a layer split:** DFlash2, and drafts of several requests checked in one batch.
+  - **Speed:** it wins on dense models and can lose on MoE models (docs/before-after.md, 2026-12-15).
 - **MoE models (2026-11-22):** Qwen's standard MoE models, such as Qwen3.6 35B-A3B, run on a layer split.
   - **Expert cache:** each stage keeps one for its own layers' experts; the last stage also keeps the MTP block's.
     The expert file on disk is the whole model's, one for all the stages. Each stage keeps its own list of cached
@@ -776,7 +785,8 @@ at once, and their logits are joined into shard 0's, so the server sees the whol
 is one pointer test (logits bit-identical to the build before). A request's cancel (the web UI's stop) is asked on
 shard 0 and its answer shared, so every shard stops at the same point.
 
-Not with `--gpus` yet: DFlash2 (MTP works on the tensor split since 2026-12-10), the prompt and session caches on disk, the warm-up.
+Not with `--gpus` yet: DFlash2 (MTP works on tensor splits since 2026-12-10 and layer splits, #161), the prompt and
+session caches on disk, the warm-up.
 
 **Images (since 2026-12-13, Qwen3.5 / 3.6 / 3.8, Flash Next and Qwen4):** the `mmproj` loads on GPU 0 alone, shard 0's
 or, with `--split layer`, the last stage's, and `--ctx auto` keeps its room there. One picture is encoded there, once;
