@@ -7,6 +7,10 @@
   error against full precision down on four of five test texts, at a cost of 4-8 % of the prompt's speed on a
   laptop (with `--attn-f32` also on, 20 %). One GPU, no drafting; the owners' coding task tests decide whether it
   matters for answers.
+- **Two settings for owners to time Inkling 2's prompt, both off by default**: `ARC_INK_F32SG=2` computes the expert
+  router and the attention sinks in a faster form (a Core Ultra 5 125H +4 % on a 4K prompt, their time -75 % / -63 %;
+  as accurate, not bit for bit). `ARC_INK_CTRL_TILE=8x3` (or another rows x outputs size) changes how the loop
+  controller's work is split, with the same output bit for bit (the laptop's controller -10 % at 8x3).
 - **Inkling 2 can read prompts faster with `ARC_ATTN_PLAN=tile=1`, off by default**: its prompt attention takes 16
   keys at a time instead of one. A Core Ultra 5 125H +10.8 % on a 4K prompt (261 -> 289 tok/s); the output is as
   accurate as before (KL against f32 0.0037 / 0.0046 against 0.0039 / 0.0046), not bit for bit. `tile=2` also

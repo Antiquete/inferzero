@@ -233,6 +233,10 @@ struct GpuDefaults {
   int ink_gemv_pf = 0;       // gemv_pf for Inkling 2
   int ink_dec_kb = 4;        // Inkling's ink_attn_dec: keys loaded at a time, as ARC_INK_ATTN_DEC_KB
   bool ink_o_conv = false;   // Inkling's attention-output conv in ink_o's GEMV epilogue (-DINK_CONV), as ARC_INK_O_CONV
+  // Inkling's controller tile for prompt chunks (ink_ctrl_fused_t): rows and outputs a work-item, -DICT_RT / -DICT_RE,
+  // as ARC_INK_CTRL_TILE=RTxRE; every value the same output bit for bit. 8 x 2 on every kind (the A770's best of six,
+  // 2026-12-12) until a card measures another
+  int ink_ctrl_rt = 8, ink_ctrl_re = 2;
   bool moe_grf128 = false;  // moe_gemm's tiles in 128 registers: the entry's, where DPAS is offered
   // the W8 tile's layouts with mins (gemm.cl QTYPE 102 / 103) at their former tokens a step (TP 16 / 8): the kinds with
   // 64-byte registers (the entry's lanes16), where those forms never spilled (ocloc 26.40, bmg-g21 / bmg-g31 / lnl-m /
