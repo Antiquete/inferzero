@@ -205,8 +205,9 @@ struct KindEntry {
   // 439.0 tok/s, +6.8 %); off until a card of the kind measures it
   bool hc_upmix = false;
   // the combine before a prompt chunk's HC mixer inside its norm, and xn not stored where hc_upmix runs (ARC_HC_CNORM,
-  // zero/engine_flashnext.h; bit for bit): on Xe-LPG since 2026-12-15 (the laptop's 125H, Qwen4 UD-IQ4_XS pp4096 A B B
-  // A, fast 466.6 / 534.5 / 534.0 / 484.9 tok/s, +12 %, precise +3.9 %); off until a card of the kind measures it
+  // zero/engine_flashnext.h, which takes this default for Qwen4 only; bit for bit): on Xe-LPG since 2026-12-15 (the
+  // laptop's 125H, Qwen4 UD-IQ4_XS pp4096 A B B A, fast 466.6 / 534.5 / 534.0 / 484.9 tok/s, +12 %, precise +3.9 %);
+  // off until a card of the kind measures it
   bool hc_cnorm = false;
 };
 

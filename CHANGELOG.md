@@ -5,6 +5,8 @@
 - **Inkling 2's prompts on the B-series, a switch to measure: `ARC_INK_DOWN_RG=1`** (off by default, the same output).
   It reads the experts' down weights straight from the file's format, once for 64 tokens instead of once per 16, and
   leaves the experts' other two matrices on their fast path. Layers stored as NVFP4 keep the old path.
+- **`ARC_HC_CNORM` is on by default for Qwen4 only** (Core Ultra 1xx laptops). 2026.12.15.01 turned it on for Flash Next
+  there too, where nobody has run it yet; `ARC_HC_CNORM=1` still turns it on. Nothing changes for Qwen4.
 - **`pp_kit`, a short test for B-series owners** (`bench/pp_kit.cpp`): it times two possible speed-ups of long prompts
   without a model and checks their results first. One is the DeltaNet with its small products made ahead, the other the
   experts in tiles of 32 and 64 tokens instead of 16. The engine uses neither yet: the cards' numbers decide.
