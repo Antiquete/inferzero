@@ -2,6 +2,15 @@
 
 ## 2026-12-14, after 2026.12.14.02 (unreleased)
 
+- **MTP speculative decoding on layer splits (`--gpus N --split layer --mtp`, #161)**: the MTP block (and external
+  `mtp-*.gguf` / `--mtp-model`) loads on GPU 0 (the last stage) alone while `verify()` and `verify_done()` mirror
+  across every stage to roll back DeltaNet, QSA and PLE state; `runz` reuses `zero/mtp_generation.h`, and a pre-load
+  fit check falls back to plain decoding with a warning when MTP does not fit. Measured on 2x Arc A770 16 GB (Windows
+  11, driver `32.0.101.9175`, A/B/B/A on code / prose, bit-identical on dense and resident MoE): Qwen3.8 27B IQ3_S
+  +80.8 % / +24.8 % (22.6 -> 40.8 / 28.3 tok/s), Qwen3.5 9B Q4_K_XL +46.1 % / +4.8 % (50.5 -> 73.8 / 53.5),
+  Tiel-Coder 35B-A3B Q4_K_S +12.0 % / -21.5 % (72.0 -> 80.7 / 56.8), Qwen4 35B-A3B IQ4_XS precise -4.9 % / -20.5 %
+  (49.9 -> 47.5 / 39.7), Flash Next IQ3_S + external MTP head -8.6 % on code (9.5 -> 8.7; the 1.88 GiB MTP head trims
+  GPU 0's expert cache). Plain `--split layer`, tensor splits and one-GPU runs stay bit-identical with zero extra VRAM.
 - **Qwen4 reads prompts faster in fast mode on Core Ultra 1xx laptops (Xe-LPG), the same output bit for bit**: +6.8 % on
   a 4K prompt (438 -> 467 tok/s on a Core Ultra 5 125H). A step that sent 32 KB a token through memory several times now
   keeps it on the chip. In precise mode the gain is too small to tell there. Other GPUs keep the old form until a card

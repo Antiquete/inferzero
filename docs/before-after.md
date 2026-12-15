@@ -80,6 +80,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, MTP speculative decoding on `--split layer` (`--gpus N --split layer --mtp`, #161)**
+  (`zero/mgpu/engine_pp.h`, `zero/engine_drafters.h`, `zero/runz.cpp`, per-stage rollback in `zero/engine_*.h`).
+  The MTP block sits on `pp_last()` (GPU 0) and drafts alone; every stage runs `verify()` and `verify_done()` via
+  `TpMirror` and rolls back its own DeltaNet / QSA / PLE state (`--mtp` OFF, tensor splits and one-GPU runs stay
+  bit-identical with identical GPU memory against `34689d74`). Measured on 2x Intel Arc A770 16 GB (Windows 11, driver
+  `32.0.101.9175`, A/B/B/A after warm-up, `tests/draft_prompt_code.txt` & `tests/draft_prompt_story.txt`, `--n 128`,
+  Flash Next `--n 64` with external `mtp-Qwen3.8-Flash-Next-shared-Q4_K_M.gguf`):
+
+  | Model (2x A770 `--split layer`) | Text | Plain | `--mtp` | Delta | Accepted | Rollback (MiB) | Logits |
+  |---|---|---:|---:|---:|---|---|---|
+  | Qwen3.5 9B UD-Q4_K_XL | code | 50.49 | 73.77 | +46.1 % | 77/96 (80.2 %) | 31.1 / 31.1 | bit-identical |
+  | Qwen3.5 9B UD-Q4_K_XL | story | 51.02 | 53.49 | +4.8 % | 56/109 (51.4 %) | 31.1 / 31.1 | bit-identical |
+  | Qwen3.8 27B IQ3_S-mtp | code | 22.60 | 40.84 | +80.8 % | 93/129 (72.1 %) | 86.1 / 93.6 | bit-identical |
+  | Qwen3.8 27B IQ3_S-mtp | story | 22.69 | 28.31 | +24.8 % | 68/123 (55.3 %) | 86.1 / 93.6 | bit-identical |
+  | Tiel-Coder 35B-A3B Q4_K_S | code | 72.01 | 80.68 | +12.0 % | 83/137 (60.6 %) | 38.9 / 38.9 | bit-identical |
+  | Tiel-Coder 35B-A3B Q4_K_S | story | 72.31 | 56.77 | -21.5 % | 54/142 (38.0 %) | 38.9 / 38.9 | bit-identical |
+  | Qwen4 35B-A3B IQ4_XS (precise) | code | 49.90 | 47.45 | -4.9 % | 74/134 (55.2 %) | 43.9 / 43.9 | bit-identical |
+  | Qwen4 35B-A3B IQ4_XS (precise) | story | 49.84 | 39.65 | -20.5 % | 58/139 (41.7 %) | 43.9 / 43.9 | bit-identical |
+  | Flash Next IQ3_S + `mtp-*.gguf` | code | 9.50 | 8.68 | -8.6 % | 43/57 (75.4 %) | 74.7 / 74.7 | = 1-GPU MTP |
+
 - **2026-12-15, Qwen4's mixers in prompt chunks: the up projection and the gated mean in one launch
   (`ARC_HC_UPMIX`; on by default on Xe-LPG, opt-in elsewhere), bit for bit** (`zero/gemm/strategies/mixer.h`,
   `zero/kernels/hc_x.cl` `hc_upmix`, `zero/engine_flashnext.h` `hc_mix`, `ops_flashnext.cl` `-DHC_MEAN`):

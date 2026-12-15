@@ -12,9 +12,9 @@
 // What it is for: a model that a card cannot hold alone without paging, cards of different kinds, and links too slow
 // for the tensor split's sums per layer. What it is not: faster for one request than one card that holds the model,
 // since a token visits every stage in turn (the tensor split is the fast form on well-linked matching cards).
-// MTP placement on pp_last() (GPU 0) and per-stage rollback state are supported; the shared drafting loop
-// integration waits on the multi-GPU drafter tidy-up (#161, #185). Not yet (QUEUE): saved prompts and sessions in
-// the server, the prompts pipelined over the stages (L3), two requests in flight (L4).
+// MTP drafting (#161): the MTP block sits on pp_last() (GPU 0), which drafts alone; verify() and verify_done()
+// mirror across every stage so each stage rolls back its own recurrent / QSA / PLE state. Not yet (QUEUE): saved
+// prompts and sessions in the server, the prompts pipelined over the stages (L3), two requests in flight (L4).
 #pragma once
 #include <memory>
 #include <string>
@@ -219,15 +219,15 @@ class PpEngine {
       } else if (fail_r >= 0) {
         zrt::cur = zrt::devs[gpu_of(fail_r, n)];
         Engine plain(path, make_probe_opts(fail_r, false));
-        if (stage_fits(plain) || (!sim() && !is_auto && plain.max_fitting_ctx() > 0)) {
+        if (!sim() && !stage_fits(plain) && (is_auto || plain.max_fitting_ctx() == 0)) {
+          throw_unfit(fail_r, plain);
+        } else {
           const double lim = ((double)info[fail_r].mem / (sim() ? n : 1) - (double)info[fail_r].slack) / GiB;
           LOG_WRN("--mtp with --gpus %d --split layer: MTP does not fit on GPU %d (stage %d, layers %d-%d: %.2f GiB "
                   "with MTP vs %.2f GiB plain, limit %.2f GiB): MTP is off for this run\n",
                   n, gpu_of(fail_r, n), fail_r, c[fail_r], c[fail_r + 1] - 1, info[fail_r].gpu / GiB,
                   plain.gpu_bytes / GiB, lim);
           mtp_want = false;
-        } else if (!sim() && (is_auto || plain.max_fitting_ctx() == 0)) {
-          throw_unfit(fail_r, plain);
         }
       } else {
         mtp_probed = true;
