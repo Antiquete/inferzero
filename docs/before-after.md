@@ -80,6 +80,35 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Qwen4's two mixer steps (`ARC_HC_UPMIX`, `ARC_HC_CNORM`) on by default on Alchemist and the B-series,
+  and the precise mode's difference on a B580** (`zero/gemm/kind_defaults.h`, `zero/engine_flashnext.h` `hc_mix`,
+  `zero/kernels/ops_flashnext.cl` `hc_gate_mean_quant -DHC_MEAN`), bit for bit:
+  - Owners' runs of 2026.12.15.01, Qwen4 35B-A3B, `--bench-pp`, A B C C B A, tok/s:
+
+    | | off | `ARC_HC_UPMIX=1` | both | |
+    |---|---|---|---|---|
+    | B580 (#123, GSQ-RCO IQ3_S), fast, 4K | 2,142 | 2,240 | 2,374 | +10.8 % |
+    | fast, 16K | 2,035 | 2,140 | 2,286 | +12.3 % |
+    | precise, 4K | 1,242 | 1,241 | 1,228 | -1 % |
+    | precise, 16K | 1,166 | 1,166 | 1,155 | -1 % |
+    | A770 (#125, UD-Q4_K_M), fast, 4K / 16K | | | | +4.1 / +4.6 % |
+    | precise, 4K / 16K | | | | +2.1 / +1.9 % |
+
+  - The B580 in precise mode: `hc_upmix` differed from the separate launches at its first use, so they were kept, and
+    the fused norm alone, which then still stores `xn`, was slower (`--prof`, 4K: 243 -> 280 ms with the combine).
+  - The likely cause, from reading the compiled kernels (ocloc 26.40), not yet confirmed on a card: the int8 rows
+    of the mean are made again from the stored mean, and there the compiler folded another product into the residual's
+    subtraction than in the full kernel on bmg-g21 / bmg-g31 / lnl-m / ptl-h. Fast mode keeps no residual, so it
+    matched. With the mean stored again, as the full kernel does, the fold is the same; on mtl-h / arl-h / dg2-g10
+    it was the same before.
+  - The fused norm is now the default only in the mixers whose `hc_upmix` reads the streams; elsewhere the combine and
+    the norm run on their own. `ARC_HC_CNORM=1` still forces it everywhere.
+  - Check on the laptop's 125H, Qwen4 UD-IQ4_XS, 480 tokens and 4 steps, fast and precise: the same logits by default,
+    with both off, each on its own, the fused norm forced, and with `ARC_NO_SG8=1`; equal to the main before.
+    `tests/test_hc.cpp` now compares the mean's int8 rows and residual from the stored mean with the full kernel's; it
+    tests the compiler of the GPU it runs on, so only a 16-lane GPU's run could have caught this.
+  - Not run: the fixed form on a 16-lane XMX GPU. Its first-use check stays and says which form runs.
+  - VRAM: unchanged.
 - **2026-12-15, Inkling 2's prompt down projection through moe_rg in tiles of 64, gate / up staying on decode + GEMM
   (`ARC_INK_DOWN_RG=1`, opt-in, 16-lane XMX), bit for bit** (`zero/gemm/strategies/expert.h` `plan_experts`):
   - Before: all three expert matrices through `decode_w8` and the int8 GEMM in tiles of 16 slots. `moe_rg`'s XMX form
@@ -99,7 +128,8 @@ That property is what every speed change is held to:
   - Layers that take it: all 24 of the GSQ-RCO IQ3_S file (down IQ4_NL in 21, Q2_0 in 3) and of ggml-org's IQ4_NL file.
   - VRAM: the second tile list, a few KiB, only with the switch; the decode buffers stay, gate / up need them.
 - **2026-12-15, Qwen4's mixers in prompt chunks: the combine inside the next mixer's norm, and `xn` no longer stored
-  (`ARC_HC_CNORM`; on by default for Qwen4 on Xe-LPG, opt-in elsewhere), bit for bit** (`zero/engine_flashnext.h` `hc_mix`,
+  (`ARC_HC_CNORM`; on by default for Qwen4 on Xe-LPG, opt-in elsewhere that day), bit for
+  bit** (`zero/engine_flashnext.h` `hc_mix`,
   `zero/kernels/ops_flashnext.cl` `hc_norm_quant -DHN_*`, `hc_x.cl` `hc_upmix -DHX_RES`):
   - Before: `hc_combine` read and wrote the four streams, the norm read them twice and wrote the normed copy `xn`
     (32 KB a token), fast mode read `xn` again for the rounding residual, and `hc_upmix` read it once more.

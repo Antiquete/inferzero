@@ -198,6 +198,34 @@ int main(int argc, char** argv) {
       CL_CHECK(clEnqueueNDRangeKernel(cl.queue, k, 2, nullptr, g, l, 0, nullptr, nullptr));
       std::vector<float> want((size_t)UM * UE), got(want.size());
       CL_CHECK(clEnqueueReadBuffer(cl.queue, bm, CL_TRUE, 0, want.size() * 4, want.data(), 0, nullptr, nullptr));
+      // (the mean's int8 rows from the stored mean, -DHC_MEAN, against the full form's, in the two-pass layout: the
+      //  residual showed a product the compiler folded otherwise, a B580, 2026-12-15. As this GPU's compiler builds it)
+      {
+        const size_t nq = (size_t)UM * UE, ns = (size_t)UM * (UE / 32) * 4, nb = (size_t)UM * (UE / 16) * 2;
+        const std::string d = "-DQ2_AQ=" + std::to_string(nq) + " -DQ2_SC=" + std::to_string(ns / 4) + " -DQ2_AB=" +
+                              std::to_string(nb / 2);
+        std::vector<uint8_t> r[2];
+        for (int mean = 0; mean < 2; ++mean) {
+          std::vector<uint8_t> z(nq * 2, 0x5a);
+          cl_mem mm = cl.buffer(CL_MEM_READ_WRITE, want.size() * 4, want.data());
+          cl_mem o[3] = {rows(z.data(), nq * 2), rows(z.data(), ns * 2), rows(z.data(), nb * 2)};
+          const std::string o2 = std_opts + d + (mean ? " -DHC_MEAN" : "");
+          cl_kernel km = cl.kernel(cl.build(ops_src(), o2), "hc_gate_mean_quant");
+          a32 = 0;
+          set_args(km, 0, bx, bg, e, hc, m, m, mm, o[0], o[1], o[2], a32);
+          CL_CHECK(clEnqueueNDRangeKernel(cl.queue, km, 2, nullptr, g, l, 0, nullptr, nullptr));
+          const size_t n[4] = {nq * 2, ns * 2, nb * 2, want.size() * 4};
+          for (int i = 0; i < 4; ++i) {
+            std::vector<uint8_t> v(n[i]);
+            CL_CHECK(clEnqueueReadBuffer(cl.queue, i < 3 ? o[i] : mm, CL_TRUE, 0, n[i], v.data(), 0, nullptr, nullptr));
+            r[mean].insert(r[mean].end(), v.begin(), v.end());
+          }
+        }
+        const bool same = r[0] == r[1];
+        printf("hc_gate_mean_quant from the stored mean, two-pass layout: the full form's rows bit for bit %s\n",
+               same ? "OK" : "FAIL");
+        fails += !same;
+      }
       // (negative: the 16-lane DPAS form, its products emulated)
       for (int form : {8, 16, 32, -16, -32}) {
         const int tm = std::abs(form);
