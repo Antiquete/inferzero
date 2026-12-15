@@ -80,6 +80,43 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-15, Inkling 2's prompt forms on by default, per GPU kind (KL)** (`zero/gemm/kind_defaults.h`
+  `ink_pp_tile`, `ink_f32sg`, `ink_ctrl_rt` / `_re`; the three forms are the rows below):
+
+  | GPU kind | prompt attention | router and sinks | controller tile |
+  |---|---|---|---|
+  | Alchemist, Meteor Lake | 16 keys a tile (`tile=1`) | the shared f32 strategy (`ARC_INK_F32SG=2`) | 8 x 3 |
+  | the B-series | the same with V fetched ahead (`tile=2`) | the same | 6 x 4 |
+  | the others, not measured | one key at a time, as before | as before (1) | 8 x 2, as before |
+
+  - Measured by skipzx-lab (Linux, Inkling 2 Mini GSQ-RCO IQ3_S, `--bench-pp N --n 0 --prof`, each form alone, in
+    turns, then in reverse; #121, #125). Prompt tok/s, run 2, the mean of the two passes:
+
+    | form alone | Pro B60, 4K | Pro B60, 16K | A770, 4K | A770, 16K |
+    |---|---:|---:|---:|---:|
+    | before | 1,054.7 | 801.9 | 1,095.8 | 868.6 |
+    | `tile=1` | 1,262.6 (+19.7 %) | 1,037.1 (+29.3 %) | 1,217.3 (+11.1 %) | 1,054.9 (+21.4 %) |
+    | `tile=2` | 1,258.6 (+19.3 %) | 1,047.2 (+30.6 %) | - | - |
+    | `ARC_INK_F32SG=2` | 1,083.9 (+2.7 %) | - | 1,130.4 (+3.0 %) | - |
+
+    `ink_ctrl_fused` at 4K: the B60 199.1 ms, 8 x 3 168.2 (-15.5 %), **6 x 4 159.6 (-19.8 %)**; the A770 164.3 ms,
+    **8 x 3 147.3 (-10.3 %)**, 6 x 4 155.6 (-5.4 %). The B-series takes `tile=2` for the long prompts, where it is
+    1 % faster; at 4K it is 0.3 % slower. The three together have not been run on the cards.
+  - The laptop (Core Ultra 5 125H, UD-IQ4_XS), the three together, `--bench-pp 4096 --n 0 --prof`, old / new / new /
+    old, the three runs' mean: 232.4 / 291.9 / 274.0 / 242.1 tok/s. The laptop drifted between the turns (+26 % by
+    the first pair, +13 % by the second); the four kernels alone save 2.28 s of the pass's 17.15 s of GPU time:
+    `ink_attn` 4,003 -> 2,402 ms, `ink_router` 609 -> 169, `ink_ctrl_fused` 1,351 -> 1,211, `ink_sink` 140 -> 43.
+  - KL against f32 (`ref_forward`), the three together, before -> after; the limit is 0.015:
+
+    | text, positions | path | mean KL | max | top token without near-ties |
+    |---|---|---:|---:|---:|
+    | code, 512-1,535 | prompt | 0.00392 -> 0.00444 | 0.120 -> 0.160 | 99.5 -> 98.7 % |
+    | code, 512-1,535 | decode | 0.00404 -> 0.00360 | 0.185 -> 0.093 | 98.5 -> 98.8 % |
+    | prose, 200-999 | prompt | 0.00459 -> 0.00450 | 0.095 -> 0.138 | 98.8 -> 98.4 % |
+    | prose, 200-999 | decode | 0.00457 -> 0.00446 | 0.088 -> 0.178 | 98.0 -> 98.5 % |
+
+  - The old values by hand (`ARC_ATTN_PLAN=tile=0 ARC_INK_F32SG=1 ARC_INK_CTRL_TILE=8x2`): the logits bit for bit as
+    before, two prompts, 54 and 5,861 tokens. Memory unchanged.
 - **2026-12-15, `ARC_OUTCH=1`: the residual's outlier channel kept exact (opt-in; accuracy only, at a cost)**
   (`zero/engine_outch.h`, `zero/kernels/ops.cl` `rmsnorm_quant -DOUTCH`, `zero/gemm/layer.h`). One channel of the
   Qwen3.5 / 3.6 / 3.8 residual is ~70 x the others' rms (the 27B's 3994); the int8 activations' scale per 32 values

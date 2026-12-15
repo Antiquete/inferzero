@@ -771,11 +771,13 @@
     if (m.f) {
       // (I2 step 2: one sub-group an output where K is long enough to share: ink_mm_f32_sg; ARC_INK_F32SG=0 the
       //  one work-item an output of before. Another sum order: KL-checked)
-      static const int f32sg = getenv("ARC_INK_F32SG") ? atoi(getenv("ARC_INK_F32SG")) : 1;
-      static const bool sg = f32sg != 0;
-      // (ARC_INK_F32SG=2, 2026-12-15, opt-in: prompt chunks of more than 8 rows through the shared layer's f32
-      //  strategy, as Qwen's MoE router (engine_moe.h): gemv_bf16 at 4 rows x 4 tokens a sub-group. The sinks and the
-      //  router; one token and the drafts' rows keep ink_mm_f32_sg. Another sum order: KL-checked)
+      static const int f32sg_env = getenv("ARC_INK_F32SG") ? atoi(getenv("ARC_INK_F32SG")) : -1;
+      const int f32sg = f32sg_env >= 0 ? f32sg_env : gemm_defaults().ink_f32sg;
+      const bool sg = f32sg != 0;
+      // (2, 2026-12-15, the default on the kinds that measured it, GpuDefaults::ink_f32sg: prompt chunks of more than 8
+      //  rows through the shared layer's f32 strategy, as Qwen's MoE router (engine_moe.h): gemv_bf16 at 4 rows x 4
+      //  tokens a sub-group. The sinks and the router; one token and the drafts' rows keep ink_mm_f32_sg. Another sum
+      //  order: KL-checked)
       if (f32sg == 2 && T > 8 && m.K >= 256) {
         gemm::F32In a;
         a.in = x, a.ld_in = m.K, a.K = m.K, a.w = m.f, a.wtype = GGML_F32, a.N = m.N, a.C = y, a.ldc = m.N;
@@ -975,21 +977,20 @@
   // or ARC_INK_CTRL_TILE=RTxRE (2026-12-15, for sweeps). Every value gives the same output bit for bit: each output is
   // one work-item's two sums over k in the same order. Local memory holds (16 RT + 32 RE) x 65 floats, so 16 RT + 32 RE
   // <= 252 (64 KiB); RT 1-16, RE 1-4. A value past those goes back to the kind's, with a note
+  std::pair<int, int> ink_ctrl_tile_{0, 0};  // (this engine's, read once: each GPU kind has its own)
   std::pair<int, int> ink_ctrl_tile() {
-    static const std::pair<int, int> v = [this] {
-      const gemm::GpuDefaults& d = gemm_defaults();
-      std::pair<int, int> r{d.ink_ctrl_rt, d.ink_ctrl_re};
-      const char* e = getenv("ARC_INK_CTRL_TILE");
-      int rt = 0, re = 0;
-      if (!e || sscanf(e, "%dx%d", &rt, &re) != 2) return r;
-      if (rt < 1 || rt > 16 || re < 1 || re > 4 || 16 * rt + 32 * re > 252) {
-        LOG_WRN("inferzero: ARC_INK_CTRL_TILE=%s: rows 1-16, outputs 1-4 and 16 rows + 32 outputs <= 252 (local "
-                "memory); %dx%d taken\n", e, r.first, r.second);
-        return r;
-      }
-      return std::pair<int, int>{rt, re};
-    }();
-    return v;
+    if (ink_ctrl_tile_.first) return ink_ctrl_tile_;
+    const gemm::GpuDefaults& d = gemm_defaults();
+    ink_ctrl_tile_ = {d.ink_ctrl_rt, d.ink_ctrl_re};
+    const char* e = getenv("ARC_INK_CTRL_TILE");
+    int rt = 0, re = 0;
+    if (!e || sscanf(e, "%dx%d", &rt, &re) != 2) return ink_ctrl_tile_;
+    if (rt < 1 || rt > 16 || re < 1 || re > 4 || 16 * rt + 32 * re > 252)
+      LOG_WRN("inferzero: ARC_INK_CTRL_TILE=%s: rows 1-16, outputs 1-4 and 16 rows + 32 outputs <= 252 (local "
+              "memory); %dx%d taken\n", e, ink_ctrl_tile_.first, ink_ctrl_tile_.second);
+    else
+      ink_ctrl_tile_ = {rt, re};
+    return ink_ctrl_tile_;
   }
   // the controller of input c (0..3: q, k, v, ffn) on x: x - tanh(forget) x + tanh(gain) message
   void ink_control(const InkLayer& L, cl_mem x, int c, int T, int Mp) {
