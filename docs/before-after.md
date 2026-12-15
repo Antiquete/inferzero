@@ -123,6 +123,7 @@ That property is what every speed change is held to:
   - The first token of a second request that shares 28,684 of 30,522 tokens with the first, Inkling 2 Mini GSQ-RCO
     IQ3_S, driver 26.40.40196.8: a Pro B60 33.4 -> 2.9 s, an A770 (`ARC_INK_KV=k8v4`) 36.0 -> 2.6 s. The third request,
     the first one again, gave the first's 300 tokens on both cards.
+  - The same test with `--dspark` on the A770: 38.2 -> 2.9 s, the third answer again the first's; five checkpoints, 858 MiB.
   - The laptop's 125H, UD-IQ4_XS, 10,295 tokens, 200 generated at temperature 0, question 1, 2, 1:
     - the third answer is the first's, resumed at token 8,213; both questions' answers are those of
       `ARC_PROMPT_CKPT_GB=0` and of main. The same with `--dspark`, and with a budget that holds one checkpoint;
