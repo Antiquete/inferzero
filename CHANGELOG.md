@@ -64,6 +64,9 @@
   server now waits for the whole character, as it does for the other models. Answers that are not streamed were right.
 - **Fixed: `zero-launcher.sh --help` left out its last line** (catduckgnaf, #190), with a test of the launcher's arguments
   that needs no GPU (`tests/test_launcher_args.sh`).
+- **The server log's `options:` line also names these flags**: `--attn-f32`, `--act256`, `--chunk`, `--npu`,
+  `--kernels`, `--preserve-thinking` and the image token limits were left out, so a run with `--attn-f32` said
+  "none (the defaults)" (#121). The flags themselves worked.
 
 ## 2026-12-14: released as 2026.12.14.02
 
