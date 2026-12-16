@@ -12,6 +12,7 @@
 #include "npu/npu_rt.h"  // (the NPU experiment, ARC_NPU=1: zero/npu/engine_npu.h)
 #include "../src/gguf.h"
 #include "../src/quants.h"
+#include "../src/ctx_row.h"       // (the weights a tight plan puts in host memory: plan_tight)
 #include "../src/encoder_room.h"  // (an encoder's bytes against the free memory: Engine::encoder_room)
 #include "../src/igpu_share.h"  // (an integrated GPU's share of the RAM, the arithmetic: Engine::igpu_share)
 #include "../src/sysman_vram.h"  // (cross-process free VRAM ceiling on Linux discrete cards)

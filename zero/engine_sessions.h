@@ -574,6 +574,7 @@
   // host_left_ 0)
   bool tight_ = false;
   size_t host_left_ = 0, host_bytes_ = 0;  // (weights still to put in host memory; put there)
+  HostWant host_plan_;  // (plan_tight's split, with the free RAM it does not depend on)
   std::vector<void*> host_ptrs_;           // (freed by release_all)
   int swa_margin() const { return tight_ ? std::min(max_chunk, 4096) : 4096; }
   // (plan_tight copies the load's rules for the KV it will allocate (engine_load_gemma.h's int8 rows, the rings): after
@@ -598,6 +599,7 @@
   }
   void plan_tight() {
     small_plan_ = false;
+    host_plan_ = {};
     small_chunk_ = 512, small_seg_ = 8192;
     if (opt.tp_size > 1 || hp.moe || stream_) return;
     double total = 0;
@@ -803,7 +805,8 @@
       //  bytes of RAM. The cap counted the raw bytes only: a 16 GB PC paged or failed (audit 2026-11-23, M3; the B580
       //  of the Discord report has 15.4 GiB))
       const double per_byte = host_cpu_on() && total > 0 ? 1.0 + cpu_copy / total : 1.0;
-      want = std::max(0.0, std::min(total - (budget - keep), ((double)plat::ram_available() - 4.0 * GiB) / per_byte));
+      host_plan_ = host_want(total - (budget - keep), per_byte, 4.0 * GiB, (double)plat::ram_available());
+      want = host_plan_.want;
       // (a small spill, at most 0.5 GiB, where 512-token chunks and an 8K residual segment leave room for every weight:
       //  those instead. Weights in RAM cost every token (skipzx-lab's A770, the 27B at 92K, #45: 0.39 GiB in RAM, 10.0
       //  tok/s against 22.4 with none), the smaller chunk ~5-10 % of the prompt. Only with the automatic room, no chunk
@@ -846,7 +849,8 @@
       // (what leaves 45 % of the share for the rest, but no more than the RAM free now beyond the share, less 4 GiB:
       //  host memory is RAM all the same. Gemma 4 31B, 24.8 GB free: 5.3 GiB in host memory and a share filled with
       //  context left 2.1 GB free, and generation fell from 3.1 to 1.2 tok/s (paging))
-      want = std::max(0.0, std::min(total - 0.55 * budget, (double)plat::ram_available() - budget - 4.0 * GiB));
+      host_plan_ = host_want(total - 0.55 * budget, 1.0, budget + 4.0 * GiB, (double)plat::ram_available());
+      want = host_plan_.want;
     }
     if (const char* e = getenv("ARC_HOST_WEIGHTS_GB")) want = std::max(0.0, atof(e)) * GiB;  // (tests: 0 turns it off)
     host_left_ = (size_t)want;

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`--ctx auto` and the model list remember a model that keeps part of its weights in RAM** (issue #217). It was worked
+  out anew at every start and every listing, with up to four loads on paper. The answer is used again while as much RAM is
+  free as its plan needed; a plan made with too little free RAM is still worked out each time.
 - **A graphics driver that stands still no longer hangs the program silently.** When a call into the driver does not
   return for 180 s, the program ends with an error that names the last kernel (exit code 3), where it waited for good.
   `ARC_GPU_WAIT_S` sets another limit, `0` none.

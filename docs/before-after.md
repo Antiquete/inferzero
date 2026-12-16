@@ -87,6 +87,14 @@ That property is what every speed change is held to:
   - the least VRAM left on the desktop's card 1,497 -> 436 MiB, and the 600 MiB held there stayed on it;
   - logits bit for bit the same, on this model and on a 35B over the four cards.
   - Speed: not compared the same way with both changes in. Not run yet: Windows, one GPU, a layer split.
+- **2026-12-17, `--ctx auto` remembers a plan with weights in RAM** (`src/ctx_row.h`, `tools/server_catalog.h`; issue
+  #217)
+  - Before: the context of a dense model that nearly fills the GPU was worked out anew at every start and in every model
+    list, up to four loads on paper, since its weights in host memory follow the free RAM.
+  - After: they follow it only where RAM is short. The row keeps the free RAM its plan needed and is used again while
+    that much is free, so it gives the plan a new one would. A plan cut short by the RAM is not remembered, as before.
+  - Memory: none. Not measured yet: the time saved, and a load from such a row.
+
 - **2026-12-16, a load on paper no longer converts the weights it only counts** (`zero/hc_rows.h`, `host_rows` in
   `zero/engine_load.h`; issue #217; the CPU of a Core Ultra 5 125H, busy with other work in both runs)
   - Before: the model list and `--ctx auto` load each model on paper up to 7 times to count its bytes, and each time the
