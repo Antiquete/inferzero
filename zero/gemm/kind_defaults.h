@@ -81,6 +81,9 @@ struct KindAttn {
   // (Inkling's prompt attention with 16 keys a tile, ink_attn_pt, the plan's tile, 2026-12-15: 0 off, 1 on, 2 with V
   //  fetched ahead. KL-checked, not bit for bit. 0 until a card measures it; Xe-LPG and Alchemist 1, the B-series 2)
   int ink_pp_tile = 0;
+  // (the fast mode's sparse prompt attention through attn_fxq, the plan's qfx, 2026-12-16, KL-checked, not bit for bit:
+  //  Qwen4 only, Flash Next's KL was not run. Off until a card of the kind has timed it; the B-series on, below)
+  bool qfx = false;
 };
 // (Alchemist, no 16-lane XMX: attn_q8 on DP4a, attn_dsplit from 16,384 (a discrete card), attn_fa at 1 sub-group a
 //  work-group (fz 1) since 2026-12-11: hansong80's A770, #125, A B B A, Qwen4 35B precise tg128 +2.4 % after 512 and
@@ -112,9 +115,11 @@ inline constexpr KindAttn kAttnXe3LPG{true, true, 4, 4, 32, 2, false, 1, false, 
 //  Inkling's prompt attention with 3 q heads a sub-group since 2026-12-15: skipzx-lab's Pro B60, #121, ink_attn
 //  2,380 -> 1,296 ms in a 4K prompt, 18,563 -> 10,097 in a 16K one; bit for bit. And 16 keys a tile, V fetched
 //  ahead, the same day (ink_pp_tile, KL-checked), the same card: tile 1 +19.7 % at 4K and +29.3 % at 16K; tile 2
-//  against it -0.3 % and +1.0 %, taken for the long prompts)
+//  against it -0.3 % and +1.0 %, taken for the long prompts.
+//  The fast mode's sparse attention through attn_fxq since 2026-12-16 (qfx): Qwen4's prompt at 4K / 16K +2.1 / +6.3 %
+//  on a Pro B60 (#121), +2.5 / +5.3 % on a Pro B70 (#122))
 inline constexpr KindAttn kAttnXe2HPG{true, true, 4, 4, 32, 2, false, 1, false, 0, 0, 0,
-                                      0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3, 2};
+                                      0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3, 2, true};
 inline constexpr KindAttn kAttnXeHPC{true, true, 4, 4, 32, 2, true, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false};
 
 // The MoE expert tiles on XMX (gemm.cl -DMOE_TILES) that are faster at 128 registers on this kind though they spill

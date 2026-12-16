@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 2026-12-16: released as 2026.12.16.04
 
+- **Qwen4 in fast mode reads long prompts a little faster on the B-series**: the sparse attention on the XMX units
+  (`ARC_ATTN_PLAN=qfx=1`, new in 2026.12.16.03) is now the default there. A Pro B60 gained 2.1 % at 4K and 6.3 % at
+  16K, a Pro B70 2.5 % (3,948 tok/s) and 5.3 % (3,728 tok/s).
+  - **The output changes slightly on these cards**, so the same prompt can get another answer than in the last release.
+    Measured against the exact model on long texts, it is as accurate as before.
+  - `ARC_ATTN_PLAN=qfx=0` brings the old form back. Precise mode, Flash Next, other models and other GPUs keep it.
 - **Fixed: the token count of a chat** (`/v1/messages/count_tokens`, which Claude Code and other Anthropic clients ask).
   - For Inkling 2 it counted the chat as Qwen's format writes it. It now counts the prompt the model really gets.
   - A request's thinking settings inside `chat_template_kwargs` and its `reasoning_effort` count too, for every model.
@@ -20,6 +26,14 @@
     reports a "spill". That line in the log is information, not a fault.
   - The output is the same bit for bit. Other models and other GPUs do not change. `ARC_MOE_GRF=256` gives 256
     everywhere.
+- **`pp_kit ink`: Inkling 2's experts timed without the model**, for owners of B-series cards and the B390
+  (`bin\pp_kit.exe ink`). Each weight form its files use, with 128 and 256 registers, and what the activation of the up
+  projection costs. Nothing in the engine changes.
+- **`--prof` and `--prof-gen` list a MoE model's experts by weight type and matrix** after the kernel table, because a
+  file mixes types whose kernels run at very different rates.
+- **Fixed: `pp_kit` could take an NVIDIA card in a PC that also has an Arc card**, and then ignored `ZE_AFFINITY_MASK`.
+  It now takes an Intel GPU first, as `runz` does, and the mask chooses among several. Not yet tested on a PC that has
+  both.
 
 ## 2026-12-16: released as 2026.12.16.03
 
