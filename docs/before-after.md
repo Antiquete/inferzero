@@ -80,6 +80,13 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
+  #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
+  Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:
+  - expert cache a card 3.65 -> 4.77 GiB (39 -> 51 % of the experts), the 1,224 MiB of staging in host memory;
+  - the least VRAM left on the desktop's card 1,497 -> 436 MiB, and the 600 MiB held there stayed on it;
+  - logits bit for bit the same, on this model and on a 35B over the four cards.
+  - Speed: not compared the same way with both changes in. Not run yet: Windows, one GPU, a layer split.
 - **2026-12-16, the encoders' attention on the shared layer, with an XMX form (`ARC_VIT_ATTN_XMX=1`, opt-in), and packed
   operands for both XMX forms** (`zero/gemm/strategies/vit_attn.h`, `zero/kernels/vit_x.cl`; Core Ultra 5 125H, the DPAS
   emulated: no speed here)

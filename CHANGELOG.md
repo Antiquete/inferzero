@@ -5,6 +5,9 @@
 - **On Linux, the memory plan counts what is free on a discrete card, not the whole card.** Another program's memory
   (a desktop, a second server) was not seen before, so a model could be planned past the card's room. One GPU and
   tensor splits, where the fullest card decides. `ARC_SYSMAN_VRAM=0` turns it off (catduckgnaf, #213).
+- **More experts on a discrete card, for models that don't fit in it.** The automatic expert cache left room on the card
+  for a buffer that is in the computer's RAM. A 122B model over four B50s now keeps 51 % of its experts on the cards,
+  39 % before. Integrated GPUs are as before. `ARC_XSTAGE_VRAM=1` is the old size (catduckgnaf, #212).
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
