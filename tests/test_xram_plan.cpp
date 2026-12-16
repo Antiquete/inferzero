@@ -134,6 +134,23 @@ int main() {
   // a split's margin grows with the budget past 160 GiB a GPU set (5 %), its floor 8 GiB
   CHECK(margin(gib(100), true) == gib(8));
   CHECK(margin(gib(400), true) == gib(20));
+  // 2x A770 on 64 GB RAM (--split layer on shared zrt::ctx): 47.18 GiB budget, 348 MiB staging per stage
+  {
+    const uint64_t b = gib(47.18), k = 2ull * ((348ull << 20) + (64ull << 20));
+    const Room r2 = room(b, 0, k, 2, true);
+    CHECK(r2.per_gpu < gib(8.0));
+    CHECK(r2.total >= gib(14.5) && r2.total <= gib(15.6));
+    CHECK(!may_take(b, gib(21.0), 2, true, gib(1)));
+  }
+  // 3 GPUs on 96 GiB budget (--split layer on shared zrt::ctx): 348 MiB staging per stage
+  {
+    const uint64_t b = gib(96.0), k = 3ull * ((348ull << 20) + (64ull << 20));
+    const Room r3 = room(b, 0, k, 3, true);
+    CHECK(r3.total >= gib(22.5) && r3.total <= gib(23.0));
+    CHECK(r3.per_gpu >= gib(7.5) && r3.per_gpu < gib(8.0));
+    CHECK(may_take(b, gib(27.0), 3, true, gib(1)));
+    CHECK(!may_take(b, gib(28.0), 3, true, gib(1)));
+  }
   if (fails) { printf("%d FAILED\n", fails); return 1; }
   printf("ALL OK\n");
   return 0;
