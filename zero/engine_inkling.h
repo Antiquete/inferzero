@@ -268,7 +268,7 @@
     const Part parts[5] = {{"attn_q.weight", H * D, &L.q}, {"attn_gate.weight", H * D, &L.gate},
                            {"attn_rel.weight", k.nrel * H, &L.rel}, {"attn_k.weight", KG, &L.k}, {"attn_v.weight", KG, &L.v}};
     std::vector<GgufTensor> q8(5);
-    std::vector<std::vector<uint8_t>> keep(5);
+    std::vector<HostRows> keep(5);
     const GgufTensor* t[5] = {};
     uint32_t type = 0;
     bool in[5] = {};
@@ -288,10 +288,13 @@
     int N = 0;
     for (int i = 0; i < 5; ++i)
       if (in[i]) bytes += t[i]->nbytes, L.so[i] = N, N += parts[i].N;
-    std::vector<uint8_t> cat(bytes);
-    size_t off_b = 0;
-    for (int i = 0; i < 5; ++i)
-      if (in[i]) memcpy(cat.data() + off_b, t[i]->data, t[i]->nbytes), off_b += t[i]->nbytes;
+    const HostRows cat = host_rows(bytes, [&] {
+      std::vector<uint8_t> c(bytes);
+      size_t off_b = 0;
+      for (int i = 0; i < 5; ++i)
+        if (in[i]) memcpy(c.data() + off_b, t[i]->data, t[i]->nbytes), off_b += t[i]->nbytes;
+      return c;
+    });
     L.stk.N = N, L.stk.K = E;
     L.stk.w.type = type, L.stk.w.N = N, L.stk.w.K = E, L.stk.w.role = kRoles - 1;
     L.stk.w.raw = upload_padded(type, cat.data(), cat.size(), E % 512 == 0, &L.stk.w.iq3t);

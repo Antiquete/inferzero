@@ -1121,15 +1121,16 @@
 
   void load_moe(Layer& L, const std::string& p) {
     const int E = hp.n_embd, NR = hp.router_rows();
-    std::vector<float> v((size_t)NR * E, 0.0f);
+    const size_t nv = (size_t)NR * E;
+    std::vector<float> v(opt.dry ? 0 : nv, 0.0f);
     const GgufTensor& r = f_.get(p + "ffn_gate_inp.weight");
     // (DeepSeek-V4.1: no shared-expert gate, its row stays zero; moe.cl ROUTE_DS sets the gate to 1)
     const GgufTensor* sg = hp.ds41 ? f_.find(p + "ffn_gate_inp_shexp.weight") : &f_.get(p + "ffn_gate_inp_shexp.weight");
     if (r.nelements() != (uint64_t)hp.n_expert * E || (sg && sg->nelements() != (uint64_t)E))
       throw std::runtime_error("unexpected MoE router shape");
-    dequant_row(r.type, r.data, hp.n_expert * E, v.data());
-    if (sg) dequant_row(sg->type, sg->data, E, v.data() + (size_t)hp.n_expert * E);
-    auto q8 = quantize_rows_q8_0(v.data(), NR, E);
+    if (!opt.dry) dequant_row(r.type, r.data, hp.n_expert * E, v.data());
+    if (sg && !opt.dry) dequant_row(sg->type, sg->data, E, v.data() + (size_t)hp.n_expert * E);
+    const HostRows q8 = host_rows(matrix_bytes(GGML_Q8_0, NR, E), [&] { return quantize_rows_q8_0(v.data(), NR, E); });
     // (Flash Next's precise mode: the router and shared-expert gate rows as BF16, as the file has them (exact, half
     //  the bytes of f32), read with f32 inputs: near-tie expert choices stay as the f32 reference makes them)
     // (DeepSeek-V4.1 always: its router is BF16 in the file and computed in f32 by the reference)
@@ -1139,7 +1140,7 @@
     // (Qwen4-35B-A3B: an F32 router (and shared gate) in the file, kept as f32 rows: cut to BF16 they would no longer
     //  be the file's values, and the reference's near-tie expert choices come from those)
     if (hp.hc && (fn_precise() || rt32) && r.type == GGML_F32) {
-      L.router_bf16 = buf(v.size() * sizeof(float), v.data());
+      L.router_bf16 = buf(nv * sizeof(float), v.data());
       L.router_w32 = true;
     } else if ((hp.hc && (fn_precise() || rt32)) || hp.ds41) {  // (BF16 as in the file: v holds exactly those values)
       std::vector<uint16_t> bf(v.size());
@@ -1148,7 +1149,7 @@
         memcpy(&u, &v[i], 4);
         bf[i] = (uint16_t)(u >> 16);
       }
-      L.router_bf16 = buf(bf.size() * 2, bf.data());
+      L.router_bf16 = buf(nv * 2, bf.data());
     }
     const int Fs = hp.n_ff_shexp, NRP = rgu_rows();
     if (tp_sh_split_ && Fs == 0) {
@@ -1161,10 +1162,13 @@
         // router + shared-expert gate + up rows in one Q8_0 buffer: single tokens run one GEMV over all of them
         // (Layer::rgu); the three matrices are sub-buffers of it (stored once; their offsets are 512-byte aligned)
         const size_t rowb = (size_t)E / 32 * 34, sbr = (size_t)E / 256 * raw_padded_sb_bytes(GGML_Q8_0);
-        std::vector<uint8_t> cat((size_t)(NRP + 2 * Fs) * rowb, 0);
-        memcpy(cat.data(), q8.data(), q8.size());
-        memcpy(cat.data() + (size_t)NRP * rowb, tg.data, tg.nbytes);
-        memcpy(cat.data() + (size_t)(NRP + Fs) * rowb, tu.data, tu.nbytes);
+        const HostRows cat = host_rows((size_t)(NRP + 2 * Fs) * rowb, [&] {
+          std::vector<uint8_t> c((size_t)(NRP + 2 * Fs) * rowb, 0);
+          memcpy(c.data(), q8.data(), q8.size());
+          memcpy(c.data() + (size_t)NRP * rowb, tg.data, tg.nbytes);
+          memcpy(c.data() + (size_t)(NRP + Fs) * rowb, tu.data, tu.nbytes);
+          return c;
+        });
         L.rgu.type = GGML_Q8_0;
         L.rgu.N = NRP + 2 * Fs;
         L.rgu.K = E;

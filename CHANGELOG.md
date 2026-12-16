@@ -23,6 +23,10 @@
   experts models whose GPU cache has room for only about one layer of experts of some size. Experts being copied in the
   background while the CPU computes them (`ARC_XCPU`) kept their slots until the next single token. A prompt now takes
   them over first.
+- **The model list and `--ctx auto` no longer convert a model's weights only to count their bytes** (issue #217). Each
+  model is loaded on paper several times there, and every time its float matrices were requantized, others stacked or
+  padded, and the result dropped. Qwen4's mixer matrices, whose values decide how they are stored, are now judged without
+  converting them whole, in a real load too. The sizes and the weights on the GPU are the same.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),

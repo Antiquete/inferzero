@@ -348,18 +348,33 @@ struct RepackedWeight {
   std::vector<uint32_t> wq, wh;
 };
 
+// The words repack_rows makes of N rows of K (a load on paper only counts them)
+struct RepackedWords { size_t q = 0, h = 0; };
+inline RepackedWords repacked_words(uint32_t type, int N, int K) {
+  if (K % 256 || N % 16) throw std::runtime_error("repack: K must be a multiple of 256 and N of 16");
+  int dpj, hdr;
+  gpu_layout_dims(type, dpj, hdr);
+  return {(size_t)N / 16 * (K / 256) * 4 * dpj * 16, (size_t)N / 16 * (K / 256) * hdr * 16};
+}
+// A GGUF matrix's bytes: N rows of K values
+inline size_t matrix_bytes(uint32_t type, int N, int K) {
+  int blk, bytes;
+  ggml_block_info(type, blk, bytes);
+  return (size_t)N * (size_t)(K / blk) * bytes;
+}
+
 // Repacks rows [n0, n0+N) of a GGUF matrix (row length K) into the GPU layout.
 inline void repack_rows(uint32_t type, const uint8_t* data, int K, int n0, int N, RepackedWeight& out) {
   const int SG = 16, nsb = K / 256, G = N / SG;
-  if (K % 256 || N % SG) throw std::runtime_error("repack: K must be a multiple of 256 and N of 16");
+  const RepackedWords words = repacked_words(type, N, K);
   int dpj, hdr;
   gpu_layout_dims(type, dpj, hdr);
   const size_t row_bytes = (size_t)nsb * gguf_sb_bytes(type);
   out.type = type;
   out.N = N;
   out.K = K;
-  out.wq.assign((size_t)G * nsb * 4 * dpj * SG, 0);
-  out.wh.assign((size_t)G * nsb * hdr * SG, 0);
+  out.wq.assign(words.q, 0);
+  out.wh.assign(words.h, 0);
 #pragma omp parallel for schedule(dynamic, 4)
   for (int g = 0; g < G; ++g) {
     DecodedSB o;

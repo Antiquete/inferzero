@@ -18,6 +18,7 @@
 #include "cpu/cpu_experts.h"  // (CPU dot products for expert rows in their GGUF blocks, ARC_XCPU: zero/cpu/engine_xcpu.h)
 #include "gemm/pack_f16.h"
 #include "gemm/catalog.h"  // (the shared GEMM layer's types and per-GPU-kind catalogs, zero/gemm/: Phase 1)
+#include "hc_rows.h"  // (the HC mixer rows' form on the GPU: engine_load.h hc_mixer_weight)
 #include "xram_plan.h"  // (the RAM tier's room and its runtime guard, pure functions: engine_stream.h, tests/test_xram_plan.cpp)
 #include "../src/json.h"
 #include "../src/load_progress.h"
@@ -43,7 +44,7 @@ extern char** environ;  // (the ARC_* switches in the warm-up marker: Engine::wa
 #include <mutex>
 
 // (GpuWeight::type of the HC mixers' -DHC_Q8S rows, not a GGUF type: 16 f32 scales + 256 int8 a superblock, 320
-//  bytes; only hc_down1 / hc_up1 / hc_gemm_f32 read them, engine_load.h hc_q8s_rows)
+//  bytes; only hc_down1 / hc_up1 / hc_gemm_f32 read them, hc_rows.h q8s_rows)
 static constexpr uint32_t kHcQ8S = 1000;
 
 struct GpuWeight {

@@ -142,17 +142,20 @@
       w.host = up_host_;
       return w;
     }
-    std::vector<uint8_t> q8;
-    const size_t rb = t.nbytes / w.N;
-    std::vector<float> v;
-    for (int r0 = 0; r0 < w.N; r0 += 8192) {  // in row chunks (the drafter's lm head has 262144 rows)
-      const int n = std::min(8192, w.N - r0);
-      v.resize((size_t)n * w.K);
+    const HostRows q8 = host_rows(matrix_bytes(GGML_Q8_0, w.N, w.K), [&] {
+      std::vector<uint8_t> rows;
+      const size_t rb = t.nbytes / w.N;
+      std::vector<float> v;
+      for (int r0 = 0; r0 < w.N; r0 += 8192) {  // in row chunks (the drafter's lm head has 262144 rows)
+        const int n = std::min(8192, w.N - r0);
+        v.resize((size_t)n * w.K);
 #pragma omp parallel for
-      for (int r = 0; r < n; ++r) dequant_row(t.type, t.data + (size_t)(r0 + r) * rb, w.K, &v[(size_t)r * w.K]);
-      auto q = quantize_rows_q8_0(v.data(), n, w.K);
-      q8.insert(q8.end(), q.begin(), q.end());
-    }
+        for (int r = 0; r < n; ++r) dequant_row(t.type, t.data + (size_t)(r0 + r) * rb, w.K, &v[(size_t)r * w.K]);
+        auto q = quantize_rows_q8_0(v.data(), n, w.K);
+        rows.insert(rows.end(), q.begin(), q.end());
+      }
+      return rows;
+    });
     w.type = GGML_Q8_0;
     w.raw = upload_padded(GGML_Q8_0, q8.data(), q8.size());
     w.host = up_host_;
@@ -248,10 +251,12 @@
     const uint32_t want = hq == "q4_0" ? GGML_Q4_0 : hq == "q5_0" ? GGML_Q5_0 : 0;
     if (!hq.empty() && !want) throw std::runtime_error("ARC_HEAD_Q: q4_0 or q5_0");
     if (want && lt.type != want && lm_head_.K % 32 == 0) {
-      std::vector<float> v((size_t)lm_head_.N * lm_head_.K);
-      dequant_row(lt.type, lt.data, (int)v.size(), v.data());
-      auto qh = want == GGML_Q4_0 ? quantize_rows_q4_0(v.data(), lm_head_.N, lm_head_.K)
-                                  : quantize_rows_q5_0(v.data(), lm_head_.N, lm_head_.K);
+      const HostRows qh = host_rows(matrix_bytes(want, lm_head_.N, lm_head_.K), [&] {
+        std::vector<float> v((size_t)lm_head_.N * lm_head_.K);
+        dequant_row(lt.type, lt.data, (int)v.size(), v.data());
+        return want == GGML_Q4_0 ? quantize_rows_q4_0(v.data(), lm_head_.N, lm_head_.K)
+                                 : quantize_rows_q5_0(v.data(), lm_head_.N, lm_head_.K);
+      });
       lm_head_.type = want;
       lm_head_.raw = upload_padded(want, qh.data(), qh.size());
       lm_head_.host = up_host_;  // (before load_draft_head's own upload)
@@ -259,11 +264,14 @@
       LOG_INF("output head: %s requantized to %s (ARC_HEAD_Q), %.2f GB\n", ggml_type_name(lt.type), ggml_type_name(want),
               qh.size() / 1e9);
     } else if (lt.type == GGML_F32 || lt.type == GGML_F16 || lt.type == GGML_BF16) {
-      std::vector<float> v((size_t)lm_head_.N * lm_head_.K);
-      dequant_row(lt.type, lt.data, (int)v.size(), v.data());
       const bool q4 = getenv("ARC_HEAD_Q4") != nullptr;
-      auto q8 = q4 ? quantize_rows_q4_0(v.data(), lm_head_.N, lm_head_.K) : quantize_rows_q8_0(v.data(), lm_head_.N, lm_head_.K);
       lm_head_.type = q4 ? GGML_Q4_0 : GGML_Q8_0;
+      const HostRows q8 = host_rows(matrix_bytes(lm_head_.type, lm_head_.N, lm_head_.K), [&] {
+        std::vector<float> v((size_t)lm_head_.N * lm_head_.K);
+        dequant_row(lt.type, lt.data, (int)v.size(), v.data());
+        return q4 ? quantize_rows_q4_0(v.data(), lm_head_.N, lm_head_.K)
+                  : quantize_rows_q8_0(v.data(), lm_head_.N, lm_head_.K);
+      });
       lm_head_.raw = upload_padded(lm_head_.type, q8.data(), q8.size());
       lm_head_.host = up_host_;  // (before load_draft_head's own upload)
       load_draft_head(lm_head_.type, q8.data(), q8.size());  // (ARC_MTP_VOCAB: engine_drafters.h)
