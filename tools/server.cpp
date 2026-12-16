@@ -2834,9 +2834,9 @@ static int server_main(int argc, char** argv) {
     // Anthropic token count
     if (rq.method == "POST" && (rq.path == "/v1/messages/count_tokens" || rq.path == "/messages/count_tokens")) {
       Json in, chat_body;
-      std::string e;
+      std::string e = "invalid JSON body";
       if (!Json::try_parse(rq.body, in) || !apic::to_chat("anthropic", in, chat_body, e))
-        return rs.send(400, "application/json", "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad request\"}}");
+        return apic::Adapter("anthropic", in, rs).error(400, e);
       std::shared_lock<std::shared_mutex> lk(swap_mu);
       if (!cur) return no_model(rs);
       const int n = cur->srv->count_tokens(chat_body);
