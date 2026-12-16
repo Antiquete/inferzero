@@ -15,6 +15,9 @@
   output is the same bit for bit.
   - `ARC_INK_SG=0` brings the old form back. On other GPUs it is off until somebody has timed it there:
     `ARC_INK_SG=3` turns it on.
+- **`ARC_XPLACE=3` also checks after the generation (#125)**: `runz` rates every large buffer and every piece of the expert
+  cache again at the end of the run, and prints Windows' memory budget and use beside what they were after the load. On a
+  discrete card this shows weights that Windows moved to system memory during the run. Off unless set, as before.
 
 ## 2026-12-16: released as 2026.12.16.04
 

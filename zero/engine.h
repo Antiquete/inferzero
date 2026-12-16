@@ -1053,6 +1053,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       }
       size_expert_cache();
     }
+    note_load_memory();
     buffers_placement_check();  // (the model's own large buffers in system memory? #93, engine_stream.h)
     // (--ctx auto: room for an expert cache of 90 % of the experts, as far as what the weights and buffers leave
     //  allows with 128K tokens of context (32K until 18 Oct), or at least 3/4 of it. The context took the memory
