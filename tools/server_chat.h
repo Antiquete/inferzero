@@ -893,6 +893,18 @@
           t = sampler.sample(full_logits(), gen);
         }
       }
+      // (a Qwen model that ends its answer inside the reasoning, with no call there that counts (chat::calls_at_end):
+      //  the reasoning is closed once, as at the end of the thinking budget, and the model goes on to its answer)
+      if (in_think && !gemma_ && !ink_ && !ds41_ && forced.empty() &&
+          std::find(stop_ids_.begin(), stop_ids_.end(), t) != stop_ids_.end() &&
+          text.find(think_close_) == std::string::npos &&
+          (force_tool_on || chat::calls_at_end(text, tools, true) == std::string::npos)) {
+        LOG_INF("[%s] the model ended inside its reasoning: closed, the answer goes on\n", id.c_str());
+        forced = close_think;
+        t = forced.front();
+        forced.erase(forced.begin());
+        in_think = false;
+      }
       if (want_lp && std::find(stop_ids_.begin(), stop_ids_.end(), t) == stop_ids_.end()) {
         Json e = lp_entry(t, logits);
         lp_all.push(e);
