@@ -281,6 +281,7 @@ inline void ze_pci_address(ze_device_handle_t d, char* out, size_t n) {
     snprintf(out, n, "%04x:%02x:%02x.%x", p.domain, p.bus, p.device, p.function);
 }
 // find the standalone Sysman device handle matching d (compute-runtime 26.44+ requires zesInit(0) + zesDeviceGet)
+#ifndef _WIN32
 inline zes_device_handle_t ze_sysman_find(ze_device_handle_t d) {
   if (!d || !zesInit || !zesDriverGet || !zesDeviceGet) return nullptr;
   static std::once_flag once;
@@ -316,6 +317,7 @@ inline zes_device_handle_t ze_sysman_find(ze_device_handle_t d) {
   }
   return !want[0] && total == 1 ? only : nullptr;
 }
+#endif
 inline bool ze_sysman_query_handle(zes_device_handle_t sd, uint64_t& free_bytes, uint64_t& total_bytes) {
   free_bytes = 0;
   total_bytes = 0;
@@ -343,9 +345,11 @@ inline bool ze_sysman_mem(ze_device_handle_t d, uint64_t& free_bytes, uint64_t& 
   free_bytes = 0;
   total_bytes = 0;
   if (!d) return false;
+#ifndef _WIN32
   if (zes_device_handle_t sd = ze_sysman_find(d)) {
     if (ze_sysman_query_handle(sd, free_bytes, total_bytes)) return true;
   }
+#endif
   return ze_sysman_query_handle((zes_device_handle_t)d, free_bytes, total_bytes);
 }
 

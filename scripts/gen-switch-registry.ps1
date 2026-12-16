@@ -169,6 +169,7 @@ $overrides = @{
   DRIVER_RESERVE_GB = $useropt; HOST_KEEP_GB = $useropt; XRAM_GB = $useropt; NO_BATCH = $useropt
   TOOL_CONSTRAINT = $useropt; TOOL_PREFIX = $useropt; VCVARS = $useropt; GPU_ORDER = $useropt
   TP_DEVSYNC = "stays: a user option (docs/multi-gpu.md describes it)"
+  SYSMAN_VRAM = "stays: a Linux discrete-GPU escape hatch when a driver's Sysman free-VRAM number is wrong"
 }
 # (item 7's opt-in forms: each branch's own switches, decided with its check, bit for bit or KL against f32)
 $item7 = "decide in item 7: an opt-in form, kept or deleted with its check"

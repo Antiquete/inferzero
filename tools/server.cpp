@@ -1427,8 +1427,7 @@ static int server_main(int argc, char** argv) {
   ClRt::use_sysman() = so.gpus > 1 && so.split_layer && so.shares.empty() &&
                        !(getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0);
 #else
-  static const bool tp_sim = getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0;
-  ClRt::use_sysman() = !tp_sim && Engine::sysman_vram_env();
+  ClRt::use_sysman() = sysman_vram::enabled();
 #endif
   if (!help) {
     // (--fast: Flash Next's fast mode, as ARC_FN_PRECISE=0, read by the engine when it first loads such a model; for

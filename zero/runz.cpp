@@ -1293,8 +1293,7 @@ static int run_main(int argc, char** argv) {
   ClRt::use_sysman() = gpus > 1 && split_mode == "layer" && split_shares.empty() &&
                        !(getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0);
 #else
-  static const bool tp_sim = getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0;
-  ClRt::use_sysman() = !tp_sim && Engine::sysman_vram_env();
+  ClRt::use_sysman() = sysman_vram::enabled();
 #endif
   // (a model that expects BOS, Gemma, gets it first, like llama.cpp's tokenizer: without it the KL against ref_forward
   //  measured an off-distribution prompt, Gemma 26B 0.093 instead of 0.004. Every text prompt since 2026-11-23: it was

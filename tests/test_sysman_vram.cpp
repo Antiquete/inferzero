@@ -35,6 +35,11 @@ int main() {
     std::vector<sysman_vram::Sample> zero_tot{{0, "0000:0b:00.0", true, 4 * GiB, 0, 0}};
     const auto cz = sysman_vram::pick(zero_tot);
     err += check(!cz.available && cz.cap_bytes == UINT64_MAX, "2b zero total");
+
+    std::vector<sysman_vram::Sample> zero_free{{0, "0000:0b:00.0", true, 0, 16 * GiB, 0}};
+    const auto cf = sysman_vram::pick(zero_free);
+    err += check(!cf.available && cf.cap_bytes == UINT64_MAX && cf.failed_gpu == 0, "2c zero free without self allocation");
+    err += check(sysman_vram::effective_mem(15 * GiB, cf) == 15 * GiB, "2c zero-free fallback");
   }
 
   // 3. 4-GPU tensor split picks the tightest card (non-zero GPU index) and names its GPU/PCI/free.

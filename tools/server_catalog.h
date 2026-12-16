@@ -927,9 +927,15 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
 #ifdef _WIN32
   const bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
 #else
-  static const bool tp_sim = getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0;
-  const bool dyn_vram = (eo.pp_size > 1 && ClRt::use_sysman()) ||
-                        (!device_integrated() && Engine::sysman_vram_env() && !tp_sim);
+  bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
+  if (!dyn_vram && !device_integrated() && sysman_vram::enabled()) {
+    uint64_t free_bytes = 0, total_bytes = 0;
+    const bool queried = ze_sysman_mem(zrt::D().dev, free_bytes, total_bytes);
+    const uint64_t self_bytes = zrt::D().device_bytes.load();
+    const uint64_t cap = queried && (free_bytes != 0 || self_bytes != 0) ? free_bytes + self_bytes : UINT64_MAX;
+    constexpr uint64_t margin = 256ull * 1024 * 1024;
+    dyn_vram = cap < zrt::D().global_mem && zrt::D().global_mem - cap > margin;
+  }
 #endif
   if (!dyn_vram && cached_ctx(key, r)) return r;
   // (the model list's figures kept for the process too, the ones ctx-auto.txt does not remember included (a model

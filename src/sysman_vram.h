@@ -1,10 +1,17 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
 namespace sysman_vram {
+
+inline bool enabled() {
+  static const bool on = (!std::getenv("ARC_TP_SIM") || std::atoi(std::getenv("ARC_TP_SIM")) == 0) &&
+                         (!std::getenv("ARC_SYSMAN_VRAM") || std::atoi(std::getenv("ARC_SYSMAN_VRAM")) != 0);
+  return on;
+}
 
 struct Sample {
   int gpu = 0;
@@ -31,7 +38,7 @@ inline PlanCap pick(const std::vector<Sample>& xs) {
   PlanCap out;
   if (xs.empty()) return out;
   for (const Sample& s : xs) {
-    if (!s.ok || s.total_bytes == 0) {
+    if (!s.ok || s.total_bytes == 0 || (s.free_bytes == 0 && s.self_bytes == 0)) {
       out.available = false;
       out.cap_bytes = UINT64_MAX;
       out.failed_gpu = s.gpu;

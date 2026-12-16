@@ -244,8 +244,7 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
         EngineOptions s = o;
         s.tp_size = so.gpus, s.tp_rank = 0;
 #ifndef _WIN32
-        static const bool sim = getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0;
-        if (!sim && Engine::sysman_vram_env()) {
+        if (sysman_vram::enabled()) {
           ClRt rt;
           std::string err;
           if (rt.init() && ClRt::open_devices(so.gpus, false, err) == so.gpus)
