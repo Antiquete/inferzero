@@ -159,8 +159,8 @@ That property is what every speed change is held to:
     The B50 at 72 dims: 9.4 / 9.2 at 128, 9.9 / 12.5 at 256. At 8 lanes and 72 dims the kernel without XMX is faster
     from 4,096 patches on, on both the 140T and the A770.
   - Before: 128 registers at 16 lanes for both head sizes; the products' weights packed at upload.
-  - After: 256 registers for heads of 72 at 16 lanes, and for heads of 64 on B-series cards below 1,280 hardware
-    threads (the B50; the B570 too, not measured). A B70 has not run this test. The weights stay plain everywhere and
+  - After: 256 registers for heads of 72 at 16 lanes, and for heads of 64 on B-series cards below 1,152 hardware
+    threads (the B50). A B570 and a B70 have not run this test and stay at 128. The weights stay plain everywhere and
     the packing is gone. Same arithmetic, so the same output is expected; not run on a GPU yet, and no card has timed
     the engine with it. Without the two switches nothing changes. Memory: none.
 - **2026-12-16, the encoders' f16 products on the shared GEMM layer, with an XMX form (`ARC_VIT_XMX=1`, opt-in)**

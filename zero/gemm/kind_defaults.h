@@ -413,9 +413,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
   // (the encoders' XMX attention, heads of 64, pp_kit vit, 2026-12-16, ms at 4,096 / 8,192 patches in 128 and in 256
   //  registers: a B580 (#123) 1.57 / 5.64 and 2.14 / 8.21, a Pro B60 (#121) 1.87 / 6.41 and 2.38 / 9.35, a Pro B50
-  //  (1,024 threads, #124) 6.02 / 26.24 and 5.53 / 18.09. So 256 below 1,280 threads; the B570 (1,152) falls on that
-  //  side too, not measured, nor is a B70; a count not known keeps 128)
-  d.vit_attn_grf128 = !(k == Kind::Xe2HPG && threads > 0 && threads < 1280);
+  //  (1,024 threads, #124) 6.02 / 26.24 and 5.53 / 18.09. So 256 below 1,152 threads. The B570 (1,152) is not
+  //  measured: 128, as a B580 with fewer cores, where a B50 has half its memory bandwidth or less. Nor is a B70; a
+  //  count not known keeps 128)
+  d.vit_attn_grf128 = !(k == Kind::Xe2HPG && threads > 0 && threads < 1152);
   // (Xe-LPG, 2026-12-08: the laptop's 125H, Qwen4 UD-IQ4_XS precise mode pp4096 A B B A 238.4 -> 279.2 tok/s, its
   //  IQ4_XS gate / up 4,913 -> 1,808 ms plus 676 ms of decode_w8, KL against f32 as moe_rg's; the 140T too, #127.
   //  Alchemist since 2026-12-10: an A770, #125, driver 9175, Qwen4 35B-A3B UD-IQ4_XS precise pp4096 A B B A
