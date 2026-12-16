@@ -1,6 +1,6 @@
 # Changelog
 
-## after 2026.12.16.02 (unreleased)
+## 2026-12-16: released as 2026.12.16.03
 
 - **Long prompts are a little faster on the B-series: `ARC_GDN_AHEAD` is on by default** for the Qwen3.5 / 3.6 / 3.8
   models and Qwen4. On a Pro B60, Qwen4's prompt in fast mode goes from 2,425 to 2,529 tok/s at 4K (+4.3 %) and from
