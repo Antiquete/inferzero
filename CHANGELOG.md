@@ -30,6 +30,9 @@
 - **Changed: a JSON answer format together with tools is refused** (400), in chat requests and every API translated into
   them. Until now the tools were dropped without a word: a client that sends both gets an error where it got an answer.
   Leave out the tools or the format, or set `tool_choice` to `none`.
+- **`pp_kit ink` times the DP4a form of Inkling 2's experts at 128 registers too, and in the down projection.** On a
+  Pro B70 DP4a was the faster form in some gate kernels (#122), and only its 256-register form was timed. Nothing in the
+  engine changes.
 
 ## 2026-12-16: released as 2026.12.16.05
 

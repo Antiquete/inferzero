@@ -144,7 +144,8 @@ static bool ink_part(ClRt& cl, bool emu) {
       cl_kernel r = p == Gate ? gate : build(t.qt, p == UpSituNative ? UpSitu : p, false, true);
       const std::vector<float> ref = output(gate, r, p, bwh);
       for (bool g256 : {false, true, false}) form(t, p, true, g256, bwh, gate, ref);  // (128 again: the card's drift)
-      if (p == Gate || p == UpSitu) form(t, p, false, true, bwh, gate, ref);
+      if (p == Gate || p == UpSitu || p == Down)  // (DP4a too: on a B70 it beat XMX in some gates, #122)
+        for (bool g256 : {true, false}) form(t, p, false, g256, bwh, gate, ref);
     }
     clReleaseMemObject(bwh);
   }
