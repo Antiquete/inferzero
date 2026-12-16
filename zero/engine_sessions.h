@@ -982,8 +982,9 @@
   std::vector<cl_mem> x_views_;
   std::vector<float> logits_host_, x_host_;
   // (a profiled launch: its name, its event, the bytes it reads and writes and the integer operations it does, where
-  //  the launching code knows them (launch_bytes; 0: not known), for --prof's GB/s per kernel)
-  struct ProfEvent { std::string n; cl_event e; uint64_t bytes, ops; bool xmx; uint8_t kind, part; };
+  //  the launching code knows them (launch_bytes; 0: not known), for --prof's GB/s per kernel; tag: an expert launch's
+  //  weight type and matrix (launch_tag))
+  struct ProfEvent { std::string n; cl_event e; uint64_t bytes, ops; bool xmx; uint8_t kind, part; std::string tag; };
   std::vector<ProfEvent> events_;
   int cur_T_ = 0;
 
