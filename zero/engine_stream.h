@@ -457,6 +457,7 @@
     zlog::eprintf("inferzero: expert cache %.2f GiB (%.0f %% of %.2f GiB experts, %d slots), staging %.0f MiB, file %s\n",
             xc_->cache_bytes / GiB, 100.0 * xc_->cache_bytes / all, all / GiB, xc_->slots(), xc_->stage_bytes / 1048576.0,
             xc_->st.path.c_str());
+    note_load_memory();
     xcache_placement_check();
   }
   // (2026-11-23, #45: a discrete card nearly full of buffers can get part of a large allocation placed in system memory
@@ -951,7 +952,8 @@
                     "in use %.2f -> %.2f GiB; RAM the GPU maps %.2f -> %.2f GiB; allocated by the engine %.2f -> %.2f "
                     "GiB%s\n", when, m0.budget / GiB, m.budget / GiB, m0.use / GiB, m.use / GiB, m0.mapped / GiB,
                     m.mapped / GiB, m0.engine / GiB, m.engine / GiB,
-                    m.budget < m.use ? "  <- over the budget" : m.budget < m0.budget ? "  <- a lower budget" : "");
+                    m.budget < m.use ? "  <- over the budget"
+                    : m.budget + (1ull << 29) < m0.budget ? "  <- a lower budget" : "");
     else
       zlog::eprintf("inferzero: ARC_XPLACE=3: GPU memory %s: no Windows budget for this GPU\n", when);
     zlog::eprintf("inferzero: ARC_XPLACE=3: the buffers' read rates %s\n", when);
@@ -964,7 +966,12 @@
     bool ok = false;
     uint64_t budget = 0, use = 0, mapped = 0, engine = 0;
   };
-  PlacementMemory place_mem0_;  // (after the load)
+  PlacementMemory place_mem0_;  // (after the load, note_load_memory)
+  // what placement_recheck compares with, taken before the load's first placement check: its reads of one buffer each
+  // leave the others out of Windows' count until the next pass (the laptop: 18.26 GiB in use before them, 2.47 after)
+  void note_load_memory() {
+    if (xplace_mode() >= 3 && !opt.dry && !place_mem0_.ok) place_mem0_ = placement_memory();
+  }
   PlacementMemory placement_memory() const {
     PlacementMemory m;
     std::string name;
