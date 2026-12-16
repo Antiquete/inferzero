@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the encoders' attention on the shared layer, with an XMX form (`ARC_VIT_ATTN_XMX=1`, opt-in), and packed
+  operands for both XMX forms** (`zero/gemm/strategies/vit_attn.h`, `zero/kernels/vit_x.cl`; Core Ultra 5 125H, the DPAS
+  emulated: no speed here)
+  - Before: each encoder launched `vit_attn_rows` itself, f32 multiply-adds on every GPU. The XMX product gathered its
+    weights from 16 plain rows.
+  - After: one strategy plans it. The XMX form takes 8 query rows a sub-group, the scores and P . V as f16 DPAS, 16 or 8
+    lanes. `vit_attn_pack`, one more launch a layer, first lays K and V out in place in the DPAS's order, whole spans of
+    16 rows; the rows after the last one are read plain, since the audio encoder's next window may follow them. The
+    products' weights are laid out at load. Every other operand is one block read.
+  - Off, the encoder's rows are the same bits as before (Qwen3.5 9B and 4B, heads of 72 and 64 dims, a 300-token picture).
+  - Packed against plain operands: the same bits, for the products and for the attention, at 16 and at 8 lanes, on the
+    same two encoders.
+  - The attention's XMX form against `vit_attn_rows`: within 5.7e-4 of a row's size on random rows. Its effect on a
+    model's answers is not measured yet, alone or together with the products.
+  - Compiled for the B-series (ocloc 26.40), the memory instructions of the attention: 135 to 83 at 64 dims and
+    168 to 101 at 72 for packed rows alone; 151 and 186 with the plain loop for the last rows beside it. No spills at
+    the registers the engine takes.
+  - Memory: none more. The packing writes over K and V, and the weights keep their size.
+  - The cards' speed: `pp_kit vit`, not run on one yet.
 - **2026-12-16, gate / up of IQ2_S, IQ2_XS, IQ1_S and the other types of layout 100 at 128 registers on the B-series,
   every MoE model** (`zero/gemm/kind_defaults.h` `moe_tiles_spill_ok`), the same bits (the register file only):
   - Before: 128 for Inkling 2 alone; the other models' tiles went to 256, because they spill at 128.
@@ -132,6 +151,28 @@ That property is what every speed change is held to:
     The difference is the rounding of the inputs and nothing else: the old kernel given the same rounded inputs has the
     same bits in all 1,980 rows. These encoders magnify small changes: inputs cut to 20 bits already move single rows by
     up to 1-2 %.
+  - Three pictures beside random noise, 32 forced tokens, the products on XMX (emulated) and the attention not. The KL is
+    measured against the encoder without XMX, not against an f32 one. The noise is added once, to the encoder's output:
+    each row gets 3e-3 or 5e-3 of its own size. That is about the form's total size (2.1e-3 to 1.4e-2) but not its shape:
+    the noise is even, the form moves a few rows by 5-28 %. hero is a screenshot, page two columns of text, photo a rendered wallpaper:
+    no camera photo was tested. top: the same top token, of 32.
+
+    | Model, picture | XMX form: mean / max, top | noise 3e-3, seeds 1 / 2 / 3: mean, top | noise 5e-3, the same |
+    |---|---:|---:|---:|
+    | Qwen3.5 9B, hero | 0.0010 / 0.007, 32 | 0.0008 / 0.0008 / 0.0008, 32 / 32 / 32 | 0.0007 / 0.0008 / 0.0009, 32 / 32 / 32 |
+    | Qwen3.5 9B, page | 0.0018 / 0.015, 32 | 0.0011 / 0.0008 / 0.0009, 31 / 32 / 31 | 0.0008 / 0.0019 / 0.0006, 31 / 32 / 31 |
+    | Qwen3.5 9B, photo | 0.0003 / 0.002, 32 | 0.0003 / 0.0003 / 0.0002, 32 / 32 / 32 | 0.0005 / 0.0005 / 0.0005, 32 / 32 / 32 |
+    | Qwen4 35B, hero | 0.0090 / 0.075, 32 | 0.0106 / 0.0123 / 0.0062, 32 / 32 / 32 | 0.0114 / 0.0086 / 0.0053, 32 / 32 / 32 |
+    | Qwen4 35B, page | 0.0084 / 0.048, 28 | 0.0161 / 0.0093 / 0.0121, 29 / 28 / 27 | 0.0185 / 0.0087 / 0.0084, 29 / 28 / 29 |
+    | Qwen4 35B, photo | 0.0052 / 0.053, 31 | 0.0020 / 0.0028 / 0.0075, 32 / 31 / 31 | 0.0034 / 0.0059 / 0.0200, 31 / 30 / 29 |
+    | Qwen3.6 35B, hero | 0.0044 / 0.048, 32 | 0.0017 / 0.0021 / 0.0033, 31 / 32 / 32 | 0.0031 / 0.0020 / 0.0024, 32 / 32 / 32 |
+    | Qwen3.6 35B, page | 0.0095 / 0.095, 31 | 0.0085 / 0.0087 / 0.0076, 32 / 32 / 32 | 0.0082 / 0.0080 / 0.0107, 31 / 31 / 31 |
+    | Qwen3.6 35B, photo | 0.0021 / 0.014, 32 | 0.0043 / 0.0027 / 0.0015, 31 / 32 / 32 | 0.0032 / 0.0030 / 0.0029, 32 / 32 / 32 |
+
+    On hero the Qwen3.6 35B is above every noise run, and the 9B slightly; the other seven are within them. The form
+    stays opt-in.
+  - The text page read through the server, rows 61-90 asked for, with and without the form: the same text on all three
+    models. The 9B wrote the 30 rows; the two 35B models read down the left column instead, every value right.
   - Not run on real XMX units, whose sums come in another order than the emulation's, and not timed on any card.
   - Off, Qwen4 on 2 simulated GPUs and by layers: the same bits too, with a 4 GiB expert cache each.
   - Memory: none with it off; on, one buffer for the rounded rows, at most 1,024 rows in f16 (8.4 MiB for the widest

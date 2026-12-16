@@ -36,8 +36,7 @@ gemm::Plan plan_f16(const gemm::F16In& a) {
   p.route = gemm::Route::VitF16;
   p.shape = gemm::shape_of(a.n);
   gemm::F16Params& f = p.f16;
-  // (more than 8 rows: one to eight of them leave the DPAS's other rows idle and gain nothing from a pass of their own)
-  if (a.n > 8 && a.K % 16 == 0 && a.N % 16 == 0 && f16x_ok()) {
+  if (a.packed) {  // (decided where the weights were made, f16_weight; vit_gemm_x takes any count of rows)
     f.lanes = f16x_lanes();
     f.rows = 64;
     p.why = "vit_gemm_x";
@@ -46,6 +45,18 @@ gemm::Plan plan_f16(const gemm::F16In& a) {
     f.rows = 16;
   }
   return p;
+}
+// An encoder's f16 weights on the GPU from its values v [N][K]: plain rows, or where vit_gemm_x runs the same bytes in
+// the order its DPAS takes them, [N / lanes][K / 16][8 pairs][lanes][2], and packed set for F16In
+cl_mem f16_weight(const std::vector<float>& v, int N, int K, bool& packed) {
+  std::vector<uint16_t> h(v.size());
+  packed = K % 16 == 0 && N % 16 == 0 && f16x_ok();
+  if (!packed) {
+    for (size_t i = 0; i < v.size(); ++i) h[i] = f32_to_fp16(v[i]);
+  } else {
+    gemm::pack_f16(h.data(), N, K, f16x_lanes(), [&](size_t i) { return f32_to_fp16(v[i]); });
+  }
+  return buf(h.size() * 2, h.data());
 }
 void mm_f16(const char* name, const gemm::F16In& a, const gemm::F16Params& f) {
   int ld = a.lda, K = a.K, lc = a.ldc, co = a.c_off, ac = a.acc ? 1 : 0;
@@ -98,12 +109,13 @@ cl_mem f16x_p_ = nullptr, f16x_rs_ = nullptr;  // (vit_pack_x's rows in f16 and 
 size_t f16x_cap_ = 0;
 int f16x_lanes() const {
   static const int env = getenv("ARC_VIT_XMX_LANES") ? atoi(getenv("ARC_VIT_XMX_LANES")) : 0;
-  return vit_xmx_mode() == 2 && (env == 8 || env == 16) ? env : cl_.xmx && cl_.sg8 ? 8 : 16;
+  const bool emu = vit_xmx_mode() == 2 || vit_attn_xmx_mode() == 2;
+  return emu && (env == 8 || env == 16) ? env : cl_.xmx && cl_.sg8 ? 8 : 16;
 }
 cl_kernel f16x_kernel(const char* name, const gemm::F16Params& f) {
   // (64 rows fit 128 registers on every XMX kind without a spill: ocloc 26.40; the emulation takes 256)
   const bool emu = vit_xmx_mode() == 2;
-  return kernel("vitx", std::string(emu ? "-cl-intel-256-GRF-per-thread -DTILE_EMU " : "") + "-DVX_LANES=" +
+  return kernel("vitx", std::string(emu ? "-cl-intel-256-GRF-per-thread -DTILE_EMU " : "") + "-DVX_PACKED -DVX_LANES=" +
                             std::to_string(f.lanes) + " -DVX_TM=" + std::to_string(f.rows), name);
 }
 // vit_gemm_x may run here: wanted, and its first-use check passed. The check, once a device: a product of random rows
@@ -120,11 +132,10 @@ bool f16x_ok() {
   return it->second;
 }
 bool f16x_check() {
-  zrt::LaunchReal real_;  // (run for real under runz --spill-dry: the check comes at the kernel's first use)
   const int K = 1152, N = 48, n = 75, M = 80, ldc = 64, off = 16;
   uint32_t seed = 90121;
   const auto rnd = [&] { return (float)((seed = seed * 1664525u + 1013904223u) >> 8) / 8388608.0f - 1.0f; };
-  std::vector<float> A((size_t)M * K), C((size_t)M * ldc), out[2];
+  std::vector<float> A((size_t)M * K), C((size_t)M * ldc);
   std::vector<uint16_t> W((size_t)N * K);
   for (int m = 0; m < M; ++m)
     for (int k = 0; k < K; ++k) A[(size_t)m * K + k] = m == 7 ? 0.0f : rnd() * std::ldexp(1.0f, m % 40 - 20);
@@ -134,26 +145,48 @@ bool f16x_check() {
   }
   for (int m = 0; m < M; ++m)
     for (int c = 0; c < ldc; ++c) C[(size_t)m * ldc + c] = m == 7 ? 1.0f : std::ldexp(rnd(), m % 40 - 20);
+  gemm::F16In a;
+  a.lda = K, a.K = K, a.N = N, a.ldc = ldc, a.c_off = off, a.M = M, a.n = n;
+  cl_mem w[2] = {};
+  return enc_x_check("f16 products", "vit_gemm_x", "vit_gemm_f16", C, ldc, n, off, 2,
+                     [&](int round, bool x, cl_mem out, const auto& mk) {
+    if (!a.A) {
+      std::vector<uint16_t> Wp(W.size());
+      gemm::pack_f16(Wp.data(), N, K, f16x_lanes(), [&](size_t i) { return W[i]; });
+      a.A = mk(A.data(), A.size() * 4), w[0] = mk(W.data(), W.size() * 2), w[1] = mk(Wp.data(), Wp.size() * 2);
+    }
+    a.w = w[x], a.packed = x;
+    a.C = out, a.acc = round == 1;
+    gemm::F16Params f;
+    if (x) f.lanes = f16x_lanes(), f.rows = 64;
+    mm_f16("vit_gemm_check", a, f);
+  });
+}
+// The first-use check of an encoder's XMX kernel (kern) against the one it replaces (base): launch(round, x, out, mk)
+// runs either (x: kern) into out, which starts as C ([rows][ldc]); mk makes a buffer freed with the check. Each of the
+// first n rows may differ by 0.5 % of its size from column off on; everything else must hold the same bits. One log
+// line either way; false: keep base
+template <class Fn>
+bool enc_x_check(const char* what, const char* kern, const char* base, const std::vector<float>& C, int ldc, int n,
+                 int off, int rounds, Fn&& launch) {
+  zrt::LaunchReal real_;  // (run for real under runz --spill-dry: the check comes at the kernel's first use)
   std::vector<cl_mem> bufs;
   const auto mk = [&](const void* p, size_t bytes) { bufs.push_back(buf(bytes, p)); return bufs.back(); };
   struct Soft { bool& f; bool was; ~Soft() { f = was; } } soft{cl_.soft_fail, cl_.soft_fail};
   cl_.soft_fail = true;
+  const int M = (int)(C.size() / ldc);
+  std::vector<float> out[2];
   double worst = 0;
   std::string err;
   try {
-    const cl_mem bA = mk(A.data(), A.size() * 4), bW = mk(W.data(), W.size() * 2);
-    for (const bool acc : {false, true}) {
+    for (int round = 0; round < rounds; ++round) {
       for (int x = 0; x < 2; ++x) {
-        gemm::F16In a;
-        a.A = bA, a.lda = K, a.w = bW, a.K = K, a.N = N, a.C = mk(C.data(), C.size() * 4), a.ldc = ldc, a.c_off = off;
-        a.acc = acc, a.M = M, a.n = n;
-        gemm::F16Params f;
-        if (x) f.lanes = f16x_lanes(), f.rows = 64;
-        mm_f16("vit_gemm_check", a, f);
+        const cl_mem o = mk(C.data(), C.size() * 4);
+        launch(round, x == 1, o, mk);
         out[x].resize(C.size());
-        CL_CHECK(clEnqueueReadBuffer(cl_.queue, a.C, CL_TRUE, 0, C.size() * 4, out[x].data(), 0, nullptr, nullptr));
+        CL_CHECK(clEnqueueReadBuffer(cl_.queue, o, CL_TRUE, 0, C.size() * 4, out[x].data(), 0, nullptr, nullptr));
       }
-      for (int m = 0; m < M; ++m) {  // (each row against its own size; what neither may write: the same bits)
+      for (int m = 0; m < M; ++m) {
         double ss = 0, d = 0;
         for (int c = 0; c < ldc; ++c) {
           const float a = out[0][(size_t)m * ldc + c], b = out[1][(size_t)m * ldc + c];
@@ -164,7 +197,7 @@ bool f16x_check() {
           ss += (double)a * a;
           d = std::isfinite(b) ? std::max(d, std::fabs((double)a - b)) : INFINITY;
         }
-        if (d > 0) worst = std::max(worst, ss > 0 ? d / std::sqrt(ss / N) : INFINITY);
+        if (d > 0) worst = std::max(worst, ss > 0 ? d / std::sqrt(ss / (ldc - off)) : INFINITY);
       }
     }
   } catch (const zrt::GpuWaitError&) {
@@ -176,11 +209,11 @@ bool f16x_check() {
   for (cl_mem& m : bufs) free_buf(m);
   const bool ok = err.empty() && worst < 5e-3;
   if (ok)
-    LOG_INF("inferzero: the encoders' f16 products on XMX (vit_gemm_x, %d lanes): %.1e of a row's size from "
-            "vit_gemm_f16\n", f16x_lanes(), worst);
+    LOG_INF("inferzero: the encoders' %s on XMX (%s, %d lanes): within %.1e of a row's size of %s\n", what, kern,
+            f16x_lanes(), worst, base);
   else
-    zlog::eprintf("inferzero: the encoders' f16 products on XMX (vit_gemm_x) %s: vit_gemm_f16 kept (please report)\n",
+    zlog::eprintf("inferzero: the encoders' %s on XMX (%s) %s: %s kept (please report)\n", what, kern,
                   err.empty() ? ("differ by " + std::to_string(worst) + " of a row's size").c_str()
-                              : ("do not run (" + err + ")").c_str());
+                              : ("do not run (" + err + ")").c_str(), base);
   return ok;
 }

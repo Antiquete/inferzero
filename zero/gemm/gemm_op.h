@@ -52,6 +52,7 @@ enum class Route : int {
   AttnFxq,      // attn_fxq (attn_fxq.cl): attn_fx with the sparse masks of Qwen4 / Flash Next's fast mode (opt-in)
   AttnFa,       // attn_fa: the float attention (Qwen4 / Flash Next precise, -DFA_QSA)
   AttnDec,      // up to 8 rows: attn_decode / attn_split / attn_dsplit + attn_combine
+  VitAttn,      // the vision / audio encoders' attention: ops_vit.cl vit_attn_rows, vit_x.cl vit_attn_x (XMX)
   Count
 };
 inline const char* route_name(Route r) {
@@ -79,6 +80,7 @@ inline const char* route_name(Route r) {
     case Route::AttnFxq: return "attn_fxq";
     case Route::AttnFa: return "attn_fa";
     case Route::AttnDec: return "attn_dec";
+    case Route::VitAttn: return "vit_attn";
     default: return "?";
   }
 }
@@ -161,7 +163,8 @@ struct F32Params {
 struct F16In {
   cl_mem A = nullptr;  // the f32 input rows and their stride
   int lda = 0;
-  cl_mem w = nullptr;  // the f16 rows [N][K]
+  cl_mem w = nullptr;  // the f16 rows [N][K], or laid out for vit_gemm_x (Engine::f16_weight says which)
+  bool packed = false;
   int K = 0, N = 0;
   cl_mem C = nullptr;  // the output, its row stride and the first column written
   int ldc = 0, c_off = 0;
@@ -172,6 +175,18 @@ struct F16Params {
   int lanes = 0;        // 0 vit_gemm_f16; 16 / 8 vit_gemm_x with sub-groups of that many lanes
   int rows = 16;        // rows a sub-group
   int wgy = 8;          // row tiles a work-group, halved until it divides theirs
+};
+
+// The encoders' attention (zero/gemm/strategies/vit_attn.h): out[m][h * hd + d] over n rows that all see each other
+struct VitAttnIn {
+  // f16 [nh][Mp][hd], q scaled; 64 bytes of room past the last row. The XMX form rewrites rows 0 .. n - 1 of k and v
+  cl_mem q = nullptr, k = nullptr, v = nullptr;
+  cl_mem out = nullptr;                          // f32
+  int n = 0, Mp = 0, nh = 0, hd = 64;            // the valid and the padded rows, the heads and their dims
+  int keys = 4;                                  // vit_attn_rows's keys a softmax step: 4 or 8
+};
+struct VitAttnParams {
+  int lanes = 0;  // 0 vit_attn_rows; 16 / 8 vit_attn_x with sub-groups of that many lanes
 };
 
 // A MoE layer's experts over one chunk (design-qwen4 item 3, ExpertTiles; zero/gemm/strategies/expert.h): the
@@ -230,6 +245,7 @@ struct Plan {
   TileParams tile;
   F32Params f32;
   F16Params f16;
+  VitAttnParams vit_attn;
   ExpertParams ex;
 };
 

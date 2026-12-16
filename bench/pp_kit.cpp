@@ -1,5 +1,5 @@
-// Four questions about a long prompt on a discrete card, answered in a few minutes without a model (QUEUE: Qwen4's
-// prompt on one B70). Synthetic data; every form is checked before it is timed.
+// Questions about a long prompt or a picture on a card with XMX, answered in a few minutes without a model (QUEUE:
+// Qwen4's prompt on one B70, the encoders on XMX). Synthetic data; every form is checked before it is timed.
 //   gdn   the DeltaNet of a prompt chunk: gdn_recur (the engine's) against zero/kernels/gdn_ahead.cl, whose small
 //         products are made ahead in launches of their own. Both against the rule in double on the CPU
 //   moe   a layer's gate experts on XMX: gemm.cl's 16-slot tiles (the engine's) against tiles of 16 / 32 / 64 slots
@@ -8,9 +8,13 @@
 //         activation (situ) costs, as it is and with native_exp
 //   attn  the fast mode's sparse attention (QSA): attn_q8 (the engine's) against its XMX sums and against attn_fx with
 //         the mask (zero/kernels/attn_fxq.cl), on masks shaped like the model's
-// usage: pp_kit [gdn|moe|ink|attn|all]   from the repository's (or the package's) root: it reads zero/kernels and bench
+//   vit   the image encoders' product and attention: the engine's kernels against the XMX ones (zero/kernels/vit_x.cl)
+//         with plain and packed operands. The one part that runs on 8-lane XMX too (Alchemist, the Arc 140T)
+// usage: pp_kit [gdn|moe|ink|attn|vit|all]   from the repository's (or the package's) root: it reads
+// zero/kernels and bench
 // env: PK_T (tokens of the DeltaNet's chunk, 8192), PK_ITERS (timed passes, 12), PK_EMU=1 (no XMX: DPAS emulated, the
-//      check alone means anything), PK_SG16=1 (the kernels of a GPU without 8-lane sub-groups)
+//      check alone means anything), PK_SG16=1 (the kernels of a GPU without 8-lane sub-groups),
+//      PK_SG8=1 (with PK_EMU: vit at 8 lanes)
 #include "../src/clrt.h"
 #include <algorithm>
 #include <cmath>
@@ -201,11 +205,12 @@ static bool gdn_part(ClRt& cl, bool emu) {
 #include "pp_kit_moe.h"
 #include "pp_kit_ink.h"
 #include "pp_kit_attn.h"
+#include "pp_kit_vit.h"
 
 int main(int argc, char** argv) {
   const std::string what = argc > 1 ? argv[1] : "all";
-  if (what != "gdn" && what != "moe" && what != "ink" && what != "attn" && what != "all") {
-    printf("usage: pp_kit [gdn|moe|ink|attn|all]\n"
+  if (what != "gdn" && what != "moe" && what != "ink" && what != "attn" && what != "vit" && what != "all") {
+    printf("usage: pp_kit [gdn|moe|ink|attn|vit|all]\n"
            "It takes the first Intel GPU; ZE_AFFINITY_MASK=N takes another (a number with no GPU ends in a crash of "
            "the driver)\n");
     return 2;
@@ -220,18 +225,20 @@ int main(int argc, char** argv) {
   size_t least = 64;
   for (size_t i = 0; i < got / sizeof(size_t); ++i) least = std::min(least, sizes[i]);
   // (DPAS at 16 lanes: the B-series and Xe3. Where 8-lane sub-groups exist, it takes those: other kernels)
-  const bool xmx16 = strstr(ext, "cl_intel_subgroup_matrix_multiply_accumulate") && least >= 16;
+  const bool xmx = strstr(ext, "cl_intel_subgroup_matrix_multiply_accumulate"), xmx16 = xmx && least >= 16;
   const bool emu = env("PK_EMU", 0) != 0;
-  if (!xmx16 && !emu) {
-    printf("this GPU has no 16-lane XMX: nothing to measure here (PK_EMU=1: the checks alone)\n");
+  if (!xmx16 && !emu && (!xmx || (what != "vit" && what != "all"))) {
+    printf("this GPU has no %sXMX: nothing to measure here (PK_EMU=1: the checks alone)\n", xmx ? "16-lane " : "");
     return 0;
   }
   if (emu) printf("DPAS emulated (PK_EMU=1): the checks count, the times don't\n");
   bool ok = true;
-  if (what == "gdn" || what == "all") ok = gdn_part(cl, emu) && ok;
-  if (what == "moe" || what == "all") ok = moe_part(cl, emu) && ok;
-  if (what == "ink" || what == "all") ok = ink_part(cl, emu) && ok;
-  if (what == "attn" || what == "all") ok = attn_part(cl, emu) && ok;
+  const bool all = what == "all" && (xmx16 || emu);
+  if (what == "gdn" || all) ok = gdn_part(cl, emu) && ok;
+  if (what == "moe" || all) ok = moe_part(cl, emu) && ok;
+  if (what == "ink" || all) ok = ink_part(cl, emu) && ok;
+  if (what == "attn" || all) ok = attn_part(cl, emu) && ok;
+  if (what == "vit" || what == "all") ok = vit_part(cl, emu, emu ? env("PK_SG8", 0) != 0 : !xmx16) && ok;
   printf("\npp_kit: %s\n", ok ? "done, every check ok" : "done, SOMETHING FAILED, see above");
   return ok ? 0 : 1;
 }

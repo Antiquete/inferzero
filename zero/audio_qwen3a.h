@@ -106,6 +106,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
   Engine& e_;
   struct FW {  // an f16 weight [N][K] on the GPU, or (i8_) Q8_0 rows with K padded to whole superblocks
     cl_mem w = nullptr;
+    bool packed = false;  // (f16 laid out for XMX: Engine::f16_weight)
     int N = 0, K = 0;
     GpuWeight q8;
   };
@@ -156,10 +157,8 @@ class AudioQwen3A : public GemmaAudioEncoder {
       q2_kp_ = std::max(q2_kp_, Kp);
       return w;
     }
-    std::vector<uint16_t> h(v.size());
-    for (size_t i = 0; i < v.size(); ++i) h[i] = f32_to_fp16(v[i]);
     FW w;
-    w.w = e_.buf(h.size() * 2, h.data());
+    w.w = e_.f16_weight(v, N, K, w.packed);
     w.N = N;
     w.K = K;
     return w;
@@ -365,15 +364,13 @@ class AudioQwen3A : public GemmaAudioEncoder {
         e_.run("q3a_heads", k, 2, g, nullptr);
       }
       // (non-causal attention inside each window: one launch per window, its rows from wstart)
-      cl_kernel ka = kern("vit_attn_rows", "-cl-intel-256-GRF-per-thread -DHD=" + std::to_string(hd));
       for (size_t w = 0; w < wtok.size(); ++w) {
         const int m0 = wstart[w];
-        int n = wtok[w], mp = Mp, nh = n_head;
-        set_args(ka, 0, e_.from(q_, (size_t)m0 * hd * 2), e_.from(k_, (size_t)m0 * hd * 2), e_.from(v_, (size_t)m0 * hd * 2),
-                 n, mp, nh, e_.from(o_, (size_t)m0 * E * 4));
-        const size_t rows = 32;  // (4 sub-groups of 8 query rows)
-        size_t g[2] = {((size_t)n + rows - 1) / rows * rows, (size_t)n_head}, lw[2] = {rows, 1};
-        e_.run("q3a_attn", ka, 2, g, lw);
+        const size_t o = (size_t)m0 * hd * 2;
+        gemm::VitAttnIn a;
+        a.q = e_.from(q_, o), a.k = e_.from(k_, o), a.v = e_.from(v_, o), a.out = e_.from(o_, (size_t)m0 * E * 4);
+        a.n = wtok[w], a.Mp = Mp, a.nh = n_head, a.hd = hd;
+        e_.vit_attention("q3a_attn", a);  // (the shared layer, zero/gemm/strategies/vit_attn.h)
       }
       gemm(o_, E, l.out, x_, E, 0, true, Mp, N);
       add(x_, E, l.out_b, N);
@@ -449,7 +446,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
       return;
     }
     gemm::F16In a;
-    a.A = A, a.lda = lda, a.w = w.w, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
+    a.A = A, a.lda = lda, a.w = w.w, a.packed = w.packed, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
     a.acc = acc, a.M = M, a.n = n;
     e_.linear_f16("q3a_gemm", a);  // (the shared layer's f16 strategy, zero/gemm/strategies/f16.h)
   }

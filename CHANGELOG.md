@@ -18,9 +18,12 @@
   - The output is not bit for bit the same. The engine compares the new form with the old one before its first use and
     keeps the old one if they differ.
   - Without the switch, and on GPUs without XMX, nothing changes.
-- `ARC_VGDEFS`, `ARC_VCG` and `ARC_VWGY`, old test switches of the Qwen image encoder, are gone. So are
-  `ARC_INK_ATTN_PS`, `ARC_INK_ATTN_QB`, `ARC_INK_ATTN_QB_ROWS` and `ARC_INK_ATTN_QB_QPS`: two test forms of Inkling 2's
-  prompt attention that were slower than the default.
+- **Their attention has an XMX form of its own: `ARC_VIT_ATTN_XMX=1`** (off by default), for every Qwen image and audio
+  encoder and Gemma 4's image encoder, the dense models' included. The same check, and the same fallback.
+- **`pp_kit vit` times both without a model or a picture**, against the kernels in use today. It also runs on Alchemist
+  and the Arc 140T.
+- **The packages now hold `vision_testz`**, which times an image encoder on a picture: `vision_testz model.gguf
+  mmproj.gguf picture.png`, with `ARC_PROF=1` per kernel.
 - **Fixed: `/v1/messages` ignored a request for a JSON answer** (`output_config.format`, Anthropic's structured outputs)
   without saying so. The answer is now held to the schema, as `response_format` does for the OpenAI API.
   - A schema keyword the server cannot enforce, another format, or a schema together with tools is refused with a
@@ -33,6 +36,9 @@
 - **`pp_kit ink` times the DP4a form of Inkling 2's experts at 128 registers too, and in the down projection.** On a
   Pro B70 DP4a was the faster form in some gate kernels (#122), and only its 256-register form was timed. Nothing in the
   engine changes.
+- `ARC_VGDEFS`, `ARC_VCG`, `ARC_VWGY`, `ARC_ARDEFS` and `ARC_ARSG`, old test switches of the Qwen encoders, are gone. So
+  are `ARC_INK_ATTN_PS`, `ARC_INK_ATTN_QB`, `ARC_INK_ATTN_QB_ROWS` and `ARC_INK_ATTN_QB_QPS`: two test forms of Inkling
+  2's prompt attention that were slower than the default.
 
 ## 2026-12-16: released as 2026.12.16.05
 

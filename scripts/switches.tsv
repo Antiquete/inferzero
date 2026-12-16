@@ -5,9 +5,7 @@ ARC_140T	the wide-tile XMX GEMM and the GPU kind	yes	sweep,kind	catalog + tuner
 ARC_140T_BIG	the wide-tile XMX GEMM and the GPU kind	yes	kind	catalog + tuner
 ARC_140T_MIN	the wide-tile XMX GEMM and the GPU kind	yes	docs	catalog + tuner
 ARC_140T_RES	the wide-tile XMX GEMM and the GPU kind	yes	user,best,sweep	stays: a user option
-ARC_ARDEFS	the wide-tile XMX GEMM and the GPU kind	yes	docs	retire
 ARC_ARG_CACHE	command submission	no	docs	registry row
-ARC_ARSG	the wide-tile XMX GEMM and the GPU kind	yes	docs	retire
 ARC_ASR_Q2	the encoders (vision, audio, speech)	yes	docs	registry row
 ARC_ATTN_DEC_GRF	attention	yes	sweep,kind	catalog + tuner
 ARC_ATTN_DEC_KW8	attention	yes	kind	catalog + tuner
@@ -396,6 +394,7 @@ ARC_VIS_LM	tests	no	userdoc	stays: a documented diagnostic
 ARC_VIS_LM_FORCE	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_STATE	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_TEXT	tests	no	none	stays hidden: test / log / profile
+ARC_VIT_ATTN_XMX	the encoders (vision, audio, speech)	yes	kind	opt-in (GPUs with XMX): each kind to measure, then its default (KindEntry::vit_attn_xmx)
 ARC_VIT_F32	the encoders (vision, audio, speech)	yes	docs	registry row
 ARC_VIT_Q2	the encoders (vision, audio, speech)	yes	kind	registry row
 ARC_VIT_XMX	the encoders (vision, audio, speech)	yes	kind	opt-in (GPUs with XMX): each kind to measure, then its default (KindEntry::vit_xmx)
