@@ -80,6 +80,107 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the encoders' f16 products on the shared GEMM layer, with an XMX form (`ARC_VIT_XMX=1`, opt-in)**
+  (`zero/gemm/strategies/f16.h`, `zero/kernels/vit_x.cl`, `zero/vision_qwen3vl.h`, `zero/vision_gemma4v.h`,
+  `zero/audio_gemma4a.h`, `zero/audio_qwen3a.h`):
+  - Before: each image and audio encoder launched `vit_gemm_f16` by itself, f32 multiply-adds on every GPU.
+  - After: one strategy, `f16_encoder`, launches it for all of them. With `ARC_VIT_XMX=1` the product runs as f16
+    DPAS: each input row is scaled by a power of two and rounded to f16, the weights stay the file's f16 values and the
+    sums stay f32.
+  - Off, the output is the same bit for bit as before: a 1,980-token picture and 32 forced tokens on the Qwen3.5 9B
+    (int8 and f16 encoder), Qwen4 and the Qwen3.6 35B, the 9B on 2 and 3 simulated GPUs and by layers, and tiny Gemma 4
+    encoders (64 and 72).
+  - On, with the DPAS emulated (`ARC_VIT_XMX=2`), the same picture against the form without XMX, 32 tokens:
+
+    | Model | encoder rows apart (all / worst row) | KL mean / max | the same top token |
+    |---|---:|---:|---:|
+    | Qwen3.5 9B, `ARC_VIT_Q2=0` | 4.2e-3 / 7.8e-2 | 0.0010 / 0.0066 | 32 of 32 |
+    | Qwen3.6 35B | 5.1e-3 / 8.4e-2 | 0.0044 / 0.0484 | 32 of 32 |
+    | Qwen4 35B | 2.7e-3 / 6.7e-2 | 0.0090 / 0.0751 | 32 of 32 |
+
+    The difference is the rounding of the inputs and nothing else: the old kernel given the same rounded inputs has the
+    same bits in all 1,980 rows. These encoders magnify small changes: inputs cut to 20 bits already move single rows by
+    up to 1-2 %.
+  - Not run on real XMX units, whose sums come in another order than the emulation's, and not timed on any card.
+  - Memory: none with it off; on, one buffer for the rounded rows, as large as the largest input matrix in f16.
+- **2026-12-16, Inkling 2's small prompt steps with one 16-lane sub-group a row (`ARC_INK_SG`)**
+  (`zero/kernels/ops_inkling.cl` `-DINK_SGF`, `zero/engine_inkling.h`), bit for bit:
+  - Bits: 1 the row clips and the K / V store (`ink_rows_kv_sg`), 2 the controllers' gates (`ink_ctrl_fused_sg`).
+    Default 3 on Xe-LPG (Meteor Lake, Arrow Lake without XMX), 0 elsewhere until measured.
+  - Core Ultra 5 125H, Inkling 2 Mini UD-IQ4_XS, `--bench-pp 2048`, 0 / 3 / 3 / 0 / 0 / 3, three passes a run:
+
+    | | 0 | 3 |
+    |---|---:|---:|
+    | tok/s, each run's passes | 245-251, 274-276, 253-255 | 290-293, 297-300, 292-298 |
+    | `ink_ctrl_fused`, ms a prompt | 628, 617, 641 | 155, 156, 152 |
+    | `ink_rows_kv`, ms a prompt | 183, 137, 137 | 74, 66, 65 |
+
+    The two kernels save 540-610 ms of 7.4-8.3 s; the rest of the difference between the runs is the laptop's own swing.
+  - The same form for the depth mixes (`ink_mix`) was slower, 264 -> 303-355 ms, and was taken out again.
+  - Output: the logits of a 480-token and a 4,096-token prompt equal the old form's bit for bit, on this laptop's
+    compiler only; another GPU's compiler may fuse an addition the kernels keep apart. No extra memory.
+- **2026-12-16, the fast mode's sparse prompt attention as flash attention (`qfx`): the default for Qwen4 on the
+  B-series** (`zero/gemm/kind_defaults.h` `KindAttn::qfx`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:
+  - Speed, Qwen4 35B-A3B in fast mode, `--bench-pp`, release 2026.12.16.03 or its code, 0 / 1 / 1 / 0, tok/s:
+
+    | card | prompt | qfx=0 | qfx=1 | |
+    |---|---:|---:|---:|---:|
+    | Pro B60, Linux (#121) | 4,096 | 2,566.6 | 2,620.6 | +2.1 % |
+    | | 16,384 | 2,284.9 | 2,428.3 | +6.3 % |
+    | Pro B70, Windows (#122) | 4,096 | 3,850.4 | 3,948.3 | +2.5 % |
+    | | 16,384 | 3,541.7 | 3,727.8 | +5.3 % |
+
+  - Was the lower top-token agreement of the opt-in's entry (below) real? Two new texts of 4,096 tokens, a document and
+    a web page, the last 2,048 positions of each, the laptop with DPAS emulated. Off and on in four shapes: chunks of
+    4,096 and 2,048, each without and with `ARC_GDN_CHUNK=1`, the control (off, the two chunk sizes are bit for bit the
+    same, so two runs that differ). The change in points, near-ties left out, with a 95 % interval from blocks of 64
+    positions, 10,000 resamples:
+
+    | | top token | KL mean |
+    |---|---:|---:|
+    | off -> on, the four shapes together | -0.09 [-0.50, +0.32] | +0.00015 [-0.00068, +0.00096] |
+    | off -> off, the control | -0.51 [-1.07, +0.05] | +0.00052 [-0.00098, +0.00193] |
+    | the opt-in's two texts (1,024 positions), off -> on | -0.74 [-1.42, -0.10] | -0.00048 [-0.00167, +0.00052] |
+
+    The last row's texts are those that raised the question; the loss does not repeat on the new ones.
+  - KL mean, off -> on: the document 0.0187 / 0.0187 / 0.0186 / 0.0186 -> 0.0192 / 0.0192 / 0.0189 / 0.0187; the web
+    page 0.0089 / 0.0089 / 0.0100 / 0.0100 -> 0.0090 / 0.0093 / 0.0092 / 0.0102.
+  - KL maximum, off -> on: the document 1.65 -> 1.15, 1.65 -> 0.67, 1.21 -> 1.53, 1.21 -> 0.82; the web page 0.69 ->
+    0.67, 0.69 -> 0.76, 0.78 -> 0.78, 0.78 -> 1.97. The highest run with it on (1.97) is above the highest with it off
+    (1.65).
+    - The 1.97 is position 2,356 of the web page. Its KL in the four runs with it on: 0.04, 0.55, 0.05, 1.97; off: 0.02,
+      0.02, 0.05, 0.05.
+    - The 1.53 is position 3,315 of the document: on 0.45, 0.63, 1.53, 0.15; off 0.84, 0.84, 1.21, 1.21.
+    - Two runs a side: one position above 0.5 with it on and under 0.1 off, and one the other way round.
+  - Server, emulated: prompts of 4,806 and 9,367 tokens sent at once to two slots give the same 120 tokens as each alone.
+    Splits, simulated, the last token of a 4,096-token prompt against one GPU with the same switch: by layer bit for
+    bit; by tensor over 2 / 3 GPUs KL 0.0040 / 0.0012 (with it off 0.0014 / 0.0002), the same tokens generated.
+  - The laptop's own output with the new default is bit for bit 2026.12.16.03's, fast and precise.
+  - Not for Flash Next, whose KL was not run, and not on other kinds with 16-lane XMX, which have not timed it (the
+    B390, Lunar Lake, a Max): `ARC_ATTN_PLAN=qfx=1` there. `qfx=0` is the way back. VRAM unchanged.
+- **2026-12-16, Inkling 2's expert tiles on the B-series: the registers by form, spill or not** (`zero/gemm/kind_defaults.h`
+  `moe_tiles_spill_ok`, `zero/gemm/layer.h` `xmx_fits128`, `zero/clrt.h` `grf128_measured`), bit for bit:
+  - Before: the tiles of QTYPE 8 (IQ4_NL, Q5_0, Q8_0, Q2_0) and 100 (IQ1_S, IQ2_S, IQ2_XS, ...) at 256 registers, and
+    the rebuild on spill (`ARC_SPILL_REBUILD`) put any tile that spilled there.
+  - After: QTYPE 8 at 128, gate / up and down; QTYPE 100 at 128 in gate / up, its down at 256 as before. These two stay
+    at 128 where they spill. QTYPE 101 was at 128 already.
+  - Timed by owners with release 2026.12.16.03, pp4096, the default against `ARC_MOE_GRF=128` / `=256`. The new default
+    itself, release 2026.12.16.04 on that B70 (A B B A): 2,057 tok/s against 1,290 with `ARC_MOE_GRF=256`:
+
+    | card, file | | default | 128 | 256 |
+    |---|---|---:|---:|---:|
+    | Pro B70, Windows, IQ4_NL (#122) | tok/s | 1,290.5 | 2,050.2 | |
+    | | gate / up | 1,302 ms | 539 ms | |
+    | | down | 643.6 ms | 239.5 ms | |
+    | Pro B60, Linux, GSQ-RCO IQ3_S (#121) | tok/s | 1,316.8 | 1,359.2 | 1,233.1 |
+    | | gate / up | 866 ms | 763 ms | 1,078 ms |
+    | | down | 293 ms | 305 ms | 293 ms |
+
+  - The spills at 128: QTYPE 8 4,544 bytes a thread on the B70, none on the B60; QTYPE 100 896 (1,152 with situ).
+  - The B60's down is QTYPE 8 in all 24 layers (IQ4_NL and Q2_0), so it pays those 12 ms, 0.4 % of its prompt. Card or
+    driver, the runs do not say; one default for both, because the other choice costs a B70 404 ms.
+  - Other models run QTYPE 100 too (the 35B, Flash Next's gate / up) and were not timed at 128: they keep 256. QTYPE 8
+    tiles are Inkling's alone. Other GPU kinds unchanged. No extra memory.
 - **2026-12-16, the fast mode's sparse prompt attention as flash attention in the engine, opt-in
   (`ARC_ATTN_PLAN=qfx=1`)** (`zero/kernels/attn_fxq.cl`, the form `pp_kit attn` timed; `zero/xe2/engine_xe2.h`
   `attnfxq_kernel`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:

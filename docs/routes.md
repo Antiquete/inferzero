@@ -14,7 +14,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `asr.cl` | `q3a_pos` | Phase 3: encoders | stays Qwen3-ASR's own kernel | contributor with Qwen3-ASR | old default |
 | `attn_fx.cl` | `attn_fx` | Phase 2 (discrete) | attention on XMX, stays its own kernel | contributors, golden at depth | old default |
 | `attn_fx16.cl` | `attn_fx16` | Phase 2 (discrete) | attention on XMX, stays its own kernel | contributors, golden at depth | old default |
-| `attn_fxq.cl` | `attn_fxq` | Phase 2 (discrete) | opt-in (`ARC_ATTN_PLAN=qfx=1`): the fast mode's sparse prompt attention on XMX, stays its own kernel | contributors, KL against f32; golden Qwen4 with it off | old default |
+| `attn_fxq.cl` | `attn_fxq` | Phase 2 (discrete) | `ARC_ATTN_PLAN=qfx=1` / `0`, the default on the B-series for Qwen4: the fast mode's sparse prompt attention on XMX, stays its own kernel | contributors, KL against f32; golden Qwen4 with it off | both |
 | `decode.cl` | `amax_probe` | Phase 2 | stays: the start check of the head's argmax (engine_compact.h amax_selfcheck); the argmax itself becomes the head GEMV's epilogue | golden, runz --sample-check | old default |
 | `decode.cl` | `decode_w8_sb` | Phase 2 (dense), item 7 (experts) | the weight loaders (W8 / H8 forms) | golden, gemm_check | old default |
 | `decode.cl` | `decode_w8_sl` | Phase 2 (dense), item 7 (experts) | the weight loaders (W8 / H8 forms) | golden, gemm_check | old default |
@@ -183,6 +183,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops_inkling.cl` | `ink_ctrl_fused` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_ctrl_fused3` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_ctrl_fused_t` | item 7 (Inkling) | opt-in (`ARC_INK_CTRL_TILE=1`; `=RTxRE` its rows and outputs a work-item, by kind: 6 x 4 on the B-series, 8 x 3 on Alchemist and Meteor Lake, else 8 x 2): the controller's gates for prompt chunks as a tiled product, the same values bit for bit; the default once a hash check shows it | golden Inkling with it on and off (bit for bit) | old default |
+| `ops_inkling.cl` | `ink_ctrl_fused_sg` | item 7 (Inkling) | `ink_ctrl_fused` for prompt chunks, the sums in registers (`ARC_INK_SG`) | golden Inkling | both |
 | `ops_inkling.cl` | `ink_expert_mv` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_expert_sum` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_kv_store` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
@@ -202,6 +203,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops_inkling.cl` | `ink_route` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_rows` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_rows_kv` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
+| `ops_inkling.cl` | `ink_rows_kv_sg` | item 7 (Inkling) | `ink_rows_kv`, the sums in registers (`ARC_INK_SG`) | golden Inkling | both |
 | `ops_inkling.cl` | `ink_situ` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_take` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_vit.cl` | `a4_attn` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |

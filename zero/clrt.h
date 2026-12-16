@@ -294,6 +294,12 @@ inline bool grf128_asked(const std::string& name, const std::string& o) {
   if (name == "moe_rg") return rg;
   return h8 && opt_prefix(o, "-DHB=");  // (h8_grf's kernels: h8.cl's, the rotated decode and norms)
 }
+// The forms measured faster at 128 registers though they spill there: built at 128, they stay (the MoE expert tiles of
+// layouts 8 and 100 on XMX, which only gemm::moe_tiles_spill_ok's cards build at 128, zero/gemm/kind_defaults.h)
+inline bool grf128_measured(const std::string& name, const std::string& o) {
+  return name == "gemm" && opt_has(o, "-DMOE_TILES") && opt_has(o, "-DXMX") &&
+         (opt_has(o, "-DQTYPE=8") || opt_has(o, "-DQTYPE=100"));
+}
 // The rebuild on spill's second step, the narrower forms: a kernel that still spills with this driver at the register
 // file it ends with (256, or 128 where 256 was no better or does not exist) is built once more with a few defines that
 // keep fewer values live and change no sum's terms or order (bit for bit), and that build is used if it spills less.
@@ -1355,10 +1361,11 @@ inline bool video_budget(uint64_t& budget, uint64_t& usage, bool non_local = fal
 // device's LUID (a driver without the extension): the one Intel adapter with 1 GiB or more of memory of its own, if
 // there is only one (an iGPU's dedicated memory is a small carve-out); false otherwise, and on Linux
 // (2026-12-07, fix/xcache-budget, the Researcher's review)
-inline bool video_budget_this(uint64_t& budget, uint64_t& usage, std::string& name) {
+// non_local: the RAM the GPU maps instead, where WDDM moves a card's buffers to
+inline bool video_budget_this(uint64_t& budget, uint64_t& usage, std::string& name, bool non_local = false) {
   name.clear();
 #ifndef _WIN32
-  (void)budget, (void)usage;
+  (void)budget, (void)usage, (void)non_local;
   return false;
 #else
   uint8_t luid[8] = {};
@@ -1392,7 +1399,8 @@ inline bool video_budget_this(uint64_t& budget, uint64_t& usage, std::string& na
       const bool pick = have_luid ? memcmp(al, luid, 8) == 0 : card;
       DXGI_QUERY_VIDEO_MEMORY_INFO m{};
       if (pick && SUCCEEDED(a1->QueryInterface(__uuidof(IDXGIAdapter3), (void**)&a3))) {
-        if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &m))) {
+        const auto seg = non_local ? DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL : DXGI_MEMORY_SEGMENT_GROUP_LOCAL;
+        if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, seg, &m))) {
           budget = m.Budget;
           usage = m.CurrentUsage;
           char s[256] = "";
@@ -2945,7 +2953,8 @@ struct ClRt {
     const auto better = [&](uint32_t s) { return test ? s <= kp.spillMemSize : s < sp; };
     ZProg* cur = prog;
     // 1. at 128 registers: the build at 256
-    if (zrt::grf_of(prog->opts) == 128 && !zrt::grf_xe_lp() && !zrt::grf128_asked(k->name, prog->opts)) {
+    if (zrt::grf_of(prog->opts) == 128 && !zrt::grf_xe_lp() && !zrt::grf128_asked(k->name, prog->opts) &&
+        !zrt::grf128_measured(k->name, prog->opts)) {
       ZProg* a = nullptr;
       {
         std::lock_guard<std::mutex> g(mu);
