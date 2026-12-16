@@ -1,5 +1,6 @@
 // The model catalog (the Hugging Face cache and extra folders), DFlash2 drafters, --ctx auto, --list-models.
 #include <charconv>  // (std::from_chars: cached_ctx)
+#include "../src/ctx_row.h"
 // Included by tools/server.cpp only, at the place it was cut from (after class Server); not a header of its
 // own. Split out of tools/server.cpp unchanged on 2026-10-24 (QUEUE item 11).
 
@@ -835,7 +836,15 @@ struct AutoCtx {
   //  summary shows them, so the memory they take is never a surprise; the user, 2026-12-02: "user must be aware of this")
   double w8 = 0;
 };
-static bool cached_ctx(const std::string& key, AutoCtx& r) {
+static bool cached_ctx(const std::string& key, const EngineOptions& eo, AutoCtx& r) {
+  // (what a plan counts now, as Engine::device_mem: on a discrete card under Windows at most its WDDM budget. Compared
+  //  with the card's whole memory until 2026-12-16, so no row was ever used again where the budget is less)
+  double now = (double)device_global_mem();
+  uint64_t budget = 0, usage = 0;
+  std::string name;
+  const bool moves = eo.tp_size <= 1 && eo.pp_size <= 1 && Engine::wddm_budget(budget, usage, name) &&
+                     (double)budget < now;
+  if (moves) now = (double)budget;
   std::ifstream f(ctx_cache_file());
   std::string line;
   while (std::getline(f, line)) {
@@ -866,7 +875,7 @@ static bool cached_ctx(const std::string& key, AutoCtx& r) {
     //  kept free differ from now (the key holds both since m27; this check catches a row written otherwise). The probe
     //  stores keep = Engine::driver_slack(), one figure a process; a margin of its own per GPU kind or per split would
     //  have to go into the probe's mo.keep and into ctx_key's "|k" alike, or every --ctx auto there computes again)
-    if (r.dev > 0 && (std::fabs(r.dev - (double)device_global_mem()) > 1048576.0 ||
+    if (r.dev > 0 && (!ctx_row_holds(r.dev, now, moves) ||
                       std::fabs(r.keep - Engine::driver_slack()) > 1048576.0)) {
       r = AutoCtx();
       continue;
@@ -934,7 +943,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
   // (a layer split's auto VRAM shares: a stage's device_mem is its GPU's free VRAM, which other processes move, so a
   //  row remembered would come back wrong; ctx-auto.txt is neither read nor written)
   const bool dyn_pp = eo.pp_size > 1 && ClRt::use_sysman();
-  if (!dyn_pp && cached_ctx(key, r)) return r;
+  if (!dyn_pp && cached_ctx(key, eo, r)) return r;
   // (the model list's figures kept for the process too, the ones ctx-auto.txt does not remember included (a model
   //  that nearly fills the card): a rescan, run by a request naming a model the list does not have, repeated their dry
   //  loads each time, and the request waited for them; a benchmark saw tens of seconds of "prompt" now and then,

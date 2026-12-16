@@ -138,9 +138,12 @@
   // split model or a layer split's stage), from this GPU's adapter (zrt::video_budget_this: matched by LUID, or the
   // only card); false otherwise, and with ARC_WDDM_BUDGET=0 (the card's memory as before)
   bool wddm_room(uint64_t& budget, uint64_t& usage) const {
+    return !tp_on() && opt.pp_size <= 1 && wddm_budget(budget, usage, wddm_name_);
+  }
+  // (the same without an engine: --ctx auto's check of a remembered row, tools/server_catalog.h)
+  static bool wddm_budget(uint64_t& budget, uint64_t& usage, std::string& name) {
     static const bool on = !getenv("ARC_WDDM_BUDGET") || atoi(getenv("ARC_WDDM_BUDGET")) != 0;
-    if (!on || zrt::integrated() || tp_on() || opt.pp_size > 1) return false;
-    return zrt::video_budget_this(budget, usage, wddm_name_) && budget > 0;
+    return on && !zrt::integrated() && zrt::video_budget_this(budget, usage, name) && budget > 0;
   }
   // (device_mem's WDDM budget, read at its first call: once a load, as an Engine is one load (the server makes a new
   //  one for each model, server_load.h); 0 not read yet, UINT64_MAX none. wddm_name_: the adapter it was read from)
