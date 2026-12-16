@@ -117,6 +117,19 @@ inline constexpr KindAttn kAttnXe2HPG{true, true, 4, 4, 32, 2, false, 1, false, 
                                       0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3, 2};
 inline constexpr KindAttn kAttnXeHPC{true, true, 4, 4, 32, 2, true, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false};
 
+// The MoE expert tiles on XMX (gemm.cl -DMOE_TILES) that are faster at 128 registers on this kind though they spill
+// there, so neither zero/gemm/layer.h xmx_fits128 nor the rebuild on spill (zero/clrt.h grf128_measured) puts them at
+// 256. 2026-12-16, Inkling 2 Mini, pp4096, ARC_MOE_GRF 128 against the default:
+//  - QTYPE 8 (the per-32 types, Inkling's alone), gate / up and down: a Pro B70 on Windows, IQ4_NL, 1,290.5 -> 2,050.2
+//    tok/s, gate / up 1,302 -> 539 ms, down 643.6 -> 239.5 ms, spilling 4,544 bytes a thread (#122). A Pro B60 on Linux
+//    does not spill it, and its down took 293 ms at 256 and 305 ms at 128 (0.4 % of the prompt): 128 for both;
+//  - QTYPE 100 (a scale per 16: IQ1_S, IQ2_S, IQ2_XS, ...), gate / up alone: that B60, GSQ-RCO IQ3_S, 8 of whose 24
+//    layers are of these types: 866 -> 763 ms, 1,316.8 -> 1,359.2 tok/s, spilling 896 / 1,152 bytes (#121). No file
+//    timed had a down of this layout. Other models run it too (the 35B, Flash Next), not timed: Inkling only
+inline bool moe_tiles_spill_ok(Kind k, int qtype, bool gu, bool inkling) {
+  return k == Kind::Xe2HPG && inkling && (qtype == 8 || (qtype == 100 && gu));
+}
+
 // A kind's one-token MoE layer keys (zero/gemm/moe_plan.h, ARC_MOE_PLAN; plan-b60-generation step 2, 2026-12-11)
 struct KindMoe {
   // (step 2a: moe_down_q quantizes the slots' h itself, both passes, no moe_quant launch; bit for bit)

@@ -44,14 +44,13 @@ bool gemm_grf128() const {
 //   pvc (the Max): the B-series' forms, 102 96-146, 102 -DACT32 156-201, 14 25-62, 100 17-58; the tiles 14 101, 100 94
 // Fit at 128 on all five: 8, 12, 13, 101, 103, 110, 111, and with -DACT32 14 and 100 too; the tiles 8 and 101 (the
 // tiles of the layouts with mins are DP4a only). A layout not checked, or a kind not listed: false, so 256.
-// But the B-series' Q8_0 tiles: a Pro B60's Windows driver (manoreken2, #121, .10.01, --spill-scan) spilled
-// -DACT32 -DMOE_TILES -DQTYPE=8 -DXMX -DTP=8 4,544 bytes a thread at 128, while ocloc 26.40 bmg-g21 gives 0: at 256
-// there since 2026-12-10 (the rebuild on spill already took it to 256 outside the scan)
+// (the tiles of 8 on the B-series: a Windows driver spills them 4,544 bytes a thread at 128 where ocloc 26.40 gives 0,
+//  and they are faster there all the same: at 128 again since 2026-12-16, gemm::moe_tiles_spill_ok)
 bool xmx_fits128(int qtype, bool act32, bool tiles = false) const {
   const auto in = [qtype](std::initializer_list<int> l) { for (int u : l) if (u == qtype) return true; return false; };
   switch (gemm_kind()) {
     case gemm::Kind::Xe2HPG: case gemm::Kind::Xe2LPG: case gemm::Kind::Xe3LPG: case gemm::Kind::XeHPC:
-      if (tiles) return gemm_kind() == gemm::Kind::Xe2HPG ? in({101}) : in({GGML_Q8_0, 101});
+      if (tiles) return in({GGML_Q8_0, 101});
       if (gemm_kind() == gemm::Kind::Xe3LPG) return in({GGML_Q8_0, 12, 13, 14, 100, 101, 102, 103, 110, 111});
       return in({GGML_Q8_0, 12, 13, 101, 103, 110, 111}) || (act32 && in({14, 100}));
     default: return false;

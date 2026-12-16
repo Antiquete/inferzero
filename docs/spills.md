@@ -94,9 +94,10 @@ lines, 50 kernel and GPU pairs. What it shows:
 - **The XMX prompt GEMM at 128 on the 64-byte-register kinds (B50 #124: 4,160 bytes; B60 / B580 #121 / #123:
   768-4,288). Fixed 2026-12-09** (fix/grf-fits128): the forms that spill at 128 (QTYPE 102 with and without `-DACT32`,
   14, 100, the expert tiles 14 / 100) build at 256; the table and its counts in
-  [kernel-limits.md](kernel-limits.md#the-16-lane-xmx-prompt-gemm-which-forms-fit-128-2026-12-09). **The B-series'
-  Q8_0 expert tiles too since 2026-12-10:** a Pro B60 on Windows (#121, .10.01) spilled `-DACT32 -DMOE_TILES
-  -DQTYPE=8 -DXMX -DTP=8` 4,544 bytes a thread at 128; ocloc 26.40 bmg-g21 gives 0, so this driver's compiler alone.
+  [kernel-limits.md](kernel-limits.md#the-16-lane-xmx-prompt-gemm-which-forms-fit-128-2026-12-09). **Inkling 2's
+  expert tiles of layout 8, and of 100 in gate / up, are at 128 on the B-series since 2026-12-16 although they spill**
+  (8: 4,544 bytes a thread with Windows drivers; 100: 896 / 1,152): timed faster there on a B70 (#122) and a B60 (#121). The
+  rebuild on spill leaves them (`zrt::grf128_measured`).
 - **The fused two-pass one-token GEMV at 2 rows on 8-lane GPUs (the 140T #127: `gemv -DQT=13 -DGROWS=2 -DQ2F` 64
   bytes a thread). Fixed 2026-12-09:** ocloc 26.40 at 128, gemv Q5_K mtl-h 25, arl-h / dg2-g10 3; Q4_K mtl-h 20; gemv_v
   Q6_K mtl-h 2. Those three take 256 at 2 rows (4 rows did already); none spills at 256.
