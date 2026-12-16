@@ -5,6 +5,7 @@
 // - Which arguments a kernel writes comes from its compiled binary (.ze_info's access_type), so a build's own
 //   arguments and their numbers are right whatever its options. An argument without that note counts as written, and a
 //   kernel without any as a step of its own.
+// - One thread's launches, so one GPU's: runz prints nothing for a split model.
 // - By whole buffers: two launches that touch different parts of one count as dependent, so the figure is the steps
 //   needed at that grain, never fewer than a finer look would find. Addresses a kernel takes from a table (the cached
 //   experts' weights, only read) are not seen.

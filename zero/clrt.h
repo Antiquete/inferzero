@@ -779,9 +779,9 @@ struct LaunchGroup {
   LaunchGroup(const LaunchGroup&) = delete;
   LaunchGroup& operator=(const LaunchGroup&) = delete;
 };
-// d's immediate list, for a command that is not a kernel: what was recorded goes first
-inline ze_command_list_handle_t imm(Dev& d) {
-  if (dep_on()) dep_steps.command();
+// d's immediate list, for a command that is not a kernel: what was recorded goes first (waits: only to wait on it)
+inline ze_command_list_handle_t imm(Dev& d, bool waits = false) {
+  if (dep_on()) waits ? dep_steps.wait() : dep_steps.command();
   cut_note(d);
   flush(d);
   order_barrier(d, false);
@@ -1855,7 +1855,7 @@ inline cl_int clReleaseMemObject(cl_mem m, const std::source_location at = std::
     // (its result ignored as before: a split model frees its shards after a fault, engine_tp.h. With ARC_GPU_WAIT_S
     //  set, a free that waits past it is a hang too: audit 2026-11-23)
     const uint64_t lim = zrt::wait_limit_ns();
-    if (zeCommandListHostSynchronize(zrt::imm(d), lim) == ZE_RESULT_NOT_READY && lim != UINT64_MAX)
+    if (zeCommandListHostSynchronize(zrt::imm(d, true), lim) == ZE_RESULT_NOT_READY && lim != UINT64_MAX)
       gpufail::gpu_fatal(gpufail::Hang, "GPU " + std::to_string(d.index) + ": the work before a buffer's free did not finish within " +
                                             std::to_string(lim / 1000000000ull) + " s (ARC_GPU_WAIT_S)");
     zrt::mem_free_n(zrt::ctx_of(d), m->ptr, at, m->size);  // (named by clReleaseMemObject's caller)
