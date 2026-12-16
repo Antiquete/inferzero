@@ -596,7 +596,8 @@
     const std::string& src = which == "gemm" ? gemm_src_ : which == "decode" ? dec_.for_kernel(name) : which == "moe" ? moe_src_
                              : which == "asr" ? asr_src_ : which == "x16" ? x16_src_ : which == "h8" ? h8_src_ : which == "x8" ? x8_src_
                              : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
-                             : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_ : which == "attnfx16" ? attnfx16_src_
+                             : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_
+                             : which == "attnfx16" ? attnfx16_src_
                              : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
                              : which == "mxw8" ? mxw8_src_ : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
                              : ops_.for_kernel(name);

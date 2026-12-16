@@ -113,6 +113,7 @@
 - Sampling and output (chat): `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`,
   `repeat_penalty` / `repeat_last_n`, `logit_bias`, `seed` (0 is a seed too), `stop`, `max_tokens`; `logprobs` /
   `top_logprobs`; `top_k` 0 or less: no top-k (not sent: the model's own default);
+  `presence_penalty` not sent: 1.5 during the reasoning (against endless reasoning; not on Gemma 4), 0 for the answer;
   `n` > 1 (without streaming; `/v1/completions` takes `n` too); `response_format` `json_object` / `json_schema` (sampling is constrained, so the answer
   always parses and fits the schema: types, properties / required / additionalProperties, items, prefixItems
   (`items: false`: none past them), minItems / maxItems, enum, const, anyOf / oneOf, allOf (object parts merged into

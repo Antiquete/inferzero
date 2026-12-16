@@ -22,6 +22,11 @@
 - **Fixed: `pp_kit attn` stopped on B-series cards and the B390** with
   "required subgroup size 8 ... unsupported" and OpenCL error -11, before it timed anything (skipzx-lab, #121).
   `pp_kit gdn` and `moe` were not affected.
+- **Inkling 2's reasoning ends more often instead of going round in circles** (skipzx-lab, #210): `serverz` now gives it
+  `presence_penalty` 1.5 while it thinks, as it already does for Qwen, unless the request sets a value. One question on a
+  30,500-token document, on an A770: 3 of 4 runs never stopped thinking before, none of 4 after. On a Pro B60 1 of 4
+  still did. Answers and tool calls keep the request's value, but the same question can get another answer than before.
+  `"presence_penalty": 0` in the request brings the old behaviour back.
 - **Inkling 2 no longer reads a whole long prompt again when only its end changed** (skipzx-lab, #209): another question
   about the same document, or an agent's message that grows. The server keeps checkpoints of the model's state in RAM
   while it reads a long prompt, as it already does for Qwen4, and goes on from the last one before the change. With

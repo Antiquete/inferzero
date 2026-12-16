@@ -103,6 +103,15 @@ That property is what every speed change is held to:
   - The start-up check compares it with `attn_q8` on masks with gaps (7.8e-3 of the output range here, at most 2e-2) and
     falls back. No spills with ocloc 26.40 for bmg-g21 and ptl-h. VRAM unchanged.
   - Not run: a card with XMX, and Flash Next (no model file at hand), which reads the key as well.
+- **2026-12-16, Inkling 2's reasoning with `presence_penalty` 1.5 by default (skipzx-lab, #210)** (`tools/server_chat.h`),
+  sampling only, the logits unchanged:
+  - Before: no penalty unless the request set one. After: 1.5 during the reasoning, as Qwen's since 2026-11; the answer
+    and its tool calls keep the request's value, and a request's own `presence_penalty` wins.
+  - One question on a 30.5K-token document, Inkling 2 Mini, temperature 0.7, top_p 0.95, 2,500 tokens at most. Answered,
+    with three right names: an A770 1 of 4 -> 4 of 4 (3 of 4 with the value set in the request instead); a Pro B60 3 of 4
+    with it, not run without. The runs that failed never closed their reasoning. llama.cpp on the CPU loops too.
+  - One coding request with it passed its four asserts. Not run: tool calls over many turns, short prompts; nothing on
+    the laptop.
 - **2026-12-16, the DeltaNet's products made ahead (`ARC_GDN_AHEAD`) on by default on the B-series**
   (`zero/gemm/kind_defaults.h` `gdn_ahead`, `zero/xe2/engine_xe2.h`), KL-checked, **not bit for bit**:
   - A Pro B60 (skipzx-lab, #121, driver 26.40.40196.8), Qwen4 35B-A3B GSQ-RCO Q2_K_XL, fast mode, tok/s, the order off /
