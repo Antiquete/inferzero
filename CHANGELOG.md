@@ -21,6 +21,15 @@
 - `ARC_VGDEFS`, `ARC_VCG` and `ARC_VWGY`, old test switches of the Qwen image encoder, are gone. So are
   `ARC_INK_ATTN_PS`, `ARC_INK_ATTN_QB`, `ARC_INK_ATTN_QB_ROWS` and `ARC_INK_ATTN_QB_QPS`: two test forms of Inkling 2's
   prompt attention that were slower than the default.
+- **Fixed: `/v1/messages` ignored a request for a JSON answer** (`output_config.format`, Anthropic's structured outputs)
+  without saying so. The answer is now held to the schema, as `response_format` does for the OpenAI API.
+  - A schema keyword the server cannot enforce, another format, or a schema together with tools is refused with a
+    message that says why.
+  - A request refused while it is translated (this one, or any other API format's) gets its error in that API's own
+    format.
+- **Changed: a JSON answer format together with tools is refused** (400), in chat requests and every API translated into
+  them. Until now the tools were dropped without a word: a client that sends both gets an error where it got an answer.
+  Leave out the tools or the format, or set `tool_choice` to `none`.
 
 ## 2026-12-16: released as 2026.12.16.05
 

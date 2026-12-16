@@ -143,6 +143,26 @@ inline std::string strip_tag(const std::string& m) {
   return c == std::string::npos ? m : m.substr(0, c);
 }
 
+// a chat request's response_format for an answer that fits a JSON schema
+inline Json schema_format(const std::string& name, const Json& schema) {
+  Json js = Json::object(), rf = Json::object();
+  js.set("name", name);
+  js.set("schema", schema);
+  rf.set("type", "json_schema");
+  rf.set("json_schema", js);
+  return rf;
+}
+
+// Why a chat request cannot be answered as sent, "" when it can: an answer held to JSON cannot be a tool call, and
+// tools were dropped without a word before (2026-12-16; llama.cpp refuses it too). tool_choice "none" allows both
+inline std::string format_with_tools(const Json& chat) {
+  const std::string format = chat["response_format"]["type"].str();
+  if (format != "json_object" && format != "json_schema") return "";
+  if (!chat["tools"].size() || chat["tool_choice"].str() == "none") return "";
+  return "a JSON answer format cannot be used together with tools: leave out the tools or the format, or set "
+         "tool_choice to \"none\"";
+}
+
 // Ollama "options" (and the top-level fields both APIs share) into OpenAI sampling fields
 inline void ollama_options(const Json& in, Json& out) {
   const Json& o = in["options"];
@@ -165,12 +185,7 @@ inline void ollama_options(const Json& in, Json& out) {
     rf.set("type", "json_object");
     out.set("response_format", rf);
   } else if (in["format"].is_object()) {
-    Json js = Json::object(), rf = Json::object();
-    js.set("name", "output");
-    js.set("schema", in["format"]);
-    rf.set("type", "json_schema");
-    rf.set("json_schema", js);
-    out.set("response_format", rf);
+    out.set("response_format", schema_format("output", in["format"]));
   }
 }
 
@@ -308,6 +323,17 @@ inline bool to_chat(const std::string& kind, const Json& in, Json& out, std::str
     for (const char* k : {"max_tokens", "temperature", "top_p", "top_k", "stream"})
       if (!in[k].is_null()) out.set(k, in[k]);
     if (in["stop_sequences"].is_array()) out.set("stop", in["stop_sequences"]);
+    // structured answers: output_config.format, or output_format, its name in the beta
+    const Json& fmt = in["output_config"]["format"].is_null() ? in["output_format"] : in["output_config"]["format"];
+    if (!fmt.is_null()) {
+      if (fmt["type"].str() != "json_schema" || !fmt["schema"].is_object()) {
+        err = "output_config.format: only {\"type\": \"json_schema\", \"schema\": {...}} is supported";
+        return false;
+      }
+      out.set("response_format", schema_format("output", fmt["schema"]));
+      err = format_with_tools(out);  // (here as well as for the chat request, so count_tokens refuses it too)
+      if (!err.empty()) return false;
+    }
   } else if (kind == "responses") {
     if (!in["instructions"].str().empty()) msgs.push(msg("system", Json(in["instructions"].str())));
     const Json& input = in["input"];
@@ -385,12 +411,7 @@ inline bool to_chat(const std::string& kind, const Json& in, Json& out, std::str
       if (!in[k].is_null()) out.set(k, in[k]);
     const Json& fmt = in["text"]["format"];
     if (fmt["type"].str() == "json_schema") {
-      Json js = Json::object(), rf = Json::object();
-      js.set("name", fmt["name"].str("output"));
-      js.set("schema", fmt["schema"]);
-      rf.set("type", "json_schema");
-      rf.set("json_schema", js);
-      out.set("response_format", rf);
+      out.set("response_format", schema_format(fmt["name"].str("output"), fmt["schema"]));
     } else if (fmt["type"].str() == "json_object") {
       Json rf = Json::object();
       rf.set("type", "json_object");
@@ -428,23 +449,6 @@ class Adapter {
   Adapter(const Adapter&) = delete;
   Adapter& operator=(const Adapter&) = delete;
 
- private:
-  std::string kind_, model_, id_;
-  Json req_;
-  HttpResponse& rs_;
-  bool stream_ = false, started_ = false, ended_ = false;
-  // stream state: what was sent so far
-  std::string text_, reasoning_;
-  struct Call { std::string id, name, args; };
-  std::vector<Call> calls_;
-  int block_ = -1;          // Anthropic: index of the open content block
-  std::string block_type_;  // its type: "thinking", "text", "tool_use"
-  int seq_ = 0;             // Responses: sequence number of the events
-  int out_index_ = -1;      // Responses: index of the open output item
-  std::string item_type_, item_id_;
-  size_t item_call_ = 0;    // Responses: the open function_call item's entry in calls_
-  Json usage_, timings_;
-
   // ---- errors in the client's format
   void error(int status, const std::string& message) {
     Json r = Json::object();
@@ -465,6 +469,23 @@ class Adapter {
     rs_.on_send = nullptr;
     rs_.send(status, "application/json", r.dump());
   }
+
+ private:
+  std::string kind_, model_, id_;
+  Json req_;
+  HttpResponse& rs_;
+  bool stream_ = false, started_ = false, ended_ = false;
+  // stream state: what was sent so far
+  std::string text_, reasoning_;
+  struct Call { std::string id, name, args; };
+  std::vector<Call> calls_;
+  int block_ = -1;          // Anthropic: index of the open content block
+  std::string block_type_;  // its type: "thinking", "text", "tool_use"
+  int seq_ = 0;             // Responses: sequence number of the events
+  int out_index_ = -1;      // Responses: index of the open output item
+  std::string item_type_, item_id_;
+  size_t item_call_ = 0;    // Responses: the open function_call item's entry in calls_
+  Json usage_, timings_;
 
   // ---- a complete (non-streamed) chat.completion
   void complete(int status, const std::string& body) {

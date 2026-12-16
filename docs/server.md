@@ -134,13 +134,15 @@
   `description`, `default`, `examples`, `$schema`, `$id`, `$comment`, `deprecated`, `readOnly`, `writeOnly`) are
   accepted. A tool's `parameters` schema is not refused, since harnesses send `format: uri` and the like: the
   keywords above are enforced in its arguments too, the others are named in one warning a request in the log);
-  `tool_choice` `none` / `auto` / `required` / a named function (the answer starts with a
+  a JSON format together with `tools` gets a 400, unless `tool_choice` is `none` (until 2026-12-16 the tools were
+  dropped without a word); `tool_choice` `none` / `auto` / `required` / a named function (the answer starts with a
   call).
 - Other API formats, on the same models and features (`tools/api_compat.h`):
   - OpenAI `POST /v1/completions` (a raw prompt, no chat template: code completion) and `POST /v1/responses`
     (Responses API: input items, function calls and their outputs, reasoning, streamed events).
   - Anthropic `POST /v1/messages` (system, image and tool_use / tool_result blocks, thinking, streamed events) and
-    `POST /v1/messages/count_tokens`.
+    `POST /v1/messages/count_tokens`. `output_config.format` with a `json_schema` holds the answer to the schema as
+    `response_format` does; together with tools it is refused.
   - Ollama `POST /api/chat`, `POST /api/generate` (NDJSON streams, `images`, `tools`, `think`, `format`, `options`),
     `GET /api/tags`, `POST /api/show`, `GET /api/ps`, `GET /api/version`: apps with an Ollama setting connect to
     `http://127.0.0.1:8090`.
