@@ -343,8 +343,14 @@ attention kernels are its own; for a new model's attention, follow `zero/engine_
 - **The f32 reference:** `tools/ref_forward.cpp` runs the model (a `tools/ref_<model>.h`, as `ref_inkling2.h`).
   Every accuracy check is measured against it, so a model without one doesn't merge.
 - **An encoder:**
-  - a new one gets its own file next to the existing ones (`zero/vision_<name>.h`, `zero/audio_<name>.h`), built on
-    the Engine's matrix calls as they are;
+  - its transformer layers run on the shared encoder layer, `zero/encoder.h`. The encoder's own file
+    (`zero/vision_<name>.h`, `zero/audio_<name>.h`) holds its description (`Encoder::Desc`), what comes before and
+    after the layers, and its step from the q / k / v rows to the heads (`heads()`);
+  - something the shared layer lacks (another norm, FFN or weight layout) is added there, for every encoder, not
+    written a second time in the model's file. The matrix products and the attention go through `linear_f16` and
+    `vit_attention` (`zero/gemm/strategies/`), so they get every GPU kind's form, XMX included;
+  - a layer of another shape (Gemma 4's audio conformer, with a convolution in each layer) may keep its own chain, on
+    the same products;
   - its kernels go in `ops_vit.cl` (vision) or a part of its own;
   - its f32 reference goes in `tools/<name>_ref.cpp`;
   - a model that reuses an existing encoder only adds its projector's type to that encoder's loader.

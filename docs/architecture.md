@@ -102,7 +102,7 @@ zero/       the engine: engine.h (the forward passes, dispatch) with its parts, 
             engine_ds41.h (DeepSeek-V4.1), engine_h8.h (the H8 prompt GEMMs), clrt.h (OpenCL-style calls on Level
             Zero) + ze_min.h, xcache.h + expert_store.h + io_beat.h (MoE experts on the SSD, in RAM, GPU cache),
             gguf_pack.h (MoE model packages), serverz.cpp / runz.cpp / transcribez.cpp, vision_gemma4v.h /
-            vision_qwen3vl.h / audio_gemma4a.h / audio_qwen3a.h (encoders), asr_qwen3.h + whisper_engine.h (speech
+            vision_qwen3vl.h / audio_gemma4a.h / audio_qwen3a.h (encoders; encoder.h: their layers), asr_qwen3.h + whisper_engine.h (speech
             to text), kernels/ (gemm.cl DP4a / int8 XMX GEMM, gemm_x8.cl its 8-lane XMX form, gemm_xw.cl /
             gemm_xw8.cl the wide-tile H8 GEMM on 16 / 8 lanes, h8.cl + rot.cl H8's rotation, gemm_x16.cl f16 XMX
             GEMM (ARC_X16), decode.cl JIT decode + GEMV (decode_moe.cl: MoE experts), ops*.cl norms / DeltaNet /
