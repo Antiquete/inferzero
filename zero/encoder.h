@@ -31,6 +31,7 @@ class Encoder {
     const char *gemm, *attn, *ln, *bias, *add;          // the steps' names in --prof
     int act;                                            // the FFN's GELU: 1 tanh, 2 erf
     bool clamped = false;                               // Gemma 4's layer
+    bool pairs = false;  // the file's rotary pairs are neighbouring dims (0, 1), not a half head apart (0, hd / 2)
   };
   Encoder(const std::string& path, Engine& eng, const Desc& d) : f_(path), e_(eng), d_(d) {}
   virtual ~Encoder() = default;
@@ -188,10 +189,37 @@ class Encoder {
                                " has differing input clamps");
     L_.push_back(l);
   }
+  // a layer's matrix or bias, with what the file keeps apart worked into its rows: a block's output scale (ls1 / ls2:
+  // x += ls * (y . W + b)), and Desc::pairs: q's and k's rows in the order that puts a rotary pair half a head apart
+  // (q . k does not change with the order of the dims)
+  std::vector<float> layer_rows(const std::string& p, const std::string& n) const {
+    std::vector<float> v = host(p + n);
+    const int hd = n_embd / n_head, hf = hd / 2;
+    const size_t K = v.size() / n_embd;
+    const bool qk = n.rfind("attn_q.", 0) == 0 || n.rfind("attn_k.", 0) == 0;
+    if (d_.pairs && qk) {
+      const std::vector<float> o = v;
+      for (int r = 0; r < n_embd; ++r) {
+        const int d = r % hd, s = r - d + (d < hf ? 2 * d : 2 * (d - hf) + 1);
+        std::copy_n(&o[s * K], K, &v[r * K]);
+      }
+    }
+    const std::string ls = p + (n.rfind("attn_out.", 0) == 0 ? "ls1.weight" : "ls2.weight");
+    if ((n.rfind("attn_out.", 0) == 0 || n.rfind("ffn_down.", 0) == 0) && f_.find(ls)) {
+      const std::vector<float> s = host(ls);
+      for (size_t i = 0; i < v.size(); ++i) v[i] *= s[i / K];
+    }
+    return v;
+  }
   // layer il of the tensors "<root>.blk.<il>.*"
   void load_layer(const std::string& root, int il) {
     const std::string p = root + ".blk." + std::to_string(il) + ".";
     Layer l;
+    auto mat = [&](const std::string& n) {
+      const int N = (int)f_.get(p + n).dims.back();
+      const std::vector<float> v = layer_rows(p, n);
+      return f16(v, N, (int)(v.size() / N), i8_ && int8_takes(p + n));
+    };
     l.ln1w = f32(p + "ln1.weight");
     l.ln1b = f32(p + "ln1.bias");
     l.ln2w = f32(p + "ln2.weight");
@@ -200,20 +228,21 @@ class Encoder {
       l.qkv = f16(p + "attn_qkv.weight");
       l.qkv_b = f32(p + "attn_qkv.bias");
     } else {
-      l.q = f16(p + "attn_q.weight");
-      l.k = f16(p + "attn_k.weight");
-      l.v = f16(p + "attn_v.weight");
-      std::vector<float> b = host(p + "attn_q.bias"), bk = host(p + "attn_k.bias"), bv = host(p + "attn_v.bias");
+      l.q = mat("attn_q.weight");
+      l.k = mat("attn_k.weight");
+      l.v = mat("attn_v.weight");
+      std::vector<float> b = layer_rows(p, "attn_q.bias");
+      const std::vector<float> bk = layer_rows(p, "attn_k.bias"), bv = layer_rows(p, "attn_v.bias");
       b.insert(b.end(), bk.begin(), bk.end());
       b.insert(b.end(), bv.begin(), bv.end());
       l.qkv_b = f32(b);
     }
-    l.out = f16(p + "attn_out.weight");
-    l.out_b = f32(p + "attn_out.bias");
-    l.up = f16(p + "ffn_up.weight");
+    l.out = mat("attn_out.weight");
+    l.out_b = f32(layer_rows(p, "attn_out.bias"));
+    l.up = mat("ffn_up.weight");
     l.up_b = f32(p + "ffn_up.bias");
-    l.down = f16(p + "ffn_down.weight");
-    l.down_b = f32(p + "ffn_down.bias");
+    l.down = mat("ffn_down.weight");
+    l.down_b = f32(layer_rows(p, "ffn_down.bias"));
     const FW& q = l.qkv.N ? l.qkv : l.q;
     if (q.N != (l.qkv.N ? 3 : 1) * n_embd || q.K != n_embd || l.up.N != n_ff || l.up.K != n_embd ||
         l.down.N != n_embd || l.down.K != n_ff)
