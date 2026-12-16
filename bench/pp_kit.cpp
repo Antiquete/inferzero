@@ -205,7 +205,8 @@ static bool gdn_part(ClRt& cl, bool emu) {
 int main(int argc, char** argv) {
   const std::string what = argc > 1 ? argv[1] : "all";
   if (what != "gdn" && what != "moe" && what != "ink" && what != "attn" && what != "all") {
-    printf("usage: pp_kit [gdn|moe|ink|attn|all]\n");
+    printf("usage: pp_kit [gdn|moe|ink|attn|all]\n"
+           "It takes the first Intel GPU; ZE_AFFINITY_MASK=N another (a number with no GPU ends in the driver's crash)\n");
     return 2;
   }
   ClRt cl;

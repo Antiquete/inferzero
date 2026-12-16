@@ -9,7 +9,8 @@
 - **`--prof` and `--prof-gen` list a MoE model's experts by weight type and matrix** after the kernel table, because a
   file mixes types whose kernels run at very different rates.
 - **Fixed: `pp_kit` could take an NVIDIA card in a PC that also has an Arc card**, and then ignored `ZE_AFFINITY_MASK`.
-  It now takes an Intel GPU first, as `runz` does, and the mask chooses among several.
+  It now takes an Intel GPU first, as `runz` does, and the mask chooses among several. Not yet tested on a PC that has
+  both.
 
 ## 2026-12-16: released as 2026.12.16.03
 
