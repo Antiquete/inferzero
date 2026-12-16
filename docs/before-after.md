@@ -142,7 +142,7 @@ That property is what every speed change is held to:
   - After: QTYPE 8 at 128, gate / up and down; QTYPE 100 at 128 in gate / up, its down at 256 as before. These two stay
     at 128 where they spill. QTYPE 101 was at 128 already.
   - Timed by owners with release 2026.12.16.03, pp4096, the default against `ARC_MOE_GRF=128` / `=256`. The new default
-    itself is not timed yet:
+    itself, release 2026.12.16.04 on that B70 (A B B A): 2,057 tok/s against 1,290 with `ARC_MOE_GRF=256`:
 
     | card, file | | default | 128 | 256 |
     |---|---|---:|---:|---:|
