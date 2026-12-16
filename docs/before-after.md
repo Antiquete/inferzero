@@ -89,7 +89,7 @@ That property is what every speed change is held to:
     | `ARC_MOE_GRF` | not set (before) | 128 | 256 |
     |---|---:|---:|---:|
     | tok/s | 3,133.5 | 3,381.5 (+7.9 %) | 3,019.2 |
-    | gate / up | 386.9 ms | 291.7 ms | not noted |
+    | gate / up | 386.9 ms | 291.7 ms | 386.9 ms |
 
   - It spills 896 bytes a thread there and is faster all the same. With the switch every expert tile took 128; the down
     was there already.
