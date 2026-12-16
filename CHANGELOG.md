@@ -9,8 +9,14 @@
     as for the other models.
   - Not yet: pictures (refused with a message), several conversations at once (`--slots`), and holding a tool call to
     its schema while it is written.
+  - Experimental, and marked so in the model list: the format has only run on a tiny test model so far.
 - **The token count of a chat** (`/v1/messages/count_tokens`) leaves the tools out where the prompt does: a request for a
   JSON answer. It counted them before.
+- **Inkling 2 reads prompts faster on Meteor Lake, and on Arrow Lake without XMX units**: on a Core Ultra 5 125H, a
+  2,048-token prompt goes from 245-276 to 290-300 tok/s. Two small steps of every layer now use the GPU's registers better. The
+  output is the same bit for bit.
+  - `ARC_INK_SG=0` brings the old form back. On other GPUs it is off until somebody has timed it there:
+    `ARC_INK_SG=3` turns it on.
 
 ## 2026-12-16: released as 2026.12.16.04
 

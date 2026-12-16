@@ -530,6 +530,117 @@ __kernel void ink_rows_kv(__global float* q, __global float* rr, __global float*
   if (l < D) vstore_half(o, ((size_t)r * cap + (pos0 + t) % cap) * D + l, isv ? vcache : kcache);
 }
 
+// ---- the same steps with one 16-lane sub-group a row (ARC_INK_SG, 2026-12-16), for prompt chunks: the row's values in
+// registers, no local memory and no barrier. ink_wg_sum's tree of 256 work-items adds item l + s to item l for
+// s = 128, 64 .. 1; here item l is lane l % 16 of vector l / 16, so its first steps add vectors and its last four
+// lanes: the same additions in the same order, so the same values bit for bit. Every GPU we run on has 16-lane
+// sub-groups
+#ifdef INK_SGF
+#define ISG __attribute__((intel_reqd_sub_group_size(16)))
+// the tree over nv (a power of two) vectors of 16; the items past them were 0 there, and adding 0 changes no sum of
+// squares (a dot product's -0 can become 0 there: its callers give all 16 vectors)
+#define INK_SG_TREE(v, nv) \
+  _Pragma("unroll") for (int s_ = (nv) / 2; s_ > 0; s_ >>= 1) \
+    _Pragma("unroll") for (int u_ = 0; u_ < s_; ++u_) v[u_] += v[u_ + s_];
+inline float ink_sg_lanes(float x) {
+  x += intel_sub_group_shuffle(x, (get_sub_group_local_id() + 8) & 15);
+  x += intel_sub_group_shuffle(x, (get_sub_group_local_id() + 4) & 15);
+  x += intel_sub_group_shuffle(x, (get_sub_group_local_id() + 2) & 15);
+  x += intel_sub_group_shuffle(x, (get_sub_group_local_id() + 1) & 15);
+  return intel_sub_group_shuffle(x, 0);
+}
+// (lane 0 adds lanes 8, 4, 2, 1 as the tree does; what the other lanes add is not read)
+inline float ink_rd(__global const float* p) { return as_float(intel_sub_group_block_read((__global const uint*)p)); }
+inline void ink_wr(__global float* p, float v) { intel_sub_group_block_write((__global uint*)p, as_uint(v)); }
+
+// ink_rows_kv: a sub-group a row (ink_row1's steps on n / 16 vectors). n: INK_D or INK_NREL, 16 x a power of two.
+// The squares through an fma with z0, a 0 the compiler cannot know: a plain a * a here was fused with the tree's first
+// addition (one rounding in place of two; ink_row1's squares go through local memory first), and the last bits
+// differed. Checked bit for bit with the laptop's compiler only (125H, Windows, driver 32.0.101.9175): another may
+// fuse elsewhere
+#define INK_SG_ROW(n, v, has_scale, scale, r, t, thr, use_tau, mode) \
+  float a[(n) / 16], q2[(n) / 16]; \
+  _Pragma("unroll") for (int i = 0; i < (n) / 16; ++i) { \
+    a[i] = ink_rd((v) + 16 * i); \
+    if (has_scale) a[i] *= ink_rd((scale) + (size_t)(r) * (n) + 16 * i); \
+    q2[i] = fma(a[i], a[i], z0); \
+  } \
+  INK_SG_TREE(q2, (n) / 16) \
+  const float ss = ink_sg_lanes(q2[0]); \
+  float f = (mode) == 1 ? rsqrt(ss / (float)(n) + eps) : clamp((thr) / (sqrt(ss) + 1e-6f), 0.0f, 1.0f); \
+  if (use_tau) f *= 1.0f + log_alpha * log(fmax(1.0f, (float)(pos0 + (t) + 1) / log_floor)); \
+  _Pragma("unroll") for (int i = 0; i < (n) / 16; ++i) ink_wr((v) + 16 * i, a[i] *= f);
+
+ISG
+__kernel void ink_rows_kv_sg(__global float* q, __global float* rr, __global float* kc, __global float* vc, int H,
+                                 int HKV, int D, int NREL, __global const float* qsc, __global const float* rsc,
+                                 float qthr, float rthr, int tau, float log_alpha, float log_floor, int pos0, float eps,
+                                 __global half* kcache, __global half* vcache, int cap, int T) {
+  int g = get_group_id(0) * get_num_sub_groups() + get_sub_group_id();
+  const float z0 = T < 0 ? 1.0f : 0.0f;
+  if (g < T * H) {
+    __global float* v = q + (size_t)g * INK_D;
+    INK_SG_ROW(INK_D, v, 1, qsc, g % H, g / H, qthr, tau, 0)
+    return;
+  }
+  g -= T * H;
+  if (g < T * H) {
+    __global float* v = rr + (size_t)g * INK_NREL;
+    INK_SG_ROW(INK_NREL, v, 1, rsc, g % H, g / H, rthr, tau, 0)
+    return;
+  }
+  g -= T * H;
+  const int isv = g >= T * HKV;
+  if (isv) g -= T * HKV;
+  if (g >= T * HKV) return;  // (the last work-group's spare sub-groups)
+  const int t = g / HKV, r = g % HKV;
+  __global float* v = (isv ? vc : kc) + (size_t)g * INK_D;
+  INK_SG_ROW(INK_D, v, 0, qsc, r, t, qthr, 0, isv)
+  __global half* c = (isv ? vcache : kcache) + ((size_t)r * cap + (pos0 + t) % cap) * INK_D;
+#pragma unroll
+  for (int i = 0; i < INK_D / 16; ++i) vstore_half(a[i], 16 * i + get_sub_group_local_id(), c);
+}
+
+// ink_ctrl_fused: a sub-group takes 16 outputs (its lanes) x ICS_T rows of tokens. 16 steps of k at a time: the
+// outputs' Wf / Wg values once for the ICS_T rows, a row's 16 lo values in one block read and broadcast lane by lane.
+// Each output's two sums over k in the same order with the same operands. E and K multiples of 16
+#ifndef ICS_T
+#define ICS_T 16
+#endif
+ISG
+__kernel void ink_ctrl_fused_sg(__global float* x, __global const float* Wf, __global const float* Wg,
+                                    __global const float* lo, __global const float* m, int moff, int mstride, int E,
+                                    int K, int T) {
+  const int e0 = get_global_id(0) - get_sub_group_local_id(), e = get_global_id(0), t0 = get_global_id(1) * ICS_T;
+  float f[ICS_T], g[ICS_T];
+#pragma unroll
+  for (int a = 0; a < ICS_T; ++a) f[a] = g[a] = 0.0f;
+  __global const float *wf = Wf + (size_t)e * K, *wg = Wg + (size_t)e * K;
+  for (int k = 0; k < K; k += 16) {
+    float fv[16], gv[16];
+    const float16 f16 = vload16(0, wf + k), g16 = vload16(0, wg + k);
+    vstore16(f16, 0, fv);
+    vstore16(g16, 0, gv);
+#pragma unroll
+    for (int a = 0; a < ICS_T; ++a) {
+      const float lv = ink_rd(lo + (size_t)min(t0 + a, T - 1) * K + k);
+#pragma unroll
+      for (int u = 0; u < 16; ++u) f[a] += fv[u] * intel_sub_group_shuffle(lv, u);
+#pragma unroll
+      for (int u = 0; u < 16; ++u) g[a] += gv[u] * intel_sub_group_shuffle(lv, u);
+    }
+  }
+#pragma unroll
+  for (int a = 0; a < ICS_T; ++a) {
+    if (t0 + a >= T) break;
+    __global float* xp = x + (size_t)(t0 + a) * E + e0;
+    const float v = ink_rd(xp);
+    ink_wr(xp, v - tanh(f[a]) * v + tanh(g[a]) * ink_rd(m + moff + (size_t)(t0 + a) * mstride + e0));
+  }
+}
+
+#endif  // INK_SGF
+
 // K and V of a chunk into the slot's f16 cache (any size). The cache is per KV head: kc[kvh][cap][D], so the keys of a
 // head are one contiguous run (a chunk of them one sequential read, as ops_attn_g.cl's caches); position pos0 + t at
 // (pos0 + t) % cap

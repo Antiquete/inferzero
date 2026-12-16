@@ -80,6 +80,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, Inkling 2's small prompt steps with one 16-lane sub-group a row (`ARC_INK_SG`)**
+  (`zero/kernels/ops_inkling.cl` `-DINK_SGF`, `zero/engine_inkling.h`), bit for bit:
+  - Bits: 1 the row clips and the K / V store (`ink_rows_kv_sg`), 2 the controllers' gates (`ink_ctrl_fused_sg`).
+    Default 3 on Xe-LPG (Meteor Lake, Arrow Lake without XMX), 0 elsewhere until measured.
+  - Core Ultra 5 125H, Inkling 2 Mini UD-IQ4_XS, `--bench-pp 2048`, 0 / 3 / 3 / 0 / 0 / 3, three passes a run:
+
+    | | 0 | 3 |
+    |---|---:|---:|
+    | tok/s, each run's passes | 245-251, 274-276, 253-255 | 290-293, 297-300, 292-298 |
+    | `ink_ctrl_fused`, ms a prompt | 628, 617, 641 | 155, 156, 152 |
+    | `ink_rows_kv`, ms a prompt | 183, 137, 137 | 74, 66, 65 |
+
+    The two kernels save 540-610 ms of 7.4-8.3 s; the rest of the difference between the runs is the laptop's own swing.
+  - The same form for the depth mixes (`ink_mix`) was slower, 264 -> 303-355 ms, and was taken out again.
+  - Output: the logits of a 480-token and a 4,096-token prompt equal the old form's bit for bit, on this laptop's
+    compiler only; another GPU's compiler may fuse an addition the kernels keep apart. No extra memory.
 - **2026-12-16, the fast mode's sparse prompt attention as flash attention (`qfx`): the default for Qwen4 on the
   B-series** (`zero/gemm/kind_defaults.h` `KindAttn::qfx`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:
   - Speed, Qwen4 35B-A3B in fast mode, `--bench-pp`, release 2026.12.16.03 or its code, 0 / 1 / 1 / 0, tok/s:

@@ -50,7 +50,8 @@ inline constexpr const char* kTools =
 #undef DS_SPC
 #undef DS_BAR
 
-// "Reasoning Effort": 1 to 100, or a word (none given: high). xhigh, which OpenAI clients send, is max here
+// "Reasoning Effort": 1 to 100, or a word (none given: high). The format's own words are low, high and max; medium and
+// xhigh, which OpenAI clients send, are ours: medium halfway from low to high, xhigh the same as max
 inline int effort_budget(const Json& effort) {
   if (effort.is_null()) return 75;
   if (effort.is_number()) {

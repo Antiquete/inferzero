@@ -282,6 +282,11 @@ static const char* qwen4_note() {
   return "Qwen4-35B-A3B: experimental (today's Flash Next path; the shared GEMM layer's faster version comes later)";
 }
 
+// DeepSeek-V4.1's, in the same places
+static const char* ds41_note() {
+  return "DeepSeek-V4.1: experimental (its chat format has only run on a tiny test model so far)";
+}
+
 // (Qwen4-35B-A3B: qwen4exp at 40 layers of 2048 without the MTP block, hp.qwen4's test)
 static bool qwen4_file(const GgufFile& g) {
   const std::string a = g.get_str("general.architecture", "");
@@ -484,6 +489,7 @@ static std::vector<ModelInfo> scan_models() {
     m.supported = m.supported || m.arch == "inkling2" || m.arch == "inkling2_loop";
     // (DeepSeek-V4.1, since the server writes its chat format, 2026-12-16, src/chat_deepseek.h)
     m.supported = m.supported || m.arch == "deepseek41";
+    if (m.arch == "deepseek41") m.note = ds41_note();
     m.supported = m.supported || m.arch == "qwen4exp";  // (Qwen3.8 Flash Next: inferzero only, experts streamed)
     // (Qwen4-35B-A3B: offered as experimental on today's Flash Next path (the user, 2026-12-04 evening, reversing the
     //  morning's "never released on this path"), for users to test. Its KL is within the limit (0.0133 sparse,

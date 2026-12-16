@@ -477,13 +477,13 @@ class Tokenizer {
   };
   std::unordered_map<std::string, int, SvHash, std::equal_to<>> sp_text_;
   std::vector<size_t> sp_lens_;
-  // the id of the longest special token written at text[i] (its length in len), -1 when none
   // how many bytes the sign at text[i] has when a special token can start with it, else 0: '<', and U+FF5C, the bar of
   // DeepSeek's tool marker (the one token of its format with no '<' of its own)
   static size_t special_head(const std::string& text, size_t i) {
     if (text[i] == '<') return 1;
     return text[i] == '\xEF' && text.compare(i, 3, "\xEF\xBD\x9C") == 0 ? 3 : 0;
   }
+  // the id of the longest special token written at text[i] (its length in len), -1 when none
   int special_at(const std::string& text, size_t i, size_t& len) const {
     for (size_t l : sp_lens_) {
       if (l > text.size() - i) continue;
