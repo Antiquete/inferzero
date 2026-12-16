@@ -761,6 +761,21 @@
   cl_kernel ink_k(const char* name, const std::string& more = "") {
     return kernel("ops", "-DINK_LS=256 -DINK_D=" + std::to_string(hp.head_dim) + " -DINK_EXT=1024" + more, name);
   }
+  // ARC_INK_SG: a prompt chunk's small steps with one 16-lane sub-group a row (ops_inkling.cl -DINK_SGF), the same
+  // values bit for bit. A sum of 1 the row clips and the K / V store (ink_rows_kv_sg), 2 the controllers' gates
+  // (ink_ctrl_fused_sg), 4 the depth mixes (ink_mix_sg); 0 none. Default 3 on the iGPUs without XMX (the 125H,
+  // 2026-12-16: the controllers 608 -> 159 ms and the rows 176 -> 76 ms of a 2,048-token prompt, the mixes 264 ->
+  // 303-355), 0 on the others until they are measured
+  int ink_sg_steps() const {
+    static const int v = getenv("ARC_INK_SG") ? atoi(getenv("ARC_INK_SG")) : -1;
+    return v >= 0 ? v : zrt::integrated() && zrt::xe_lpg() && !cl_.xmx ? 3 : 0;
+  }
+  // (one sub-group a row: rows rounded up to whole work-groups of 8, the spare ones return at once)
+  void ink_run_sg(const char* name, cl_kernel kk, size_t rows,
+                  const std::source_location loc = std::source_location::current()) {
+    size_t gws[1] = {(rows + 7) / 8 * 128}, lws[1] = {128};
+    run(name, kk, 1, gws, lws, loc);
+  }
   // y[T][N] = M x[T][K]
   // (I2 step 1, 2026-11-24: reuse = x is the input the last quantized ink_mm took, unchanged since, with the same K:
   //  its aq_ / asc_ rows are reused instead of quantizing x again. The same int8 rows and scales: bit for bit. The
@@ -859,6 +874,14 @@
                out2 ? out2 : ink_dummy_, sp, ink_mixs_);
       size_t gwo[2] = {((size_t)E + 255) / 256 * 256, (size_t)T}, lwo[2] = {256, 1};
       run("ink_mix_out", ko, 2, gwo, lwo);
+      return;
+    }
+    if ((ink_sg_steps() & 4) && E % 256 == 0 && nq <= 4) {
+      cl_kernel kg = ink_k("ink_mix_sg", " -DINK_SGF -DINK_NREL=" + std::to_string(ink_.nrel) + " -DINK_NQ=" +
+                                             std::to_string(nq));
+      set_args(kg, 0, blocks ? blocks : ink_dummy_, nb, bs, cur, q, nq, out, E, out1 ? out1 : ink_dummy_,
+               out2 ? out2 : ink_dummy_, sp, T);
+      ink_run_sg("ink_mix", kg, T);  // (the same profile name: --prof compares them directly)
       return;
     }
     cl_kernel kk = ink_k("ink_mix");
@@ -1028,6 +1051,17 @@
       //  measured there yet)
       static const int tile_env = getenv("ARC_INK_CTRL_TILE") ? (atoi(getenv("ARC_INK_CTRL_TILE")) != 0 ? 1 : 0) : -1;
       const bool tile = tile_env == 1 || (tile_env < 0 && (zrt::integrated() || ink_disc4()));  // (discrete: engine_xe2.h)
+      if ((ink_sg_steps() & 2) && T > 8 && KR % 16 == 0 && E % 128 == 0) {
+        constexpr int rows = 16;  // (ICS_T: the rows a sub-group takes)
+        // (32-byte registers: 256 of them, at 128 it spills 896-1,344 bytes a thread; ocloc 26.40)
+        cl_kernel kg = ink_k("ink_ctrl_fused_sg", std::string(xe2_ ? "" : " -cl-intel-256-GRF-per-thread") +
+                                                      " -DINK_SGF -DINK_NREL=" + std::to_string(ink_.nrel) +
+                                                      " -DINK_NQ=1 -DICS_T=" + std::to_string(rows));
+        set_args(kg, 0, x, L.ctrl_forget[c].f, L.ctrl_gain[c].f, ink_lo_, ink_msgs_, moff, mst, EE, KR, TT);
+        size_t gws[2] = {(size_t)E, (size_t)(T + rows - 1) / rows}, lws[2] = {128, 1};
+        run("ink_ctrl_fused", kg, 2, gws, lws);  // (the same profile name: --prof compares them directly)
+        return;
+      }
       if (tile && T > 8 && KR <= 64) {
         const auto [rt, re] = ink_ctrl_tile();
         cl_kernel kt = ink_k("ink_ctrl_fused_t", " -DICT_RT=" + std::to_string(rt) + " -DICT_RE=" + std::to_string(re));
@@ -1323,12 +1357,18 @@
     // clips (q, r: per-head scales; global: the log-length factor), K's clip, V's RMS norm
     if (!unfused) {
       // (I2 step 1: the four row passes below and the cache store in one launch, ink_rows_kv)
-      cl_kernel kr = ink_k("ink_rows_kv");
+      const auto pow2x16 = [](int n) { return n % 16 == 0 && n <= 256 && (n / 16 & (n / 16 - 1)) == 0; };
+      const bool sg = (ink_sg_steps() & 1) && T > 8 && pow2x16(D) && pow2x16(k.nrel);
+      cl_kernel kr = sg ? ink_k("ink_rows_kv_sg", " -DINK_SGF -DINK_NQ=1 -DINK_NREL=" + std::to_string(k.nrel))
+                        : ink_k("ink_rows_kv");
       int HH = H, HK = HKV, DD = D, NR = k.nrel, gt = L.glob ? 1 : 0, p0 = pos, cap = S.cap, TT = T;
       float qt = k.qk_clip, rt = k.rel_clip, al = k.log_alpha, lf = k.log_floor, eps = hp.eps;
       set_args(kr, 0, ink_q_, ink_r_, ink_kc_, ink_vc_, HH, HK, DD, NR, L.q_clip, L.rel_clip, qt, rt, gt, al, lf, p0, eps,
                S.kc, S.vc, cap, TT);
-      ink_rung("ink_rows_kv", kr, (size_t)T * (2 * H + 2 * HKV), 256);
+      if (sg)
+        ink_run_sg("ink_rows_kv", kr, (size_t)T * (2 * H + 2 * HKV));
+      else
+        ink_rung("ink_rows_kv", kr, (size_t)T * (2 * H + 2 * HKV), 256);
     } else {
       cl_kernel kr = ink_k("ink_rows");
       const int gt = L.glob ? 1 : 0;  // (llama: tau on q and r of the global layers, whatever alpha's sign)
