@@ -94,8 +94,9 @@ That property is what every speed change is held to:
     same two encoders.
   - The attention's XMX form against `vit_attn_rows`: within 5.7e-4 of a row's size on random rows. Its effect on a
     model's answers is not measured yet, alone or together with the products.
-  - Compiled for the B-series (ocloc 26.40), the reads in the attention's code: 135 to 83 at 64 dims, 168 to 101 at 72.
-    No spills at the registers the engine takes.
+  - Compiled for the B-series (ocloc 26.40), the memory instructions of the attention: 135 to 83 at 64 dims and
+    168 to 101 at 72 for packed rows alone; 151 and 186 with the plain loop for the last rows beside it. No spills at
+    the registers the engine takes.
   - Memory: none more. The packing writes over K and V, and the weights keep their size.
   - The cards' speed: `pp_kit vit`, not run on one yet.
 - **2026-12-16, gate / up of IQ2_S, IQ2_XS, IQ1_S and the other types of layout 100 at 128 registers on the B-series,
