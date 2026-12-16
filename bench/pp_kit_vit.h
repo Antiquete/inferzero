@@ -80,8 +80,9 @@ static bool vit_part(ClRt& cl, bool emu, bool sg8) {
            spill, v.c_str());
   };
 
-  {  // ---- the product: 1,024 patches, the widest matrix of a 1,152-wide encoder's layer
-    const int M = emu ? 128 : 1024, K = 1152, N = emu ? 64 : 4304, rows = 64;
+  {  // ---- the product: 1,024 patches, about the widest matrix of a 1,152-wide encoder's layer (4,304
+    // there; 4,352 here, which work-groups of 32 and 64 columns divide)
+    const int M = emu ? 128 : 1024, K = 1152, N = emu ? 64 : 4352, rows = 64;
     std::vector<float> A((size_t)M * K);
     for (auto& x : A) x = nd(rng);
     const std::vector<uint16_t> W = halves((size_t)N * K, 0.03f);
@@ -131,6 +132,41 @@ static bool vit_part(ClRt& cl, bool emu, bool sg8) {
       }
       timed(ls);
       const std::string v = verdict(f, read(c, (size_t)M * N), ref, plain);
+      std::vector<double> ms;
+      packs.clear();
+      for (int i = 0; i < iters; ++i) ms.push_back(timed(ls));
+      line(f, ms, 2.0 * M * K * N, cl.spill_bytes(k), v);
+    }
+    // what holds the plain form back, at 128 registers: other work-groups (columns x row tiles), the weights by 2D
+    // block reads, and every row tile reading the same 64 rows (147 KB: from L1 once read; only those are checked)
+    struct Case { const char* name; int wx, wy; bool w2d, same; };
+    const Case cases[] = {{"groups 16 x 8", 16, 8, false, false}, {"groups 32 x 4", 32, 4, false, false},
+                          {"groups 64 x 2", 64, 2, false, false}, {"16 x 8, 2D weights", 16, 8, true, false},
+                          {"16 x 8, the same rows", 16, 8, false, true}};
+    for (const Case& x : cases) {
+      if (x.w2d && (emu || L != 16)) continue;
+      std::string src = vitx;
+      if (x.same) {
+        const std::string was = "P + (size_t)m0 * K;";
+        const size_t at = src.find(was);
+        if (at == std::string::npos) throw std::runtime_error("pp_kit vit: vit_gemm_x's row address not found");
+        src.replace(at, was.size(), "P + (size_t)(m0 % 64) * K;");
+      }
+      const Form f{x.name, true, false, false};
+      const std::string o = std::string(emu ? kBase : "-cl-std=CL3.0 -cl-mad-enable") + " -DVX_TM=64 -DVX_LANES=" +
+                            std::to_string(L) + (x.w2d ? " -DVX_W2D=" + std::to_string(N) : "") +
+                            (emu ? " -DTILE_EMU" : "");
+      cl_kernel kp = build(f, "", "vit_pack_x"), k = cl.kernel(cl.build(src, o), "vit_gemm_x");
+      set_args(kp, 0, a, K, K, M, p, rs);
+      set_args(k, 0, p, rs, w, K, c, N, 0, 0, M);
+      const std::vector<Launch> ls = {
+          {"pack", kp, 2, {128, (size_t)M / 8}, {128, 1}},
+          {"gemm", k, 2, {(size_t)N, (size_t)M / rows}, {(size_t)x.wx, (size_t)std::min(x.wy, M / rows)}}};
+      timed(ls);
+      std::vector<float> out = read(c, (size_t)M * N), want = plain;
+      std::vector<double> r = ref;
+      if (x.same) out.resize((size_t)rows * N), want.resize(out.size()), r.resize(out.size());
+      const std::string v = verdict(f, out, r, want);
       std::vector<double> ms;
       packs.clear();
       for (int i = 0; i < iters; ++i) ms.push_back(timed(ls));

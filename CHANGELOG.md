@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`pp_kit vit` times the encoders' product in other work-groups** (32 x 4, 64 x 2), with its weights by 2D block reads
+  (16-lane XMX), and with rows that fit the L1 cache, to find what holds it back. Nothing in the engine changes.
 - **The encoders' XMX switches take the forms that measured fastest** (both still off by default):
   - `ARC_VIT_ATTN_XMX=1` on the B-series: 256 registers for Qwen's image encoders (heads of 72), 128 as before for heads
     of 64. On the Arc 140T and the A770 this switch is slower than leaving it off.

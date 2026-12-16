@@ -6,6 +6,8 @@
 // -DVX_LANES=16 (the B-series, Xe2 / Xe3 iGPUs, the Max) or 8 (Alchemist, the 140T): the sub-group its DPAS takes.
 // -DVX_PACKED (the engine's form): the attention's K and V lie as the DPAS reads them, so an operand is one block read;
 // without it they are gathered from plain rows, with the same result (bench/pp_kit.cpp times both).
+// -DVX_W2D=N (16 lanes, GPUs with 2D block reads; bench/pp_kit.cpp only): the product's weights [N][K] in
+// one transposed read.
 // -DTILE_EMU: the DPAS emulated with shuffles (gemm/tile.h.cl, put in front), for tests on GPUs without XMX.
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #ifndef VX_LANES
@@ -65,7 +67,13 @@ __kernel void vit_gemm_x(__global const half* P, __global const float* rs, __glo
   __global const int* w = (__global const int*)(W + (size_t)n * K);
   __global const half* p = P + (size_t)m0 * K;
   for (int k = 0; k < K; k += 16) {
+#ifdef VX_W2D
+    uint wb[8];  // (rows n0 .. n0 + 15 of W, 8 pairs each: lane l holds row n0 + l's)
+    intel_sub_group_2d_block_read_transpose_32b_16r8x1c(W, K * 2, VX_W2D, K * 2, (int2)(k / 2, n0), wb);
+    const int8 b = (int8)(wb[0], wb[1], wb[2], wb[3], wb[4], wb[5], wb[6], wb[7]);
+#else
     const int8 b = vload8(0, w + k / 2);
+#endif
 #pragma unroll
     for (int i = 0; i < VX_NA; ++i) {
       __global const half* pi = p + (size_t)i * 8 * K + k * 8;
