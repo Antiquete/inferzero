@@ -503,6 +503,11 @@ class Service {
   static constexpr size_t kInlineChars = 12000;
   // (what writes chat audio; the atomic snapshot: asr_id changes under engines_mu_ while a chat thread asks)
   std::string clip_model() const { return asr_loaded() ? "Qwen3-ASR" : "Whisper"; }
+  bool needs_transcript(const Json& body, bool hears) const {
+    const std::string speech = body["speech"].str();
+    if (speech.empty() && !has_whisper() && !asr_loaded()) return false;
+    return speech == "whisper" || (speech != "model" && !hears);
+  }
   static bool has_audio_parts(const Json& body) {
     for (const Json& m : body["messages"].items())
       for (const Json& p : m["content"].items()) {

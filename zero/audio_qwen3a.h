@@ -58,6 +58,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
     if (F % kChunk) t += chunk_tokens(F % kChunk);
     return t;
   }
+  size_t token_count(size_t samples) const override { return tokens(samples); }
   static int chunk_tokens(int L) {
     for (int i = 0; i < 3; ++i) L = (L - 1) / 2 + 1;
     return L;
