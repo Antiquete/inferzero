@@ -554,6 +554,7 @@ void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int 
                        p.slots * (uint64_t)F * 4,
                    prof_x_ops(p, 2ull * F, E, gp));
   }
+  launch_tag(L.ex_type[0], "gate + up");
   run("moe_gateup", k, 2, gws, lws);
 }
 // ExpertSmall, down: decode.cl moe_down_q over the tiles in `tiles`, routing-weighted into my_
@@ -586,6 +587,7 @@ void mm_expert_small_dn(const Layer& L, const gemm::ExpertParams& x, int T, cl_m
     if (p.known)
       launch_bytes(prof_x_bytes(p, E, Fp, (uint64_t)(Fp / 256) * gguf_sb_bytes(L.ex_type[2]), 0, dp), prof_x_ops(p, E, Fp, dp));
   }
+  launch_tag(L.ex_type[2], "down");
   run("moe_down", k, 2, gws, lws);
 }
 // ExpertTile: the GSQ experts (not moe_std) per tile, moe.cl moe_gateup / moe_down, built with the routing's options
@@ -819,6 +821,7 @@ void moe_rg(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
           if (p.known)
             launch_bytes(prof_x_bytes(p, N, K, (uint64_t)(K / 256) * gguf_sb_bytes(L.ex_type[i]), ac, fold ? 2 : 1),
                          prof_x_ops(p, N, K, fold ? 2 : 1), kk == kx);
+          launch_tag(L.ex_type[i], i == 2 ? "down" : i == 1 ? "up" : "gate");
           run(i == 2 ? "moe_down" : "moe_gateup", kk, 2, gws, lws);
         }
       };
@@ -930,6 +933,7 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
           launch_bytes(prof_x_bytes(p, N, K, (uint64_t)K + (uint64_t)(K / 256) * w8_hdr_bytes(gqt), acc),
                        prof_x_ops(p, N, K), on_x);
         }
+        launch_tag(L.ex_type[i], i == 2 ? "down" : i == 1 ? "up" : "gate");
         run(i == 2 ? "moe_down" : "moe_gateup", k, 2, gws, lws);
       }
     }

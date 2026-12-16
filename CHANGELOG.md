@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`pp_kit ink`: Inkling 2's experts timed without the model**, for owners of B-series cards and the B390
+  (`bin\pp_kit.exe ink`). Each weight form its files use, with 128 and 256 registers, and what the activation of the up
+  projection costs. It is meant to show why those experts run slower than Qwen4's on the same card. Nothing in the
+  engine changes.
+- **`--prof` and `--prof-gen` list a MoE model's experts by weight type and matrix** after the kernel table, because a
+  file mixes types whose kernels run at very different rates.
+
 ## 2026-12-16: released as 2026.12.16.03
 
 - **Long prompts are a little faster on the B-series: `ARC_GDN_AHEAD` is on by default** for the Qwen3.5 / 3.6 / 3.8
