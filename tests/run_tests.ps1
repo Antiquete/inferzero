@@ -474,7 +474,16 @@ foreach ($eng in $engines) {
   $sessionDir = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString("N"))
   $serverArgs = @("-m", "`"$sm`"", "--port", $Port, "--ctx", "8192", "--alias", "test",
       "--no-prefix-cache", "--session-cache-gb", "1", "--session-dir", "`"$sessionDir`"")
-  $srv = Start-Process -FilePath $exe -ArgumentList $serverArgs -PassThru -WindowStyle Hidden
+  # Include explicitly supplied GGUFs even when they live outside the normal model folders.
+  $oldDirs = $env:ARC_MODEL_DIRS
+  try {
+    $dirs = @($Model4B, $Model27B, $Model35B) | Where-Object { Have $_ } |
+        ForEach-Object { Split-Path -Parent $_ } | Select-Object -Unique
+    $env:ARC_MODEL_DIRS = (@($dirs) + $oldDirs) -join ";"
+    $catalog = (& $exe --list-models | Out-String) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or -not $catalog) { throw "Cannot list the server smoke test models" }
+    $srv = Start-Process -FilePath $exe -ArgumentList $serverArgs -PassThru -WindowStyle Hidden
+  } finally { $env:ARC_MODEL_DIRS = $oldDirs }
   try {
     $up = $false
     for ($i = 0; $i -lt $ServerWait -and -not $srv.HasExited; $i++) {
@@ -547,20 +556,54 @@ foreach ($eng in $engines) {
         ($hashes -join ',') -eq ($newHashes -join ',') -and $warm.timings.cache_n -ge 128 -and
         $again.timings.cache_n -eq $warm.timings.cache_n)
 
-    $other = (Invoke-RestMethod "http://127.0.0.1:$Port/v1/models").data |
-        Where-Object { -not $_.loaded } | Select-Object -First 1
-    if ($other) {
-      $body = @{model=$other.id; messages=$fixtures["simple"].messages} | ConvertTo-Json -Depth 8 -Compress
-      foreach ($path in @("/v1/chat/completions/input_tokens", "/v1/messages/count_tokens")) {
-        $r = Raw-Http $Port (Post-Request "$path" $body)
-        Check "$tag $path requires the requested model" ((Status-Line $r) -match "^HTTP/1\.[01] 409")
+    # The custom alias is the only row marked loaded. Find the canonical ID by file and configuration.
+    $props = Invoke-RestMethod "http://127.0.0.1:$Port/props"
+    $same = @($catalog | Where-Object { $_.supported -and [IO.Path]::GetFullPath($_.path) -eq $sm })
+    $canonical = $same | Where-Object {
+      $_.mtp -eq $props.mtp -and $_.vision -eq $props.vision -and $_.draft -eq "auto"
+    } | Select-Object -First 1
+    $listed = (Invoke-RestMethod "http://127.0.0.1:$Port/v1/models").data.id
+    Check "$tag canonical ID for the custom alias" ($canonical -and $canonical.alias -ne "test" -and
+        $listed -contains $canonical.alias)
+    # Prefer the same settings on a different file so that the file alone accounts for the conflict.
+    $others = $catalog | Where-Object {
+      $_.supported -and $_.base -ne $canonical.base -and [IO.Path]::GetFullPath($_.path) -ne $sm
+    }
+    $other = $others | Where-Object {
+      $_.mtp -eq $canonical.mtp -and $_.vision -eq $canonical.vision -and $_.draft -eq $canonical.draft
+    } | Select-Object -First 1
+    if (-not $other) { $other = $others | Select-Object -First 1 }
+    $conflicts = [ordered]@{ "another model" = $other.alias }
+    foreach ($v in $same) {
+      if ($v.alias -ne $canonical.alias) { $conflicts["variant $($v.tags)"] = $v.alias }
+    }
+    foreach ($v in $canonical.variants) { $conflicts["option $($v.option)=$($v.value)"] = $v.alias }
+    foreach ($path in @("/v1/chat/completions/input_tokens", "/v1/messages/count_tokens")) {
+      $request = @{model="test"; messages=$fixtures["simple"].messages}
+      $body = $request | ConvertTo-Json -Depth 8 -Compress
+      $url = "http://127.0.0.1:$Port$path"
+      $expected = Invoke-RestMethod $url -Method Post -ContentType "application/json" -Body $body
+      $request.model = $canonical.alias
+      $body = $request | ConvertTo-Json -Depth 8 -Compress
+      $r = Raw-Http $Port (Post-Request $path $body)
+      $result = ($r -split "\r\n\r\n", 2)[1] | ConvertFrom-Json
+      Check "$tag $path accepts $($canonical.alias)" ((Status-Line $r) -match "^HTTP/1\.[01] 200" -and
+          $expected.input_tokens -gt 0 -and $result.input_tokens -eq $expected.input_tokens)
+
+      foreach ($case in $conflicts.Keys) {
+        $id = $conflicts[$case]
+        if (-not $id) { Skip "$tag $path $case" "not in the catalog"; continue }
+        $request.model = $id
+        $body = $request | ConvertTo-Json -Depth 8 -Compress
+        $r = Raw-Http $Port (Post-Request $path $body)
+        Check "$tag $path rejects $case ($id)" ((Status-Line $r) -match "^HTTP/1\.[01] 409")
         if ($path -eq "/v1/messages/count_tokens") {
           $errorBody = ($r -split "\r\n\r\n", 2)[1] | ConvertFrom-Json
           Check "$tag Anthropic conflict envelope" ($errorBody.type -eq "error" -and $errorBody.error.message)
         }
       }
-      Check "$tag counting kept the loaded model" ((Invoke-RestMethod "http://127.0.0.1:$Port/health").model -eq "test")
-    } else { Skip "$tag count on another model" "no other model in the catalog" }
+    }
+    Check "$tag counting kept the loaded model" ((Invoke-RestMethod "http://127.0.0.1:$Port/health").model -eq "test")
 
     $body = '{"messages":[]}'
     $r = Raw-Http $Port (Post-Request "/v1/chat/completions/input_tokens" $body)

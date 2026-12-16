@@ -2818,7 +2818,7 @@ static int server_main(int argc, char** argv) {
         ModelInfo variant;
         const ModelInfo* target = catalog_entry(want, variant);
         if (!target) target = former_entry(want);
-        if (target && target->alias != cur->alias)
+        if (target && !cur->matches(*target, cur_so))
           return fail(409, "load the requested model before counting its input tokens");
       }
       if (wh && srvwh::Service::has_audio_parts(chat_body) && wh->needs_transcript(chat_body, cur->srv->has_audio()))
@@ -3058,12 +3058,7 @@ static int server_main(int argc, char** argv) {
           // The startup context belongs to this model too when it is loaded again after an explicit unload.
           // Other models still choose their own context, as before.
           if (!same_file(m->path, model)) s2.ctx_auto = true;
-          s2.eo.mtp = m->mtp;  // the variant's settings: MTP block / drafter, image projector
-          s2.dflash_auto = m->draft != 1;  // (-nodf: the MTP block only; -df: DFlash2 only)
-          s2.eo.mtp_block = m->draft != 2;
-          if (m->draft == 1) s2.eo.dflash.clear();
-          s2.mmproj = m->vision ? "" : "-";
-          if (!m->vopt.empty()) apply_variant(s2.eo, m->vopt, m->vval);  // (an option variant: QUEUE row 15)
+          s2.select_variant(*m);
           // (a --dflash drafter is for the first model, and only with MTP; other models find their own)
           if (!m->mtp || !same_file(m->path, model)) s2.eo.dflash.clear();
           try {
@@ -3079,15 +3074,7 @@ static int server_main(int argc, char** argv) {
                     prev_path.empty() ? "no model was loaded before it" : ("loading " + prev_alias + " again").c_str());
             ServeOpts s3 = so;
             if (!same_file(prev_path, model)) s3.ctx_auto = true;
-            if (const ModelInfo* pmp = entry_of(prev_alias)) {  // (the previous variant's settings, an option one's too)
-              const ModelInfo& pm = *pmp;
-              s3.eo.mtp = pm.mtp;
-              s3.dflash_auto = pm.draft != 1;
-              s3.eo.mtp_block = pm.draft != 2;
-              if (pm.draft == 1) s3.eo.dflash.clear();
-              s3.mmproj = pm.vision ? "" : "-";
-              if (!pm.vopt.empty()) apply_variant(s3.eo, pm.vopt, pm.vval);
-            }
+            if (const ModelInfo* pm = entry_of(prev_alias)) s3.select_variant(*pm);
             if (!s3.eo.mtp || !same_file(prev_path, model)) s3.eo.dflash.clear();
             if (!prev_path.empty()) set_loading(hold, prev_alias);
             std::string also;

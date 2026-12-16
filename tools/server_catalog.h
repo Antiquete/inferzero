@@ -21,6 +21,7 @@ struct ModelInfo {
   bool moe = false;  // routed experts (inferzero streams them from the SSD)
   bool audio = false;  // the image projector also holds a Gemma 4 audio encoder (loaded with it: vision variants only)
   bool flashnext = false, qsa = false;  // (Qwen3.8 Flash Next; a trained QSA attention indexer: the catalog's applies words)
+  std::string projector;  // the file behind the vision variant, for comparison with --mmproj
   std::string vopt, vval;  // (an option variant, with_variant: the catalog option and its value; empty: none)
   // inferzero, a file with a DFlash2 drafter: 0 both drafters, picked per step (the file's id); 1 the MTP block
   // only (-nodf); 2 DFlash2 only, the MTP block not loaded (-df)
@@ -475,6 +476,7 @@ static std::vector<ModelInfo> scan_models() {
           mmproj = m.arch == "gemma4" ? pt == "gemma4uv" || (pt == "gemma4v" && g4v_ok)
                                       : (m.arch == "qwen35" || m.arch == "qwen35moe" || m.arch == "qwen4exp") &&  // (qwen4exp:
                                             VisionQwen3VL::usable(g);  //  Flash Next, its projector found since 2026-10-29)
+          if (mmproj) m.projector = mp.string();
           // (audio: the encoders load_model loads, AudioGemma4A for gemma4a, AudioGemma4 for gemma4ua)
           const std::string at = g.get_str("clip.audio.projector_type", "");
           audio = mmproj && m.arch == "gemma4" && (at == "gemma4a" || at == "gemma4ua");
