@@ -16,6 +16,9 @@
   included, with the preparation the answer itself uses (gplume, #136, for #108). `/v1/messages/count_tokens` counts
   the same way now: before, a picture or a clip counted as one token.
   - Both answer 409 when the request names another model than the loaded one, where the second counted on it.
+- **More experts on a discrete card, for models that don't fit in it.** The automatic expert cache left room on the card
+  for a buffer that is in the computer's RAM. A 122B model over four B50s now keeps 51 % of its experts on the cards,
+  39 % before. Integrated GPUs are as before. `ARC_XSTAGE_VRAM=1` is the old size (catduckgnaf, #212).
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),

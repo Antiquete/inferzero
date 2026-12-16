@@ -497,7 +497,9 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
       const double left = used_ctx.dev - used_ctx.keep - used_ctx.snap - used_ctx.reserve - mp.weights - mp.mtp -
                           mp.buffers - mp.context - w8p - xr;
       char tail[128] = "", xs[48] = "";
-      if (xr > 0) snprintf(xs, sizeof xs, " + expert staging %.2f", xr / g);
+      // (a discrete card's staging is in host memory: only the margin is left in the term there, #212)
+      if (xr > 0)
+        snprintf(xs, sizeof xs, " + expert %s %.2f", eng.expert_stage_on_card() ? "staging" : "margin", xr / g);
       if (one && w8p > 0) snprintf(tail, sizeof tail, " + resident W8 %.2f%s + left %.2f", w8p / g, xs, left / g);
       else if (one) snprintf(tail, sizeof tail, "%s + left %.2f", xs, left / g);
       LOG_INF("memory (--ctx auto): device %.2f GiB = kept free %.2f + snapshots %.2f + encoders / speech %.2f + "
