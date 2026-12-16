@@ -19,6 +19,10 @@
 - **More experts on a discrete card, for models that don't fit in it.** The automatic expert cache left room on the card
   for a buffer that is in the computer's RAM. A 122B model over four B50s now keeps 51 % of its experts on the cards,
   39 % before. Integrated GPUs are as before. `ARC_XSTAGE_VRAM=1` is the old size (catduckgnaf, #212).
+- **Fixed: a prompt failed with "expert cache: no free slot", and so did every retry** (issue #214). It hit mixture of
+  experts models whose GPU cache has room for only about one layer of experts of some size. Experts being copied in the
+  background while the CPU computes them (`ARC_XCPU`) kept their slots until the next single token. A prompt now takes
+  them over first.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
