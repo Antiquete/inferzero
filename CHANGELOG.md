@@ -21,6 +21,9 @@
 - `ARC_VGDEFS`, `ARC_VCG` and `ARC_VWGY`, old test switches of the Qwen image encoder, are gone. So are
   `ARC_INK_ATTN_PS`, `ARC_INK_ATTN_QB`, `ARC_INK_ATTN_QB_ROWS` and `ARC_INK_ATTN_QB_QPS`: two test forms of Inkling 2's
   prompt attention that were slower than the default.
+- **`pp_kit ink` times the DP4a form of Inkling 2's experts at 128 registers too, and in the down projection.** On a
+  Pro B70 DP4a was the faster form in some gate kernels (#122), and only its 256-register form was timed. Nothing in the
+  engine changes.
 
 ## 2026-12-16: released as 2026.12.16.05
 
