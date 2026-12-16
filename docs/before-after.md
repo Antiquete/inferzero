@@ -80,6 +80,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, gate / up of IQ2_S, IQ2_XS, IQ1_S and the other types of layout 100 at 128 registers on the B-series,
+  every MoE model** (`zero/gemm/kind_defaults.h` `moe_tiles_spill_ok`), the same bits (the register file only):
+  - Before: 128 for Inkling 2 alone; the other models' tiles went to 256, because they spill at 128.
+  - After: 128 for all. The down of this layout stays at 256, not timed.
+  - A Pro B60 on Linux, release 2026.12.16.04, Qwen3.6 35B UD-IQ3_XXS (gate / up IQ2_S in all 40 layers), pp4096 (#121):
+
+    | `ARC_MOE_GRF` | not set (before) | 128 | 256 |
+    |---|---:|---:|---:|
+    | tok/s | 3,133.5 | 3,381.5 (+7.9 %) | 3,019.2 |
+    | gate / up | 386.9 ms | 291.7 ms | not noted |
+
+  - It spills 896 bytes a thread there and is faster all the same. With the switch every expert tile took 128; the down
+    was there already.
+  - Not timed: Flash Next and Qwen4 files with these types, a B70, a B580. `ARC_MOE_GRF=256` brings the old form back
+    (for all expert tiles). Memory: none.
 - **2026-12-16, two switches on by default where owners measured them** (`zero/gemm/kind_defaults.h`; release
   2026.12.16.05, off / on / on / off, the logits equal each time):
 

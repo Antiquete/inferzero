@@ -7,7 +7,10 @@
     A770 from 1,293 to 1,336.
   - Qwen4's precise mode on the B-series: `ARC_MOE_Q2_GEMM=1` is the default now. A B580 went from 1,331 to 1,368
     tokens/s on a 4K prompt. It does nothing for files whose gate and up experts are Q4_K or Q5_K, such as UD-Q4_K_XL.
-  - `=0` turns either off.
+  - `=0` turns either of these two off.
+  - Mixture-of-experts models whose gate and up experts are IQ2_S, IQ2_XS, IQ1_S or similar, on the B-series: those
+    kernels use the GPU's registers as Inkling 2's already did. A B60 went from 3,134 to 3,382 tokens/s on a 4K prompt
+    with the Qwen3.6 35B UD-IQ3_XXS. `ARC_MOE_GRF=256` turns it off.
 - **The image and audio encoders can use a card's XMX units, a switch to measure: `ARC_VIT_XMX=1`** (off by default).
   It concerns the encoders whose weights stay in f16: Qwen4, the Qwen3.6 35B, Flash Next and Gemma 4. The dense Qwen
   models' image encoder already runs on XMX. The switch works on the B-series, the iGPUs with XMX and Alchemist.
