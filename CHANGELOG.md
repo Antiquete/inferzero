@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The image encoders' XMX switches take the form each card measured fastest** (both still off by default):
+  - `ARC_VIT_ATTN_XMX=1` on the B-series: 256 registers for Qwen's image encoders (heads of 72), 128 as before for heads
+    of 64. On the Arc 140T this switch is slower than leaving it off.
+  - `ARC_VIT_XMX=1` on the Arc 140T: the weights stay in their plain order.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),

@@ -130,6 +130,29 @@ That property is what every speed change is held to:
   `ARC_INK_ATTN_QB` (query blocks)** (`zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Both were slower than the
   default on the laptop and missed the 98 % same-token limit at one length each (2026-12-01, below). Nothing else
   changes.
+- **2026-12-16, the encoders' XMX forms per card** (`zero/gemm/strategies/vit_attn.h`, `zero/gemm/strategies/f16.h`,
+  `gemm::GpuDefaults::vit_plain`; `ARC_VIT_XMX=1`, `ARC_VIT_ATTN_XMX=1`, both opt-in):
+  - Measured by owners on 2026.12.16.06, a B580 (#123) and a 140T (#127), before this change. Qwen4's image encoder, ms a
+    picture; all five runs of a card print the same 32 tokens (not a KL):
+
+    | Card, picture | today, twice | products on XMX | attention on XMX | both |
+    |---|---:|---:|---:|---:|
+    | B580, 1,457 tokens | 998.6 / 997.8 | 646.5 | 846.5 | 501.3 |
+    | 140T, 2,016 tokens | 5,359.7 / 5,358.0 | 3,900.5 | 6,098.5 | 4,501.1 |
+
+  - `pp_kit vit`, TFLOPS at 4,096 / 8,192 patches:
+
+    | Card, heads | not on XMX | packed, 128 registers | packed, 256 registers |
+    |---|---:|---:|---:|
+    | B580, 64 dims | 9.3 / 10.2 | 43.9 / 48.7 | 32.1 / 33.5 |
+    | B580, 72 dims | 9.1 / 10.0 | 15.3 / 19.5 | 25.5 / 26.6 |
+
+    The 140T's attention at 72 dims: 3.2 / 3.4 not on XMX, 1.9 / 2.4 its best XMX form. The products: a B580 10.1 not on
+    XMX, 33.2 packed, 32.0 plain; a 140T 2.5, 5.9 packed, 7.5 plain, all at 128 registers.
+  - Before: 128 registers at 16 lanes for both head sizes; packed weights on every card.
+  - After: 256 registers for heads of 72 at 16 lanes; plain weights on the 140T. Alchemist keeps packed weights, not
+    measured. Same arithmetic, so the same output is expected; not run on a GPU yet, and no card has timed the engine
+    with it. Without the two switches nothing changes. Memory: none.
 - **2026-12-16, the encoders' f16 products on the shared GEMM layer, with an XMX form (`ARC_VIT_XMX=1`, opt-in)**
   (`zero/gemm/strategies/f16.h`, `zero/kernels/vit_x.cl`, `zero/vision_qwen3vl.h`, `zero/vision_gemma4v.h`,
   `zero/audio_gemma4a.h`, `zero/audio_qwen3a.h`):

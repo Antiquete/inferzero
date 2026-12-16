@@ -281,11 +281,12 @@ static std::string plan_params_text(const gemm::Plan& p) {
       else snprintf(b, sizeof b, "gemv_bf16 rt %d tt %d", p.f32.rt, p.f32.tt);
       return b;
     case gemm::Route::VitF16:
-      if (p.f16.lanes) snprintf(b, sizeof b, "vit_gemm_x lanes %d rows %d", p.f16.lanes, p.f16.rows);
+      if (p.f16.lanes) snprintf(b, sizeof b, "vit_gemm_x lanes %d rows %d %s", p.f16.lanes, p.f16.rows,
+                                p.f16.packed ? "packed" : "plain");
       else snprintf(b, sizeof b, "vit_gemm_f16 rows %d", p.f16.rows);
       return b;
     case gemm::Route::VitAttn:
-      if (p.vit_attn.lanes) snprintf(b, sizeof b, "vit_attn_x lanes %d", p.vit_attn.lanes);
+      if (p.vit_attn.lanes) snprintf(b, sizeof b, "vit_attn_x lanes %d grf %d", p.vit_attn.lanes, p.vit_attn.grf);
       else snprintf(b, sizeof b, "vit_attn_rows");
       return b;
     case gemm::Route::ExpertSmall:  // (a planned expert route: plan_experts' values; ExpertCpu has none)

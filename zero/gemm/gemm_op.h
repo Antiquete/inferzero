@@ -173,6 +173,7 @@ struct F16In {
 };
 struct F16Params {
   int lanes = 0;        // 0 vit_gemm_f16; 16 / 8 vit_gemm_x with sub-groups of that many lanes
+  bool packed = false;  // vit_gemm_x over weights laid out for its DPAS (false: the plain rows; the same bits)
   int rows = 16;        // rows a sub-group
   int wgy = 8;          // row tiles a work-group, halved until it divides theirs
 };
@@ -187,6 +188,7 @@ struct VitAttnIn {
 };
 struct VitAttnParams {
   int lanes = 0;  // 0 vit_attn_rows; 16 / 8 vit_attn_x with sub-groups of that many lanes
+  int grf = 256;  // its registers
 };
 
 // A MoE layer's experts over one chunk (design-qwen4 item 3, ExpertTiles; zero/gemm/strategies/expert.h): the

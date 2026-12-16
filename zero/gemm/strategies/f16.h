@@ -20,12 +20,19 @@ void run_f16(const char* name, const gemm::F16In& a) {
   mm_f16(name, a, p.f16);
 }
 // ARC_VIT_XMX: the encoders' f16 products on XMX. 1 on, 0 off, unset the GPU kind's default (GpuDefaults::vit_xmx);
-// 2 the same kernel with its DPAS emulated, on any GPU (tests; ARC_VIT_XMX_LANES=8 its 8-lane form)
+// 2 the same kernel with its DPAS emulated, on any GPU (tests; ARC_VIT_XMX_LANES=8 its 8-lane form); 3 as 2 with the
+// weights left plain
 int vit_xmx_mode() const {
   static const int env = getenv("ARC_VIT_XMX") ? atoi(getenv("ARC_VIT_XMX")) : -1;
-  if (env == 2) return 2;
+  if (env == 2 || env == 3) return 2;
   return (env < 0 ? gemm_defaults().vit_xmx : env != 0) && cl_.xmx ? 1 : 0;
 }
+// vit_gemm_x reads the weights' plain rows on this GPU kind (GpuDefaults::vit_plain), not a packed copy
+bool vit_plain() const {
+  static const int env = getenv("ARC_VIT_XMX") ? atoi(getenv("ARC_VIT_XMX")) : -1;
+  return env == 3 || (env != 2 && gemm_defaults().vit_plain);
+}
+static bool f16x_shape(int N, int K) { return K % 16 == 0 && N % 16 == 0; }
 // the form for this encoder's line in the log (E0)
 std::string f16_path_name() {
   return f16x_ok() ? "f16 GEMMs on XMX" + std::string(vit_xmx_mode() == 2 ? " (DPAS emulated: tests)" : "")
@@ -36,8 +43,10 @@ gemm::Plan plan_f16(const gemm::F16In& a) {
   p.route = gemm::Route::VitF16;
   p.shape = gemm::shape_of(a.n);
   gemm::F16Params& f = p.f16;
-  if (a.packed) {  // (decided where the weights were made, f16_weight; vit_gemm_x takes any count of rows)
+  // (packed: decided where the weights were made, f16_weight; vit_gemm_x takes any count of rows)
+  if (a.packed || (vit_plain() && f16x_shape(a.N, a.K) && f16x_ok())) {
     f.lanes = f16x_lanes();
+    f.packed = a.packed;
     f.rows = 64;
     p.why = "vit_gemm_x";
   } else {
@@ -50,7 +59,7 @@ gemm::Plan plan_f16(const gemm::F16In& a) {
 // the order its DPAS takes them, [N / lanes][K / 16][8 pairs][lanes][2], and packed set for F16In
 cl_mem f16_weight(const std::vector<float>& v, int N, int K, bool& packed) {
   std::vector<uint16_t> h(v.size());
-  packed = K % 16 == 0 && N % 16 == 0 && f16x_ok();
+  packed = !vit_plain() && f16x_shape(N, K) && f16x_ok();
   if (!packed) {
     for (size_t i = 0; i < v.size(); ++i) h[i] = f32_to_fp16(v[i]);
   } else {
@@ -115,7 +124,8 @@ int f16x_lanes() const {
 cl_kernel f16x_kernel(const char* name, const gemm::F16Params& f) {
   // (64 rows fit 128 registers on every XMX kind without a spill: ocloc 26.40; the emulation takes 256)
   const bool emu = vit_xmx_mode() == 2;
-  return kernel("vitx", std::string(emu ? "-cl-intel-256-GRF-per-thread -DTILE_EMU " : "") + "-DVX_PACKED -DVX_LANES=" +
+  return kernel("vitx", std::string(emu ? "-cl-intel-256-GRF-per-thread -DTILE_EMU " : "") +
+                            (f.packed ? "-DVX_PACKED " : "") + "-DVX_LANES=" +
                             std::to_string(f.lanes) + " -DVX_TM=" + std::to_string(f.rows), name);
 }
 // vit_gemm_x may run here: wanted, and its first-use check passed. The check, once a device: a product of random rows
@@ -155,10 +165,11 @@ bool f16x_check() {
       gemm::pack_f16(Wp.data(), N, K, f16x_lanes(), [&](size_t i) { return W[i]; });
       a.A = mk(A.data(), A.size() * 4), w[0] = mk(W.data(), W.size() * 2), w[1] = mk(Wp.data(), Wp.size() * 2);
     }
-    a.w = w[x], a.packed = x;
+    const bool packed = x && !vit_plain();
+    a.w = w[packed], a.packed = packed;
     a.C = out, a.acc = round == 1;
     gemm::F16Params f;
-    if (x) f.lanes = f16x_lanes(), f.rows = 64;
+    if (x) f.lanes = f16x_lanes(), f.packed = packed, f.rows = 64;
     mm_f16("vit_gemm_check", a, f);
   });
 }
