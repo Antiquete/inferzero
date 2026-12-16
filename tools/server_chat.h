@@ -58,17 +58,13 @@
     // open marker is never drawn (no_call_tok, below)
     const bool no_calls = body["tool_choice"].str() == "none";
     int no_call_tok = -1, no_call_tok2 = -1;  // (no_call_tok2: Inkling 2's call as text, which parse() takes too)
+    if (no_calls) tools = prompt_tools(body);
     if (no_calls && tools.is_array() && tools.size()) {
-      const std::vector<int> o = tok_.encode(gemma_ ? "<|tool_call>" : ink_ ? "<|content_invoke_tool_json|>"
-                                              : ds41_ ? deepseek::kDsml : "<tool_call>", true);
-      if (o.size() == 1) no_call_tok = o[0];
-      else tools = Json();  // (not one token: the tools left out, as before)
+      no_call_tok = call_token();
       if (ink_) {
         const int t2 = tok_.token("<|content_invoke_tool_text|>");
         if (t2 >= 0) no_call_tok2 = t2;
       }
-    } else if (no_calls) {
-      tools = Json();
     }
     // tool_choice "required" / a named function: the answer starts with a tool call (to that function)
     std::string force_tool;
@@ -108,7 +104,7 @@
         }
         jc = std::make_unique<jcon::Checker>(sch.is_object() ? sch : Json::object(), false);
       }
-      if (jc) tools = Json();  // (structured answers, no tool calls)
+      if (jc) tools = prompt_tools(body);  // (structured answers, no tool calls: none)
     }
     // tool calls (Gemma 4 and Qwen formats): while a call is open, only tokens that keep it well formed and fitting
     // its tool's schema (tools/tool_constraint.h; ARC_TOOL_CONSTRAINT=0 turns it off)

@@ -412,7 +412,7 @@ class Server {
     std::string prompt;
     try {
       const Json msgs = defuse_contents(body["messages"]);
-      prompt = render_prompt(gemma_ ? gemma_history(msgs) : msgs, body["tools"], chat_options(body), body);
+      prompt = render_prompt(gemma_ ? gemma_history(msgs) : msgs, prompt_tools(body), chat_options(body), body);
     } catch (const std::exception&) {
       return -1;
     }
@@ -951,6 +951,20 @@ class Server {
     // earlier turns keep their reasoning: only where the model's template offers it (Qwen3.6)
     co.preserve_thinking = can_preserve_ && kw["preserve_thinking"].as_bool(default_preserve_);
     return co;
+  }
+  // the token that opens a tool call in this model's format; -1: it is not one token there
+  int call_token() const {
+    const std::vector<int> o = tok_.encode(gemma_ ? "<|tool_call>" : ink_ ? "<|content_invoke_tool_json|>"
+                                           : ds41_ ? deepseek::kDsml : "<tool_call>", true);
+    return o.size() == 1 ? o[0] : -1;
+  }
+  // The tools a chat request's prompt holds, for the answer and for count_tokens alike: none for a JSON answer, nor
+  // with tool_choice "none" where no single token opens a call (with one they stay, and that token is never drawn)
+  Json prompt_tools(const Json& body) const {
+    const std::string format = body["response_format"]["type"].str();
+    if (format == "json_object" || format == "json_schema") return Json();
+    if (body["tool_choice"].str() == "none" && call_token() < 0) return Json();
+    return body["tools"];
   }
   // The prompt text of a chat request in this model's format, for the answer and for count_tokens alike. messages:
   // Gemma's after gemma_history
