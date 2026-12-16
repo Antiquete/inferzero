@@ -12,25 +12,24 @@
 // in f16 0.6-1.8 %. Attention f16 q / K / V with f32 math, norms and activations f32.
 // Weights are uploaded on the first image, buffers grow with the largest image seen.
 #pragma once
-#include "engine.h"
-#include "../src/gguf.h"
+#include "encoder.h"
 #include "../src/image.h"
-#include "../src/quants.h"
 #include <chrono>
 #include <cmath>
 #include <string>
 #include <vector>
 
-class VisionQwen3VL {
+class VisionQwen3VL : public Encoder {
  public:
-  int n_embd = 0, n_ff = 0, n_layer = 0, n_head = 0, patch = 16, merge = 2, n_out = 0, side = 0, hd_ = 64;
+  int patch = 16, merge = 2, side = 0, hd_ = 64;
   // merged tokens per image (32x32 pixels each): smaller images are scaled up to min_tokens (the 4B misread short
   // text at ~240 tokens with some questions), larger ones down to max_tokens; llama.cpp allows 8..4096
   int min_tokens = 256, max_tokens = 2048;  // 2048: small text in large images (a 6750-px logo misread at 1024)
-  float eps = 1e-6f;
   double encode_ms = 0;  // last image, GPU part
 
-  VisionQwen3VL(const std::string& path, Engine& eng) : f_(path), e_(eng) {
+  VisionQwen3VL(const std::string& path, Engine& eng)
+      : Encoder(path, eng, {"the vision encoder (Qwen3-VL)", "vit_gemm", "vit_attn", "vit_ln", "vit_bias_act",
+                            "vit_add", 1}) {
     if (f_.get_str("clip.projector_type") != "qwen3vl_merger")
       throw std::runtime_error("mmproj: not a Qwen3-VL vision projector (qwen3vl_merger)");
     n_embd = (int)f_.get_int("clip.vision.embedding_length", 0);
@@ -146,40 +145,17 @@ class VisionQwen3VL {
 
     gemm(bin_, K0, patch_w_, x_, E, 0, false, Mp, N);
     add(x_, E, badd_, true, N);
-    const float log2_base = (float)std::log2(10000.0);
-    for (const Layer& l : L_) {
-      ln(x_, l.ln1w, l.ln1b, Mp, N, hn_);
-      gemm(hn_, E, l.qkv, h_, 3 * E, 0, false, Mp, N);
-      // bias, 2-D rotary, f16 q / K / V; f32 attention (an int8 attention was 7-9 % off on photos, f32 0.2-0.5 %)
-      cl_kernel k = kern("vit_qkv_rope", "-DQD=" + std::to_string(hd_));
-      int nh = n_head, mp = Mp;
-      set_args(k, 0, h_, l.qkv_b, bpos_, nh, log2_base, mp, q_, k_, v_);
-      size_t g[2] = {(size_t)n_head * hd_ / 2, (size_t)N};
-      e_.run("vit_qkv_rope", k, 2, g, nullptr);
-      {
-        // (head 72 (Qwen3.5 9B, Qwen3.8 27B): tiles of 8 keys, attention -3 to -7 %, KL against tiles of 4 <= 0.0006, 31-32 / 32
-        //  tokens; not with Flash Next (hc), whose model turns the same rounding difference into KL 0.015; head 64 (4B) no faster)
-        gemm::VitAttnIn a;
-        a.q = q_, a.k = k_, a.v = v_, a.out = o_, a.n = N, a.Mp = Mp, a.nh = n_head, a.hd = hd_;
-        a.keys = hd_ == 72 && !e_.hp.hc ? 8 : 4;
-        a.kind_xmx = kind_xmx();
-        e_.vit_attention("vit_attn", a);  // (the shared layer, zero/gemm/strategies/vit_attn.h)
-      }
-      gemm(o_, E, l.out, x_, E, 0, true, Mp, N);
-      add(x_, E, l.out_b, false, N);
-      ln(x_, l.ln2w, l.ln2b, Mp, N, hn_);
-      gemm(hn_, E, l.up, h_, n_ff, 0, false, Mp, N);
-      bias_act(h_, n_ff, l.up_b, true, N);
-      gemm(h_, n_ff, l.down, x_, E, 0, true, Mp, N);
-      add(x_, E, l.down_b, false, N);
-    }
+    // (heads of 72 dims (Qwen3.5 9B, Qwen3.8 27B): the softmax over 8 keys a step, attention -3 to -7 %, KL against 4
+    //  keys <= 0.0006, 31-32 / 32 tokens; not with Flash Next (hc), whose model turns the same rounding difference into
+    //  KL 0.015; heads of 64 (4B) no faster)
+    run_layers(Mp, N, {{0, N}}, hd_ == 72 && !e_.hp.hc ? 8 : 4);
     // post-norm per patch, then 4 patches side by side (the same memory) through the merger
-    ln(x_, post_w_, post_b_, Mp, N, o_);
+    ln(x_, post_w_, post_b_, N, o_);
     const int Mq = Mp / 4, nq = N / 4, E4 = 4 * E;
     gemm(o_, E4, mm0_, h_, mm0_.N, 0, false, Mq, nq);
-    bias_act(h_, mm0_.N, mm0_b_, true, nq);
+    bias_act(h_, mm0_.N, mm0_b_, 1, nq);
     gemm(h_, mm0_.N, mm2_, o_, n_out, 0, false, Mq, nq);
-    bias_act(o_, n_out, mm2_b_, false, nq);
+    bias_act(o_, n_out, mm2_b_, 0, nq);
     std::vector<float> out((size_t)nq * n_out);
     CL_CHECK(clEnqueueReadBuffer(q, o_, CL_TRUE, 0, out.size() * 4, out.data(), 0, nullptr, nullptr));
     encode_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -188,71 +164,30 @@ class VisionQwen3VL {
   }
 
  private:
-  GgufFile f_;
-  Engine& e_;
   float mean_[3] = {0.5f, 0.5f, 0.5f}, std_[3] = {0.5f, 0.5f, 0.5f};
-  struct FW {  // an f16 weight [N][K] on the GPU, or (i8_) Q8_0 rows with K padded to whole superblocks
-    cl_mem w = nullptr;
-    int N = 0, K = 0;
-    GpuWeight q8;
-  };
-  // (the matrix products on the engine's int8 GEMM in two passes, as the Gemma 4 encoder's: Q8_0 weights, the
-  //  activations quantized per 32 values plus their rounding residual quantized the same way, in this encoder's own
-  //  buffers (the Qwen engines run one pass). Dense models (4B, 9B, 27B): the encoder 22-30 % faster, the model's KL
-  //  against the f16 encoder 0.0004-0.0024 on 5 images (32 tokens, 31-32 / 32 the same; 2026-10-27). Not the 35B
+  // (i8_, the matrix products on the engine's int8 GEMM in two passes, zero/encoder.h: on for the dense models (4B, 9B,
+  //  27B), the encoder 22-30 % faster, the model's KL against the f16 encoder 0.0004-0.0024 on 5 images (32 tokens, 31-32 / 32 the same; 2026-10-27). Not the 35B
   //  or Flash Next: those models turn any rounding difference on small text into KL ~0.01 (the 35B 0.003-0.011,
   //  int8 on a single matrix kind as much as on all). ARC_VIT_Q2=0 / 1: off / on for any model)
-  bool i8_ = false;
-  cl_mem vaq_ = nullptr, vasc_ = nullptr, vab_ = nullptr;
-  int q2_rows_ = 0, q2_kp_ = 0;
-  std::string q2defs_;
-  size_t q2_off_[3] = {0, 0, 0};  // the residual pass's offsets (bytes) in vaq_ / vasc_ / vab_
-  struct Layer {
-    cl_mem ln1w, ln1b, ln2w, ln2b, qkv_b, out_b, up_b, down_b;
-    FW qkv, out, up, down;
-  };
   bool loaded_ = false;
-  std::vector<Layer> L_;
   FW patch_w_, mm0_, mm2_;
   cl_mem post_w_ = nullptr, post_b_ = nullptr, mm0_b_ = nullptr, mm2_b_ = nullptr;
   std::vector<float> pos_table_, patch_b_host_;
   int cap_ = 0;  // rows the buffers hold
-  cl_mem bin_ = nullptr, badd_ = nullptr, bpos_ = nullptr, x_ = nullptr, hn_ = nullptr, h_ = nullptr, o_ = nullptr,
-         q_ = nullptr, k_ = nullptr, v_ = nullptr, dummy_ = nullptr;
+  cl_mem bin_ = nullptr, badd_ = nullptr, bpos_ = nullptr;
 
-  std::vector<float> host(const std::string& name) const {
-    const GgufTensor& t = f_.get(name);
-    std::vector<float> v(t.nelements());
-    dequant_row(t.type, t.data, (int)v.size(), v.data());
-    return v;
+  // bias, 2-D rotary, f16 q / K / V (f32 attention: an int8 one was 7-9 % off on photos, f32 0.2-0.5 %)
+  void heads(const Layer& l, int Mp, int N) override {
+    cl_kernel k = kern("vit_qkv_rope", "-DQD=" + std::to_string(hd_));
+    int nh = n_head, mp = Mp;
+    const float log2_base = (float)std::log2(10000.0);
+    set_args(k, 0, h_, l.qkv_b, bpos_, nh, log2_base, mp, q_, k_, v_);
+    size_t g[2] = {(size_t)n_head * hd_ / 2, (size_t)N};
+    e_.run("vit_qkv_rope", k, 2, g, nullptr);
   }
-  cl_mem f32(const std::string& name) {
-    const std::vector<float> v = host(name);
-    return e_.buf(v.size() * 4, v.data());
-  }
-  FW f16(const std::vector<float>& v, int N, int K) {
-    if (i8_) {
-      const int Kp = (K + 255) / 256 * 256;
-      std::vector<float> p((size_t)N * Kp, 0.0f);
-      for (int n = 0; n < N; ++n) memcpy(&p[(size_t)n * Kp], &v[(size_t)n * K], (size_t)K * 4);
-      const auto q = quantize_rows_q8_0(p.data(), N, Kp);
-      FW w;
-      w.q8 = e_.make_weight(GGML_Q8_0, q.data(), q.size(), N, Kp);
-      w.N = N;
-      w.K = K;
-      q2_kp_ = std::max(q2_kp_, Kp);
-      return w;
-    }
-    FW w;
-    w.w = e_.f16_weight(v);
-    w.N = N;
-    w.K = K;
-    return w;
-  }
-  FW f16(const std::string& name) {
-    const GgufTensor& t = f_.get(name);
-    return f16(host(name), (int)t.dims[1], (int)t.dims[0]);
-  }
+  // the GPU kind's default for the XMX forms holds here, but not with Flash Next, which magnifies the encoder's
+  // rounding (tiles of 8 keys alone: KL 0.015, encode()) and has not been compared with them
+  bool kind_xmx() const override { return !e_.hp.hc || e_.hp.qwen4; }
   // what encode() still has to put on the GPU for Mp patch rows
   size_t bytes_to_add(int Mp) const {
     size_t b = Mp > cap_ ? (size_t)(Mp - cap_) * row_bytes(f_) : 0;
@@ -284,27 +219,11 @@ class VisionQwen3VL {
         throw std::runtime_error("mmproj: the Qwen3-VL patch embedding is not " + std::to_string(n_embd) + " x 3x" +
                                  std::to_string(patch) + "x" + std::to_string(patch));
       for (size_t i = 0; i < w.size(); ++i) w[i] += w1[i];
-      patch_w_ = f16(w, n_embd, 3 * patch * patch);
+      patch_w_ = f16(w, n_embd, 3 * patch * patch, i8_);
     }
     patch_b_host_ = host("v.patch_embd.bias");
     pos_table_ = host("v.position_embd.weight");
-    for (int il = 0; il < n_layer; ++il) {
-      const std::string p = "v.blk." + std::to_string(il) + ".";
-      Layer l;
-      l.ln1w = f32(p + "ln1.weight");
-      l.ln1b = f32(p + "ln1.bias");
-      l.ln2w = f32(p + "ln2.weight");
-      l.ln2b = f32(p + "ln2.bias");
-      l.qkv = f16(p + "attn_qkv.weight");
-      l.qkv_b = f32(p + "attn_qkv.bias");
-      l.out = f16(p + "attn_out.weight");
-      l.out_b = f32(p + "attn_out.bias");
-      l.up = f16(p + "ffn_up.weight");
-      l.up_b = f32(p + "ffn_up.bias");
-      l.down = f16(p + "ffn_down.weight");
-      l.down_b = f32(p + "ffn_down.bias");
-      L_.push_back(l);
-    }
+    for (int il = 0; il < n_layer; ++il) load_layer("v", il);
     post_w_ = f32("v.post_ln.weight");
     post_b_ = f32("v.post_ln.bias");
     mm0_ = f16("mm.0.weight");
@@ -313,18 +232,7 @@ class VisionQwen3VL {
     mm2_b_ = f32("mm.2.bias");
     if (mm0_.K != 4 * n_embd || mm2_.N != n_out || mm0_.N % 16 || n_out % 16)
       throw std::runtime_error("mmproj: unexpected Qwen3-VL merger shapes");
-    if (i8_) {  // the two passes' activations for chunks of the engine's chunk size: [pass][rows][K], per-32 scales
-      e_.ensure_stage();  // (MoE models decode Q8_0 rows just in time: staging for these sizes)
-      q2_rows_ = (e_.max_chunk + 127) / 128 * 128;
-      const size_t aq = (size_t)q2_rows_ * q2_kp_, sc = (size_t)q2_rows_ * (q2_kp_ / 32), ab = (size_t)q2_rows_ * (q2_kp_ / 16);
-      vaq_ = e_.buf(2 * aq);
-      vasc_ = e_.buf(2 * sc * 4);
-      vab_ = e_.buf(2 * ab * 2);
-      q2defs_ = "-DQ2_AQ=" + std::to_string(aq) + " -DQ2_SC=" + std::to_string(sc) + " -DQ2_AB=" + std::to_string(ab);
-      q2_off_[0] = aq;
-      q2_off_[1] = sc * 4;
-      q2_off_[2] = ab * 2;
-    }
+    if (i8_) int8_buffers();
     loaded_ = true;
   }
   // buffers for Mp patch rows (grown as needed: the smaller set released first)
@@ -342,79 +250,6 @@ class VisionQwen3VL {
     q_ = e_.buf((size_t)Mp * E * 2 + 64);  // (+64: the attention kernels read a block past the last row)
     k_ = e_.buf((size_t)Mp * E * 2 + 64);
     v_ = e_.buf((size_t)Mp * E * 2 + 64);
-    if (!dummy_) dummy_ = e_.buf(64);
     cap_ = Mp;
-  }
-  cl_kernel kern(const char* name, const std::string& defs) { return e_.kernel("ops", "-DVIT " + defs, name); }
-  // C[:, c_off : c_off + w.N] (+)= A[rows][K] * W^T for M (padded, a multiple of 16) rows, n of them stored
-  // the GPU kind's default for the XMX forms holds here, but not with Flash Next, which magnifies the encoder's
-  // rounding (tiles of 8 keys alone: KL 0.015, encode()) and has not been compared with them
-  bool kind_xmx() const { return !e_.hp.hc || e_.hp.qwen4; }
-  bool path_said_ = false;  // (E0: the GEMM path's log line written)
-  void gemm(cl_mem A, int lda, const FW& w, cl_mem C, int ldc, int c_off, bool acc, int M, int n) {
-    if (!path_said_) {  // (E0, 2026-11-21: what this encoder's GEMMs run on, said once)
-      path_said_ = true;
-      const std::string path =
-          w.q8.raw ? std::string("int8 GEMMs, two passes, on the prompt GEMM (") +
-                         e_.gemm_path_name(w.q8.gemm_qtype) + ")"
-                   : e_.f16_path_name(kind_xmx());
-      zlog::eprintf("inferzero: the vision encoder (Qwen3-VL): %s\n", path.c_str());
-    }
-    if (w.q8.raw) {  // two int8 passes on the engine's GEMM, rows in equal chunks of at most q2_rows_
-      const int nch = (n + q2_rows_ - 1) / q2_rows_, rows = ((n + nch - 1) / nch + 127) / 128 * 128;
-      cl_kernel kq = kern("vit_quant_pad", q2defs_);
-      const int saved = e_.cur_T_;
-      const cl_mem a0 = e_.aq_, s0 = e_.asc_, b0 = e_.absum_;
-      struct Restore { Engine& e; cl_mem a, s, b; int t; ~Restore() { e.aq_ = a; e.asc_ = s; e.absum_ = b; e.cur_T_ = t; } } rst{e_, a0, s0, b0, saved};
-      for (int r0 = 0; r0 < n; r0 += rows) {
-        const int nv = std::min(rows, n - r0), Mp = std::min(rows, M - r0);
-        int ld = lda, kv = w.K, kp = w.q8.K, mm = Mp, mv = nv;
-        set_args(kq, 0, e_.from(A, (size_t)r0 * lda * 4), ld, kv, kp, mm, mv, vaq_, vasc_, vab_);
-        size_t g[2] = {256, (size_t)Mp}, lw[2] = {256, 1};
-        e_.run("vit_gemm", kq, 2, g, lw);
-        e_.cur_T_ = nv;
-        const cl_mem out = e_.from(C, (size_t)r0 * ldc * 4);
-        e_.aq_ = vaq_;
-        e_.asc_ = vasc_;
-        e_.absum_ = vab_;
-        e_.linear("vit_gemm", w.q8, Mp, out, ldc, c_off, acc ? 1 : 0, true);
-        e_.aq_ = e_.from(vaq_, q2_off_[0]);  // (the residual's pass, added)
-        e_.asc_ = e_.from(vasc_, q2_off_[1]);
-        e_.absum_ = e_.from(vab_, q2_off_[2]);
-        e_.linear("vit_gemm", w.q8, Mp, out, ldc, c_off, 1, true);
-        e_.aq_ = a0;
-        e_.asc_ = s0;
-        e_.absum_ = b0;
-      }
-      return;
-    }
-    gemm::F16In a;
-    a.A = A, a.lda = lda, a.w = w.w, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
-    a.acc = acc, a.M = M, a.n = n, a.kind_xmx = kind_xmx();
-    e_.linear_f16("vit_gemm", a);  // (the shared layer's f16 strategy, zero/gemm/strategies/f16.h)
-  }
-  // LayerNorm of the n valid rows into `out` (f32)
-  void ln(cl_mem x, cl_mem w, cl_mem b, int Mp, int n, cl_mem out) {
-    cl_kernel k = kern("vit_ln", "");
-    int E = n_embd;
-    float ep = eps;
-    set_args(k, 0, x, E, w, b, ep, out);
-    (void)Mp;
-    size_t g[2] = {256, (size_t)n}, lw[2] = {256, 1};
-    e_.run("vit_ln", k, 2, g, lw);
-  }
-  void bias_act(cl_mem x, int N, cl_mem b, bool gelu, int n) {
-    cl_kernel k = kern("vit_bias_act", "");
-    int nn = N, gl = gelu ? 1 : 0;
-    set_args(k, 0, x, nn, b, gl);
-    size_t g[2] = {(size_t)N, (size_t)n};
-    e_.run("vit_bias_act", k, 2, g, nullptr);
-  }
-  void add(cl_mem x, int N, cl_mem a, bool per_row, int n) {
-    cl_kernel k = kern("vit_add", "");
-    int nn = N, pr = per_row ? 1 : 0;
-    set_args(k, 0, x, nn, a, pr);
-    size_t g[2] = {(size_t)N, (size_t)n};
-    e_.run("vit_add", k, 2, g, nullptr);
   }
 };

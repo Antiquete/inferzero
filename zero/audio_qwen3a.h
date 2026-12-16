@@ -14,25 +14,23 @@
 #pragma once
 #include "../src/audio_gemma4.h"
 #include "../src/whisper.h"
-#include "engine.h"
-#include "../src/gguf.h"
-#include "../src/quants.h"
+#include "encoder.h"
 #include <chrono>
 #include <cmath>
 #include <string>
 #include <vector>
 
-class AudioQwen3A : public GemmaAudioEncoder {
+class AudioQwen3A : public GemmaAudioEncoder, public Encoder {
  public:
   static constexpr int kChunk = 100;     // mel frames per convolution chunk (n_window * 2)
   static constexpr int kChunkTok = 13;   // tokens of a full chunk (100 -> 50 -> 25 -> 13)
   static constexpr int kWinChunks = 8;   // chunks per attention window (n_window_infer 800 / 100)
   static constexpr int kGroupWins = 16;  // windows encoded at once (their buffers; ~128 s of audio)
-  int n_embd = 0, n_ff = 0, n_layer = 0, n_head = 0, n_mel = 128, n_out = 0, n_conv = 0;
-  float eps = 1e-5f;
+  int n_mel = 128, n_conv = 0;
   double encode_ms = 0;
 
-  AudioQwen3A(const std::string& path, Engine& eng) : f_(path), e_(eng) {
+  AudioQwen3A(const std::string& path, Engine& eng)
+      : Encoder(path, eng, {"the audio encoder (Qwen3)", "q3a_gemm", "q3a_attn", "q3a_ln", "q3a_add", "q3a_add", 2}) {
     if (f_.get_str("clip.audio.projector_type") != "qwen3a") throw std::runtime_error("mmproj: not a Qwen3-ASR audio encoder (qwen3a)");
     n_embd = (int)f_.get_int("clip.audio.embedding_length", 0);
     n_ff = (int)f_.get_int("clip.audio.feed_forward_length", 0);
@@ -104,78 +102,37 @@ class AudioQwen3A : public GemmaAudioEncoder {
   }
 
  private:
-  GgufFile f_;
-  Engine& e_;
-  struct FW {  // an f16 weight [N][K] on the GPU, or (i8_) Q8_0 rows with K padded to whole superblocks
-    cl_mem w = nullptr;
-    int N = 0, K = 0;
-    GpuWeight q8;
-  };
   // (the blocks' and the projector's matrix products on the engine's int8 GEMM in two passes, as the Qwen vision
   //  encoders': Q8_0 weights (the mmproj's own Q8_0 blocks again, exactly), the activations quantized per 32 values
   //  plus their rounding residual. 2026-10-30, 60 s of a recording: 0.037 % from the f32 encoder (f16 weights: 0.059 %),
   //  the f32 text model's KL over the transcript max 0.000002 (f16: 0.000003), the same text; the encoder 35 % faster,
   //  0.26 GiB less. The convolutions stay f16 (24 MB): on int8 one token of the clip was 30 % off.
   //  ARC_ASR_Q2=0: all f16)
-  bool i8_ = false;
   static bool int8_on() { return !(getenv("ARC_ASR_Q2") && atoi(getenv("ARC_ASR_Q2")) == 0); }
-  cl_mem vaq_ = nullptr, vasc_ = nullptr, vab_ = nullptr;
-  int q2_rows_ = 0, q2_kp_ = 0;
-  std::string q2defs_;
-  size_t q2_off_[3] = {0, 0, 0};  // the residual pass's offsets (bytes) in vaq_ / vasc_ / vab_
-  struct Layer {
-    cl_mem ln1w, ln1b, ln2w, ln2b, qkv_b, out_b, up_b, down_b;
-    FW q, k, v, out, up, down;
-  };
   bool loaded_ = false;
-  std::vector<Layer> L_;
   FW c2_, c3_, cout_, mm1_, mm2_;
   cl_mem c2b_ = nullptr, c3b_ = nullptr, pos_ = nullptr, post_w_ = nullptr, post_b_ = nullptr, mm1b_ = nullptr,
          mm2b_ = nullptr;
   std::vector<float> c1w_, c1b_;  // first convolution [480][3][3], on the host
   int cap_ = 0;                    // token rows the group buffers hold
-  cl_mem a1_ = nullptr, im_ = nullptr, a2_ = nullptr, a3_ = nullptr, tmap_ = nullptr, tpos_ = nullptr, g_ = nullptr,
-         x_ = nullptr, hn_ = nullptr, h_ = nullptr, o_ = nullptr, q_ = nullptr, k_ = nullptr, v_ = nullptr;
+  cl_mem a1_ = nullptr, im_ = nullptr, a2_ = nullptr, a3_ = nullptr, tmap_ = nullptr, tpos_ = nullptr, g_ = nullptr;
 
-  std::vector<float> host(const std::string& name) const {
-    const GgufTensor& t = f_.get(name);
-    std::vector<float> v(t.nelements());
-    dequant_row(t.type, t.data, (int)v.size(), v.data());
-    return v;
-  }
-  cl_mem f32(const std::vector<float>& v) { return e_.buf(v.size() * 4, v.data()); }
-  cl_mem f32(const std::string& name) { return f32(host(name)); }
-  FW f16(const std::vector<float>& v, int N, int K) {
-    if (i8_) {
-      const int Kp = (K + 255) / 256 * 256;
-      std::vector<float> p((size_t)N * Kp, 0.0f);
-      for (int n = 0; n < N; ++n) memcpy(&p[(size_t)n * Kp], &v[(size_t)n * K], (size_t)K * 4);
-      const auto q = quantize_rows_q8_0(p.data(), N, Kp);
-      FW w;
-      w.q8 = e_.make_weight(GGML_Q8_0, q.data(), q.size(), N, Kp);
-      w.N = N;
-      w.K = K;
-      q2_kp_ = std::max(q2_kp_, Kp);
-      return w;
-    }
-    FW w;
-    w.w = e_.f16_weight(v);
-    w.N = N;
-    w.K = K;
-    return w;
-  }
-  FW f16(const std::string& name) {  // a matrix [N][K] (an [3, 3, IC, OC] convolution: K = IC * 9)
-    const GgufTensor& t = f_.get(name);
-    const int N = (int)t.dims.back();
-    // (ARC_ASR_Q2 for checks: 1 (default) the blocks and the projector on int8, the convolutions f16; 2 every matrix;
-    //  3 the blocks only, 4 the projector only, 5 the convolutions only; 0 none)
+  // (ARC_ASR_Q2 for checks: 1 (default) the blocks and the projector on int8, the convolutions f16; 2 every matrix;
+  //  3 the blocks only, 4 the projector only, 5 the convolutions only; 0 none)
+  bool int8_takes(const std::string& name) const override {
     const int sel = getenv("ARC_ASR_Q2") ? atoi(getenv("ARC_ASR_Q2")) : 1;
     const bool conv = name.rfind("a.conv", 0) == 0, proj = name.rfind("mm.", 0) == 0;
-    const bool keep = i8_;
-    i8_ = i8_ && ((sel == 1 && !conv) || sel == 2 || (sel == 3 && !conv && !proj) || (sel == 4 && proj) || (sel == 5 && conv));
-    FW w = f16(host(name), N, (int)(t.nelements() / N));
-    i8_ = keep;
-    return w;
+    return (sel == 1 && !conv) || sel == 2 || (sel == 3 && !conv && !proj) || (sel == 4 && proj) || (sel == 5 && conv);
+  }
+  // the bias, then the heads' q / k / v in f16, q scaled (the positions were added before the layers)
+  void heads(const Layer& l, int Mp, int N) override {
+    bias_act(h_, 3 * n_embd, l.qkv_b, 0, N);
+    cl_kernel k = own("q3a_heads");
+    int nh = n_head, d = n_embd / n_head, mp = Mp;
+    float qs = 1.0f / std::sqrt((float)d);
+    set_args(k, 0, h_, nh, d, mp, qs, q_, k_, v_);
+    size_t g[2] = {(size_t)n_embd, (size_t)N};
+    e_.run("q3a_heads", k, 2, g, nullptr);
   }
 
   void load() {
@@ -193,32 +150,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
       p.resize((size_t)kChunkTok * n_embd);  // (positions 0..12 of a chunk only)
       pos_ = f32(p);
     }
-    for (int il = 0; il < n_layer; ++il) {
-      const std::string p = "a.blk." + std::to_string(il) + ".";
-      Layer l;
-      l.ln1w = f32(p + "ln1.weight");
-      l.ln1b = f32(p + "ln1.bias");
-      l.ln2w = f32(p + "ln2.weight");
-      l.ln2b = f32(p + "ln2.bias");
-      l.q = f16(p + "attn_q.weight");
-      l.k = f16(p + "attn_k.weight");
-      l.v = f16(p + "attn_v.weight");
-      {
-        std::vector<float> b = host(p + "attn_q.bias"), bk = host(p + "attn_k.bias"), bv = host(p + "attn_v.bias");
-        b.insert(b.end(), bk.begin(), bk.end());
-        b.insert(b.end(), bv.begin(), bv.end());
-        l.qkv_b = f32(b);
-      }
-      l.out = f16(p + "attn_out.weight");
-      l.out_b = f32(p + "attn_out.bias");
-      l.up = f16(p + "ffn_up.weight");
-      l.up_b = f32(p + "ffn_up.bias");
-      l.down = f16(p + "ffn_down.weight");
-      l.down_b = f32(p + "ffn_down.bias");
-      if (l.q.N != n_embd || l.q.K != n_embd || l.up.N != n_ff || l.down.K != n_ff)
-        throw std::runtime_error("mmproj: unexpected Qwen3-ASR audio block shapes");
-      L_.push_back(l);
-    }
+    for (int il = 0; il < n_layer; ++il) load_layer("a", il);
     post_w_ = f32("a.post_ln.weight");
     post_b_ = f32("a.post_ln.bias");
     mm1_ = f16("mm.a.mlp.1.weight");
@@ -227,34 +159,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
     mm2b_ = f32("mm.a.mlp.2.bias");
     if (c2_.K != n_conv * 9 || c3_.K != n_conv * 9 || mm1_.K != n_embd || mm2_.K != mm1_.N)
       throw std::runtime_error("mmproj: unexpected Qwen3-ASR audio shapes");
-    if (i8_) {  // the two passes' activations for chunks of the engine's chunk size: [pass][rows][K], per-32 scales
-      e_.ensure_stage();  // (the GEMM form of Q8_0 rows decoded just in time: staging for these sizes)
-      q2_rows_ = (e_.max_chunk + 127) / 128 * 128;
-      if (e_.q2mm_) {
-        // (Qwen3-ASR's engine runs two passes itself, and its ops program carries its residual offsets (-DQ2_AQ ...):
-        //  vit_quant_pad writes the residual there whatever is asked, so these buffers take the engine's layout, with
-        //  fewer rows per piece where the encoder's rows are longer than the engine's widest (conv_out: 7,680). With
-        //  this encoder's own offsets the residual overwrote part of the first pass: a few tokens 50-90 % off, varying)
-        q2_rows_ = std::min<int>(q2_rows_, (int)(e_.q2_aq_ / q2_kp_) / 128 * 128);
-        if (q2_rows_ < 128)  // (a small --chunk: no 128-row piece fits the engine's buffers; gemm() would divide by 0)
-          throw std::runtime_error("the audio encoder needs a larger prompt chunk (--chunk 512 or more)");
-        q2_off_[0] = e_.q2_aq_;
-        q2_off_[1] = e_.q2_sc_;
-        q2_off_[2] = e_.q2_ab_;
-        vaq_ = e_.buf(2 * q2_off_[0]);
-        vasc_ = e_.buf(2 * q2_off_[1]);
-        vab_ = e_.buf(2 * q2_off_[2]);
-      } else {
-        const size_t aq = (size_t)q2_rows_ * q2_kp_, sc = (size_t)q2_rows_ * (q2_kp_ / 32), ab = (size_t)q2_rows_ * (q2_kp_ / 16);
-        vaq_ = e_.buf(2 * aq);
-        vasc_ = e_.buf(2 * sc * 4);
-        vab_ = e_.buf(2 * ab * 2);
-        q2defs_ = "-DQ2_AQ=" + std::to_string(aq) + " -DQ2_SC=" + std::to_string(sc) + " -DQ2_AB=" + std::to_string(ab);
-        q2_off_[0] = aq;
-        q2_off_[1] = sc * 4;
-        q2_off_[2] = ab * 2;
-      }
-    }
+    if (i8_) int8_buffers();
     const size_t C = n_conv, W = kWinChunks;
     a1_ = e_.buf(W * 50 * 64 * C * 4);
     im_ = e_.buf(W * 800 * C * 9 * 4);
@@ -349,39 +254,11 @@ class AudioQwen3A : public GemmaAudioEncoder {
       size_t g[2] = {(size_t)E, (size_t)N};
       e_.run("q3a_add", k, 2, g, nullptr);
     }
-    const int hd = E / n_head;
-    for (const Layer& l : L_) {
-      ln(x_, l.ln1w, l.ln1b, N, hn_, E);
-      gemm(hn_, E, l.q, h_, 3 * E, 0, false, Mp, N);
-      gemm(hn_, E, l.k, h_, 3 * E, E, false, Mp, N);
-      gemm(hn_, E, l.v, h_, 3 * E, 2 * E, false, Mp, N);
-      bias_act(h_, 3 * E, l.qkv_b, 0, N);
-      {
-        cl_kernel k = own("q3a_heads");
-        int nh = n_head, d = hd, mp = Mp;
-        float qs = 1.0f / std::sqrt((float)hd);
-        set_args(k, 0, h_, nh, d, mp, qs, q_, k_, v_);
-        size_t g[2] = {(size_t)E, (size_t)N};
-        e_.run("q3a_heads", k, 2, g, nullptr);
-      }
-      // (non-causal attention inside each window: one launch per window, its rows from wstart)
-      for (size_t w = 0; w < wtok.size(); ++w) {
-        const int m0 = wstart[w];
-        const size_t o = (size_t)m0 * hd * 2;
-        gemm::VitAttnIn a;
-        a.q = e_.from(q_, o), a.k = e_.from(k_, o), a.v = e_.from(v_, o), a.out = e_.from(o_, (size_t)m0 * E * 4);
-        a.n = wtok[w], a.Mp = Mp, a.nh = n_head, a.hd = hd;
-        e_.vit_attention("q3a_attn", a);  // (the shared layer, zero/gemm/strategies/vit_attn.h)
-      }
-      gemm(o_, E, l.out, x_, E, 0, true, Mp, N);
-      add(x_, E, l.out_b, N);
-      ln(x_, l.ln2w, l.ln2b, N, hn_, E);
-      gemm(hn_, E, l.up, h_, n_ff, 0, false, Mp, N);
-      bias_act(h_, n_ff, l.up_b, 2, N);
-      gemm(h_, n_ff, l.down, x_, E, 0, true, Mp, N);
-      add(x_, E, l.down_b, N);
-    }
-    ln(x_, post_w_, post_b_, N, hn_, E);
+    // (the attention stays inside each window, one launch a window: its rows from wstart)
+    std::vector<Span> spans;
+    for (size_t w = 0; w < wtok.size(); ++w) spans.push_back({wstart[w], wtok[w]});
+    run_layers(Mp, N, spans, 4);
+    ln(x_, post_w_, post_b_, N, hn_);
     gemm(hn_, E, mm1_, o_, mm1_.N, 0, false, Mp, N);
     bias_act(o_, mm1_.N, mm1b_, 2, N);
     gemm(o_, mm1_.N, mm2_, h_, n_out, 0, false, Mp, N);
@@ -392,7 +269,6 @@ class AudioQwen3A : public GemmaAudioEncoder {
     return out;
   }
 
-  cl_kernel kern(const char* name, const std::string& defs = "") { return e_.kernel("ops", "-DVIT " + defs, name); }
   cl_kernel own(const char* name) { return e_.kernel("asr", "", name); }  // (this encoder's kernels: zero/kernels/asr.cl)
   void im2col(cl_mem in, int Ti, int Fi, int To, int Fo, int chunks) {
     cl_kernel k = own("q3a_im2col");
@@ -400,77 +276,5 @@ class AudioQwen3A : public GemmaAudioEncoder {
     set_args(k, 0, in, c, ti, fi, to, fo, im_);
     size_t g[2] = {(size_t)n_conv * 9, (size_t)chunks * To * Fo};
     e_.run("q3a_conv", k, 2, g, nullptr);
-  }
-  bool path_said_ = false;  // (E0: the GEMM path's log line written)
-  void gemm(cl_mem A, int lda, const FW& w, cl_mem C, int ldc, int c_off, bool acc, int M, int n) {
-    if (!path_said_) {  // (E0, 2026-11-21: what this encoder's GEMMs run on, said once)
-      path_said_ = true;
-      const std::string path =
-          w.q8.raw ? std::string("int8 GEMMs, two passes, on the prompt GEMM (") +
-                         e_.gemm_path_name(w.q8.gemm_qtype) + ")"
-                   : e_.f16_path_name();
-      zlog::eprintf("inferzero: the audio encoder (Qwen3): %s\n", path.c_str());
-    }
-    if (w.q8.raw) {  // two int8 passes on the engine's GEMM, rows in equal chunks of at most q2_rows_ (as vision_qwen3vl.h)
-      const int nch = (n + q2_rows_ - 1) / q2_rows_, rows = ((n + nch - 1) / nch + 127) / 128 * 128;
-      cl_kernel kq = kern("vit_quant_pad", q2defs_);
-      const int saved = e_.cur_T_;
-      const cl_mem a0 = e_.aq_, s0 = e_.asc_, b0 = e_.absum_;
-      struct Restore {
-        Engine& e;
-        cl_mem a, s, b;
-        int t;
-        ~Restore() { e.aq_ = a; e.asc_ = s; e.absum_ = b; e.cur_T_ = t; }
-      } rst{e_, a0, s0, b0, saved};
-      for (int r0 = 0; r0 < n; r0 += rows) {
-        const int nv = std::min(rows, n - r0), Mp = std::min(rows, M - r0);
-        int ld = lda, kv = w.K, kp = w.q8.K, mm = Mp, mv = nv;
-        set_args(kq, 0, e_.from(A, (size_t)r0 * lda * 4), ld, kv, kp, mm, mv, vaq_, vasc_, vab_);
-        size_t g[2] = {256, (size_t)Mp}, lw[2] = {256, 1};
-        e_.run("q3a_gemm", kq, 2, g, lw);
-        e_.cur_T_ = nv;
-        const cl_mem out = e_.from(C, (size_t)r0 * ldc * 4);
-        e_.aq_ = vaq_;
-        e_.asc_ = vasc_;
-        e_.absum_ = vab_;
-        e_.linear("q3a_gemm", w.q8, Mp, out, ldc, c_off, acc ? 1 : 0, true);
-        if (!e_.q2mm_) {  // (an engine in two-pass mode adds the residual's pass itself, at the same offsets)
-          e_.aq_ = e_.from(vaq_, q2_off_[0]);
-          e_.asc_ = e_.from(vasc_, q2_off_[1]);
-          e_.absum_ = e_.from(vab_, q2_off_[2]);
-          e_.linear("q3a_gemm", w.q8, Mp, out, ldc, c_off, 1, true);
-        }
-        e_.aq_ = a0;
-        e_.asc_ = s0;
-        e_.absum_ = b0;
-      }
-      return;
-    }
-    gemm::F16In a;
-    a.A = A, a.lda = lda, a.w = w.w, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
-    a.acc = acc, a.M = M, a.n = n;
-    e_.linear_f16("q3a_gemm", a);  // (the shared layer's f16 strategy, zero/gemm/strategies/f16.h)
-  }
-  void ln(cl_mem x, cl_mem w, cl_mem b, int n, cl_mem out, int E) {
-    cl_kernel k = kern("vit_ln");
-    int e = E;
-    float ep = eps;
-    set_args(k, 0, x, e, w, b, ep, out);
-    size_t g[2] = {256, (size_t)n}, lw[2] = {256, 1};
-    e_.run("q3a_ln", k, 2, g, lw);
-  }
-  void bias_act(cl_mem x, int N, cl_mem b, int gelu, int n) {
-    cl_kernel k = kern("vit_bias_act");
-    int nn = N, g2 = gelu;
-    set_args(k, 0, x, nn, b, g2);
-    size_t g[2] = {(size_t)N, (size_t)n};
-    e_.run("q3a_add", k, 2, g, nullptr);
-  }
-  void add(cl_mem x, int N, cl_mem a, int n) {
-    cl_kernel k = kern("vit_add");
-    int nn = N, pr = 0;
-    set_args(k, 0, x, nn, a, pr);
-    size_t g[2] = {(size_t)N, (size_t)n};
-    e_.run("q3a_add", k, 2, g, nullptr);
   }
 };

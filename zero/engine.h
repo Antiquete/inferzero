@@ -205,9 +205,10 @@ class TpEngine;
 #include "mgpu/tp_mirror.h"  // (serverz --gpus: shard 0's calls run on every shard)
 
 class Engine {
+  friend class Encoder;  // (the image and audio encoders: they use the engine's context, kernels and products)
   friend class VisionQwen3VL;
   friend class VisionGemma4V;
-  friend class AudioGemma4A;  // the vision encoders use the engine's OpenCL context, kernels and GEMM
+  friend class AudioGemma4A;
   friend class AudioQwen3A;
   friend struct TpMirror;
 
