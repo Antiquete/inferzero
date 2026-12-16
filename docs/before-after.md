@@ -80,6 +80,45 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the fast mode's sparse prompt attention as flash attention (`qfx`): the default for Qwen4 on the
+  B-series** (`zero/gemm/kind_defaults.h` `KindAttn::qfx`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:
+  - Speed, Qwen4 35B-A3B in fast mode, `--bench-pp`, release 2026.12.16.03 or its code, 0 / 1 / 1 / 0, tok/s:
+
+    | card | prompt | qfx=0 | qfx=1 | |
+    |---|---:|---:|---:|---:|
+    | Pro B60, Linux (#121) | 4,096 | 2,566.6 | 2,620.6 | +2.1 % |
+    | | 16,384 | 2,284.9 | 2,428.3 | +6.3 % |
+    | Pro B70, Windows (#122) | 4,096 | 3,850.4 | 3,948.3 | +2.5 % |
+    | | 16,384 | 3,541.7 | 3,727.8 | +5.3 % |
+
+  - Was the lower top-token agreement of the opt-in's entry (below) real? Two new texts of 4,096 tokens, a document and
+    a web page, the last 2,048 positions of each, the laptop with DPAS emulated. Off and on in four shapes: chunks of
+    4,096 and 2,048, each without and with `ARC_GDN_CHUNK=1`, the control (off, the two chunk sizes are bit for bit the
+    same, so two runs that differ). The change in points, near-ties left out, with a 95 % interval from blocks of 64
+    positions, 10,000 resamples:
+
+    | | top token | KL mean |
+    |---|---:|---:|
+    | off -> on, the four shapes together | -0.09 [-0.50, +0.32] | +0.00015 [-0.00068, +0.00096] |
+    | off -> off, the control | -0.51 [-1.07, +0.05] | +0.00052 [-0.00098, +0.00193] |
+    | the opt-in's two texts (1,024 positions), off -> on | -0.74 [-1.42, -0.10] | -0.00048 [-0.00167, +0.00052] |
+
+    The last row's texts are those that raised the question; the loss does not repeat on the new ones.
+  - KL mean, off -> on: the document 0.0187 / 0.0187 / 0.0186 / 0.0186 -> 0.0192 / 0.0192 / 0.0189 / 0.0187; the web
+    page 0.0089 / 0.0089 / 0.0100 / 0.0100 -> 0.0090 / 0.0093 / 0.0092 / 0.0102.
+  - KL maximum, off -> on: the document 1.65 -> 1.15, 1.65 -> 0.67, 1.21 -> 1.53, 1.21 -> 0.82; the web page 0.69 ->
+    0.67, 0.69 -> 0.76, 0.78 -> 0.78, 0.78 -> 1.97. The highest run with it on (1.97) is above the highest with it off
+    (1.65).
+    - The 1.97 is position 2,356 of the web page. Its KL in the four runs with it on: 0.04, 0.55, 0.05, 1.97; off: 0.02,
+      0.02, 0.05, 0.05.
+    - The 1.53 is position 3,315 of the document: on 0.45, 0.63, 1.53, 0.15; off 0.84, 0.84, 1.21, 1.21.
+    - Two runs a side: one position above 0.5 with it on and under 0.1 off, and one the other way round.
+  - Server, emulated: prompts of 4,806 and 9,367 tokens sent at once to two slots give the same 120 tokens as each alone.
+    Splits, simulated, the last token of a 4,096-token prompt against one GPU with the same switch: by layer bit for
+    bit; by tensor over 2 / 3 GPUs KL 0.0040 / 0.0012 (with it off 0.0014 / 0.0002), the same tokens generated.
+  - The laptop's own output with the new default is bit for bit 2026.12.16.03's, fast and precise.
+  - Not for Flash Next, whose KL was not run, and not on other kinds with 16-lane XMX, which have not timed it (the
+    B390, Lunar Lake, a Max): `ARC_ATTN_PLAN=qfx=1` there. `qfx=0` is the way back. VRAM unchanged.
 - **2026-12-16, Inkling 2's expert tiles on the B-series: the registers by form, spill or not** (`zero/gemm/kind_defaults.h`
   `moe_tiles_spill_ok`, `zero/gemm/layer.h` `xmx_fits128`, `zero/clrt.h` `grf128_measured`), bit for bit:
   - Before: the tiles of QTYPE 8 (IQ4_NL, Q5_0, Q8_0, Q2_0) and 100 (IQ1_S, IQ2_S, IQ2_XS, ...) at 256 registers, and

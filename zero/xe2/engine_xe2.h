@@ -534,9 +534,10 @@
     lws[0] = (size_t)lsz, lws[1] = 1;
   }
   // ---- attn_fxq (2026-12-16; zero/kernels/attn_fxq.cl): attn_fx with QSA's masks, for the prompt chunks of Qwen4 /
-  // Flash Next's fast mode in place of attn_q8 -DQSA. Opt-in, ARC_ATTN_PLAN=qfx=1, on 16-lane XMX (ARC_ATTN_XEMU=1: the
-  // DPAS emulated on any GPU, tests); not bit-identical, KL-checked on Qwen4. One layer on a Pro B60 (bench/pp_kit
-  // attn, #121): 4K 7.40 -> 3.28 ms, 8K 25.5 -> 12.4. Checked once per device and form at first use against attn_q8
+  // Flash Next's fast mode in place of attn_q8 -DQSA. On 16-lane XMX, ARC_ATTN_PLAN=qfx=1 / 0, the default on the
+  // B-series for Qwen4 (ARC_ATTN_XEMU=1: the DPAS emulated on any GPU, tests); not bit-identical, KL-checked on
+  // Qwen4. One layer on a Pro B60 (bench/pp_kit attn, #121): 4K 7.40 -> 3.28 ms, 8K 25.5 -> 12.4. Checked once per
+  // device and form at first use against attn_q8
   // -DQSA. Returns its kernel for blocks of qr keys, or nullptr: attn_q8
   cl_kernel attnfxq_kernel(int qr) {
     const gemm::AttnPlan& ap = attn_plan();
