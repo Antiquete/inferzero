@@ -103,7 +103,7 @@ int f16x_lanes() const {
 cl_kernel f16x_kernel(const char* name, const gemm::F16Params& f) {
   // (64 rows fit 128 registers on every XMX kind without a spill: ocloc 26.40; the emulation takes 256)
   const bool emu = vit_xmx_mode() == 2;
-  return kernel("vitx", std::string(emu ? "-cl-intel-256-GRF-per-thread -DVX_EMU " : "") + "-DVX_LANES=" +
+  return kernel("vitx", std::string(emu ? "-cl-intel-256-GRF-per-thread -DTILE_EMU " : "") + "-DVX_LANES=" +
                             std::to_string(f.lanes) + " -DVX_TM=" + std::to_string(f.rows), name);
 }
 // vit_gemm_x may run here: wanted, and its first-use check passed. The check, once a device: a product of random rows

@@ -4,7 +4,7 @@
 // [512, 1024): nothing overflows, and values down to 1 / 8,000,000 of it keep f16's 11 bits. Not bit-identical to
 // vit_gemm_f16 (f32 inputs, one fma after another): KL-checked.
 // -DVX_LANES=16 (the B-series, Xe2 / Xe3 iGPUs, the Max) or 8 (Alchemist, the 140T): the sub-group its DPAS takes.
-// -DVX_EMU: the DPAS emulated with shuffles, for tests on GPUs without XMX (the same products, summed value by value).
+// -DTILE_EMU: the DPAS emulated with shuffles (gemm/tile.h.cl, put in front), for tests on GPUs without XMX.
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #ifndef VX_LANES
 #define VX_LANES 16
@@ -14,34 +14,14 @@
 #endif
 #define VX_NA (VX_TM / 8)
 
-// 8 rows x 16 values (a) times the lanes' columns (b: 8 pairs of values) added to acc. a: lane l holds value l of each
-// row (16 lanes), or values 2l and 2l + 1 (8 lanes)
+// 8 rows x 16 values (a) times the lanes' columns (b: 8 pairs of values) added to acc (gemm/tile.h.cl): lane l of a
+// holds value l of each row (16 lanes), or values 2l and 2l + 1 (8 lanes)
 #if VX_LANES == 16
 typedef short8 vx_a;
-#define VX_AV(a, r, k) ((float)as_half((ushort)intel_sub_group_shuffle(as_ushort(a[r]), k)))
+#define vx_mad tile_f16_r8
 #else
 typedef int8 vx_a;
-#define VX_AV(a, r, k) ((float)as_half2(intel_sub_group_shuffle(a[r], (k) >> 1))[(k) & 1])
-#endif
-#ifdef VX_EMU
-inline float8 vx_mad(vx_a a, int8 b, float8 acc) {
-#if VX_LANES == 16
-  const short av[8] = {a.s0, a.s1, a.s2, a.s3, a.s4, a.s5, a.s6, a.s7};
-#else
-  const int av[8] = {a.s0, a.s1, a.s2, a.s3, a.s4, a.s5, a.s6, a.s7};
-#endif
-  const int bv[8] = {b.s0, b.s1, b.s2, b.s3, b.s4, b.s5, b.s6, b.s7};
-  float c[8] = {acc.s0, acc.s1, acc.s2, acc.s3, acc.s4, acc.s5, acc.s6, acc.s7};
-#pragma unroll
-  for (int k = 0; k < 16; ++k) {
-    const float bk = (float)as_half2(bv[k >> 1])[k & 1];
-#pragma unroll
-    for (int r = 0; r < 8; ++r) c[r] = fma(VX_AV(av, r, k), bk, c[r]);
-  }
-  return (float8)(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
-}
-#else
-#define vx_mad(a, b, acc) intel_sub_group_f16_f16_matrix_mad_k16((a), (b), (acc))
+#define vx_mad tile_f16_sg8
 #endif
 
 // Rows r0 .. of A [][lda] (K values each) as f16 into P, in blocks of 8 rows x 16 values (a DPAS operand is one block
