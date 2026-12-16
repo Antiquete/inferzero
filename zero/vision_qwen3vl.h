@@ -166,7 +166,8 @@ class VisionQwen3VL : public Encoder {
  private:
   float mean_[3] = {0.5f, 0.5f, 0.5f}, std_[3] = {0.5f, 0.5f, 0.5f};
   // (i8_, the matrix products on the engine's int8 GEMM in two passes, zero/encoder.h: on for the dense models (4B, 9B,
-  //  27B), the encoder 22-30 % faster, the model's KL against the f16 encoder 0.0004-0.0024 on 5 images (32 tokens, 31-32 / 32 the same; 2026-10-27). Not the 35B
+  //  27B), the encoder 22-30 % faster, the model's KL against the f16 encoder 0.0004-0.0024 on 5 images (32
+  //  tokens, 31-32 / 32 the same; 2026-10-27). Not the 35B
   //  or Flash Next: those models turn any rounding difference on small text into KL ~0.01 (the 35B 0.003-0.011,
   //  int8 on a single matrix kind as much as on all). ARC_VIT_Q2=0 / 1: off / on for any model)
   bool loaded_ = false;
