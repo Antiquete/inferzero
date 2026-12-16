@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <mutex>
 #include "../src/platform.h"  // (windows.h on Windows; the libraries' loading, plat::dl_*)
 #include "../src/gpu_fail.h"  // (gpu_fatal, the hang marker: docs/gpu-failsafe.md)
 
@@ -220,12 +222,23 @@ typedef ze_result_t(__stdcall* PFN_zeMemGetAllocProperties)(ze_context_handle_t,
 inline PFN_zeMemGetAllocProperties zeMemGetAllocProperties = nullptr;
 typedef ze_result_t(__stdcall* PFN_zeMemGetAddressRange)(ze_context_handle_t, const void*, void**, size_t*);
 inline PFN_zeMemGetAddressRange zeMemGetAddressRange = nullptr;
-// (optional Level Zero Sysman memory queries for cross-process free VRAM, zero/mgpu/engine_pp.h; zes_api.h 1.x)
+// (optional Level Zero Sysman memory queries for cross-process free VRAM, zero/mgpu/engine_pp.h, zero/engine_slots.h)
+typedef struct _zes_driver_handle_t* zes_driver_handle_t;
 typedef struct _zes_device_handle_t* zes_device_handle_t;
 typedef struct _zes_mem_handle_t* zes_mem_handle_t;
+#define ZES_STYPE_PCI_PROPERTIES 0x2u
 #define ZES_STYPE_MEM_PROPERTIES 0xbu
 #define ZES_STYPE_MEM_STATE 0x1eu
 #define ZES_MEM_LOC_DEVICE 1u
+struct zes_pci_properties_t {
+  ze_structure_type_t stype;
+  void* pNext;
+  uint32_t domain, bus, device, function;
+  int32_t gen, width;
+  int64_t max_bandwidth;
+  uint8_t have_bw, have_pkt, have_rep;
+  uint8_t pad[32];
+};
 struct zes_mem_properties_t {
   ze_structure_type_t stype;
   void* pNext;
@@ -244,22 +257,73 @@ struct zes_mem_state_t {
   uint64_t free;
   uint64_t size;
 };
+typedef ze_result_t(__stdcall* PFN_zesInit)(uint32_t);
+typedef ze_result_t(__stdcall* PFN_zesDriverGet)(uint32_t*, zes_driver_handle_t*);
+typedef ze_result_t(__stdcall* PFN_zesDeviceGet)(zes_driver_handle_t, uint32_t*, zes_device_handle_t*);
+typedef ze_result_t(__stdcall* PFN_zesDevicePciGetProperties)(zes_device_handle_t, zes_pci_properties_t*);
 typedef ze_result_t(__stdcall* PFN_zesDeviceEnumMemoryModules)(zes_device_handle_t, uint32_t*, zes_mem_handle_t*);
 typedef ze_result_t(__stdcall* PFN_zesMemoryGetProperties)(zes_mem_handle_t, zes_mem_properties_t*);
 typedef ze_result_t(__stdcall* PFN_zesMemoryGetState)(zes_mem_handle_t, zes_mem_state_t*);
+inline PFN_zesInit zesInit = nullptr;
+inline PFN_zesDriverGet zesDriverGet = nullptr;
+inline PFN_zesDeviceGet zesDeviceGet = nullptr;
+inline PFN_zesDevicePciGetProperties zesDevicePciGetProperties = nullptr;
 inline PFN_zesDeviceEnumMemoryModules zesDeviceEnumMemoryModules = nullptr;
 inline PFN_zesMemoryGetProperties zesMemoryGetProperties = nullptr;
 inline PFN_zesMemoryGetState zesMemoryGetState = nullptr;
-// cross-process free and total local VRAM via Level Zero Sysman; false when Sysman is unavailable
-inline bool ze_sysman_mem(ze_device_handle_t d, uint64_t& free_bytes, uint64_t& total_bytes) {
+// a GPU's PCI address "dddd:bb:dd.f", or "" when the loader or the driver does not say
+inline void ze_pci_address(ze_device_handle_t d, char* out, size_t n) {
+  if (n) out[0] = 0;
+  if (!d || !zeDevicePciGetPropertiesExt) return;
+  ze_pci_ext_properties_t p{};
+  p.stype = ZE_STYPE_PCI_EXT_PROPERTIES;
+  if (zeDevicePciGetPropertiesExt(d, &p) == ZE_RESULT_SUCCESS)
+    snprintf(out, n, "%04x:%02x:%02x.%x", p.domain, p.bus, p.device, p.function);
+}
+// find the standalone Sysman device handle matching d (compute-runtime 26.44+ requires zesInit(0) + zesDeviceGet)
+inline zes_device_handle_t ze_sysman_find(ze_device_handle_t d) {
+  if (!d || !zesInit || !zesDriverGet || !zesDeviceGet) return nullptr;
+  static std::once_flag once;
+  static ze_result_t init_rc = 1u;
+  std::call_once(once, [] { init_rc = zesInit(0); });
+  if (init_rc != ZE_RESULT_SUCCESS) return nullptr;
+  char want[32] = {};
+  ze_pci_address(d, want, sizeof want);
+  uint32_t nd = 0;
+  if (zesDriverGet(&nd, nullptr) != ZE_RESULT_SUCCESS || nd == 0) return nullptr;
+  if (nd > 16) nd = 16;
+  zes_driver_handle_t drvs[16] = {};
+  if (zesDriverGet(&nd, drvs) != ZE_RESULT_SUCCESS) return nullptr;
+  uint32_t total = 0;
+  zes_device_handle_t only = nullptr;
+  for (uint32_t di = 0; di < nd; ++di) {
+    uint32_t n = 0;
+    if (zesDeviceGet(drvs[di], &n, nullptr) != ZE_RESULT_SUCCESS || n == 0) continue;
+    if (n > 64) n = 64;
+    zes_device_handle_t devs[64] = {};
+    if (zesDeviceGet(drvs[di], &n, devs) != ZE_RESULT_SUCCESS) continue;
+    for (uint32_t i = 0; i < n; ++i) {
+      ++total;
+      only = devs[i];
+      if (!want[0] || !zesDevicePciGetProperties) continue;
+      zes_pci_properties_t pp{};
+      pp.stype = ZES_STYPE_PCI_PROPERTIES;
+      if (zesDevicePciGetProperties(devs[i], &pp) != ZE_RESULT_SUCCESS) continue;
+      char got[32] = {};
+      snprintf(got, sizeof got, "%04x:%02x:%02x.%x", pp.domain, pp.bus, pp.device, pp.function);
+      if (std::strcmp(want, got) == 0) return devs[i];
+    }
+  }
+  return !want[0] && total == 1 ? only : nullptr;
+}
+inline bool ze_sysman_query_handle(zes_device_handle_t sd, uint64_t& free_bytes, uint64_t& total_bytes) {
   free_bytes = 0;
   total_bytes = 0;
-  if (!d || !zesDeviceEnumMemoryModules || !zesMemoryGetProperties || !zesMemoryGetState) return false;
+  if (!sd || !zesDeviceEnumMemoryModules || !zesMemoryGetProperties || !zesMemoryGetState) return false;
   uint32_t nm = 0;
-  if (zesDeviceEnumMemoryModules((zes_device_handle_t)d, &nm, nullptr) != ZE_RESULT_SUCCESS || nm == 0 || nm > 64)
-    return false;
+  if (zesDeviceEnumMemoryModules(sd, &nm, nullptr) != ZE_RESULT_SUCCESS || nm == 0 || nm > 64) return false;
   zes_mem_handle_t ms[64];
-  if (zesDeviceEnumMemoryModules((zes_device_handle_t)d, &nm, ms) != ZE_RESULT_SUCCESS) return false;
+  if (zesDeviceEnumMemoryModules(sd, &nm, ms) != ZE_RESULT_SUCCESS) return false;
   bool found = false;
   for (uint32_t i = 0; i < nm; ++i) {
     zes_mem_properties_t mp{};
@@ -274,14 +338,15 @@ inline bool ze_sysman_mem(ze_device_handle_t d, uint64_t& free_bytes, uint64_t& 
   }
   return found && total_bytes > 0;
 }
-// a GPU's PCI address "dddd:bb:dd.f", or "" when the loader or the driver does not say
-inline void ze_pci_address(ze_device_handle_t d, char* out, size_t n) {
-  if (n) out[0] = 0;
-  if (!d || !zeDevicePciGetPropertiesExt) return;
-  ze_pci_ext_properties_t p{};
-  p.stype = ZE_STYPE_PCI_EXT_PROPERTIES;
-  if (zeDevicePciGetPropertiesExt(d, &p) == ZE_RESULT_SUCCESS)
-    snprintf(out, n, "%04x:%02x:%02x.%x", p.domain, p.bus, p.device, p.function);
+// cross-process free and total local VRAM via Level Zero Sysman; false when Sysman is unavailable
+inline bool ze_sysman_mem(ze_device_handle_t d, uint64_t& free_bytes, uint64_t& total_bytes) {
+  free_bytes = 0;
+  total_bytes = 0;
+  if (!d) return false;
+  if (zes_device_handle_t sd = ze_sysman_find(d)) {
+    if (ze_sysman_query_handle(sd, free_bytes, total_bytes)) return true;
+  }
+  return ze_sysman_query_handle((zes_device_handle_t)d, free_bytes, total_bytes);
 }
 
 inline bool ze_load() {
@@ -299,6 +364,10 @@ inline bool ze_load() {
   zeDriverGetProperties = (PFN_zeDriverGetProperties)plat::dl_sym(m, "zeDriverGetProperties");
   zeMemGetAllocProperties = (PFN_zeMemGetAllocProperties)plat::dl_sym(m, "zeMemGetAllocProperties");
   zeMemGetAddressRange = (PFN_zeMemGetAddressRange)plat::dl_sym(m, "zeMemGetAddressRange");
+  zesInit = (PFN_zesInit)plat::dl_sym(m, "zesInit");
+  zesDriverGet = (PFN_zesDriverGet)plat::dl_sym(m, "zesDriverGet");
+  zesDeviceGet = (PFN_zesDeviceGet)plat::dl_sym(m, "zesDeviceGet");
+  zesDevicePciGetProperties = (PFN_zesDevicePciGetProperties)plat::dl_sym(m, "zesDevicePciGetProperties");
   zesDeviceEnumMemoryModules = (PFN_zesDeviceEnumMemoryModules)plat::dl_sym(m, "zesDeviceEnumMemoryModules");
   zesMemoryGetProperties = (PFN_zesMemoryGetProperties)plat::dl_sym(m, "zesMemoryGetProperties");
   zesMemoryGetState = (PFN_zesMemoryGetState)plat::dl_sym(m, "zesMemoryGetState");

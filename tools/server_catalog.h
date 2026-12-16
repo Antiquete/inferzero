@@ -922,10 +922,16 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
                           (asked > 0 ? "|a" + std::to_string(asked) : std::string()) +
                           (reserve ? "|r" + std::to_string(reserve >> 20) : std::string());
   AutoCtx r;
-  // (a layer split's auto VRAM shares: a stage's device_mem is its GPU's free VRAM, which other processes move, so a
-  //  row remembered would come back wrong; ctx-auto.txt is neither read nor written)
-  const bool dyn_pp = eo.pp_size > 1 && ClRt::use_sysman();
-  if (!dyn_pp && cached_ctx(key, r)) return r;
+  // (cross-process free VRAM via Sysman: a layer split's auto VRAM shares, or a Linux discrete card's one-GPU /
+  //  tensor-split plan moves with other processes, so ctx-auto.txt is neither read nor written)
+#ifdef _WIN32
+  const bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
+#else
+  static const bool tp_sim = getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0;
+  const bool dyn_vram = (eo.pp_size > 1 && ClRt::use_sysman()) ||
+                        (!device_integrated() && Engine::sysman_vram_env() && !tp_sim);
+#endif
+  if (!dyn_vram && cached_ctx(key, r)) return r;
   // (the model list's figures kept for the process too, the ones ctx-auto.txt does not remember included (a model
   //  that nearly fills the card): a rescan, run by a request naming a model the list does not have, repeated their dry
   //  loads each time, and the request waited for them; a benchmark saw tens of seconds of "prompt" now and then,
@@ -1177,7 +1183,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
       }
     }
   }
-  if (host || tight || dyn_pp) return r;  // (not remembered: see tight above; dyn_pp: the free VRAM moves)
+  if (host || tight || dyn_vram) return r;  // (not remembered: see tight above; dyn_vram: the free VRAM moves)
   std::error_code ec;
   fs::create_directories(fs::path(ctx_cache_file()).parent_path(), ec);
   {
