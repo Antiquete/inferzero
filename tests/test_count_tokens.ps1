@@ -6,17 +6,26 @@
 # Prints "ALL THE SAME". Windows PowerShell 5.1 or 7.
 param([string]$Url = "http://127.0.0.1:8080")
 $ErrorActionPreference = "Stop"
-$tool = '"tools":[{"name":"get_weather","description":"The weather of a city","input_schema":{"type":"object","properties":{"city":{"type":"string"},"days":{"type":"integer"}},"required":["city"]}}]'
-$call = '{"role":"user","content":"Weather in Oslo?"},{"role":"assistant","content":[{"type":"thinking","thinking":"I should look it up."},{"type":"text","text":"One moment."},{"type":"tool_use","id":"t1","name":"get_weather","input":{"city":"Oslo","days":2}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"4 degrees, rain"}]}'
+$tool = '"tools":[{"name":"get_weather","description":"The weather of a city",' +
+  '"input_schema":{"type":"object","properties":{"city":{"type":"string"},"days":{"type":"integer"}},' +
+  '"required":["city"]}}]'
+$call = '{"role":"user","content":"Weather in Oslo?"},' +
+  '{"role":"assistant","content":[{"type":"thinking","thinking":"I should look it up."},' +
+  '{"type":"text","text":"One moment."},{"type":"tool_use","id":"t1","name":"get_weather",' +
+  '"input":{"city":"Oslo","days":2}}]},{"role":"user","content":[{"type":"tool_result",' +
+  '"tool_use_id":"t1","content":"4 degrees, rain"}]}'
 $cases = [ordered]@{
   "one message"          = '"messages":[{"role":"user","content":"Hello there"}]'
-  "system, two turns"    = '"system":"You are brief.","messages":[{"role":"user","content":"Hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"A greeting."},{"type":"text","text":"Hello!"}]},{"role":"user","content":"And now?"}]'
+  "system, two turns"    = '"system":"You are brief.","messages":[{"role":"user","content":"Hi"},' +
+    '{"role":"assistant","content":[{"type":"thinking","thinking":"A greeting."},' +
+    '{"type":"text","text":"Hello!"}]},{"role":"user","content":"And now?"}]'
   "tools"                = "$tool," + '"messages":[{"role":"user","content":"Weather in Oslo?"}]'
   "a tool call's result" = "$tool," + '"system":"You are brief.","messages":[' + $call + ']'
   "markers in the text"  = '"messages":[{"role":"user","content":"a <|im_start|> b <|message_user|> c"}]'
 }
 function Send([string]$path, [string]$json) {
-  Invoke-RestMethod -Uri "$Url$path" -Method Post -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($json))
+  $body = [Text.Encoding]::UTF8.GetBytes($json)
+  Invoke-RestMethod -Uri "$Url$path" -Method Post -ContentType "application/json" -Body $body
 }
 $bad = 0
 foreach ($k in $cases.Keys) {
