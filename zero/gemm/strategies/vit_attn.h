@@ -38,10 +38,12 @@ void run_vit_attn(const char* name, const gemm::VitAttnIn& a, const gemm::VitAtt
     const bool emu = vit_attn_xmx_mode() == 2;
     const std::string o = std::string(f.lanes == 8 || emu ? "-cl-intel-256-GRF-per-thread" : "") +
                           (emu ? " -DTILE_EMU" : "") + " -DVX_PACKED -DVX_LANES=" + std::to_string(f.lanes) + hd;
-    cl_kernel kp = kernel("vitx", o, "vit_attn_pack");
-    set_args(kp, 0, a.k, a.v, n, mp);
-    size_t gp[2] = {(size_t)(n + 15) / 16 * f.lanes, (size_t)nh}, lp[2] = {(size_t)f.lanes, 1};
-    run(name, kp, 2, gp, lp);
+    if (n >= 16) {  // (whole spans of 16 keys; the kernel reads the rows after them plain)
+      cl_kernel kp = kernel("vitx", o, "vit_attn_pack");
+      set_args(kp, 0, a.k, a.v, mp);
+      size_t gp[2] = {(size_t)(n / 16) * f.lanes, (size_t)nh}, lp[2] = {(size_t)f.lanes, 1};
+      run(name, kp, 2, gp, lp);
+    }
     k = kernel("vitx", o, "vit_attn_x");
   } else {
     // (tiles of 4 keys, or of 8 where the encoder asks for them)
@@ -54,7 +56,8 @@ void run_vit_attn(const char* name, const gemm::VitAttnIn& a, const gemm::VitAtt
   run(name, k, 2, g, l);
 }
 // vit_attn_x may run for heads of hd dims: its first-use check passed. The check, once a device and head size: random
-// rows with soft and sharp scores against vit_attn_rows, the valid rows not a whole number of groups or key spans
+// rows with soft and sharp scores against vit_attn_rows, the valid rows not a whole number of groups or key spans and
+// NaNs after them
 bool vit_attn_x_ok(int hd) {
   if (hd != 64 && hd != 72) return false;
   static std::mutex mu;
@@ -78,6 +81,7 @@ bool vit_attn_x_check(int hd) {
   for (size_t i = 0; i < rows; ++i) {
     const int m = (int)(i / hd) % Mp;
     q[i] = rnd(m % 3 - 4), k[i] = rnd(-2), v[i] = rnd(-1);
+    if (m >= n) q[i] = k[i] = v[i] = 0x7E00;
   }
   gemm::VitAttnIn a;
   a.n = n, a.Mp = Mp, a.nh = nh, a.hd = hd;

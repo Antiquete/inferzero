@@ -179,7 +179,7 @@ struct F16Params {
 
 // The encoders' attention (zero/gemm/strategies/vit_attn.h): out[m][h * hd + d] over n rows that all see each other
 struct VitAttnIn {
-  // f16 [nh][Mp][hd], q scaled; 64 bytes of room past the last row. The XMX form rewrites k and v in place
+  // f16 [nh][Mp][hd], q scaled; 64 bytes of room past the last row. The XMX form rewrites rows 0 .. n - 1 of k and v
   cl_mem q = nullptr, k = nullptr, v = nullptr;
   cl_mem out = nullptr;                          // f32
   int n = 0, Mp = 0, nh = 0, hd = 64;            // the valid and the padded rows, the heads and their dims

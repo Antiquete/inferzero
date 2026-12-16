@@ -36,7 +36,7 @@ gemm::Plan plan_f16(const gemm::F16In& a) {
   p.route = gemm::Route::VitF16;
   p.shape = gemm::shape_of(a.n);
   gemm::F16Params& f = p.f16;
-  if (a.packed) {  // (decided where the weights were made: f16_weight)
+  if (a.packed) {  // (decided where the weights were made, f16_weight; vit_gemm_x takes any count of rows)
     f.lanes = f16x_lanes();
     f.rows = 64;
     p.why = "vit_gemm_x";
