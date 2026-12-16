@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N
+  tokens, and generation goes on from the text. Its lines end in `(text)`. A text with fewer than N tokens is an error.
+  Without a text it uses the same made-up tokens as before, so older figures still compare.
 - **A graphics driver that stands still no longer hangs the program silently.** When a call into the driver does not
   return for 180 s, the program ends with an error that names the last kernel (exit code 3), where it waited for good.
   `ARC_GPU_WAIT_S` sets another limit, `0` none.
