@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-16: released as 2026.12.16.05
 
 - **DeepSeek-V4.1 chats in its own format.** Until now the server wrote its prompts with Qwen's chat markers, which the
   model does not know. Now messages, tools, tool results and thinking go in as DeepSeek's own encoding writes them, and
