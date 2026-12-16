@@ -209,6 +209,21 @@
   // (the matrix upload_padded is about to store, for the name of one gemm_check's load leaves out (opt.no_weights):
   //  set by load_w and the other loaders that know it, taken and cleared by upload_padded)
   std::string up_name_;
+  // Rows the CPU makes for an upload (requantized, stacked, padded). A load on paper (opt.dry: --ctx auto, the model
+  // list) needs only their number of bytes, and converted whole models for it, several times a model (issue #217):
+  // there `make` does not run and data() is null, which upload_padded, make_weight and buf do not read.
+  struct HostRows {
+    std::vector<uint8_t> v;
+    size_t n = 0;
+    const uint8_t* data() const { return v.empty() ? nullptr : v.data(); }
+    size_t size() const { return n; }
+  };
+  template <class F> HostRows host_rows(size_t bytes, F make) const {
+    HostRows h;
+    if (!opt.dry) h.v = make();
+    h.n = opt.dry ? bytes : h.v.size();
+    return h;
+  }
   // (opt.no_weights' matrices left out only while the model's own load_weights runs: gemm_check's matrices of its own
   //  are made with make_weight later and uploaded as any; Engine::init sets and clears it)
   bool leave_out_ = false;
@@ -483,10 +498,11 @@
       return w;
     }
     if (type == GGML_Q8_0) {
+      const RepackedWords words = repacked_words(type, N, K);
       RepackedWeight r;
-      repack_rows(type, data, K, 0, N, r);
-      w.wq = buf(r.wq.size() * 4, r.wq.data());
-      w.wh = buf(r.wh.size() * 4, r.wh.data());
+      if (!opt.dry) repack_rows(type, data, K, 0, N, r);
+      w.wq = buf(words.q * 4, r.wq.data());
+      w.wh = buf(words.h * 4, r.wh.data());
       w.gemm_qtype = (int)type;
       return w;
     }
@@ -553,7 +569,9 @@
     if (float_type(t.type)) {
       note_requant(t.type);
       // (in row blocks: the same bytes as the whole matrix at once, without N x K floats in RAM)
-      const auto q8 = requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)N, N, K);
+      const HostRows q8 = host_rows(matrix_bytes(GGML_Q8_0, N, K), [&] {
+        return requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)N, N, K);
+      });
       return make_weight(GGML_Q8_0, q8.data(), q8.size(), N, K, weight_role(name));
     }
     return make_weight(t.type, t.data, t.nbytes, N, K, weight_role(name));
@@ -568,10 +586,13 @@
     return t == GGML_F32 || t == GGML_F16 || t == GGML_BF16;
   }
   // a float matrix as the Q8_0 rows load_w would make of it (kept in `keep`), so that it can be stacked with others
-  const GgufTensor& as_q8(const GgufTensor& t, GgufTensor& out, std::vector<uint8_t>& keep) {
+  const GgufTensor& as_q8(const GgufTensor& t, GgufTensor& out, HostRows& keep) {
     mat(t);
     note_requant(t.type);
-    keep = requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)t.dims[1], (int)t.dims[1], (int)t.dims[0]);
+    const int N = (int)t.dims[1], K = (int)t.dims[0];
+    keep = host_rows(matrix_bytes(GGML_Q8_0, N, K), [&] {
+      return requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)N, N, K);
+    });
     out = t;
     out.type = GGML_Q8_0;
     out.data = keep.data();
@@ -584,13 +605,16 @@
       const int E = hp.n_embd, N = hp.ssm_nv;
       if (alpha.nelements() != (uint64_t)N * E || beta.nelements() != (uint64_t)N * E)
         throw std::runtime_error("unexpected DeltaNet gate projection shape");
-      std::vector<float> values((size_t)2 * N * E);
-      dequant_row(alpha.type, alpha.data, N * E, values.data());
-      dequant_row(beta.type, beta.data, N * E, values.data() + (size_t)N * E);
-      L.ab_f32 = buf(values.size() * sizeof(float), values.data());
+      const size_t nv = (size_t)N * E;
+      std::vector<float> values(opt.dry ? 0 : 2 * nv);
+      if (!opt.dry) {
+        dequant_row(alpha.type, alpha.data, N * E, values.data());
+        dequant_row(beta.type, beta.data, N * E, values.data() + nv);
+      }
+      L.ab_f32 = buf(2 * nv * sizeof(float), values.data());
     }
     GgufTensor q8q, q8z;
-    std::vector<uint8_t> kq, kz;
+    HostRows kq, kz;
     const GgufTensor *pq = &T(p + "attn_qkv.weight"), *pz = &T(p + "attn_gate.weight");
     // (float qkv / z (a BF16 GGUF: Xiaomi-OCR-0): the same Q8_0 rows load_w makes, stacked as quantized ones are)
     if (float_type(pq->type) && float_type(pz->type) && !getenv("ARC_NO_QZ_FLT")) {
@@ -608,21 +632,27 @@
       return;
     }
     const uint32_t type = tq.type;
-    std::vector<uint8_t> ab;
+    HostRows ab;
     {
       const GgufTensor &ta = T(p + "ssm_alpha.weight"), &tb = T(p + "ssm_beta.weight");
       if (mat(ta).nelements() < (uint64_t)nab / 2 * E || mat(tb).nelements() < (uint64_t)nab / 2 * E)
         throw std::runtime_error("unexpected tensor shape: " + ta.name);
-      std::vector<float> v((size_t)tp_rows(nab) * E, 0.0f);  // (a split model: padded rows of zeros, see gdn_ab)
-      dequant_row(ta.type, ta.data, (int64_t)nab / 2 * E, v.data());
-      dequant_row(tb.type, tb.data, (int64_t)nab / 2 * E, v.data() + (size_t)nab / 2 * E);
-      ab = quantize_rows_q8_0(v.data(), tp_rows(nab), E);
+      ab = host_rows(matrix_bytes(GGML_Q8_0, tp_rows(nab), E), [&] {
+        std::vector<float> v((size_t)tp_rows(nab) * E, 0.0f);  // (a split model: padded rows of zeros, see gdn_ab)
+        dequant_row(ta.type, ta.data, (int64_t)nab / 2 * E, v.data());
+        dequant_row(tb.type, tb.data, (int64_t)nab / 2 * E, v.data() + (size_t)nab / 2 * E);
+        return quantize_rows_q8_0(v.data(), tp_rows(nab), E);
+      });
     }
     L.qz_ab = !(hp.hc && fn_ab32() && !tp_on()) && type == GGML_Q8_0 && nab % 16 == 0 && !getenv("ARC_NO_QZAB16");
-    std::vector<uint8_t> cat(tq.nbytes + tz.nbytes + (L.qz_ab ? ab.size() : 0));
-    memcpy(cat.data(), tq.data, tq.nbytes);
-    memcpy(cat.data() + tq.nbytes, tz.data, tz.nbytes);
-    if (L.qz_ab) memcpy(cat.data() + tq.nbytes + tz.nbytes, ab.data(), ab.size());
+    const size_t cat_n = tq.nbytes + tz.nbytes + (L.qz_ab ? ab.size() : 0);
+    const HostRows cat = host_rows(cat_n, [&] {
+      std::vector<uint8_t> c(cat_n);
+      memcpy(c.data(), tq.data, tq.nbytes);
+      memcpy(c.data() + tq.nbytes, tz.data, tz.nbytes);
+      if (L.qz_ab) memcpy(c.data() + tq.nbytes + tz.nbytes, ab.data(), ab.size());
+      return c;
+    });
     L.qz.type = type;
     L.qz.N = C + Di + (L.qz_ab ? nab : 0);
     L.qz.K = E;
@@ -664,20 +694,29 @@
     const bool flt = float_type(t0.type);
     if (flt) note_requant(t0.type);
     const int K = (int)t0.dims[0];
-    std::vector<uint8_t> cat;
+    size_t cat_n = 0;
     int N = 0;
     for (const std::string& n : names) {
       const GgufTensor& t = T(n);
       if (t.type != t0.type || t.dims[0] != t0.dims[0])
         throw std::runtime_error("load_w_stack: matrices of different shapes or types: " + n);
-      if (flt) {
-        const auto q = requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)t.dims[1], (int)t.dims[1], K);
-        cat.insert(cat.end(), q.begin(), q.end());
-      } else {
-        cat.insert(cat.end(), t.data, t.data + t.nbytes);
-      }
+      cat_n += flt ? matrix_bytes(GGML_Q8_0, (int)t.dims[1], K) : (size_t)t.nbytes;
       N += (int)t.dims[1];
     }
+    const HostRows cat = host_rows(cat_n, [&] {
+      std::vector<uint8_t> c;
+      c.reserve(cat_n);
+      for (const std::string& n : names) {
+        const GgufTensor& t = T(n);
+        if (flt) {
+          const auto q = requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)t.dims[1], (int)t.dims[1], K);
+          c.insert(c.end(), q.begin(), q.end());
+        } else {
+          c.insert(c.end(), t.data, t.data + t.nbytes);
+        }
+      }
+      return c;
+    });
     up_name_.clear();
     for (const std::string& n : names) up_name_ += (up_name_.empty() ? "" : " + ") + n;
     if (flt) return make_weight(GGML_Q8_0, cat.data(), cat.size(), N, K, weight_role(*names.begin()));
@@ -687,10 +726,12 @@
     const GgufTensor &ta = mat(T(a)), &tb = mat(T(b));
     if (tb.dims[0] != ta.dims[0]) throw std::runtime_error("unexpected tensor shape: " + b);
     const int K = (int)ta.dims[0], Na = (int)ta.dims[1], Nb = (int)tb.dims[1], Np = tp_rows(Na + Nb);
-    std::vector<float> v((size_t)Np * K, 0.0f);  // (a split model: rows of zeros up to the GEMM's 16, see gdn_ab)
-    dequant_row(ta.type, ta.data, Na * K, v.data());
-    dequant_row(tb.type, tb.data, Nb * K, v.data() + (size_t)Na * K);
-    auto q8 = quantize_rows_q8_0(v.data(), Np, K);
+    const HostRows q8 = host_rows(matrix_bytes(GGML_Q8_0, Np, K), [&] {
+      std::vector<float> v((size_t)Np * K, 0.0f);  // (a split model: rows of zeros up to the GEMM's 16, see gdn_ab)
+      dequant_row(ta.type, ta.data, Na * K, v.data());
+      dequant_row(tb.type, tb.data, Nb * K, v.data() + (size_t)Na * K);
+      return quantize_rows_q8_0(v.data(), Np, K);
+    });
     up_name_ = a + " + " + b;
     return make_weight(GGML_Q8_0, q8.data(), q8.size(), Np, K, weight_role(a));
   }
@@ -711,9 +752,10 @@
   cl_mem load_f32(const std::string& name) {
     const GgufTensor& t = T(name);
     if ((!t.data && t.nbytes) || t.nelements() > (uint64_t)INT32_MAX) throw std::runtime_error("unexpected tensor shape: " + name);
-    std::vector<float> v(t.nelements());
-    dequant_row(t.type, t.data, (int)v.size(), v.data());
-    return buf(v.size() * 4, v.data());
+    const size_t n = (size_t)t.nelements();
+    std::vector<float> v(opt.dry ? 0 : n);
+    if (!opt.dry) dequant_row(t.type, t.data, (int)n, v.data());
+    return buf(n * 4, v.data());
   }
   // A matrix with its rows padded to Np rows of zeros and, for a type of small blocks (32 / 64: Q8_0, IQ4_NL, Q2_0)
   // whose K is not whole superblocks, its columns to padded_k(K) (zero blocks): Flash Next's 640-wide shared expert as 768 (the extra outputs are 0).
@@ -725,13 +767,15 @@
     if (K % 256 == 0 && N == Np) return load_w(name);
     if (float_type(t.type)) {  // (as load_w: requantized to Q8_0, padded
       const int Kp = padded_k(K);                                            //  with zeros to Np rows of Kp values)
-      std::vector<float> v((size_t)Np * Kp, 0.0f);
-      std::vector<float> row(K);
-      for (int r = 0; r < N; ++r) {
-        dequant_row(t.type, t.data + (size_t)r * (t.nbytes / N), K, row.data());
-        std::copy(row.begin(), row.end(), v.begin() + (size_t)r * Kp);
-      }
-      auto q8 = quantize_rows_q8_0(v.data(), Np, Kp);
+      const HostRows q8 = host_rows(matrix_bytes(GGML_Q8_0, Np, Kp), [&] {
+        std::vector<float> v((size_t)Np * Kp, 0.0f);
+        std::vector<float> row(K);
+        for (int r = 0; r < N; ++r) {
+          dequant_row(t.type, t.data + (size_t)r * (t.nbytes / N), K, row.data());
+          std::copy(row.begin(), row.end(), v.begin() + (size_t)r * Kp);
+        }
+        return quantize_rows_q8_0(v.data(), Np, Kp);
+      });
       up_name_ = name;
       return make_weight(GGML_Q8_0, q8.data(), q8.size(), Np, Kp, weight_role(name));
     }
@@ -740,9 +784,12 @@
     if (K % 256 && (blk >= 256 || K % blk)) throw std::runtime_error("unsupported row length: " + name);
     const int Kp = padded_k(K);
     const size_t prb = (size_t)Kp / blk * bytes;
-    std::vector<uint8_t> v((size_t)Np * prb, 0);
-    if (K % 256) pad_small_block_rows(t.type, t.data, N, K, v.data());
-    else memcpy(v.data(), t.data, (size_t)N * prb);
+    const HostRows v = host_rows((size_t)Np * prb, [&] {
+      std::vector<uint8_t> p((size_t)Np * prb, 0);
+      if (K % 256) pad_small_block_rows(t.type, t.data, N, K, p.data());
+      else memcpy(p.data(), t.data, (size_t)N * prb);
+      return p;
+    });
     up_name_ = name;
     return make_weight(t.type, v.data(), v.size(), Np, Kp, weight_role(name));
   }
@@ -750,19 +797,12 @@
   // as one Q8_0 matrix: the GEMM gives both from the same normed input.
   GpuWeight load_hc_down(const std::string& down, const std::string& inject) {
     const int K = hp.hce(), LR = hp.hc_lr, NI = inject.empty() ? 0 : hp.hc_n, N = (LR + NI + 15) / 16 * 16;
-    std::vector<float> v((size_t)N * K, 0.0f);
     const GgufTensor& td = f_.get(down);
     if ((int)td.dims[0] != K || (int)td.dims[1] != LR) throw std::runtime_error("unexpected tensor shape: " + down);
-    dequant_row(td.type, td.data, (int64_t)LR * K, v.data());
-    if (NI) {
-      const GgufTensor& ti = f_.get(inject);
-      if ((int)ti.dims[0] != K || (int)ti.dims[1] != NI) throw std::runtime_error("unexpected tensor shape: " + inject);
-      dequant_row(ti.type, ti.data, (int64_t)NI * K, v.data() + (size_t)LR * K);
-    }
-    const std::vector<const GgufTensor*> src = {&td, NI ? &f_.get(inject) : nullptr};
-    if (hc_bf16()) return hc_mixer_weight(v, N, K, src);
-    auto q8 = hc_q8_rows(v, N, K, src);
-    return make_weight(GGML_Q8_0, q8.data(), q8.size(), N, K);
+    const GgufTensor* ti = NI ? &f_.get(inject) : nullptr;
+    if (ti && ((int)ti->dims[0] != K || (int)ti->dims[1] != NI))
+      throw std::runtime_error("unexpected tensor shape: " + inject);
+    return hc_mixer_weight({&td, ti}, N, K);
   }
   // Flash Next's precise mode, ARC_FN_PRECISE=1 (QUEUE 2, 2026-10-24; 363 tokens of README text against the f32
   // reference, KL prompt / decode): the mixer rows as the file's BF16 values, exact (hc_down1 / hc_up1 / hc_gemm_f32
@@ -808,22 +848,17 @@
   }
   // Q8 and F32 GGUF rows need not be exactly representable as BF16 after dequantization.
   // Preserve them in F32 (the mixers' Q8_0 rows: hc_mixer_weight below); BF16 source values retain the compact path.
-  static bool hc_bf16_exact(const std::vector<float>& v) {
-    for (float x : v) {
-      uint32_t bits;
-      memcpy(&bits, &x, sizeof bits);
-      if (bits & 0xffffu) return false;
-    }
-    return true;
-  }
-  GpuWeight hc_exact_weight(const std::vector<float>& v, int N, int K) {
-    if (hc_bf16_exact(v)) return bf16_weight(v, N, K);
+  // (exact16: BF16 holds every value, hcrows::bf16_exact; values(): the rows as f32, not run by a load on paper)
+  template <class V> GpuWeight hc_exact_weight(V values, int N, int K, bool exact16) {
+    if (exact16) return bf16_weight(values, N, K);
+    const size_t bytes = (size_t)N * K * sizeof(float);
     GpuWeight w;
     w.type = GGML_F32;
     w.N = N;
     w.K = K;
-    w.raw = buf(v.size() * sizeof(float) + kRawSlack, nullptr);
-    if (w.raw) CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, v.size() * sizeof(float), v.data(), 0, nullptr, nullptr));
+    w.raw = buf(bytes + kRawSlack, nullptr);
+    if (w.raw)  // (null: a load on paper)
+      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, bytes, values().data(), 0, nullptr, nullptr));
     return w;
   }
   // The mixers' rows when hc_bf16() asks for the file's values (both of Qwen4's modes, Flash Next's default): BF16 rows
@@ -837,32 +872,9 @@
   // f32, ~8.5 MB a mixer, 81 a token: 33-35 % of its generation's GPU time on the laptop. Else f32 as before.
   // ARC_HC_Q8EXACT=0: f32 as before.
   // Q6_K rows (Qwen4's up projections) as -DHC_Q8S (ops_flashnext.cl): each 16 values' scale d x sc as f32, the values
-  // q - 32 as int8; s x q is the file's value exactly, checked here against v value by value (src: the file's tensor
-  // whose rows give v, K its row length). Its kernels take each product as (s x q) x x, the f32 rows' sums bit for bit
-  // at 320 bytes a superblock against 1,024 (2026-12-07; ARC_HC_Q8EXACT=0: f32 as before)
-  bool hc_q8s_rows(const std::vector<float>& v, int N, int K, const GgufTensor* src, std::vector<uint8_t>& out) const {
-    if (!src || src->type != GGML_Q6_K || K % 256 || (size_t)N * K != v.size()) return false;
-    const int nsb = K / 256, sbb = gguf_sb_bytes(GGML_Q6_K);
-    out.assign((size_t)N * nsb * 320, 0);
-    DecodedSB o;
-    for (int n = 0; n < N; ++n)
-      for (int s = 0; s < nsb; ++s) {
-        decode_sb(GGML_Q6_K, src->data + ((size_t)n * nsb + s) * sbb, o);
-        uint8_t* d = out.data() + ((size_t)n * nsb + s) * 320;
-        const float* ref = v.data() + (size_t)n * K + (size_t)s * 256;
-        for (int g = 0; g < 16; ++g) {
-          const float sc = o.d * o.sc6[g];
-          memcpy(d + 4 * g, &sc, 4);
-          for (int i = 0; i < 16; ++i) {
-            const int e = 16 * g + i, q = o.q[e] - 32;
-            const float back = sc * (float)q;
-            if (memcmp(&back, &ref[e], 4) != 0) return false;
-            d[64 + e] = (uint8_t)(int8_t)q;
-          }
-        }
-      }
-    return true;
-  }
+  // q - 32 as int8; s x q is the file's value exactly, checked value by value (zero/hc_rows.h). Its kernels
+  // take each product as (s x q) x x, the f32 rows' sums bit for bit at 320 bytes a superblock against 1,024
+  // (2026-12-07; ARC_HC_Q8EXACT=0: f32 as before)
   // (a whole matrix falls back to f32 if one value does not come back: the load's log line says how many did)
   int hc_rows_n_[5] = {0, 0, 0, 0, 0};  // (the mixer matrices loaded as Q8_0 / Q8S / BF16 / f32 / Q8_0 not exact)
   int ple_file_n_ = 0;  // (precise mode's PLE matrices loaded as the file's weights, not f32 rows: load_exact)
@@ -905,53 +917,66 @@
     }
     return q8;
   }
-  GpuWeight hc_mixer_weight(const std::vector<float>& v, int N, int K, const std::vector<const GgufTensor*>& src) {
-    const bool exact16 = hc_bf16_exact(v);
-    if (hc_q8exact() && !exact16) {
-      const std::vector<uint8_t> q8 = hc_q8_rows(v, N, K, src);
-      std::vector<float> back(v.size());
-      dequant_row(GGML_Q8_0, q8.data(), (int64_t)v.size(), back.data());
-      if (memcmp(back.data(), v.data(), v.size() * sizeof(float)) == 0) {
-        ++hc_rows_n_[0];
-        return make_weight(GGML_Q8_0, q8.data(), q8.size(), N, K);
-      }
-      std::vector<uint8_t> q8s;
-      if (src.size() == 1 && (int)src[0]->dims[0] == K && hc_q8s_rows(v, N, K, src[0], q8s)) {
-        ++hc_rows_n_[1];
-        GpuWeight w;
-        w.type = kHcQ8S;
-        w.N = N;
-        w.K = K;
-        w.raw = buf(q8s.size() + kRawSlack, nullptr);
-        if (w.raw) CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, q8s.size(), q8s.data(), 0, nullptr, nullptr));
-        return w;
-      }
-      if (hc_f32_rows_refused()) {  // (the 140T: Q8_0 requantized, not f32; above)
-        ++hc_rows_n_[4];
-        return make_weight(GGML_Q8_0, q8.data(), q8.size(), N, K);
-      }
+  // src's rows one below the other as f32, each padded with zeros to K, zero rows up to N
+  static std::vector<float> hc_rows_f32(const hcrows::Src& src, int N, int K) {
+    std::vector<float> v((size_t)N * K, 0.0f);
+    size_t n0 = 0;
+    for (const GgufTensor* t : src) {
+      if (!t) continue;
+      const size_t n = (size_t)t->dims[1], kt = (size_t)t->dims[0];
+      std::vector<float> rows(n * kt);
+      dequant_row(t->type, t->data, (int)rows.size(), rows.data());
+      for (size_t i = 0; i < n; ++i) memcpy(&v[(n0 + i) * K], &rows[i * kt], kt * 4);
+      n0 += n;
     }
-    ++hc_rows_n_[exact16 ? 2 : 3];
-    return hc_exact_weight(v, N, K);
+    return v;
+  }
+  GpuWeight hc_mixer_weight(const hcrows::Src& src, int N, int K) {
+    const auto values = [&] { return hc_rows_f32(src, N, K); };
+    const auto q8_weight = [&] {
+      const HostRows q8 = host_rows(matrix_bytes(GGML_Q8_0, N, K), [&] { return hc_q8_rows(values(), N, K, src); });
+      return make_weight(GGML_Q8_0, q8.data(), q8.size(), N, K);
+    };
+    if (!hc_bf16()) return q8_weight();  // (Flash Next's Q8_0 rows of before, ARC_FN_HCBF16=0)
+    const bool q8ok = hc_q8exact();
+    const hcrows::Form form = hcrows::form(src, N, K, q8ok);
+    const bool requant = form == hcrows::Form::F32 && q8ok && hc_f32_rows_refused();  // (the 140T: requantized; above)
+    ++hc_rows_n_[requant ? 4 : (int)form];
+    if (requant || form == hcrows::Form::Q8) return q8_weight();
+    if (form != hcrows::Form::Q8S) return hc_exact_weight(values, N, K, form == hcrows::Form::BF16);
+    GpuWeight w;
+    w.type = kHcQ8S;
+    w.N = N;
+    w.K = K;
+    const size_t bytes = (size_t)N * (K / 256) * hcrows::kQ8sBytes;
+    w.raw = buf(bytes + kRawSlack, nullptr);
+    if (!w.raw) return w;  // (a load on paper)
+    std::vector<uint8_t> q8s;
+    hcrows::q8s_rows(*src[0], &q8s);
+    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, bytes, q8s.data(), 0, nullptr, nullptr));
+    return w;
   }
   static std::string hc_weight_defs(const GpuWeight& w) { return hc_wdefs((int)w.type); }
   static std::string hc_wdefs(int type) {
     return type == GGML_F32 ? " -DHC_F32" : type == GGML_BF16 ? " -DHC_BF16" : type == (int)kHcQ8S ? " -DHC_Q8S" : "";
   }
   // rows of f32 values that came from BF16 (exact) stored back as BF16, for the -DHC_BF16 kernels
-  GpuWeight bf16_weight(const std::vector<float>& v, int N, int K) {
+  template <class V> GpuWeight bf16_weight(V values, int N, int K) {
+    const size_t bytes = (size_t)N * K * 2;
+    GpuWeight w;
+    w.type = GGML_BF16;
+    w.N = N;
+    w.K = K;
+    w.raw = buf(bytes + kRawSlack, nullptr);
+    if (!w.raw) return w;  // (a load on paper)
+    const std::vector<float> v = values();
     std::vector<uint16_t> bf(v.size());
     for (size_t i = 0; i < v.size(); ++i) {
       uint32_t u;
       memcpy(&u, &v[i], 4);
       bf[i] = (uint16_t)(u >> 16);
     }
-    GpuWeight w;
-    w.type = GGML_BF16;
-    w.N = N;
-    w.K = K;
-    w.raw = buf(bf.size() * 2 + kRawSlack, nullptr);
-    if (w.raw) CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, bf.size() * 2, bf.data(), 0, nullptr, nullptr));
+    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, bytes, bf.data(), 0, nullptr, nullptr));
     return w;
   }
   // a matrix [N][K] as the file's values, exact (BF16 rows as BF16, else f32), for hc_gemm_f32: Flash Next's PLE key
@@ -960,9 +985,7 @@
     const GgufTensor& t = f_.get(name);
     const int K = (int)t.dims[0], N = (int)t.dims[1];
     if (K % 256) throw std::runtime_error("exact rows need K a multiple of 256: " + name);
-    std::vector<float> v((size_t)N * K);
-    dequant_row(t.type, t.data, (int64_t)N * K, v.data());
-    return hc_exact_weight(v, N, K);
+    return hc_exact_weight([&] { return hc_rows_f32({&t}, N, K); }, N, K, hcrows::bf16_exact(t));
   }
   // (precise mode's PLE pair on the Arc 140T / 130T, hc_f32_rows_refused: a matrix whose values BF16 does not hold
   //  exactly would be f32 rows, which the PLE block runs in hc_gemm_f32 -DHC_F32 from 9 rows, the form that lost that
@@ -971,11 +994,7 @@
   bool ple_exact_ok(const std::string& key, const std::string& value) {
     if (!hc_f32_rows_refused()) return true;
     for (const std::string* n : {&key, &value}) {
-      const GgufTensor& t = f_.get(*n);
-      const int64_t cnt = (int64_t)t.dims[0] * (t.dims.size() > 1 ? (int64_t)t.dims[1] : 1);
-      std::vector<float> v((size_t)cnt);
-      dequant_row(t.type, t.data, cnt, v.data());
-      if (!hc_bf16_exact(v)) {
+      if (!hcrows::bf16_exact(f_.get(*n))) {
         ple_file_n_ = 2;
         return false;
       }
@@ -988,12 +1007,7 @@
     const GgufTensor& t = f_.get(name);
     const int K = hp.hc_lr, N = hp.hce(), KP = hc_lr_pad();
     if ((int)t.dims[0] != K || (int)t.dims[1] != N) throw std::runtime_error("unexpected tensor shape: " + name);
-    std::vector<float> a((size_t)N * K), v((size_t)N * KP, 0.0f);
-    dequant_row(t.type, t.data, (int64_t)N * K, a.data());
-    for (int n = 0; n < N; ++n) memcpy(&v[(size_t)n * KP], &a[(size_t)n * K], (size_t)K * 4);
-    if (hc_bf16()) return hc_mixer_weight(v, N, KP, {&t});
-    auto q8 = hc_q8_rows(v, N, KP, {&t});
-    return make_weight(GGML_Q8_0, q8.data(), q8.size(), N, KP);
+    return hc_mixer_weight({&t}, N, KP);
   }
 
   // Qwen3.8 Flash Next's MTP head in a file of its own (QUEUE F34, GitHub #7): --mtp-model FILE, else an mtp-*.gguf next
