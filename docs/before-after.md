@@ -92,8 +92,8 @@ That property is what every speed change is held to:
   - Off, the encoder's rows are the same bits as before (Qwen3.5 9B and 4B, heads of 72 and 64 dims, a 300-token picture).
   - Packed against plain operands: the same bits, for the products and for the attention, at 16 and at 8 lanes, on the
     same two encoders.
-  - The attention's XMX form against `vit_attn_rows`: within 5.7e-4 of a row's size on random rows. What it does to a
-    model's answers is not measured: the emulated form is too slow for that on the laptop.
+  - The attention's XMX form against `vit_attn_rows`: within 5.7e-4 of a row's size on random rows. Its effect on a
+    model's answers is not measured yet, alone or together with the products.
   - Compiled for the B-series (ocloc 26.40), the reads in the attention's code: 135 to 83 at 64 dims, 168 to 101 at 72.
     No spills at the registers the engine takes.
   - Memory: none more. The packing writes over K and V, and the weights keep their size.
@@ -152,8 +152,8 @@ That property is what every speed change is held to:
     up to 1-2 %.
   - Three pictures beside random noise, 32 forced tokens, the products on XMX (emulated) and the attention not. The KL is
     measured against the encoder without XMX, not against an f32 one. The noise is added once, to the encoder's output:
-    each row gets 3e-3 or 5e-3 of its own size (the XMX form's rows are 2.1e-3 to 1.4e-2 apart in all, but unevenly, the
-    worst by 4.6-28 %; the noise is even). hero is a screenshot, page two columns of text, photo a rendered wallpaper:
+    each row gets 3e-3 or 5e-3 of its own size. That is about the form's total size (2.1e-3 to 1.4e-2) but not its shape:
+    the noise is even, the form moves a few rows by 5-28 %. hero is a screenshot, page two columns of text, photo a rendered wallpaper:
     no camera photo was tested. top: the same top token, of 32.
 
     | Model, picture | XMX form: mean / max, top | noise 3e-3, seeds 1 / 2 / 3: mean, top | noise 5e-3, the same |
