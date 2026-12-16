@@ -83,7 +83,7 @@ That property is what every speed change is held to:
 - **2026-12-16, the fast mode's sparse prompt attention as flash attention in the engine, opt-in
   (`ARC_ATTN_PLAN=qfx=1`)** (`zero/kernels/attn_fxq.cl`, the form `pp_kit attn` timed; `zero/xe2/engine_xe2.h`
   `attnfxq_kernel`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:
-  - Speed: not measured in the engine. The kernel alone on a Pro B60: the next entry's table (3.28 ms against 7.40 a
+  - Speed: not measured in the engine. The kernel alone on a Pro B60: the "timed alone" entry below (3.28 ms against 7.40 a
     layer at 4K, 33.51 against 59.26 at 8,192-16,384).
   - KL against f32, Qwen4 35B-A3B UD-IQ4_XS, fast mode, the laptop's 125H with DPAS emulated (`ARC_ATTN_XEMU=1`),
     `attn_q8` -> `attn_fxq`:
