@@ -5,7 +5,8 @@
 // watcher thread looks every few seconds: the same call still open for the whole limit ends the process as a hang
 // (gpufail::gpu_fatal, code 3, the marker), as the thread can never be brought back.
 // The limit: ARC_GPU_WAIT_S when set, 0 for none (no watcher then), else 180 s. It is counted in the watcher's own
-// rounds, so a computer that slept is not taken for a hang. Not watched: a split model's worker threads, which TpEngine gives up on by itself.
+// rounds, so a computer that slept is not taken for a hang. Not watched: a split model's worker
+// threads, which TpEngine gives up on by itself.
 #pragma once
 #include "gpu_fail.h"
 #include <algorithm>

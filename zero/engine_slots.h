@@ -146,8 +146,8 @@
     return on && !zrt::integrated() && zrt::video_budget_this(budget, usage, name) && budget > 0;
   }
   // Before an encoder's upload on this thread's GPU: throws when `need` bytes do not fit the memory free now (the
-  // server answers with the message). Only on a discrete card, whose free memory the system tells: Windows' budget for this
-  // process less what it uses, Sysman's figure on Linux (0 there is taken as not told).
+  // server answers with the message). Only on a discrete card, whose free memory the system tells: Windows' budget for
+  // this process less what it uses, Sysman's figure on Linux (0 there is taken as not told).
   static void encoder_room(size_t need, const char* what) {
     if (!need || zrt::integrated()) return;
     uint64_t have = 0, all = 0;
