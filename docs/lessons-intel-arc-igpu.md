@@ -559,3 +559,30 @@ predicating the loads gave 905 -> 843 ms, bit-identical. Check bit identity afte
   broken regex pass.
 - **Hiding names in a public file:** match case-insensitively, hide from a path's start to the end of the line (folder
   names hold spaces), and include 8.3 short paths and the console's code page.
+
+## 14. The benchmark's prompt uses few experts (17 December 2026)
+
+**`runz --bench-pp N` without a text feeds made-up tokens** (1000 + i x 7919 mod 50000). A mixture-of-experts model
+sends them to far fewer experts than real text. Recorded with the f32 reference on the CPU, then counted and replayed
+through the expert cache's rules:
+
+| | Inkling 2 Mini, made-up 4K | code 8K | prose 8K | Qwen4, made-up 4K | code 8K |
+|---|---|---|---|---|---|
+| experts a 2,048-token chunk uses in a layer | 56 % | 94 % | 92 % | 58 % | 89 % |
+| routes that go to the busiest quarter of them | 95 % | 68 % | 74 % | 95 % | 74 % |
+| tokens an expert gets in that chunk, median | 28 | 79 | 63 | 13 | 35 |
+| missing experts a pass then uses, 55 % cached | 29-34 % | 90-92 % | 82-91 % | 61 % | 96 % |
+
+This rests on one text of each kind a model, no prose for Qwen4, and a replay. No card has timed it yet.
+
+- **Measure expert-cache settings on a text**, never on the made-up tokens: `--bench-pp N --text-file F`. They made
+  fetching a whole layer's experts ahead (`ARC_XDEEP_MIN`) look wasteful, as under a third of Inkling's copies were
+  used. On real text 80-92 % are, in every pass. A rule that turned it off below a share of 40 % was designed and then
+  dropped: on both texts it would never have acted, except in a pass right after a made-up prompt.
+- **The made-up tokens also understate the copies.** Inkling with 79 % of its experts cached, the cache warm and no
+  fetching ahead: about 600 copies for 4K made-up tokens, about 3,100 for 8K of code and 3,000 for 8K of prose.
+- **Tile sizes hold.** On real text tiles of 16 compute 1-3 % more slots than on the made-up tokens, tiles of 64
+  3-10 % more.
+- **Work done once an expert grows.** Decode + GEMM decodes 1.4-1.7 times as many experts' weights a chunk, so the chunk
+  size from which it beats `moe_rg` (`ARC_MOE_GEMM_MIN`, 1,152) is to be measured again on a text.
+- Dense models have no routes, so this does not touch their figures.
