@@ -12,6 +12,10 @@
 - **On Linux, the memory plan counts what is free on a discrete card, not the whole card.** Another program's memory
   (a desktop, a second server) was not seen before, so a model could be planned past the card's room. One GPU and
   tensor splits, where the fullest card decides. `ARC_SYSMAN_VRAM=0` turns it off (catduckgnaf, #213).
+- **`POST /v1/chat/completions/input_tokens` counts a chat's prompt without answering it**, tools, images and audio
+  included, with the preparation the answer itself uses (gplume, #136, for #108). `/v1/messages/count_tokens` counts
+  the same way now: before, a picture or a clip counted as one token.
+  - Both answer 409 when the request names another model than the loaded one, where the second counted on it.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
