@@ -243,6 +243,14 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
       } else if (so.gpus > 1) {
         EngineOptions s = o;
         s.tp_size = so.gpus, s.tp_rank = 0;
+#ifndef _WIN32
+        if (sysman_vram::enabled()) {
+          ClRt rt;
+          std::string err;
+          if (rt.init() && ClRt::open_devices(so.gpus, false, err) == so.gpus)
+            s.sysman_cap_override = Engine::snapshot_tp_sysman_cap(so.gpus, false);
+        }
+#endif
         try {
           return auto_ctx(model, s, so.budget_given, enc);
         } catch (const std::exception& e) {

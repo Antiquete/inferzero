@@ -14,6 +14,7 @@
 #include "../src/quants.h"
 #include "../src/encoder_room.h"  // (an encoder's bytes against the free memory: Engine::encoder_room)
 #include "../src/igpu_share.h"  // (an integrated GPU's share of the RAM, the arithmetic: Engine::igpu_share)
+#include "../src/sysman_vram.h"  // (cross-process free VRAM ceiling on Linux discrete cards)
 #include "cpu/cpu_experts.h"  // (CPU dot products for expert rows in their GGUF blocks, ARC_XCPU: zero/cpu/engine_xcpu.h)
 #include "gemm/pack_f16.h"
 #include "gemm/catalog.h"  // (the shared GEMM layer's types and per-GPU-kind catalogs, zero/gemm/: Phase 1)
@@ -193,6 +194,7 @@ struct EngineOptions {
   // server's --ctx auto sets it when no context fits without it. The 27B on a 13-15 GiB iGPU share was under the 85 %
   // line yet left no context, so it was refused there while it loaded at 12.5 and 15.5 (item 3 C, 2026-12-02)
   bool tight = false;
+  uint64_t sysman_cap_override = 0;  // (0: query in init_sysman_cap; UINT64_MAX: off/none; else snapshotted cap)
 };
 
 class VisionQwen3VL;
@@ -748,6 +750,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   void init(const EngineOptions& o) {
     npu_preinit();  // (ARC_NPU=1 only)
     if (!cl_.init(true)) throw std::runtime_error("OpenCL init failed");
+    init_sysman_cap();
     ctx = (o.ctx + 15) / 16 * 16;
     adopt_mtp_file();  // (Flash Next's MTP head in a file of its own: before anything keeps a pointer into f_)
     load_hparams();

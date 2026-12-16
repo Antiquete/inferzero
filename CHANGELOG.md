@@ -9,6 +9,9 @@
   figures, where the upload went past the card's memory. It is refused only when
   the expert cache cannot give up enough of its own room. On discrete cards, in the server and in `vision_testz`;
   the log says both figures at the first picture or clip.
+- **On Linux, the memory plan counts what is free on a discrete card, not the whole card.** Another program's memory
+  (a desktop, a second server) was not seen before, so a model could be planned past the card's room. One GPU and
+  tensor splits, where the fullest card decides. `ARC_SYSMAN_VRAM=0` turns it off (catduckgnaf, #213).
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),

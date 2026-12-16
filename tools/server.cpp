@@ -1447,8 +1447,12 @@ static int server_main(int argc, char** argv) {
   ClRt::split_gpus() = so.gpus;  // (a split's GPUs ordered by their host links when the runtime starts, issue #113)
   // (a layer split without --tensor-split sizes its stages by the GPUs' free VRAM through Sysman: asked for here,
   //  before the runtime starts, and only there)
+#ifdef _WIN32
   ClRt::use_sysman() = so.gpus > 1 && so.split_layer && so.shares.empty() &&
                        !(getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0);
+#else
+  ClRt::use_sysman() = sysman_vram::enabled();
+#endif
   if (!help) {
     // (--fast: Flash Next's fast mode, as ARC_FN_PRECISE=0, read by the engine when it first loads such a model; for
     //  the whole process, so a model switch keeps it. Precise mode is the default since 2026-11-22: --precise, as

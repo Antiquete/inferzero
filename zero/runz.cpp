@@ -1289,8 +1289,12 @@ static int run_main(int argc, char** argv) {
   ClRt::split_gpus() = gpus;  // (a split's GPUs ordered by their host links when the runtime starts, issue #113)
   // (a layer split without --tensor-split sizes its stages by the GPUs' free VRAM through Sysman: asked for here,
   //  before the runtime starts, and only there)
+#ifdef _WIN32
   ClRt::use_sysman() = gpus > 1 && split_mode == "layer" && split_shares.empty() &&
                        !(getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0);
+#else
+  ClRt::use_sysman() = sysman_vram::enabled();
+#endif
   // (a model that expects BOS, Gemma, gets it first, like llama.cpp's tokenizer: without it the KL against ref_forward
   //  measured an off-distribution prompt, Gemma 26B 0.093 instead of 0.004. Every text prompt since 2026-11-23: it was
   //  added for --dump-ids only, so a run of the same text went without it (mejoudeh's 140T, #84: "prompt: 19529
