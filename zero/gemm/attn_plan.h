@@ -24,6 +24,8 @@
 // sub-groups, keys a split at most, register file 128 / 256, 8-word K reads); qsl (QSA's decode split: 0 the earlier one,
 // 1 over the seen tiles, 2 that with a check), qsh (a tensor shard's own target for that split, 0 off); ds, dslen, dsfrom (attn_dsplit: -1 the
 // rules / 0 never / 1 every Qwen model, its keys a split, the position it starts at for fewer than 8 q heads a kv head).
+// qfx: the sparse masks' prompt chunks (Qwen4 / Flash Next's fast mode) through attn_fxq, attn_fx with QSA's mask, on
+// 16-lane XMX (0, the default / 1; KL, not bit-identical), with attn_fx's nt, nh, pf, grf.
 // A value the kernels cannot take is left out with a note. The older switches are its aliases and keep working, with a
 // one-line note: ARC_QWEN_PS="pns,phg,ptt,tpw[,from]" (ps keys), ARC_ATTN_FX_WG="NT,NH" (nt, nh), ARC_ATTN_FA_GQ=n (gq)
 #pragma once
@@ -41,6 +43,7 @@ enum class AttnRoute : int {
   Q8x,  // attn_q8 built from attn_x.cl in front: its int8 dot products as DPAS, bit-identical to attn_q8
   Ps,   // attn_ps: the head dims split over sub-groups, bit-identical to attn_q8
   Fx,   // attn_fx (attn_fx.cl): flash attention on XMX, 8 tokens a sub-group
+  Fxq,  // attn_fxq (attn_fxq.cl): attn_fx with the sparse masks, opt-in (qfx)
   Fa,   // attn_fa: the float attention (Qwen4 / Flash Next's precise mode, -DFA_QSA)
   Dec   // up to 8 rows: attn_decode / attn_split / attn_dsplit + attn_combine (QSA: attn_decode -DQSA)
 };
@@ -50,6 +53,7 @@ inline const char* attn_route_name(AttnRoute r) {
     case AttnRoute::Q8x: return "attn_q8x";
     case AttnRoute::Ps: return "attn_ps";
     case AttnRoute::Fx: return "attn_fx";
+    case AttnRoute::Fxq: return "attn_fxq";
     case AttnRoute::Fa: return "attn_fa";
     case AttnRoute::Dec: return "attn_dec";
     default: return "?";
@@ -141,6 +145,8 @@ struct AttnPlan {
   bool fx_kind = false;
   int fx_nt = 16, fx_nh = 2, fx_pfd = 1;  // token groups of 8 and q heads a work-group; the prefetch's distance
   bool fx_pf = true, fx_grf128 = false, fx_qre = false;
+  // the sparse masks' prompt chunks through attn_fxq, not attn_q8 -DQSA: off until a card has run it in the engine
+  bool qfx = false;
   // attn_q8 on XMX (attn_x.cl): -1 the kind's default (q8x_kind, as fx), 0 off, 1 on
   int q8x = -1;
   bool q8x_kind = false;
@@ -231,6 +237,7 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
     int v = 0;
   };
   Kv hs, tpw, k4, pns, phg, ptt, ptpw, from, nt, nh, pf, pfd, grf, qre, gq, vb, u1, fz, fcomb, fgate, dsg, dsmax, dgrf, kw8, ds, dslen, dsfrom, qsl, qsh;
+  Kv qfx;
   Kv rows, tile;  // (Inkling's)
   {
     const struct { const char* n; Kv* kv; } keys[] = {
@@ -238,7 +245,7 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
         {"from", &from}, {"nt", &nt},   {"nh", &nh},     {"pf", &pf},     {"pfd", &pfd},     {"grf", &grf},
         {"qre", &qre}, {"gq", &gq},     {"vb", &vb},    {"u1", &u1},    {"fz", &fz},     {"fcomb", &fcomb}, {"fgate", &fgate}, {"dsg", &dsg},   {"dsmax", &dsmax}, {"dgrf", &dgrf}, {"kw8", &kw8},
         {"ds", &ds},   {"dslen", &dslen}, {"dsfrom", &dsfrom}, {"qsl", &qsl}, {"qsh", &qsh},
-        {"rows", &rows}, {"tile", &tile}};
+        {"rows", &rows}, {"tile", &tile}, {"qfx", &qfx}};
     size_t i = 0;
     const std::string& s = env.plan;
     while (i <= s.size() && !s.empty()) {
@@ -355,6 +362,9 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
   // (ARC_ATTN_FX_GRF=128: the default register file on any GPU; a Max's default since 2026-11-24, hibagus #48)
   p.fx_grf128 = grf.set ? grf.v == 128 : env.fx_grf_set ? env.fx_grf == "128" : k.fx_grf128;
   p.fx_qre = qre.set ? qre.v != 0 : env.fx_qre < 0 ? k.fx_qre : env.fx_qre == 1;
+
+  p.qfx = qfx.set && qfx.v == 1;
+  if (qfx.set && qfx.v != 0 && qfx.v != 1) note("qfx=" + std::to_string(qfx.v) + " left out: 0 or 1");
 
   // ---- attn_q8 on XMX: on by default where attn_fx is (16-lane XMX)
   p.q8x_kind = k.q8x;
@@ -488,6 +498,9 @@ inline std::string attn_plan_text(const AttnPlan& p, AttnRoute r) {
     case AttnRoute::Fx:
       snprintf(b, sizeof b, "nt %d nh %d pf %d pfd %d grf %d qre %d", p.fx_nt, p.fx_nh, p.fx_pf ? 1 : 0, p.fx_pfd,
                p.fx_grf128 ? 128 : 256, p.fx_qre ? 1 : 0);
+      break;
+    case AttnRoute::Fxq:
+      snprintf(b, sizeof b, "nt %d nh %d pf %d grf %d", p.fx_nt, p.fx_nh, p.fx_pf ? 1 : 0, p.fx_grf128 ? 128 : 256);
       break;
     case AttnRoute::Fa:
       snprintf(b, sizeof b, "gq %d vb %d u1 %d fz %d fcomb %d fgate %d qsl %d qsh %d", p.fa_gq, p.fa_vb ? 1 : 0, p.fa_u1 ? 1 : 0,

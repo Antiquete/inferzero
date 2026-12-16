@@ -1,7 +1,7 @@
 // bench/pp_kit.cpp's third part: the fast mode's sparse prompt attention (QSA) of Qwen4 35B-A3B. attn_q8 -DQSA as the
 // engine runs it, the same with its integer sums on XMX (attn_x.cl, bit for bit), attn_fx with the mask
-// (bench/pp_kit_attn.cl) and, for scale, attn_fx over every key, as the engine has it and with its sub-group number the
-// same in every lane by construction (fx_uniform); and the block scores at 8 / 16 rows a work-group
+// (zero/kernels/attn_fxq.cl) and, for scale, attn_fx over every key, as the engine has it and with its sub-group number
+// the same in every lane by construction (fx_uniform); and the block scores at 8 / 16 rows a work-group
 // (ARC_QSA_RT). A part of that file.
 #pragma once
 
@@ -148,7 +148,7 @@ static bool attn_part(ClRt& cl, bool emu) {
   enum { Q8, FXQ, FX };
   // (twin: the form whose output this one must give bit for bit, by its place in the list; -1 none)
   struct Form { const char* name; int kind; bool pf; int nt, nh; cl_kernel k; int twin = -1; };
-  const std::string fxs = tile + read_file("bench/pp_kit_attn.cl") + "\n", fxa = fxs + part("attn_fx.cl"),
+  const std::string fxs = tile + part("attn_fxq.cl"), fxa = fxs + part("attn_fx.cl"),
                     fxu = fxs + fx_uniform(part("attn_fx.cl"));
   auto fx = [&](int nt, int nh, bool pf, bool masked, bool uniform = false) {
     const std::string d = dx + " -DNT=" + std::to_string(nt) + " -DNH=" + std::to_string(nh) + (pf ? " -DFX_PF" : "");

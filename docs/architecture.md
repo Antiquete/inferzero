@@ -107,8 +107,9 @@ zero/       the engine: engine.h (the forward passes, dispatch) with its parts, 
             gemm_xw8.cl the wide-tile H8 GEMM on 16 / 8 lanes, h8.cl + rot.cl H8's rotation, gemm_x16.cl f16 XMX
             GEMM (ARC_X16), decode.cl JIT decode + GEMV (decode_moe.cl: MoE experts), ops*.cl norms / DeltaNet /
             attention / quantization / encoders / Flash Next / DFlash2 / DeepSeek in parts (a kernel builds from its
-            part and the ones before it: KernelParts in clrt.h), attn_x.cl / attn_fx.cl / gdn_x.cl attention and
-            DeltaNet on XMX, moe.cl expert routing and GEMMs, tp.cl the multi-GPU sums, whisper.cl / asr.cl speech),
+            part and the ones before it: KernelParts in clrt.h), attn_x.cl / attn_fx.cl / attn_fxq.cl / gdn_x.cl
+            attention and DeltaNet on XMX, moe.cl expert routing and GEMMs, tp.cl the multi-GPU sums,
+            whisper.cl / asr.cl speech),
             npu/ (the NPU next to the GPU: engine_npu.h, npu_rt.h graph runtime, npu_ir.h OpenVINO IR writer,
             probes), gemm/ (the shared GEMM layer: gemm_op.h the products and plans, kind.h / kind_defaults.h the GPU
             kinds and their defaults, catalog.h, layer.h the calls and the planner, strategies/ gemv.h / tile.h /

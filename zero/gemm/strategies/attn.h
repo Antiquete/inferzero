@@ -114,12 +114,14 @@ static gemm::Route attn_catalog_route(gemm::AttnRoute r) {
     case gemm::AttnRoute::Q8x: return gemm::Route::AttnQ8x;
     case gemm::AttnRoute::Ps: return gemm::Route::AttnPs;
     case gemm::AttnRoute::Fx: return gemm::Route::AttnFx;
+    case gemm::AttnRoute::Fxq: return gemm::Route::AttnFxq;
     case gemm::AttnRoute::Fa: return gemm::Route::AttnFa;
     default: return gemm::Route::AttnDec;
   }
 }
 // The route of one layer's attention over T rows from position p0 (layer_attn's order): the float attention where
-// the model keeps float K / V (Qwen4 / Flash Next precise); the sparse masks' attn_q8 -DQSA / attn_decode -DQSA; up to
+// the model keeps float K / V (Qwen4 / Flash Next precise); the sparse masks' attn_q8 -DQSA (layer_attn takes
+// attn_fxq there where the plan's qfx asks for it and its check passed) / attn_decode -DQSA; up to
 // 8 rows the decode; a prompt chunk by the plan (attn_prompt_route)
 gemm::AttnRoute attn_route(bool sparse, int T, int p0) const {
   if (!opt.attn_int8) return gemm::AttnRoute::Fa;

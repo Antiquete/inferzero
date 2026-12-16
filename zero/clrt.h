@@ -289,7 +289,7 @@ inline bool grf128_asked(const std::string& name, const std::string& o) {
   if (name == "gemv_mt" || name == "gemv_mt_v") return gemv_mt;
   if (name == "gemm_xw" || name == "gemm_xw8") return xw;
   if (name == "gemm_x16") return x16;
-  if (name == "attn_fx") return fx;
+  if (name == "attn_fx" || name == "attn_fxq") return fx;
   if (name == "attn_decode" || name == "attn_split" || name == "attn_dsplit") return dec;
   if (name == "moe_rg") return rg;
   return h8 && opt_prefix(o, "-DHB=");  // (h8_grf's kernels: h8.cl's, the rotated decode and norms)

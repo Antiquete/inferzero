@@ -49,6 +49,7 @@ enum class Route : int {
   AttnQ8x,      // attn_q8 with attn_x.cl in front: its int8 dot products as DPAS (16-lane XMX)
   AttnPs,       // attn_ps: the head dims split over sub-groups
   AttnFx,       // attn_fx (attn_fx.cl): flash attention on XMX (16-lane XMX)
+  AttnFxq,      // attn_fxq (attn_fxq.cl): attn_fx with the sparse masks of Qwen4 / Flash Next's fast mode (opt-in)
   AttnFa,       // attn_fa: the float attention (Qwen4 / Flash Next precise, -DFA_QSA)
   AttnDec,      // up to 8 rows: attn_decode / attn_split / attn_dsplit + attn_combine
   Count
@@ -75,6 +76,7 @@ inline const char* route_name(Route r) {
     case Route::AttnQ8x: return "attn_q8x";
     case Route::AttnPs: return "attn_ps";
     case Route::AttnFx: return "attn_fx";
+    case Route::AttnFxq: return "attn_fxq";
     case Route::AttnFa: return "attn_fa";
     case Route::AttnDec: return "attn_dec";
     default: return "?";

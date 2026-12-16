@@ -80,6 +80,29 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the fast mode's sparse prompt attention as flash attention in the engine, opt-in
+  (`ARC_ATTN_PLAN=qfx=1`)** (`zero/kernels/attn_fxq.cl`, the form `pp_kit attn` timed; `zero/xe2/engine_xe2.h`
+  `attnfxq_kernel`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:
+  - Speed: not measured in the engine. The kernel alone on a Pro B60: the "timed alone" entry below (3.28 ms against 7.40 a
+    layer at 4K, 33.51 against 59.26 at 8,192-16,384).
+  - KL against f32, Qwen4 35B-A3B UD-IQ4_XS, fast mode, the laptop's 125H with DPAS emulated (`ARC_ATTN_XEMU=1`),
+    `attn_q8` -> `attn_fxq`:
+
+    | | positions | mean | largest | same top token, without near-ties |
+    |---|---|---|---|---|
+    | the five texts of 480 tokens, sparse path forced (`ARC_QSA_ALWAYS=1`) | 2,400 | 0.0228 -> 0.0225 | 2.24 -> 1.02 | 94.8 -> 95.5 % |
+    | prose and code of 4,096 tokens, the last 512 positions, chunks of 4,096 and 1,024 | 4 x 512 | 0.0156 -> 0.0154 | 0.61 -> 0.28 | 96.5 -> 95.6 % |
+    | the same prompts fed in calls of 2,563 or 1,500 tokens | 3 x 512 | 0.0154 -> 0.0154 | 0.31 -> 0.23 | 96.7 -> 96.0 % |
+
+    The mask drops nothing in the first row (under 2,048 keys every block is selected); in the others it does. On the
+    long prompts the top token agrees a little less often in every run but the KL is the same.
+  - `serverz`, documents of 4,806-9,367 tokens: the same answers with one slot and with two, and from a prompt
+    checkpoint as from the start.
+  - Without the key the logits are main's bit for bit: Qwen4 in both modes (480 and 4,096 tokens), Qwen3.5 4B, Qwen3.6
+    35B, Qwen3.8 27B, Inkling 2 Mini.
+  - The start-up check compares it with `attn_q8` on masks with gaps (7.8e-3 of the output range here, at most 2e-2) and
+    falls back. No spills with ocloc 26.40 for bmg-g21 and ptl-h. VRAM unchanged.
+  - Not run: a card with XMX, and Flash Next (no model file at hand), which reads the key as well.
 - **2026-12-16, Inkling 2's reasoning with `presence_penalty` 1.5 by default (skipzx-lab, #210)** (`tools/server_chat.h`),
   sampling only, the logits unchanged:
   - Before: no penalty unless the request set one. After: 1.5 during the reasoning, as Qwen's since 2026-11; the answer
