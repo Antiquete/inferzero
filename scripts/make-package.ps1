@@ -4,7 +4,7 @@
 # scripts\hf-get.ps1. What it holds: every file git tracks (sources too, so setup -Rebuild still builds; nothing
 # untracked: no recordings, reports or models), plus bin\ with serverz, runz, transcribez, zero_recorder, clinfo,
 # mgpu_probe, event_probe, replay_probe, membw_probe, gemv_grid, gpu_bench, xw_peak, ref_forward, gguf_dump,
-# convert_gsq, gemm_check, task_gen, task_run.
+# convert_gsq, gemm_check, task_gen, task_run, vision_testz, pp_kit, order_probe.
 #   powershell -File scripts\make-package.ps1            build the exes, then the zip
 #   powershell -File scripts\make-package.ps1 -NoBuild   the exes as they are in bin\
 #   powershell -File scripts\make-package.ps1 -Release 2026.11.13.01   the release's number in the package's name
@@ -19,6 +19,7 @@ $exes = @("zero\serverz", "zero\runz", "zero\transcribez", "tools\zero_recorder"
           "bench\task_gen", "bench\task_run",  # (the task tests contributors run: docs\task-tests.md, 2026-12-14)
           "zero\vision_testz",  # (an image encoder timed on a picture, 2026-12-16)
           "bench\pp_kit",  # (new prompt kernels timed on the owners' cards without a model, 2026-12-15)
+          "bench\order_probe",  # (launch order and groups in recorded lists, on the owners' cards, 2026-12-16)
           "bench\xw_peak", "tools\ref_forward", "tools\gguf_dump", "tools\convert_gsq", "tools\gemm_check")  # (gemm_check: the GEMM layer's check on the user's card, which the contributor kit runs, 2026-12-01; ref_forward: the f32 CPU reference of bench\website_bench.ps1's KL, 2026-11-09; gguf_dump: a model's keys and tensors, for reports; xw_peak: the 140T's XMX GEMM in TOPS, 2026-11-12)
 if (-not $NoBuild) {
   $srcs = @($exes | ForEach-Object { "$_.cpp" })  # (splatted from a variable: @(...) inline is one argument)

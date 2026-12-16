@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`order_probe` is in both packages and tests recorded lists too**: whether small launches that do not depend on each
+  other may run side by side inside them, and whether that is faster on the card. Its last line says so. No model
+  needed.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
