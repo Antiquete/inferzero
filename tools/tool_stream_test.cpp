@@ -283,6 +283,61 @@ int main(int argc, char** argv) {
   const auto qc = qparser.partial_tool_calls(qt, true);
   if (qc.size() != 1 || qc[0].args != "{\"path\":\"x\"}") fail("Qwen parser after </think>", qt, qt.size(), qc.empty() ? "none" : qc[0].args);
 
+  // a reasoning that never closes (#215): complete calls at its very end count, the same streamed and whole; calls
+  // it goes on after, unfinished ones and those of tools not offered stay reasoning
+  {
+    const std::string c1 = "<tool_call>\n<function=read>\n<parameter=path>\nx\n</parameter>\n</function>\n</tool_call>";
+    const std::string c2 = "<tool_call> <function=read> <parameter=path>y</parameter> </function> </tool_call>";
+    const std::string other = "<tool_call>\n<function=nosuch>\n</function>\n</tool_call>";
+    struct Case { std::string text, reason, content; size_t calls; };
+    const Case cases[] = {
+        {"Let me read it.\n" + c1, "Let me read it.", "", 1},
+        {"Let me read it. " + c2 + "\n", "Let me read it.", "", 1},
+        {c1, "", "", 1},
+        {"Both.\n" + c1 + "\n" + c2, "Both.", "", 2},
+        {"First " + c1 + " was an example. Now: " + c2, "First " + c1 + " was an example. Now:", "", 1},
+        {"As in " + c1 + " I said", "As in " + c1 + " I said", "", 0},
+        {"The <tool_call> tag opens it", "The <tool_call> tag opens it", "", 0},
+        {"Cut " + c1.substr(0, c1.size() - 5), "Cut " + c1.substr(0, c1.size() - 5), "", 0},
+        {"None " + other, "None " + other, "", 0},
+        {"Idea " + c1 + "\n</think>\n\nDone.", "Idea " + c1, "Done.", 0},
+        {"Idea " + c1 + "\n</think>\n\n" + c2, "Idea " + c1, "", 1}};
+    for (const Case& c : cases) {
+      chat::OutputParser p(true, tools);
+      std::string dr, dc, r, t, last;
+      std::vector<chat::PartialToolCall> live;
+      for (size_t n = 1; n <= c.text.size(); ++n) {
+        const std::string part = c.text.substr(0, n);
+        p.update(part, false, dr, dc);
+        r += dr, t += dc;
+        live = p.partial_tool_calls(part, false);
+        const std::string now = live.empty() ? "" : live[0].args;
+        if (now.compare(0, last.size(), last) != 0)
+          fail("unclosed reasoning: a call's arguments changed", c.text, n, now);
+        last = now;
+      }
+      p.update(c.text, true, dr, dc);
+      r += dr, t += dc;
+      live = p.partial_tool_calls(c.text, true);
+      const auto whole = p.tool_calls(c.text);
+      bool ok = whole.size() == c.calls && live.size() == c.calls &&
+                chat::trim(r) == c.reason &&
+                chat::trim(t) == c.content &&
+                p.reasoning_text(c.text) == c.reason && p.content_text(c.text) == c.content;
+      for (size_t k = 0; ok && k < c.calls; ++k) {
+        Json a;
+        ok = live[k].done && live[k].name == whole[k].name && Json::try_parse(live[k].args, a) &&
+             a.dump() == whole[k].arguments.dump();
+      }
+      if (!ok)
+        fail("a reasoning that never closes", c.text, c.text.size(), "reasoning [" + r + "] content [" + t + "]");
+      chat::OutputParser none(true, Json::array());  // (no tools offered: all of it reasoning, as before)
+      if (c.text.find("</think>") == std::string::npos &&
+          (!none.tool_calls(c.text).empty() || none.reasoning_text(c.text) != chat::trim(c.text)))
+        fail("a reasoning that never closes, no tools", c.text, c.text.size(), none.reasoning_text(c.text));
+    }
+  }
+
   if (failures) { printf("%d FAILURE(S)\n", failures); return 1; }
   printf("tool call streaming: ALL OK (%zu + %zu cases, %d random)\n", qwen.size(), gemma.size(), iters);
   return 0;

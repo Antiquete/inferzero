@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A Qwen model's tool call is no longer lost when it forgets to close its reasoning** (issue #215). Complete calls of
+  the request's tools at the very end of an answer count without the missing `</think>` before them, streamed or not.
+  A call the reasoning goes on after, and one cut off, stay reasoning.
+  - When such a model ends its answer inside its reasoning without a call, the server closes the reasoning once and the
+    model goes on with its answer, as at the end of a thinking budget. Before, the answer came back empty.
 - **`POST /v1/chat/completions/input_tokens` counts a chat's prompt without answering it**, tools, images and audio
   included, with the preparation the answer itself uses (gplume, #136, for #108). `/v1/messages/count_tokens` counts
   the same way now: before, a picture or a clip counted as one token.
