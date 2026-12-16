@@ -252,6 +252,9 @@ The R3 hang was a case no sweep reached first: 20 tokens, shorter than one span.
 
 - `ARC_GPU_FAULT_TEST=hang`: `wait_for` acts as if the limit passed on the first wait of the first prompt. Expected: the message, the marker, exit code 3, and the next start refused.
 - `ARC_GPU_FAULT_TEST=lost`: the same path as a device lost (code 4).
+- `ARC_GPU_FAULT_TEST=stuck`: the first launch never returns; the watcher ends the process (code 3, the marker).
+- `ARC_GPU_FAULT_TEST=noroom`: an encoder finds no free memory. Expected: the message with both figures, nothing
+  uploaded, and a server that goes on answering requests without a picture.
 - `gpu_guard` with a command that sleeps past `-TimeoutS` (no GPU at all): the kill, the marker, the refusal.
 - The results unchanged with the default limit on: `runz --dump-logits` the same before and after on the 4B, and the 27B's 4K prompt time the same within noise.
 

@@ -149,7 +149,11 @@
   // server answers with the message). Only on a discrete card, whose free memory the system tells: Windows' budget for
   // this process less what it uses, Sysman's figure on Linux (0 there is taken as not told).
   static void encoder_room(size_t need, const char* what) {
-    if (!need || zrt::integrated()) return;
+    if (!need) return;
+    // (ARC_GPU_FAULT_TEST=noroom, a test: as on a full card, on any GPU)
+    static const bool full = getenv("ARC_GPU_FAULT_TEST") && std::string(getenv("ARC_GPU_FAULT_TEST")) == "noroom";
+    if (full) throw std::runtime_error(encoder_room_error(need, 0, what));
+    if (zrt::integrated()) return;
     uint64_t have = 0, all = 0;
 #ifdef _WIN32
     std::string name;
