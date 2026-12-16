@@ -80,6 +80,29 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the encoders' f16 products on the shared GEMM layer, with an XMX form (`ARC_VIT_XMX=1`, opt-in)**
+  (`zero/gemm/strategies/f16.h`, `zero/kernels/vit_x.cl`, `zero/vision_qwen3vl.h`, `zero/vision_gemma4v.h`,
+  `zero/audio_gemma4a.h`, `zero/audio_qwen3a.h`):
+  - Before: each image and audio encoder launched `vit_gemm_f16` by itself, f32 multiply-adds on every GPU.
+  - After: one strategy, `f16_encoder`, launches it for all of them. With `ARC_VIT_XMX=1` the product runs as f16
+    DPAS: each input row is scaled by a power of two and rounded to f16, the weights stay the file's f16 values and the
+    sums stay f32.
+  - Off, the output is the same bit for bit as before: a 1,980-token picture and 32 forced tokens on the Qwen3.5 9B
+    (int8 and f16 encoder), Qwen4 and the Qwen3.6 35B, the 9B on 2 and 3 simulated GPUs and by layers, and tiny Gemma 4
+    encoders (64 and 72).
+  - On, with the DPAS emulated (`ARC_VIT_XMX=2`), the same picture against the form without XMX, 32 tokens:
+
+    | Model | encoder rows apart (all / worst row) | KL mean / max | the same top token |
+    |---|---:|---:|---:|
+    | Qwen3.5 9B, `ARC_VIT_Q2=0` | 4.2e-3 / 7.8e-2 | 0.0010 / 0.0066 | 32 of 32 |
+    | Qwen3.6 35B | 5.1e-3 / 8.4e-2 | 0.0044 / 0.0484 | 32 of 32 |
+    | Qwen4 35B | 2.7e-3 / 6.7e-2 | 0.0090 / 0.0751 | 32 of 32 |
+
+    The difference is the rounding of the inputs and nothing else: the old kernel given the same rounded inputs has the
+    same bits in all 1,980 rows. These encoders magnify small changes: inputs cut to 20 bits already move single rows by
+    up to 1-2 %.
+  - Not run on real XMX units, whose sums come in another order than the emulation's, and not timed on any card.
+  - Memory: none with it off; on, one buffer for the rounded rows, as large as the largest input matrix in f16.
 - **2026-12-16, Inkling 2's small prompt steps with one 16-lane sub-group a row (`ARC_INK_SG`)**
   (`zero/kernels/ops_inkling.cl` `-DINK_SGF`, `zero/engine_inkling.h`), bit for bit:
   - Bits: 1 the row clips and the K / V store (`ink_rows_kv_sg`), 2 the controllers' gates (`ink_ctrl_fused_sg`).

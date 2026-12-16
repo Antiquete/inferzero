@@ -573,6 +573,11 @@
       if (hcx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/hc_x.cl");
       hcx_src_ = tile_src() + hcx_src_;
     }
+    if (which == "vitx" && vitx_src_.empty()) {  // (the encoders' f16 product on XMX, gemm/strategies/f16.h)
+      vitx_src_ = read_file(opt.kernel_dir + "/vit_x.cl");
+      if (vitx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/vit_x.cl");
+      vitx_src_ = tile_src() + vitx_src_;
+    }
     if (which == "attnfx" && attnfx_src_.empty()) {  // (the prompt attention as flash attention on XMX, engine_xe2.h)
       attnfx_src_ = read_file(opt.kernel_dir + "/attn_fx.cl");
       if (attnfx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_fx.cl");
@@ -597,7 +602,7 @@
                              : which == "asr" ? asr_src_ : which == "x16" ? x16_src_ : which == "h8" ? h8_src_ : which == "x8" ? x8_src_
                              : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
                              : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_
-                             : which == "attnfx16" ? attnfx16_src_
+                             : which == "attnfx16" ? attnfx16_src_ : which == "vitx" ? vitx_src_
                              : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
                              : which == "mxw8" ? mxw8_src_ : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
                              : ops_.for_kernel(name);
