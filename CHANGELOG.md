@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Inkling 2 reads prompts faster on Meteor Lake, and on Arrow Lake without XMX units**: on a Core Ultra 5 125H, a
+  2,048-token prompt goes from 245-276 to 290-300 tok/s. Two small steps of every layer now use the GPU's registers better. The
+  output is the same bit for bit.
+  - `ARC_INK_SG=0` brings the old form back. On other GPUs it is off until somebody has timed it there:
+    `ARC_INK_SG=3` turns it on.
+
 ## 2026-12-16: released as 2026.12.16.04
 
 - **Qwen4 in fast mode reads long prompts a little faster on the B-series**: the sparse attention on the XMX units
