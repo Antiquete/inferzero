@@ -25,6 +25,8 @@
   without saying so. The answer is now held to the schema, as `response_format` does for the OpenAI API.
   - A schema keyword the server cannot enforce, another format, or a schema together with tools is refused with a
     message that says why.
+  - A request refused while it is translated (this one, or any other API format's) gets its error in that API's own
+    format.
 
 ## 2026-12-16: released as 2026.12.16.05
 

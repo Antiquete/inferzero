@@ -442,23 +442,6 @@ class Adapter {
   Adapter(const Adapter&) = delete;
   Adapter& operator=(const Adapter&) = delete;
 
- private:
-  std::string kind_, model_, id_;
-  Json req_;
-  HttpResponse& rs_;
-  bool stream_ = false, started_ = false, ended_ = false;
-  // stream state: what was sent so far
-  std::string text_, reasoning_;
-  struct Call { std::string id, name, args; };
-  std::vector<Call> calls_;
-  int block_ = -1;          // Anthropic: index of the open content block
-  std::string block_type_;  // its type: "thinking", "text", "tool_use"
-  int seq_ = 0;             // Responses: sequence number of the events
-  int out_index_ = -1;      // Responses: index of the open output item
-  std::string item_type_, item_id_;
-  size_t item_call_ = 0;    // Responses: the open function_call item's entry in calls_
-  Json usage_, timings_;
-
   // ---- errors in the client's format
   void error(int status, const std::string& message) {
     Json r = Json::object();
@@ -479,6 +462,23 @@ class Adapter {
     rs_.on_send = nullptr;
     rs_.send(status, "application/json", r.dump());
   }
+
+ private:
+  std::string kind_, model_, id_;
+  Json req_;
+  HttpResponse& rs_;
+  bool stream_ = false, started_ = false, ended_ = false;
+  // stream state: what was sent so far
+  std::string text_, reasoning_;
+  struct Call { std::string id, name, args; };
+  std::vector<Call> calls_;
+  int block_ = -1;          // Anthropic: index of the open content block
+  std::string block_type_;  // its type: "thinking", "text", "tool_use"
+  int seq_ = 0;             // Responses: sequence number of the events
+  int out_index_ = -1;      // Responses: index of the open output item
+  std::string item_type_, item_id_;
+  size_t item_call_ = 0;    // Responses: the open function_call item's entry in calls_
+  Json usage_, timings_;
 
   // ---- a complete (non-streamed) chat.completion
   void complete(int status, const std::string& body) {
