@@ -21,6 +21,14 @@
     reports a "spill". That line in the log is information, not a fault.
   - The output is the same bit for bit. Other models and other GPUs do not change. `ARC_MOE_GRF=256` gives 256
     everywhere.
+- **`pp_kit ink`: Inkling 2's experts timed without the model**, for owners of B-series cards and the B390
+  (`bin\pp_kit.exe ink`). Each weight form its files use, with 128 and 256 registers, and what the activation of the up
+  projection costs. Nothing in the engine changes.
+- **`--prof` and `--prof-gen` list a MoE model's experts by weight type and matrix** after the kernel table, because a
+  file mixes types whose kernels run at very different rates.
+- **Fixed: `pp_kit` could take an NVIDIA card in a PC that also has an Arc card**, and then ignored `ZE_AFFINITY_MASK`.
+  It now takes an Intel GPU first, as `runz` does, and the mask chooses among several. Not yet tested on a PC that has
+  both.
 
 ## 2026-12-16: released as 2026.12.16.03
 
