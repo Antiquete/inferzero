@@ -81,6 +81,9 @@ struct KindAttn {
   // (Inkling's prompt attention with 16 keys a tile, ink_attn_pt, the plan's tile, 2026-12-15: 0 off, 1 on, 2 with V
   //  fetched ahead. KL-checked, not bit for bit. 0 until a card measures it; Xe-LPG and Alchemist 1, the B-series 2)
   int ink_pp_tile = 0;
+  // (the fast mode's sparse prompt attention through attn_fxq, the plan's qfx, 2026-12-16, KL-checked, not bit for bit:
+  //  Qwen4 only, Flash Next's KL was not run. Off until a card of the kind has timed it; the B-series on, below)
+  bool qfx = false;
 };
 // (Alchemist, no 16-lane XMX: attn_q8 on DP4a, attn_dsplit from 16,384 (a discrete card), attn_fa at 1 sub-group a
 //  work-group (fz 1) since 2026-12-11: hansong80's A770, #125, A B B A, Qwen4 35B precise tg128 +2.4 % after 512 and
@@ -112,10 +115,25 @@ inline constexpr KindAttn kAttnXe3LPG{true, true, 4, 4, 32, 2, false, 1, false, 
 //  Inkling's prompt attention with 3 q heads a sub-group since 2026-12-15: skipzx-lab's Pro B60, #121, ink_attn
 //  2,380 -> 1,296 ms in a 4K prompt, 18,563 -> 10,097 in a 16K one; bit for bit. And 16 keys a tile, V fetched
 //  ahead, the same day (ink_pp_tile, KL-checked), the same card: tile 1 +19.7 % at 4K and +29.3 % at 16K; tile 2
-//  against it -0.3 % and +1.0 %, taken for the long prompts)
+//  against it -0.3 % and +1.0 %, taken for the long prompts.
+//  The fast mode's sparse attention through attn_fxq since 2026-12-16 (qfx): Qwen4's prompt at 4K / 16K +2.1 / +6.3 %
+//  on a Pro B60 (#121), +2.5 / +5.3 % on a Pro B70 (#122))
 inline constexpr KindAttn kAttnXe2HPG{true, true, 4, 4, 32, 2, false, 1, false, 0, 0, 0,
-                                      0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3, 2};
+                                      0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3, 2, true};
 inline constexpr KindAttn kAttnXeHPC{true, true, 4, 4, 32, 2, true, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false};
+
+// The MoE expert tiles on XMX (gemm.cl -DMOE_TILES) that are faster at 128 registers on this kind though they spill
+// there, so neither zero/gemm/layer.h xmx_fits128 nor the rebuild on spill (zero/clrt.h grf128_measured) puts them at
+// 256. 2026-12-16, Inkling 2 Mini, pp4096, ARC_MOE_GRF 128 against the default:
+//  - QTYPE 8 (the per-32 types, Inkling's alone), gate / up and down: a Pro B70 on Windows, IQ4_NL, 1,290.5 -> 2,050.2
+//    tok/s, gate / up 1,302 -> 539 ms, down 643.6 -> 239.5 ms, spilling 4,544 bytes a thread (#122). A Pro B60 on Linux
+//    does not spill it, and its down took 293 ms at 256 and 305 ms at 128 (0.4 % of the prompt): 128 for both;
+//  - QTYPE 100 (a scale per 16: IQ1_S, IQ2_S, IQ2_XS, ...), gate / up alone: that B60, GSQ-RCO IQ3_S, 8 of whose 24
+//    layers are of these types: 866 -> 763 ms, 1,316.8 -> 1,359.2 tok/s, spilling 896 / 1,152 bytes (#121). No file
+//    timed had a down of this layout. Other models run it too (the 35B, Flash Next), not timed: Inkling only
+inline bool moe_tiles_spill_ok(Kind k, int qtype, bool gu, bool inkling) {
+  return k == Kind::Xe2HPG && inkling && (qtype == 8 || (qtype == 100 && gu));
+}
 
 // A kind's one-token MoE layer keys (zero/gemm/moe_plan.h, ARC_MOE_PLAN; plan-b60-generation step 2, 2026-12-11)
 struct KindMoe {
@@ -214,6 +232,11 @@ struct KindEntry {
   // on Xe3-LPG since 2026-12-16: a B390 (#126) pp4096 fast +25 %, precise +7 %;
   // off until a card of the kind measures it
   bool hc_cnorm = false;
+  // the DeltaNet of a prompt chunk with its small products made ahead, in pieces of so many tokens (ARC_GDN_AHEAD,
+  // zero/xe2/engine_xe2.h gdna_run; KL-checked, not bit for bit; not Flash Next, whose KL was not run): on the
+  // B-series since 2026-12-16 (a Pro B60, #121, Qwen4 fast, A B B A: pp4096 2,425 -> 2,529 tok/s, +4.3 %, pp16384
+  // +1.6 %, noisy); 0: gdn_recur, until a card of the kind measures it
+  int gdn_ahead = 0;
 };
 
 // (one row a kind, in Kind's order)
@@ -230,7 +253,7 @@ inline const KindEntry& kind_entry(Kind k) {
       {Kind::XeHPG, true, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeHPG, true, 16, false, false, true, 16, {},
        true, true},
       {Kind::Xe2HPG, true, true, 1280, 16, 1, 17, 4, 8, 1, 4, 1, true, kAttnXe2HPG, true, 16, true, true, true, 16, {},
-       true, true},
+       true, true, 2048},
       {Kind::XeHPC, true, true, -1, 16, 1, 17, 4, 8, 4, 8, 4, false, kAttnXeHPC},
   };
   const int i = (int)k;
@@ -277,6 +300,7 @@ struct GpuDefaults {
   int moe_rg_th = 16;      // (KindEntry::moe_rg_th)
   int moe_rg_tm = 16;      // (KindEntry::moe_rg_tm)
   bool moe_rg_xmx = false, moe_rg_fold = false, hc_w8 = false, hc_upmix = false, hc_cnorm = false;  // (KindEntry's)
+  int gdn_ahead = 0;       // (KindEntry::gdn_ahead)
   bool moe_q2_gemm = false;  // a two-pass model's long chunks' gate / up through decode + GEMM (expert.h q2gemm): Xe-LPG,
                              // and the 140T since 2026-12-08 (#127, with hc_w8 and vb: +10.9 % precise pp4096), Alchemist
                              // since 2026-12-10 (an A770, #125, pp4096 A B B A: +12.6 %; with hc_w8 +18.7 %)
@@ -373,6 +397,7 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.moe_rg_tm = e.moe_rg_tm;
   d.moe_rg_xmx = e.moe_rg_xmx, d.moe_rg_fold = e.moe_rg_fold, d.hc_w8 = e.hc_w8, d.hc_upmix = e.hc_upmix;
   d.hc_cnorm = e.hc_cnorm;
+  d.gdn_ahead = e.gdn_ahead;
   // (Xe-LPG, 2026-12-08: the laptop's 125H, Qwen4 UD-IQ4_XS precise mode pp4096 A B B A 238.4 -> 279.2 tok/s, its
   //  IQ4_XS gate / up 4,913 -> 1,808 ms plus 676 ms of decode_w8, KL against f32 as moe_rg's; the 140T too, #127.
   //  Alchemist since 2026-12-10: an A770, #125, driver 9175, Qwen4 35B-A3B UD-IQ4_XS precise pp4096 A B B A

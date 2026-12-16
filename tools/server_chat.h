@@ -133,17 +133,7 @@
         if (n) LOG_WRN("tool schemas: %d keyword(s) not enforced in the calls' arguments: %s%s\n", n, skipped.c_str(), n > 8 ? "; ..." : "");
       }
     }
-    ChatOptions co;
-    if (body["enable_thinking"].is_bool()) co.enable_thinking = body["enable_thinking"].as_bool();
-    if (body["chat_template_kwargs"]["enable_thinking"].is_bool()) co.enable_thinking = body["chat_template_kwargs"]["enable_thinking"].as_bool();
-    const std::string effort = body["reasoning_effort"].str(body["chat_template_kwargs"]["reasoning_effort"].str());
-    if (effort == "none" || effort == "minimal" || effort == "off") co.enable_thinking = false;
-    else if (q4_) co.reasoning_effort = effort;  // (Qwen4: render_qwen4 maps the word, high by default)
-    else if (effort == "low") co.reasoning_effort = "low";
-    else if (effort == "medium") co.reasoning_effort = "medium";
-    else if (!effort.empty()) co.reasoning_effort = "xhigh";
-    // earlier turns keep their reasoning: only where the model's template offers it (Qwen3.6)
-    co.preserve_thinking = can_preserve_ && body["chat_template_kwargs"]["preserve_thinking"].as_bool(default_preserve_);
+    ChatOptions co = chat_options(body);
     SamplingParams sp = defaults_;
     if (body["temperature"].is_number()) sp.temperature = (float)body["temperature"].as_number();
     if (body["top_p"].is_number()) sp.top_p = (float)body["top_p"].as_number();
@@ -156,8 +146,11 @@
     if (body["presence_penalty"].is_number()) sp.presence_penalty = (float)body["presence_penalty"].as_number();
     // Qwen's reasoning: presence_penalty 1.5 unless the request sets one (Qwen's recommendation for thinking, against
     // endless reasoning: the 35B once circled "Let's run." for 7,000 tokens without closing </think>); the answer and
-    // its tool calls keep the request's value (0: code is not penalized for reusing its tokens)
-    const float think_pp = !gemma_ && !ink_ && !body["presence_penalty"].is_number() ? 1.5f : sp.presence_penalty;
+    // its tool calls keep the request's value (0: code is not penalized for reusing its tokens). Inkling 2 as well:
+    // asked for three names from a 30.5K-token document at temperature 0.7, its reasoning circled them to 2,500 tokens
+    // 3 of 4 times without it on an A770, with it 0 of 4 there and 1 of 4 on a Pro B60 (#210; llama.cpp's CPU path
+    // circles too: the model's, not the engine's)
+    const float think_pp = !gemma_ && !body["presence_penalty"].is_number() ? 1.5f : sp.presence_penalty;
     if (body["frequency_penalty"].is_number()) sp.frequency_penalty = (float)body["frequency_penalty"].as_number();
     if (body["repeat_penalty"].is_number()) sp.repeat_penalty = (float)body["repeat_penalty"].as_number();
     if (body["repeat_last_n"].is_number()) sp.repeat_last_n = (int)body["repeat_last_n"].as_clamped(64, -1, INT_MAX);
@@ -198,19 +191,8 @@
       tools = Json();
       co.enable_thinking = false;
     }
-    // (Inkling 2: its effort message; thinking off is effort 0 ("none"), else the request's reasoning_effort, a name or
-    //  a number, and none given the template's default 0.9. A name the format does not know is a 400, as there)
-    Json ink_effort;
-    if (ink_) {
-      const Json& re = body["reasoning_effort"].is_null() ? body["chat_template_kwargs"]["reasoning_effort"] : body["reasoning_effort"];
-      if (!co.enable_thinking) ink_effort = Json("none");
-      else if (re.is_number() || (re.is_string() && !re.as_string().empty())) ink_effort = re;
-    }
     try {
-      prompt = raw_prompt ? body["__raw_prompt"].str()
-               : ink_     ? inkling::render(messages, tools, ink_effort)
-               : jinja_   ? jinja_->render(rmsgs, tools, true, co.enable_thinking)
-                          : render_qwen(messages, tools, co);
+      prompt = raw_prompt ? body["__raw_prompt"].str() : render_prompt(rmsgs, tools, co, body);
     } catch (const std::exception& e) {
       return rs.send(400, "application/json", err(e.what()).dump());
     }

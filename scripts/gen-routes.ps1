@@ -42,7 +42,7 @@ $rules = @(
   @('^ops_attn\.cl$', '^rope_table_q$', 'Phase 2 (shared by every model)',
     'a prologue (the Qwen attention''s RoPE table)', 'golden'),
   @('^ops_attn\.cl$', '.', 'Phase 2', 'attention, stays its own kernel (prompt and decode forms)', 'golden at depth'),
-  @('^attn_x\.cl$|^attn_fx(16)?\.cl$', '.', 'Phase 2 (discrete)',
+  @('^attn_x\.cl$|^attn_fx(16|q)?\.cl$', '.', 'Phase 2 (discrete)',
     'attention on XMX, stays its own kernel', 'contributors, golden at depth'),
   @('^ops_attn_g\.cl$', '^(rope_table|softcap_rows)$', 'Phase 2 (shared by every model)', 'a prologue / epilogue (RoPE table, the head''s softcap)', 'golden'),
   @('^ops_attn_g\.cl$', '.', 'Phase 3: Gemma 4 (and Spark-X re-checked then)', 'Gemma''s attention, stays its own kernel; norms and PLE as prologue / epilogue', 'contributor with Gemma 4, tiny Gemma 4 model'),

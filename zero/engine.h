@@ -630,11 +630,21 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     PartScope(const PartScope&) = delete;
     PartScope& operator=(const PartScope&) = delete;
   };
+  // (--prof / --prof-gen: the experts' launches also by weight type and matrix, "IQ4_NL up": a model mixes types whose
+  //  forms run at very different rates, which a kernel's one row hides. Set just before run(), as launch_bytes)
+  std::string lb_tag_;
+  std::map<std::string, PartStat> prof_tags;      // ("moe_gateup | IQ4_NL up")
+  std::map<std::string, double> prof_tag_ops;     // (its int8 operations)
+  std::map<std::string, bool> prof_tag_x;         // (on XMX)
+  void launch_tag(uint32_t type, const char* part) {
+    if (profile) lb_tag_ = std::string(ggml_type_name(type)) + " " + part;
+  }
   // (--prof only: the current MoE chunk's slots per expert, engine_moe.h; empty when not profiling or not known)
   std::vector<int> prof_cnt_;
   void prof_clear() {
     prof_ms.clear(), prof_n.clear(), prof_bytes.clear(), prof_ops.clear(), prof_ops_x.clear(), prof_nb.clear();
     prof_ops_f.clear(), prof_ops_h.clear(), prof_parts.clear();
+    prof_tags.clear(), prof_tag_ops.clear(), prof_tag_x.clear();
   }
   // (runz's --prof on a tensor split: a shard's pending events into prof_ms, on its own GPU (zrt::cur set by the caller);
   //  the shards' passes do not collect them themselves)
@@ -1915,7 +1925,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     CL_CHECK(clEnqueueNDRangeKernel(cl_.queue, k, dims, nullptr, gws, lws, 0, nullptr, profile ? &e : nullptr));
     if (profile) {
       events_.push_back({prof_group_ >= 0 ? std::string(name) + "@" + std::to_string(prof_group_) : std::string(name), e,
-                         lb_bytes_, lb_ops_, lb_xmx_, lb_kind_, prof_part_});
+                         lb_bytes_, lb_ops_, lb_xmx_, lb_kind_, prof_part_, std::move(lb_tag_)});
+      lb_tag_.clear();
       prof_kn[events_.back().n].insert(k->name);
     }
     if (plan_on()) {  // (after the launch: the group size clrt chose is set)
@@ -1941,6 +1952,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       PartStat& ps = prof_parts[ev.n][ev.part];
       ps.ms += ms, ps.n++;
       if (ev.bytes) ps.bytes += (double)ev.bytes, ps.nb++;
+      if (!ev.tag.empty()) {
+        const std::string t = ev.n + " | " + ev.tag;
+        PartStat& g = prof_tags[t];
+        g.ms += ms, g.n++;
+        if (ev.bytes) g.bytes += (double)ev.bytes, g.nb++, prof_tag_ops[t] += (double)ev.ops, prof_tag_x[t] |= ev.xmx;
+      }
       if (ev.bytes) {
         prof_bytes[ev.n] += (double)ev.bytes, prof_nb[ev.n]++;
         (ev.kind == 1 ? prof_ops_f : ev.kind == 2 ? prof_ops_h : ev.xmx ? prof_ops_x : prof_ops)[ev.n] += (double)ev.ops;

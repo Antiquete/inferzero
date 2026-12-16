@@ -113,6 +113,7 @@
 - Sampling and output (chat): `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`,
   `repeat_penalty` / `repeat_last_n`, `logit_bias`, `seed` (0 is a seed too), `stop`, `max_tokens`; `logprobs` /
   `top_logprobs`; `top_k` 0 or less: no top-k (not sent: the model's own default);
+  `presence_penalty` not sent: 1.5 during the reasoning (against endless reasoning; not on Gemma 4), 0 for the answer;
   `n` > 1 (without streaming; `/v1/completions` takes `n` too); `response_format` `json_object` / `json_schema` (sampling is constrained, so the answer
   always parses and fits the schema: types, properties / required / additionalProperties, items, prefixItems
   (`items: false`: none past them), minItems / maxItems, enum, const, anyOf / oneOf, allOf (object parts merged into
@@ -181,7 +182,7 @@
   folders do not replace (27B: ~290 MB each); other clients' prompts: the 8 used last. All models together
   stay under `--prefix-cache-gb` (default 8; least recently used go first); `--no-prefix-cache` turns it off.
   Files: `<folder>-<folder hash>-<prompt hash>-<tokens>.arcp`.
-- Prompt checkpoints (models with DeltaNet layers, Qwen4 among them): such a model can resume a
+- Prompt checkpoints (models with DeltaNet layers, Qwen4 among them, and Inkling 2): such a model can resume a
   cached prompt only where its recurrent states were kept. Besides the system prompt's end and the turn starts, the
   server keeps them in host RAM at the chunk boundaries of a long prompt after the system prompt. A request that
   shares a long start with the last one (a classifier's conversation that changes at its end, a user message that

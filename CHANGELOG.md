@@ -1,5 +1,71 @@
 # Changelog
 
+## 2026-12-16: released as 2026.12.16.04
+
+- **Qwen4 in fast mode reads long prompts a little faster on the B-series**: the sparse attention on the XMX units
+  (`ARC_ATTN_PLAN=qfx=1`, new in 2026.12.16.03) is now the default there. A Pro B60 gained 2.1 % at 4K and 6.3 % at
+  16K, a Pro B70 2.5 % (3,948 tok/s) and 5.3 % (3,728 tok/s).
+  - **The output changes slightly on these cards**, so the same prompt can get another answer than in the last release.
+    Measured against the exact model on long texts, it is as accurate as before.
+  - `ARC_ATTN_PLAN=qfx=0` brings the old form back. Precise mode, Flash Next, other models and other GPUs keep it.
+- **Fixed: the token count of a chat** (`/v1/messages/count_tokens`, which Claude Code and other Anthropic clients ask).
+  - For Inkling 2 it counted the chat as Qwen's format writes it. It now counts the prompt the model really gets.
+  - A request's thinking settings inside `chat_template_kwargs` and its `reasoning_effort` count too, for every model.
+- **DeepSeek-V4.1: the server says at the start that it does not write this model's chat format yet.** Chats go in with
+  Qwen's markers, so expect poor answers; `/v1/completions` with a prompt of your own is not affected.
+- **Inkling 2 reads long prompts much faster on the B-series with files whose experts are IQ4_NL, Q8_0 or Q5_0**: on a
+  Pro B70 under Windows, a 4,096-token prompt goes from 1,290 to 2,050 tok/s (#122). With the GSQ-RCO IQ3_S file a Pro
+  B60 under Linux goes from 1,317 to about 1,359 (#121). Both were timed with `ARC_MOE_GRF=128`; the new default uses
+  that setting wherever it was faster.
+  - The expert kernels now choose their registers per thread by the form of the weights, also where the driver then
+    reports a "spill". That line in the log is information, not a fault.
+  - The output is the same bit for bit. Other models and other GPUs do not change. `ARC_MOE_GRF=256` gives 256
+    everywhere.
+- **`pp_kit ink`: Inkling 2's experts timed without the model**, for owners of B-series cards and the B390
+  (`bin\pp_kit.exe ink`). Each weight form its files use, with 128 and 256 registers, and what the activation of the up
+  projection costs. Nothing in the engine changes.
+- **`--prof` and `--prof-gen` list a MoE model's experts by weight type and matrix** after the kernel table, because a
+  file mixes types whose kernels run at very different rates.
+- **Fixed: `pp_kit` could take an NVIDIA card in a PC that also has an Arc card**, and then ignored `ZE_AFFINITY_MASK`.
+  It now takes an Intel GPU first, as `runz` does, and the mask chooses among several. Not yet tested on a PC that has
+  both.
+
+## 2026-12-16: released as 2026.12.16.03
+
+- **Long prompts are a little faster on the B-series: `ARC_GDN_AHEAD` is on by default** for the Qwen3.5 / 3.6 / 3.8
+  models and Qwen4. On a Pro B60, Qwen4's prompt in fast mode goes from 2,425 to 2,529 tok/s at 4K (+4.3 %) and from
+  2,191 to 2,225 at 16K (+1.6 %, with runs that swing about as much).
+  - **The output's last bits change on the B-series.** With the same prompt and settings, a long answer may take another
+    turn than in the last release. It is as accurate as before: checked against the exact model on Qwen4, the Qwen3.8
+    27B, the Qwen3.6 35B and the Qwen3.5 4B. `ARC_GDN_AHEAD=0` brings the old form and its output back.
+  - Flash Next keeps the old form: its accuracy was not checked with the new one. `ARC_GDN_AHEAD=1` turns it on there.
+  - Other GPUs: nothing changes.
+- **A faster attention for Qwen4's fast mode, a switch to measure: `ARC_ATTN_PLAN=qfx=1`** (off by default), on the
+  B-series and the iGPUs with 16-lane XMX (Arc B390). It runs the sparse attention of long prompts on the GPU's XMX
+  units and still skips the keys the model skips. Timed alone on a Pro B60 that step took 43-56 % less time; a whole
+  prompt has not been timed yet.
+  - The output is not bit for bit the same. Its distance from the exact model (KL) is: 0.0225 against 0.0228 on five
+    texts, 0.0154 against 0.0156 at the end of 4,096-token prompts. There the most likely token agreed with the exact
+    model's a little less often, 95.6 against 96.5 %, which is still to be looked into.
+  - The engine checks the new form at the start and keeps the old one if the results differ. It takes no extra VRAM.
+  - Flash Next's fast mode reads the switch too, but its accuracy was not checked. Precise mode does not change.
+- **`pp_kit gdn` no longer times the form with 16 rows at a time**, which was slower on a Pro B60.
+- **Fixed: `pp_kit attn` stopped on B-series cards and the B390** with
+  "required subgroup size 8 ... unsupported" and OpenCL error -11, before it timed anything (skipzx-lab, #121).
+  `pp_kit gdn` and `moe` were not affected.
+- **Inkling 2's reasoning ends more often instead of going round in circles** (skipzx-lab, #210): `serverz` now gives it
+  `presence_penalty` 1.5 while it thinks, as it already does for Qwen, unless the request sets a value. One question on a
+  30,500-token document, on an A770: 3 of 4 runs never stopped thinking before, none of 4 after. On a Pro B60 1 of 4
+  still did. Answers and tool calls keep the request's value, but the same question can get another answer than before.
+  `"presence_penalty": 0` in the request brings the old behaviour back.
+- **Inkling 2 no longer reads a whole long prompt again when only its end changed** (skipzx-lab, #209): another question
+  about the same document, or an agent's message that grows. The server keeps checkpoints of the model's state in RAM
+  while it reads a long prompt, as it already does for Qwen4, and goes on from the last one before the change. With
+  28,684 of a 30,500-token prompt unchanged, the first token came after 2.9 s instead of 33.4 s on a Pro B60, and after
+  2.6 s instead of 36.0 s on an A770. The answers are the same. One GPU, in `serverz`.
+  - It takes up to 1 GiB of RAM (`ARC_PROMPT_CKPT_GB`; 0 turns it off), which an automatically sized RAM tier for the
+    experts then leaves free.
+
 ## 2026-12-16: released as 2026.12.16.02
 
 - **MTP drafting for Flash Next on a tensor split** (`--gpus N --mtp`, off by default; catduckgnaf, #199): on four Pro

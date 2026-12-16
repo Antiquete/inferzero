@@ -80,6 +80,171 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the fast mode's sparse prompt attention as flash attention (`qfx`): the default for Qwen4 on the
+  B-series** (`zero/gemm/kind_defaults.h` `KindAttn::qfx`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:
+  - Speed, Qwen4 35B-A3B in fast mode, `--bench-pp`, release 2026.12.16.03 or its code, 0 / 1 / 1 / 0, tok/s:
+
+    | card | prompt | qfx=0 | qfx=1 | |
+    |---|---:|---:|---:|---:|
+    | Pro B60, Linux (#121) | 4,096 | 2,566.6 | 2,620.6 | +2.1 % |
+    | | 16,384 | 2,284.9 | 2,428.3 | +6.3 % |
+    | Pro B70, Windows (#122) | 4,096 | 3,850.4 | 3,948.3 | +2.5 % |
+    | | 16,384 | 3,541.7 | 3,727.8 | +5.3 % |
+
+  - Was the lower top-token agreement of the opt-in's entry (below) real? Two new texts of 4,096 tokens, a document and
+    a web page, the last 2,048 positions of each, the laptop with DPAS emulated. Off and on in four shapes: chunks of
+    4,096 and 2,048, each without and with `ARC_GDN_CHUNK=1`, the control (off, the two chunk sizes are bit for bit the
+    same, so two runs that differ). The change in points, near-ties left out, with a 95 % interval from blocks of 64
+    positions, 10,000 resamples:
+
+    | | top token | KL mean |
+    |---|---:|---:|
+    | off -> on, the four shapes together | -0.09 [-0.50, +0.32] | +0.00015 [-0.00068, +0.00096] |
+    | off -> off, the control | -0.51 [-1.07, +0.05] | +0.00052 [-0.00098, +0.00193] |
+    | the opt-in's two texts (1,024 positions), off -> on | -0.74 [-1.42, -0.10] | -0.00048 [-0.00167, +0.00052] |
+
+    The last row's texts are those that raised the question; the loss does not repeat on the new ones.
+  - KL mean, off -> on: the document 0.0187 / 0.0187 / 0.0186 / 0.0186 -> 0.0192 / 0.0192 / 0.0189 / 0.0187; the web
+    page 0.0089 / 0.0089 / 0.0100 / 0.0100 -> 0.0090 / 0.0093 / 0.0092 / 0.0102.
+  - KL maximum, off -> on: the document 1.65 -> 1.15, 1.65 -> 0.67, 1.21 -> 1.53, 1.21 -> 0.82; the web page 0.69 ->
+    0.67, 0.69 -> 0.76, 0.78 -> 0.78, 0.78 -> 1.97. The highest run with it on (1.97) is above the highest with it off
+    (1.65).
+    - The 1.97 is position 2,356 of the web page. Its KL in the four runs with it on: 0.04, 0.55, 0.05, 1.97; off: 0.02,
+      0.02, 0.05, 0.05.
+    - The 1.53 is position 3,315 of the document: on 0.45, 0.63, 1.53, 0.15; off 0.84, 0.84, 1.21, 1.21.
+    - Two runs a side: one position above 0.5 with it on and under 0.1 off, and one the other way round.
+  - Server, emulated: prompts of 4,806 and 9,367 tokens sent at once to two slots give the same 120 tokens as each alone.
+    Splits, simulated, the last token of a 4,096-token prompt against one GPU with the same switch: by layer bit for
+    bit; by tensor over 2 / 3 GPUs KL 0.0040 / 0.0012 (with it off 0.0014 / 0.0002), the same tokens generated.
+  - The laptop's own output with the new default is bit for bit 2026.12.16.03's, fast and precise.
+  - Not for Flash Next, whose KL was not run, and not on other kinds with 16-lane XMX, which have not timed it (the
+    B390, Lunar Lake, a Max): `ARC_ATTN_PLAN=qfx=1` there. `qfx=0` is the way back. VRAM unchanged.
+- **2026-12-16, Inkling 2's expert tiles on the B-series: the registers by form, spill or not** (`zero/gemm/kind_defaults.h`
+  `moe_tiles_spill_ok`, `zero/gemm/layer.h` `xmx_fits128`, `zero/clrt.h` `grf128_measured`), bit for bit:
+  - Before: the tiles of QTYPE 8 (IQ4_NL, Q5_0, Q8_0, Q2_0) and 100 (IQ1_S, IQ2_S, IQ2_XS, ...) at 256 registers, and
+    the rebuild on spill (`ARC_SPILL_REBUILD`) put any tile that spilled there.
+  - After: QTYPE 8 at 128, gate / up and down; QTYPE 100 at 128 in gate / up, its down at 256 as before. These two stay
+    at 128 where they spill. QTYPE 101 was at 128 already.
+  - Timed by owners with release 2026.12.16.03, pp4096, the default against `ARC_MOE_GRF=128` / `=256`. The new default
+    itself is not timed yet:
+
+    | card, file | | default | 128 | 256 |
+    |---|---|---:|---:|---:|
+    | Pro B70, Windows, IQ4_NL (#122) | tok/s | 1,290.5 | 2,050.2 | |
+    | | gate / up | 1,302 ms | 539 ms | |
+    | | down | 643.6 ms | 239.5 ms | |
+    | Pro B60, Linux, GSQ-RCO IQ3_S (#121) | tok/s | 1,316.8 | 1,359.2 | 1,233.1 |
+    | | gate / up | 866 ms | 763 ms | 1,078 ms |
+    | | down | 293 ms | 305 ms | 293 ms |
+
+  - The spills at 128: QTYPE 8 4,544 bytes a thread on the B70, none on the B60; QTYPE 100 896 (1,152 with situ).
+  - The B60's down is QTYPE 8 in all 24 layers (IQ4_NL and Q2_0), so it pays those 12 ms, 0.4 % of its prompt. Card or
+    driver, the runs do not say; one default for both, because the other choice costs a B70 404 ms.
+  - Other models run QTYPE 100 too (the 35B, Flash Next's gate / up) and were not timed at 128: they keep 256. QTYPE 8
+    tiles are Inkling's alone. Other GPU kinds unchanged. No extra memory.
+- **2026-12-16, the fast mode's sparse prompt attention as flash attention in the engine, opt-in
+  (`ARC_ATTN_PLAN=qfx=1`)** (`zero/kernels/attn_fxq.cl`, the form `pp_kit attn` timed; `zero/xe2/engine_xe2.h`
+  `attnfxq_kernel`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:
+  - Speed: not measured in the engine. The kernel alone on a Pro B60: the "timed alone" entry below (3.28 ms against 7.40 a
+    layer at 4K, 33.51 against 59.26 at 8,192-16,384).
+  - KL against f32, Qwen4 35B-A3B UD-IQ4_XS, fast mode, the laptop's 125H with DPAS emulated (`ARC_ATTN_XEMU=1`),
+    `attn_q8` -> `attn_fxq`:
+
+    | | positions | mean | largest | same top token, without near-ties |
+    |---|---|---|---|---|
+    | the five texts of 480 tokens, sparse path forced (`ARC_QSA_ALWAYS=1`) | 2,400 | 0.0228 -> 0.0225 | 2.24 -> 1.02 | 94.8 -> 95.5 % |
+    | prose and code of 4,096 tokens, the last 512 positions, chunks of 4,096 and 1,024 | 4 x 512 | 0.0156 -> 0.0154 | 0.61 -> 0.28 | 96.5 -> 95.6 % |
+    | the same prompts fed in calls of 2,563 or 1,500 tokens | 3 x 512 | 0.0154 -> 0.0154 | 0.31 -> 0.23 | 96.7 -> 96.0 % |
+
+    The mask drops nothing in the first row (under 2,048 keys every block is selected); in the others it does. On the
+    long prompts the top token agrees a little less often in every run but the KL is the same.
+  - `serverz`, documents of 4,806-9,367 tokens: the same answers with one slot and with two, and from a prompt
+    checkpoint as from the start.
+  - Without the key the logits are main's bit for bit: Qwen4 in both modes (480 and 4,096 tokens), Qwen3.5 4B, Qwen3.6
+    35B, Qwen3.8 27B, Inkling 2 Mini.
+  - The start-up check compares it with `attn_q8` on masks with gaps (7.8e-3 of the output range here, at most 2e-2) and
+    falls back. No spills with ocloc 26.40 for bmg-g21 and ptl-h. VRAM unchanged.
+  - Not run: a card with XMX, and Flash Next (no model file at hand), which reads the key as well.
+- **2026-12-16, Inkling 2's reasoning with `presence_penalty` 1.5 by default (skipzx-lab, #210)** (`tools/server_chat.h`),
+  sampling only, the logits unchanged:
+  - Before: no penalty unless the request set one. After: 1.5 during the reasoning, as Qwen's since 2026-11; the answer
+    and its tool calls keep the request's value, and a request's own `presence_penalty` wins.
+  - One question on a 30.5K-token document, Inkling 2 Mini, temperature 0.7, top_p 0.95, 2,500 tokens at most. Answered,
+    with three right names: an A770 1 of 4 -> 4 of 4 (3 of 4 with the value set in the request instead); a Pro B60 3 of 4
+    with it, not run without. The runs that failed never closed their reasoning. llama.cpp on the CPU loops too.
+  - One coding request with it passed its four asserts. Not run: tool calls over many turns, short prompts; nothing on
+    the laptop.
+- **2026-12-16, the DeltaNet's products made ahead (`ARC_GDN_AHEAD`) on by default on the B-series**
+  (`zero/gemm/kind_defaults.h` `gdn_ahead`, `zero/xe2/engine_xe2.h`), KL-checked, **not bit for bit**:
+  - A Pro B60 (skipzx-lab, #121, driver 26.40.40196.8), Qwen4 35B-A3B GSQ-RCO Q2_K_XL, fast mode, tok/s, the order off /
+    on / on / off, two runs each:
+
+    | | off | on | on | off | means |
+    |---|---|---|---|---|---|
+    | pp4096 | 2,449.1 / 2,450.8 | 2,545.5 / 2,552.8 | 2,528.7 / 2,487.4 | 2,415.4 / 2,384.6 | 2,425.0 -> 2,528.6, +4.3 % |
+    | pp16384 | 2,203.9 / 2,207.2 | 2,196.1 / 2,205.0 | 2,249.7 / 2,250.6 | 2,174.9 / 2,178.6 | 2,191.2 -> 2,225.4, +1.6 % |
+
+    At 16K the first pair shows no gain; the runs swing about as much as the difference.
+  - KL against f32, Qwen3.8 27B GSQ-RCO IQ3_S, the five texts and 2,400 positions of the opt-in's entry, the laptop's
+    125H with DPAS emulated:
+
+    | | `gdn_recur` | `ARC_GDN_AHEAD=1` | `gdn_chunk` (the control) |
+    |---|---|---|---|
+    | mean, the largest | 0.00056, 0.0219 | 0.00059, 0.0221 | 0.00057, 0.0179 |
+    | the same top token, without near-ties | 99.8 % | 100.0 % (2,293 of 2,294) | 99.9 % |
+
+    Each text alone is 0.00001-0.00007 higher with it on; `gdn_chunk`'s texts move by -0.00011 to +0.00007.
+  - The default goes by what was checked: Qwen3.5 / 3.6 / 3.8 (`qwen35`, `qwen35moe`) and Qwen4. **Flash Next was not
+    KL-checked** (no model file at hand), so it keeps `gdn_recur`, as would any DeltaNet model added later;
+    `ARC_GDN_AHEAD=1` turns it on there. `=0`, or `ARC_GDN_CHUNK` set, turns the default off.
+  - `=0` gives the former logits bit for bit (Qwen3.5 4B, a test build with the default on and DPAS emulated), and that
+    build's default gives those of `=1`. The laptop's own logits are main's.
+  - VRAM unchanged. Not run: Qwen4's precise mode and dense models' speed on a card, the B50, B65, B70, B570 and B580.
+- **2026-12-16, the fast mode's sparse prompt attention as flash attention, timed alone** (`pp_kit attn`, no model; a
+  Pro B60, driver 26.40, #121; the median of 12, every check ok, no spills). One layer of Qwen4 35B-A3B, GPU time in ms:
+
+    | tokens | 0-4,096 | 0-8,192 | 8,192-16,384 |
+    |---|---|---|---|
+    | `attn_q8` (the engine's) | 7.40 | 25.53 | 59.26 |
+    | `attn_q8`, its sums on XMX | 5.50 | 19.33 | 46.47 |
+    | `attn_fx` with QSA's mask, 16 x 2 | **3.28** | **12.37** | **33.51** |
+    | the same, 32 x 1 | 3.48 | 12.56 | 35.18 |
+    | the same, 16 x 2 without prefetch | 6.66 | 22.96 | 55.27 |
+    | `attn_fx` over every key, 16 x 2 (a bound, another model) | 3.05 | 11.52 | 33.64 |
+
+  - The masked form takes 43-56 % less than the engine's. Most of it rests on the prefetch.
+  - The block scores with 16 rows a work-group (`ARC_QSA_RT=16`) are slower there than with 8, the default: 0.22-0.24 ms
+    against 0.09-0.15 for 256 rows at 4K, 0.43 against 0.32 at 16K.
+  - `attn_fx` with its sub-group number made uniform is 1-2 % slower there, where neither form spills.
+- **2026-12-16, `pp_kit gdn`'s state step with 16 rows a sub-group: slower, removed** (`bench/pp_kit_gdn16.cl`; the same
+  Pro B60, one layer of 8,192 tokens, no spills). `gdn_recur` took 9.30-9.31 ms each time:
+
+    | pieces of | 8,192 | 2,048 | 1,024 |
+    |---|---|---|---|
+    | 8 rows (the engine's) | 7.33 ms | 6.97 | 7.06 |
+    | 16 rows | 9.16 | 9.30 | 9.26 |
+
+    The state step alone: 4.45-4.89 ms with 8 rows, 6.73-6.75 with 16.
+- **2026-12-16, prompt checkpoints for Inkling 2 (`ARC_PROMPT_CKPT_GB`; skipzx-lab, #209)** (`zero/engine_slots.h`
+  `ckpt_reserve`, `zero/engine_prompt.h` `ckpt_one_bytes`), the same answers:
+  - Before: only models with DeltaNet layers took checkpoints, so a request that changed past the system prompt read all
+    of it again. After: Inkling 2 takes them too: its short convolutions' states, the sliding rings' window and the
+    drafter's feature row. One GPU, `serverz`.
+  - The first token of a second request that shares 28,684 of 30,522 tokens with the first, Inkling 2 Mini GSQ-RCO
+    IQ3_S, driver 26.40.40196.8: a Pro B60 33.4 -> 2.9 s, an A770 (`ARC_INK_KV=k8v4`) 36.0 -> 2.6 s. The third request,
+    the first one again, gave the first's 300 tokens on both cards.
+  - The same test with `--dspark` on the A770: 38.2 -> 2.9 s, the third answer again the first's; five checkpoints, 858 MiB.
+  - The laptop's 125H, UD-IQ4_XS, 10,295 tokens, 200 generated at temperature 0, question 1, 2, 1:
+    - the third answer is the first's, resumed at token 8,213; both questions' answers are those of
+      `ARC_PROMPT_CKPT_GB=0` and of main. The same with `--dspark`, and with a budget that holds one checkpoint;
+    - the second question's first token: 40.6 -> 10.0 s;
+    - checkpoints on / off / off / on: the whole prompt 42.3 / 41.6 / 39.2 / 38.9 s, generation 10.85 / 10.96 / 11.00 /
+      11.03 tok/s: no cost seen.
+  - Host RAM: 163.7 MiB a checkpoint (171.7 with the drafter), as `ckpt_one_bytes` says; two held 327 and 343 MiB. A
+    chunk of 2,048 tokens offers five places; with 0.35 GiB the server kept two, the last one among them. The budget
+    (1 GiB by default) is left free by an automatically sized RAM tier, as for the DeltaNet models. No GPU memory.
+  - Qwen3.5 4B: the same answers, checkpoints and cached tokens as main.
+  - Not run: `--gpus N`; more than 10,295 tokens on the laptop.
 - **2026-12-16, a two-pass model's prompt experts on XMX and folded by default on Xe3-LPG (`ARC_MOE_RG_XMX`,
   `ARC_MOE_RG_FOLD`)** (`zero/gemm/kind_defaults.h`), bit for bit:
   - Before: `moe_rg` with DP4a, a launch a pass. After: the B-series' defaults of 2026-12-08, its sums on XMX and both
@@ -160,7 +325,7 @@ That property is what every speed change is held to:
     order, with no waiting for T). Pieces of 2,048 tokens with `1`; another multiple of 32 as the switch's value.
   - One layer of 8,192 tokens on a Pro B60 (#121, `bench/pp_kit`, no model, no spills): `gdn_recur` 9.31 ms; pieces of
     2,048 6.98 (-25 %), of 1,024 7.08, one piece 7.35. `gdn_recur` is 10.9 % of its fast prompt, so about 2.7 % of the
-    prompt is expected. Not measured in the engine yet.
+    prompt is expected. Measured in the engine later that day: the entry of the B-series default, above.
   - KL against f32, Qwen4 35B-A3B UD-IQ4_XS, five texts of 480 tokens (prose, code, USAGE.md, a technical text, web UI
     code), 2,400 positions, the laptop's 125H with DPAS emulated; `gdn_chunk` (`ARC_GDN_CHUNK=1`) is the control,
     another form that only rounds differently. Mean, the largest, the same top token without near-ties:
@@ -183,8 +348,8 @@ That property is what every speed change is held to:
   - Other models, 480 tokens each, KL off -> on: Qwen3.6 35B UD-IQ4_XS 0.0042 -> 0.0050, on two simulated GPUs 0.0047 ->
     0.0052; Qwen3.5 4B UD-Q4_K_XL 0.0017 -> 0.0018; the same top token unchanged (98.3, 98.5 and 99.8 %). Qwen4 precise,
     48 tokens with `--mtp`: the same text as without it.
-  - Not run: real XMX in the engine, the Qwen3.8 27B, Flash Next, real cards in a split. Batched passes and verification
-    rows keep `gdn_recur`.
+  - Not run here: Flash Next, real cards in a split (the Qwen3.8 27B and a Pro B60: the default's entry, above).
+    Batched passes and verification rows keep `gdn_recur`.
 - **2026-12-15, MTP drafting on a layer split (`--gpus N --split layer --mtp`, opt-in; lact-lab, #203, #161)**
   (`zero/mgpu/engine_pp.h`, `zero/engine_drafters.h`, `zero/runz.cpp`):
   - Before: a layer split decoded plainly, with a line that said so. After: the last stage (GPU 0) holds the MTP block

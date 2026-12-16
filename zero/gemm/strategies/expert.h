@@ -554,6 +554,7 @@ void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int 
                        p.slots * (uint64_t)F * 4,
                    prof_x_ops(p, 2ull * F, E, gp));
   }
+  launch_tag(L.ex_type[0], "gate + up");
   run("moe_gateup", k, 2, gws, lws);
 }
 // ExpertSmall, down: decode.cl moe_down_q over the tiles in `tiles`, routing-weighted into my_
@@ -586,6 +587,7 @@ void mm_expert_small_dn(const Layer& L, const gemm::ExpertParams& x, int T, cl_m
     if (p.known)
       launch_bytes(prof_x_bytes(p, E, Fp, (uint64_t)(Fp / 256) * gguf_sb_bytes(L.ex_type[2]), 0, dp), prof_x_ops(p, E, Fp, dp));
   }
+  launch_tag(L.ex_type[2], "down");
   run("moe_down", k, 2, gws, lws);
 }
 // ExpertTile: the GSQ experts (not moe_std) per tile, moe.cl moe_gateup / moe_down, built with the routing's options
@@ -819,6 +821,7 @@ void moe_rg(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
           if (p.known)
             launch_bytes(prof_x_bytes(p, N, K, (uint64_t)(K / 256) * gguf_sb_bytes(L.ex_type[i]), ac, fold ? 2 : 1),
                          prof_x_ops(p, N, K, fold ? 2 : 1), kk == kx);
+          launch_tag(L.ex_type[i], i == 2 ? "down" : i == 1 ? "up" : "gate");
           run(i == 2 ? "moe_down" : "moe_gateup", kk, 2, gws, lws);
         }
       };
@@ -890,7 +893,7 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     //  side by side)
     int xnc = 0, xwg = 0;
     const bool xw8 = !ink_up && moe_xw8_shape(gqt, N, xnc, xwg, gxmx);
-    cl_kernel k = xw8 ? moe_xw8_kernel(gqt, xnc, xwg) : moe_gemm_kernel(gqt, gxmx, ink_up);
+    cl_kernel k = xw8 ? moe_xw8_kernel(gqt, xnc, xwg) : moe_gemm_kernel(gqt, gxmx, ink_up, i < 2);
     // tile work-groups per launch: about the average tile count of a group (more loop over the tiles)
     // (the plan's column groups (ARC_MOE_CG, the kind's entry) where they divide this matrix's rows, else 1; its tile
     //  rows (ARC_MOE_WY) as planned)
@@ -930,6 +933,7 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
           launch_bytes(prof_x_bytes(p, N, K, (uint64_t)K + (uint64_t)(K / 256) * w8_hdr_bytes(gqt), acc),
                        prof_x_ops(p, N, K), on_x);
         }
+        launch_tag(L.ex_type[i], i == 2 ? "down" : i == 1 ? "up" : "gate");
         run(i == 2 ? "moe_down" : "moe_gateup", k, 2, gws, lws);
       }
     }
@@ -949,11 +953,13 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
 // (xe2_moe_grf), 2026-12-05. (One test-only change with it: ARC_NO_SG8=1 on an Alchemist card offering DPAS got 128
 // from the traits before; its kind gives 256, as for the dense entries)
 // (qtype / xmx16: the 16-lane XMX tile of that layout, which takes 256 where it spills at 128: xmx_fits128 in
-//  zero/gemm/layer.h, the tiles 14 and 100. -1 / false: the kind's choice alone)
-std::string moe_gemm_grf(int qtype = -1, bool xmx16 = false) const {
+//  zero/gemm/layer.h, the tiles 14 and 100, but for the forms measured faster with the spill,
+//  gemm::moe_tiles_spill_ok; gu: gate / up's kernel. -1 / false: the kind's choice alone)
+std::string moe_gemm_grf(int qtype = -1, bool xmx16 = false, bool gu = false) const {
   static const char* e = getenv("ARC_MOE_GRF");  // (read once)
-  const bool grf128 = e ? std::string(e) == "128"
-                        : gemm_defaults().moe_grf128 && !(xmx16 && qtype >= 0 && !xmx_fits128(qtype, true, true));
+  const bool fits = !xmx16 || qtype < 0 || xmx_fits128(qtype, true, true) ||
+                    gemm::moe_tiles_spill_ok(gemm_kind(), qtype, gu, hp.inkling);
+  const bool grf128 = e ? std::string(e) == "128" : gemm_defaults().moe_grf128 && fits;
   return xe2_ && grf128 ? std::string() : std::string(kGrf256);
 }
 // ARC_MOE_XW8=1 (zero/engine_setup.h moe_xw8_env, zero/kernels/moe_xw8.cl): the expert tiles of W8 layout 100 / 101 on
@@ -981,7 +987,8 @@ cl_kernel moe_xw8_kernel(int qtype, int nc, int wgx) {
 // (situ: Inkling 2's up pass, gemm.cl -DMOE_SITU with the gate-up scales as the last argument, I1.7 step 4)
 // (8-lane GPUs, Alchemist and the 140T: gemm_x8.cl -DMOE_TILES with ARC_MOE_X8=1, where XMX is on and its tile
 //  checks passed (moe_x8_ok_, xmx_check); ARC_XMX_TRY=2 / 3 its DP4a stand-ins, as gemm_kernel's)
-cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false) {
+// (gu: gate / up's kernel, whose register file may differ from the down projection's, moe_gemm_grf)
+cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = false) {
   // (Q8_16, NVFP4 exact per 16 (QTYPE 9), has no XMX tile form and no XMX check: never on XMX (engine_moe.h asks
   //  for it with xmx 0); asked for there, a bug: stop rather than run an unchecked tile)
   if (qtype == 9 && (xmx < 0 ? xmx_ : xmx != 0))
@@ -993,7 +1000,8 @@ cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false) {
                             (moe_dpasw_on() ? " -DX8_DPASW" : "") + (situ ? ink_situ_defs() : std::string()),
                   "gemm_x8");
   }
-  return kernel("gemm", moe_gemm_grf(qtype, (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8) + "-DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qtype) +
+  return kernel("gemm", moe_gemm_grf(qtype, (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8, gu || situ) +
+                            "-DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qtype) +
                             ((xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8 ? xmx_defs() : "") +  // (8-lane GPUs: DP4a, gemm_x8 has no tiles)
                             (situ ? ink_situ_defs() : std::string()),
                 "gemm");

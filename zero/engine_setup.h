@@ -578,6 +578,11 @@
       if (attnfx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_fx.cl");
       attnfx_src_ = tile_src() + attnfx_src_;
     }
+    if (which == "attnfxq" && attnfxq_src_.empty()) {  // (the same with QSA's masks, engine_xe2.h attnfxq_kernel)
+      attnfxq_src_ = read_file(opt.kernel_dir + "/attn_fxq.cl");
+      if (attnfxq_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_fxq.cl");
+      attnfxq_src_ = tile_src() + attnfxq_src_;
+    }
     if (which == "attnfx16" && attnfx16_src_.empty()) {  // (precise QSA's prompt attention in f16 on XMX, engine_qwen.h)
       attnfx16_src_ = read_file(opt.kernel_dir + "/attn_fx16.cl");
       if (attnfx16_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_fx16.cl");
@@ -590,7 +595,10 @@
     }
     const std::string& src = which == "gemm" ? gemm_src_ : which == "decode" ? dec_.for_kernel(name) : which == "moe" ? moe_src_
                              : which == "asr" ? asr_src_ : which == "x16" ? x16_src_ : which == "h8" ? h8_src_ : which == "x8" ? x8_src_
-                             : which == "gdnx" ? gdnx_src_ :which == "attnx" ? attnx_src_ : which == "attnfx" ? attnfx_src_ : which == "attnfx16" ? attnfx16_src_ : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
+                             : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
+                             : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_
+                             : which == "attnfx16" ? attnfx16_src_
+                             : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
                              : which == "mxw8" ? mxw8_src_ : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
                              : ops_.for_kernel(name);
     // (the H8 rotation, kernels/rot.cl, in front of the kernels that use it: h8.cl's, decode.cl's h8r_decode and
@@ -936,7 +944,7 @@
       for (int q : {100, 101})  // (the tile kernel has no layouts with mins)
         for (int acc : {0, 2}) {
           if ((cl_.sg8 && !moe_x8_env()) || mode != 0 || !xmx_check_moe()) continue;  // (DP4a on 8-lane GPUs: moe_gemm_kernel)
-          auto make = [&](int x) { return moe_gemm_kernel(q, x); };
+          auto make = [&](int x) { return moe_gemm_kernel(q, x, false, acc != 0); };  // (acc 0: the down's build)
           check(std::to_string(q) + "/moe" + (acc ? "/swiglu" : ""), make, [&](cl_kernel k) {
             int MM = M, NN = N, KK = K, ldc = N, ac = acc, e0 = 0, e1 = 2, um = acc ? 1 : 0, us = acc ? 0 : 1;
             set_args(k, 0, bq, bh, ba, bs, bb, bc, MM, NN, KK, ldc, ac, bt, bts, e0, e1, bm, um, bw, us);

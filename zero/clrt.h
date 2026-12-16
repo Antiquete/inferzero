@@ -289,10 +289,16 @@ inline bool grf128_asked(const std::string& name, const std::string& o) {
   if (name == "gemv_mt" || name == "gemv_mt_v") return gemv_mt;
   if (name == "gemm_xw" || name == "gemm_xw8") return xw;
   if (name == "gemm_x16") return x16;
-  if (name == "attn_fx") return fx;
+  if (name == "attn_fx" || name == "attn_fxq") return fx;
   if (name == "attn_decode" || name == "attn_split" || name == "attn_dsplit") return dec;
   if (name == "moe_rg") return rg;
   return h8 && opt_prefix(o, "-DHB=");  // (h8_grf's kernels: h8.cl's, the rotated decode and norms)
+}
+// The forms measured faster at 128 registers though they spill there: built at 128, they stay (the MoE expert tiles of
+// layouts 8 and 100 on XMX, which only gemm::moe_tiles_spill_ok's cards build at 128, zero/gemm/kind_defaults.h)
+inline bool grf128_measured(const std::string& name, const std::string& o) {
+  return name == "gemm" && opt_has(o, "-DMOE_TILES") && opt_has(o, "-DXMX") &&
+         (opt_has(o, "-DQTYPE=8") || opt_has(o, "-DQTYPE=100"));
 }
 // The rebuild on spill's second step, the narrower forms: a kernel that still spills with this driver at the register
 // file it ends with (256, or 128 where 256 was no better or does not exist) is built once more with a few defines that
@@ -2945,7 +2951,8 @@ struct ClRt {
     const auto better = [&](uint32_t s) { return test ? s <= kp.spillMemSize : s < sp; };
     ZProg* cur = prog;
     // 1. at 128 registers: the build at 256
-    if (zrt::grf_of(prog->opts) == 128 && !zrt::grf_xe_lp() && !zrt::grf128_asked(k->name, prog->opts)) {
+    if (zrt::grf_of(prog->opts) == 128 && !zrt::grf_xe_lp() && !zrt::grf128_asked(k->name, prog->opts) &&
+        !zrt::grf128_measured(k->name, prog->opts)) {
       ZProg* a = nullptr;
       {
         std::lock_guard<std::mutex> g(mu);
