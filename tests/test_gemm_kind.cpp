@@ -71,6 +71,11 @@ int main() {
           !d(K::XeLPGPlus, 1024).gdn_ahead && !d(K::XeLP, 0).gdn_ahead && !d(K::XeHPC, 0).gdn_ahead);
   def("2 rows on Alchemist only", d(K::XeHPG, 4096).gemv_v_rows == 2 && d(K::Xe2HPG, 1280).gemv_v_rows == 0 &&
                                       d(K::XeLPG, 896).gemv_v_rows == 0);
+  const auto sp = gemm::moe_tiles_spill_ok;
+  def("expert tiles kept at 128 with a spill: Inkling's on the B-series, 8 all, 100 gate / up only",
+      sp(K::Xe2HPG, 8, true, true) && sp(K::Xe2HPG, 8, false, true) && sp(K::Xe2HPG, 100, true, true) &&
+          !sp(K::Xe2HPG, 100, false, true) && !sp(K::Xe2HPG, 100, true, false) && !sp(K::Xe2HPG, 14, true, true) &&
+          !sp(K::Xe3LPG, 100, true, true) && !sp(K::XeHPC, 8, true, true) && !sp(K::XeHPG, 100, true, true));
   def("the one-token GEMV at 256 on the 140T only",
       d(K::XeLPGPlus, 1024).gemv_grf256 && !d(K::XeLPG, 896).gemv_grf256 && !d(K::XeHPG, 4096).gemv_grf256);
   def("the rotary table on Alchemist and the B-series, not on the iGPUs",

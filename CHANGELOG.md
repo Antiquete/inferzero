@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Inkling 2 reads long prompts much faster on the B-series with files whose experts are IQ4_NL, Q8_0 or Q5_0**: on a
+  Pro B70 under Windows, a 4,096-token prompt goes from 1,290 to 2,050 tok/s (#122). With the GSQ-RCO IQ3_S file a Pro
+  B60 under Linux goes from 1,317 to about 1,359 (#121). Both were timed with `ARC_MOE_GRF=128`; the new default uses
+  that setting wherever it was faster.
+  - The expert kernels now choose their registers per thread by the form of the weights, also where the driver then
+    reports a "spill". That line in the log is information, not a fault.
+  - The output is the same bit for bit. Other models and other GPUs do not change. `ARC_MOE_GRF=256` gives 256
+    everywhere.
 - **`pp_kit ink`: Inkling 2's experts timed without the model**, for owners of B-series cards and the B390
   (`bin\pp_kit.exe ink`). Each weight form its files use, with 128 and 256 registers, and what the activation of the up
   projection costs. It is meant to show why those experts run slower than Qwen4's on the same card. Nothing in the

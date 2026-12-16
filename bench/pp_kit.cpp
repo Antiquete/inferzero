@@ -206,7 +206,8 @@ int main(int argc, char** argv) {
   const std::string what = argc > 1 ? argv[1] : "all";
   if (what != "gdn" && what != "moe" && what != "ink" && what != "attn" && what != "all") {
     printf("usage: pp_kit [gdn|moe|ink|attn|all]\n"
-           "It takes the first Intel GPU; ZE_AFFINITY_MASK=N another (a number with no GPU ends in the driver's crash)\n");
+           "It takes the first Intel GPU; ZE_AFFINITY_MASK=N takes another (a number with no GPU ends in a crash of "
+           "the driver)\n");
     return 2;
   }
   ClRt cl;

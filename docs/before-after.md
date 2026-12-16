@@ -80,6 +80,29 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, Inkling 2's expert tiles on the B-series: the registers by form, spill or not** (`zero/gemm/kind_defaults.h`
+  `moe_tiles_spill_ok`, `zero/gemm/layer.h` `xmx_fits128`, `zero/clrt.h` `grf128_measured`), bit for bit:
+  - Before: the tiles of QTYPE 8 (IQ4_NL, Q5_0, Q8_0, Q2_0) and 100 (IQ1_S, IQ2_S, IQ2_XS, ...) at 256 registers, and
+    the rebuild on spill (`ARC_SPILL_REBUILD`) put any tile that spilled there.
+  - After: QTYPE 8 at 128, gate / up and down; QTYPE 100 at 128 in gate / up, its down at 256 as before. These two stay
+    at 128 where they spill. QTYPE 101 was at 128 already.
+  - Timed by owners with release 2026.12.16.03, pp4096, the default against `ARC_MOE_GRF=128` / `=256`. The new default
+    itself is not timed yet:
+
+    | card, file | | default | 128 | 256 |
+    |---|---|---:|---:|---:|
+    | Pro B70, Windows, IQ4_NL (#122) | tok/s | 1,290.5 | 2,050.2 | |
+    | | gate / up | 1,302 ms | 539 ms | |
+    | | down | 643.6 ms | 239.5 ms | |
+    | Pro B60, Linux, GSQ-RCO IQ3_S (#121) | tok/s | 1,316.8 | 1,359.2 | 1,233.1 |
+    | | gate / up | 866 ms | 763 ms | 1,078 ms |
+    | | down | 293 ms | 305 ms | 293 ms |
+
+  - The spills at 128: QTYPE 8 4,544 bytes a thread on the B70, none on the B60; QTYPE 100 896 (1,152 with situ).
+  - The B60's down is QTYPE 8 in all 24 layers (IQ4_NL and Q2_0), so it pays those 12 ms, 0.4 % of its prompt. Card or
+    driver, the runs do not say; one default for both, because the other choice costs a B70 404 ms.
+  - Other models run QTYPE 100 too (the 35B, Flash Next's gate / up) and were not timed at 128: they keep 256. QTYPE 8
+    tiles are Inkling's alone. Other GPU kinds unchanged. No extra memory.
 - **2026-12-16, the fast mode's sparse prompt attention as flash attention in the engine, opt-in
   (`ARC_ATTN_PLAN=qfx=1`)** (`zero/kernels/attn_fxq.cl`, the form `pp_kit attn` timed; `zero/xe2/engine_xe2.h`
   `attnfxq_kernel`, `zero/gemm/attn_plan.h`), KL-checked, **not bit for bit**:
