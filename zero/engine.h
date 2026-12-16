@@ -12,6 +12,7 @@
 #include "npu/npu_rt.h"  // (the NPU experiment, ARC_NPU=1: zero/npu/engine_npu.h)
 #include "../src/gguf.h"
 #include "../src/quants.h"
+#include "../src/encoder_room.h"  // (an encoder's bytes against the free memory: Engine::encoder_room)
 #include "../src/igpu_share.h"  // (an integrated GPU's share of the RAM, the arithmetic: Engine::igpu_share)
 #include "cpu/cpu_experts.h"  // (CPU dot products for expert rows in their GGUF blocks, ARC_XCPU: zero/cpu/engine_xcpu.h)
 #include "gemm/pack_f16.h"

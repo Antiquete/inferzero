@@ -218,6 +218,10 @@ Unit "the RAM tier's room and its runtime guard (PR #100's numbers)" .\bin\test_
 Unit "the hang marker's probe decision (#114: Linux discrete cards only)" .\bin\test_hang_probe.exe @() "ALL OK"
 Unit "a split's GPU order from the host links: ranking and cache (#113)" .\bin\test_gpu_order.exe @() "ALL OK"
 Unit "an iGPU's share: the total and available RAM caps (#127)" .\bin\test_igpu_share.exe @() "ALL OK"
+Unit "the memory check before an image or audio encoder is loaded" .\bin\test_encoder_room.exe @() "ALL OK"
+$env:ARC_GPU_WAIT_S = "0"
+Unit "ARC_GPU_WAIT_S=0 switches the driver watcher off" .\bin\test_encoder_room.exe @("0") "ALL OK"
+Remove-Item Env:ARC_GPU_WAIT_S
 Unit "when a remembered --ctx auto row is used again" .\bin\test_ctx_row.exe @() "ALL OK"
 Unit "the shared GEMM layer's GPU kinds by device ID (DG1, the 140T, Lunar Lake)" .\bin\test_gemm_kind.exe @() "ALL OK"
 Unit "the shared GEMM layer's per-kind defaults against the trait rules they replaced" .\bin\test_gemm_params.exe @() "ALL OK"

@@ -145,6 +145,23 @@
     static const bool on = !getenv("ARC_WDDM_BUDGET") || atoi(getenv("ARC_WDDM_BUDGET")) != 0;
     return on && !zrt::integrated() && zrt::video_budget_this(budget, usage, name) && budget > 0;
   }
+  // Before an encoder's upload on this thread's GPU: throws when `need` bytes do not fit the memory free now (the
+  // server answers with the message). Only on a discrete card, whose free memory the system tells: Windows' budget for this
+  // process less what it uses, Sysman's figure on Linux (0 there is taken as not told).
+  static void encoder_room(size_t need, const char* what) {
+    if (!need || zrt::integrated()) return;
+    uint64_t have = 0, all = 0;
+#ifdef _WIN32
+    std::string name;
+    uint64_t use = 0;
+    if (!wddm_budget(all, use, name)) return;
+    have = all > use ? all - use : 0;
+#else
+    if (!ze_sysman_mem(zrt::D().dev, have, all) || have == 0) return;
+#endif
+    const std::string e = encoder_room_error(need, have, what);
+    if (!e.empty()) throw std::runtime_error(e);
+  }
   // (device_mem's WDDM budget, read at its first call: once a load, as an Engine is one load (the server makes a new
   //  one for each model, server_load.h); 0 not read yet, UINT64_MAX none. wddm_name_: the adapter it was read from)
   mutable uint64_t wddm_cap_ = 0;

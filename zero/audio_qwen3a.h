@@ -81,6 +81,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
 
   // 16 kHz samples -> n_tok x n_out embeddings.
   std::vector<float> encode(const std::vector<float>& s0, int& n_tok) override {
+    if (!loaded_) e_.encoder_room(gpu_bytes(f_), "audio");
     load();
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<float> s = s0;

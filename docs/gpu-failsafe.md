@@ -88,9 +88,15 @@ The limit (`ARC_GPU_WAIT_S`), as built (2026-11-23; the design above proposed 12
   fires when the driver itself stands still. Seen on the 125H: Qwen4 on two simulated GPUs, a 1,980-token picture, the
   memory over Windows' budget. Four threads waited for each other's locks inside the Level Zero driver (two launches,
   the driver's own thread and its memory-trim callback), at 0 % CPU. A watcher thread now ends the process
-  as a hang (code 3, the marker) when one call stays open for `ARC_GPU_WAIT_S`, 180 s when it is not set. It covers
+  as a hang (code 3, the marker) when one call stays open for `ARC_GPU_WAIT_S`, 180 s when it is not set;
+  `ARC_GPU_WAIT_S=0` starts no watcher. It covers
   launches and every `ZE_CHECK` call, not a split model's worker threads (`TpEngine` gives up on those). The cost is
   two stores a call. `ARC_GPU_FAULT_TEST=stuck` makes the first launch stand still.
+- **An encoder that no longer fits** (2026-12-16, `src/encoder_room.h`): a load keeps room for the image / audio encoder,
+  which is uploaded with the first picture or clip. Another program may have taken that room since. So before the
+  upload, and before its buffers grow for a larger picture, its bytes are compared with the card's free memory:
+  Windows' budget less this process's use, Sysman's figure on Linux. Too little: the request ends with an error that
+  names both. Discrete cards only; no check where the system does not tell.
 - **The longest wait:** `ARC_WAIT_STATS=1` prints the run's longest single GPU wait at the end, to pick a default for
   iGPUs later.
 - **The last kernel launched:** each launch stores its kernel's name pointer in `gpufail::last_kernel`

@@ -4,7 +4,10 @@
 
 - **A graphics driver that stands still no longer hangs the program silently.** When a call into the driver does not
   return for 180 s, the program ends with an error that names the last kernel (exit code 3), where it waited for good.
-  `ARC_GPU_WAIT_S` sets another limit.
+  `ARC_GPU_WAIT_S` sets another limit, `0` none.
+- **A picture or an audio clip is refused when the GPU has no room for its encoder**, with a message that names both
+  figures, where the upload went past the card's memory: that can slow the whole computer down or freeze it. On
+  discrete cards, in the server and in `vision_testz`.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),

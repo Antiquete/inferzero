@@ -93,8 +93,9 @@ static std::vector<float> in_text_prompt(Engine& eng, const std::vector<int>& pr
 }
 
 static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const char* image, bool in_text,
-                     bool no_image) {
+                     bool no_image, int img_max) {
   VisionQwen3VL vis(mmproj, eng);
+  if (img_max > 0) vis.max_tokens = img_max, vis.min_tokens = std::min(vis.min_tokens, img_max);
   int n_tok = 0, gw = 0, gh = 0;
   std::vector<float> emb = vis.encode(im, n_tok, gw, gh);
   eng.profile = getenv("ARC_PROF") != nullptr;
@@ -343,7 +344,9 @@ int main(int argc, char** argv) {
     }
     // (the encoders' room, as the server keeps it: without it the expert cache took that memory, a 1,980-token picture
     //  went past Windows' budget on two simulated GPUs, and the driver stood still: src/driver_watch.h)
-    eo.stream_reserve = encoder_gpu_bytes(GgufFile(argv[1]).get_str("general.architecture", ""), GgufFile(argv[2]), 0);
+    const int img_max = argc > 4 && argv[4][0] != '-' ? atoi(argv[4]) : 0;
+    eo.stream_reserve =
+        encoder_gpu_bytes(GgufFile(argv[1]).get_str("general.architecture", ""), GgufFile(argv[2]), img_max);
     std::unique_ptr<TpEngine> tp;
     std::unique_ptr<PpEngine> pp;
     std::unique_ptr<Engine> one;
@@ -361,10 +364,10 @@ int main(int argc, char** argv) {
       fseek(f, 0, SEEK_SET);
       if (fread(b.data(), 1, b.size(), f) != b.size()) throw std::runtime_error("cannot read image");
       fclose(f);
-      return qwen_main(eng, argv[2], img::decode(b), argv[3], in_text, no_image);
+      return qwen_main(eng, argv[2], img::decode(b), argv[3], in_text, no_image, img_max);
     }
     VisionGemma4V vis(argv[2], eng);
-    if (argc > 4 && argv[4][0] != '-') vis.min_tokens = vis.max_tokens = atoi(argv[4]);
+    if (img_max > 0) vis.min_tokens = vis.max_tokens = img_max;
     std::vector<uint8_t> bytes;
     {
       FILE* f = fopen(argv[3], "rb");

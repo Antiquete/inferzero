@@ -4,8 +4,8 @@
 // simulated GPUs over Windows' memory budget). A thread notes that it is inside a call (two stores, no clock); one
 // watcher thread looks every few seconds: the same call still open for the whole limit ends the process as a hang
 // (gpufail::gpu_fatal, code 3, the marker), as the thread can never be brought back.
-// The limit: ARC_GPU_WAIT_S when set, else 180 s. It is counted in the watcher's own rounds, so a computer that slept
-// is not taken for a hang. Not watched: a split model's worker threads, which TpEngine gives up on by itself.
+// The limit: ARC_GPU_WAIT_S when set, 0 for none (no watcher then), else 180 s. It is counted in the watcher's own
+// rounds, so a computer that slept is not taken for a hang. Not watched: a split model's worker threads, which TpEngine gives up on by itself.
 #pragma once
 #include "gpu_fail.h"
 #include <algorithm>
@@ -21,7 +21,9 @@ inline thread_local bool call_watched = true;
 
 inline double call_limit_s() {
   static const char* const e = getenv("ARC_GPU_WAIT_S");
-  const double s = e ? atof(e) : 0.0;
+  char* end = nullptr;
+  const double s = e ? strtod(e, &end) : 0.0;
+  if (e && end != e && s <= 0) return 0.0;  // (0 by hand: no limit, as on our own waits)
   return s > 0 ? std::max(5.0, s) : 180.0;
 }
 inline void call_watcher() {
@@ -50,7 +52,7 @@ struct CallThread {
         s = &c;
         break;
       }
-    static const bool started = (std::thread(call_watcher).detach(), true);
+    static const bool started = call_limit_s() > 0 && (std::thread(call_watcher).detach(), true);
     (void)started;
   }
   ~CallThread() {
