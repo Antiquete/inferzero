@@ -2,21 +2,28 @@
     const double GiB = 1073741824.0;
     const char* pci = c.tight_pci.empty() ? "?" : c.tight_pci.c_str();
     if (!c.available) {
-      zlog::eprintf("inferzero: GPU %d free VRAM query (Sysman) unavailable: %s memory plans use the card%s full reported memory\n",
-                    c.failed_gpu, split ? "tensor-split" : "", split ? "s'" : "'s");
+      zlog::eprintf("inferzero: GPU %d free VRAM query (Sysman) unavailable: %s plans use full reported memory\n",
+                    c.failed_gpu, split ? "tensor-split memory" : "card memory");
     } else if (split) {
       const uint64_t effective = sysman_vram::effective_mem(reported, c);
-      if (c.cap_bytes < reported)
-        zlog::eprintf("inferzero: tensor split free VRAM: GPU %d (%s) has least free, %.2f GiB of %.2f GiB (Sysman); plans cap to %.2f GiB (ARC_SYSMAN_VRAM=0: off)\n",
+      if (c.cap_bytes < reported) {
+        zlog::eprintf("inferzero: tensor split free VRAM: GPU %d (%s) has least free, "
+                      "%.2f GiB of %.2f GiB (Sysman); plans cap to %.2f GiB "
+                      "(ARC_SYSMAN_VRAM=0: off)\n",
                       c.tight_gpu, pci, c.tight_free / GiB, c.tight_total / GiB, effective / GiB);
+      }
       else
-        zlog::eprintf("inferzero: tensor split free VRAM: GPU %d (%s) has least free, %.2f GiB of %.2f GiB (Sysman): memory plans count %.2f GiB\n",
+        zlog::eprintf("inferzero: tensor split free VRAM: GPU %d (%s) has least free, "
+                      "%.2f GiB of %.2f GiB (Sysman): memory plans count %.2f GiB\n",
                       c.tight_gpu, pci, c.tight_free / GiB, c.tight_total / GiB, effective / GiB);
     } else if (c.cap_bytes < reported) {
-      zlog::eprintf("inferzero: GPU 0 (%s) has %.2f GiB free of %.2f GiB VRAM (Sysman), less than the card's %.2f GiB: memory plans count %.2f GiB (ARC_SYSMAN_VRAM=0: the card's)\n",
+      zlog::eprintf("inferzero: GPU 0 (%s) has %.2f GiB free of %.2f GiB VRAM (Sysman), "
+                    "less than the card's %.2f GiB: memory plans count %.2f GiB "
+                    "(ARC_SYSMAN_VRAM=0: the card's)\n",
                     pci, c.tight_free / GiB, c.tight_total / GiB, reported / GiB, c.cap_bytes / GiB);
     } else {
-      zlog::eprintf("inferzero: GPU 0 (%s) has %.2f GiB free of %.2f GiB VRAM (Sysman): memory plans count %.2f GiB\n",
+      zlog::eprintf("inferzero: GPU 0 (%s) has %.2f GiB free of %.2f GiB VRAM (Sysman): "
+                    "memory plans count %.2f GiB\n",
                     pci, c.tight_free / GiB, c.tight_total / GiB, reported / GiB);
     }
   }

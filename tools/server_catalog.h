@@ -857,7 +857,7 @@ static bool cached_ctx(const std::string& key, AutoCtx& r) {
     //  kept free differ from now (the key holds both since m27; this check catches a row written otherwise). The probe
     //  stores keep = Engine::driver_slack(), one figure a process; a margin of its own per GPU kind or per split would
     //  have to go into the probe's mo.keep and into ctx_key's "|k" alike, or every --ctx auto there computes again)
-    if (r.dev > 0 && (std::fabs(r.dev - (double)device_global_mem()) > 1048576.0 ||
+    if (r.dev > 0 && (!sysman_vram::cached_mem_matches((uint64_t)r.dev, device_global_mem()) ||
                       std::fabs(r.keep - Engine::driver_slack()) > 1048576.0)) {
       r = AutoCtx();
       continue;
@@ -933,8 +933,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
     const bool queried = ze_sysman_mem(zrt::D().dev, free_bytes, total_bytes);
     const uint64_t self_bytes = zrt::D().device_bytes.load();
     const uint64_t cap = queried && (free_bytes != 0 || self_bytes != 0) ? free_bytes + self_bytes : UINT64_MAX;
-    constexpr uint64_t margin = 256ull * 1024 * 1024;
-    dyn_vram = cap < zrt::D().global_mem && zrt::D().global_mem - cap > margin;
+    dyn_vram = cap < zrt::D().global_mem && zrt::D().global_mem - cap > sysman_vram::kCtxCacheMargin;
   }
 #endif
   if (!dyn_vram && cached_ctx(key, r)) return r;

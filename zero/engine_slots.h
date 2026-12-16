@@ -127,7 +127,7 @@
     log_sysman_vram_cap(c, v, false);
 #endif
   }
-#include "mgpu/snapshot_tp_sysman_cap.h"  // (a one-time Sysman VRAM ceiling for tensor-split plans)
+#include "mgpu/tp_sysman.h"  // (a one-time Sysman VRAM ceiling for tensor-split plans)
   uint64_t device_mem() const {
     cl_ulong v = 0;
     clGetDeviceInfo(cl_.device, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof(v), &v, nullptr);

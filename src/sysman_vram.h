@@ -13,6 +13,12 @@ inline bool enabled() {
   return on;
 }
 
+inline constexpr uint64_t kCtxCacheMargin = 256ull * 1024 * 1024;
+inline constexpr uint64_t kCtxCacheAboveTolerance = 1024ull * 1024;
+inline bool cached_mem_matches(uint64_t cached, uint64_t reported) {
+  return cached <= reported ? reported - cached <= kCtxCacheMargin : cached - reported <= kCtxCacheAboveTolerance;
+}
+
 struct Sample {
   int gpu = 0;
   std::string pci;

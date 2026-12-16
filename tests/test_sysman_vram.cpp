@@ -14,6 +14,11 @@ int main() {
   const uint64_t GiB = 1073741824ull;
   int err = 0;
 
+  err += check(sysman_vram::cached_mem_matches(16 * GiB - 100 * 1024 * 1024, 16 * GiB),
+               "cached context accepts 100 MiB cap below reported memory");
+  err += check(!sysman_vram::cached_mem_matches(16 * GiB - 257 * 1024 * 1024, 16 * GiB),
+               "cached context rejects cap beyond margin");
+
   // 1. Single GPU: cap applies when free < reported, and does not raise above reported.
   {
     std::vector<sysman_vram::Sample> xs{{0, "0000:07:00.0", true, 12 * GiB, 16 * GiB, 0}};
