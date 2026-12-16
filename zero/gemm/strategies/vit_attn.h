@@ -23,12 +23,13 @@ gemm::Plan plan_vit_attn(const gemm::VitAttnIn& a) {
   if (vit_attn_xmx_mode() && vit_attn_x_ok(a.hd)) p.why = "vit_attn_x", p.vit_attn = vit_attn_x_params(a.hd);
   return p;
 }
-// (128 registers hold it at 16 lanes without a spill, ocloc 26.40. Heads of 64 are 1.4x faster there than at 256 on a
-//  B580, heads of 72 1.4-1.7x faster at 256: pp_kit vit, #123, 2026-12-16)
+// (128 registers hold it at 16 lanes without a spill, ocloc 26.40. Heads of 64 are 1.3-1.5x faster there than at 256 on
+//  a B580 and a B60, not on a B50 (gemm::GpuDefaults::vit_attn_grf128); heads of 72 are faster at 256 on all three:
+//  pp_kit vit, #121, #123, #124, 2026-12-16)
 gemm::VitAttnParams vit_attn_x_params(int hd) const {
   gemm::VitAttnParams f;
   f.lanes = f16x_lanes();
-  f.grf = f.lanes == 16 && hd == 64 && vit_attn_xmx_mode() != 2 ? 128 : 256;
+  f.grf = f.lanes == 16 && hd == 64 && vit_attn_xmx_mode() != 2 && gemm_defaults().vit_attn_grf128 ? 128 : 256;
   return f;
 }
 void vit_attention(const char* name, const gemm::VitAttnIn& a) {

@@ -152,13 +152,17 @@ That property is what every speed change is held to:
     |---|---:|---:|---:|
     | B580, 64 dims | 9.3 / 10.2 | 43.9 / 48.7 | 32.1 / 33.5 |
     | B580, 72 dims | 9.1 / 10.0 | 15.3 / 19.5 | 25.5 / 26.6 |
+    | B60, 64 dims | - | 36.8 / 42.9 | 28.9 / 29.4 |
+    | B60, 72 dims | - | 13.8 / 17.3 | 22.6 / 22.8 |
+    | B50, 64 dims (#124) | 5.7 / 5.0 | 11.4 / 10.5 | 12.4 / 15.2 |
 
-    The B60 at 72 dims and 4,096 patches: 13.8 at 128, 22.6 at 256. At 8 lanes and 72 dims the kernel without XMX is
-    faster from 4,096 patches on, on both the 140T and the A770.
+    The B50 at 72 dims: 9.4 / 9.2 at 128, 9.9 / 12.5 at 256. At 8 lanes and 72 dims the kernel without XMX is faster
+    from 4,096 patches on, on both the 140T and the A770.
   - Before: 128 registers at 16 lanes for both head sizes; the products' weights packed at upload.
-  - After: 256 registers for heads of 72 at 16 lanes; the weights stay plain everywhere and the packing is gone. Same
-    arithmetic, so the same output is expected; not run on a GPU yet, and no card has timed the engine with it. Without
-    the two switches nothing changes. Memory: none.
+  - After: 256 registers for heads of 72 at 16 lanes, and for heads of 64 on B-series cards below 1,280 hardware
+    threads (the B50; the B570 too, not measured). A B70 has not run this test. The weights stay plain everywhere and
+    the packing is gone. Same arithmetic, so the same output is expected; not run on a GPU yet, and no card has timed
+    the engine with it. Without the two switches nothing changes. Memory: none.
 - **2026-12-16, the encoders' f16 products on the shared GEMM layer, with an XMX form (`ARC_VIT_XMX=1`, opt-in)**
   (`zero/gemm/strategies/f16.h`, `zero/kernels/vit_x.cl`, `zero/vision_qwen3vl.h`, `zero/vision_gemma4v.h`,
   `zero/audio_gemma4a.h`, `zero/audio_qwen3a.h`):
