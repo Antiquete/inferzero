@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Qwen4's fast mode and Inkling 2 can run their larger dense products on XMX on Alchemist and the Arc 140T, a switch
+  to measure: `ARC_H8_DENSE=1`** (off by default). These models use no XMX for prompts on those GPUs today. Only the
+  attention's and the DeltaNet's projections move; the experts stay as they are.
+  - It takes prompt chunks of 512 tokens and more. The output is not bit for bit the same.
+  - Its speed in a model and its accuracy are not measured yet.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),

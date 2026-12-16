@@ -839,6 +839,7 @@
       set_args(kk, 0, x, xs, w, out, EE, eps, MM, TT, aq_, asc_, absum_, a32);
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
       run("ink_rmsnorm_quant", kk, 2, gws, lws);
+      h8_last_K_ = -1;  // (as quant_rows)
     }
     ink_q_x_ = out, ink_q_k_ = E;
   }
@@ -1286,6 +1287,8 @@
       ~Back() { for (int i = 0; i < 5; ++i) *a[i] = v[i]; }
     } back{{&ink_q_, &ink_g_, &ink_r_, &ink_k0_, &ink_v0_}, {ink_q_, ink_g_, ink_r_, ink_k0_, ink_v0_}};
     bool stk_q = false, stk_r = false, stk_kv = false;
+    std::optional<H8Share> h8s;  // (ARC_H8_DENSE: products of the same rows rotate them once, engine_h8.h)
+    if (h8p_) h8s.emplace(this);
     // (one token: the products of the attention inputs in one launch group, zrt::LaunchGroup: they read in[0..2]'s
     //  rows, normed and quantized before it, and each writes its own output; side by side with ARC_ZE_UNORDERED=1.
     //  Ended before a deferred norm, which writes the rows they read)
@@ -1331,6 +1334,7 @@
       if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
     }
     lg.reset();
+    h8s.reset();
     static const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
     if (T == 1 && !unfused && !dsp_save(S, 0) && !dsp_save(S, 1)) {
       // (one token: K's and V's convolutions in one launch, ink_conv1x2, each as its own ink_conv1: 48 fewer a token)

@@ -182,6 +182,7 @@ ARC_H8	H8 (rotated int8 prompt GEMMs)	yes	user,sweep,kind,test	stays: a user opt
 ARC_H8_D	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
 ARC_H8_DEC_PRIV	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
 ARC_H8_DEC_R	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
+ARC_H8_DENSE	H8 (rotated int8 prompt GEMMs)	yes	docs	opt-in: the larger dense prompt products of Qwen4 fast and Inkling 2 on 8-lane XMX (Alchemist, the Arc 140T); other logits, KL and the owners' timings decide
 ARC_H8_E2E	tests	no	docs	stays: the failsafe
 ARC_H8_FUSE	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind	catalog + tuner
 ARC_H8_GRF	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind	catalog + tuner
