@@ -102,8 +102,7 @@ That property is what every speed change is held to:
     same bits in all 1,980 rows. These encoders magnify small changes: inputs cut to 20 bits already move single rows by
     up to 1-2 %.
   - Not run on real XMX units, whose sums come in another order than the emulation's, and not timed on any card.
-  - Not compared: Qwen4 split over GPUs. Its picture test under `ARC_TP_SIM=1` stands still with this code and with the
-    code before it, so this change is not the cause (QUEUE).
+  - Off, Qwen4 on 2 simulated GPUs and by layers: the same bits too, with a 4 GiB expert cache each.
   - Memory: none with it off; on, one buffer for the rounded rows, at most 1,024 rows in f16 (8.4 MiB for the widest
     rows, 4,304 values), and 4 KB for their scales.
 - **2026-12-16, Inkling 2's small prompt steps with one 16-lane sub-group a row (`ARC_INK_SG`)**
