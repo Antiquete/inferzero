@@ -5,7 +5,7 @@
 //   moe   a layer's gate experts on XMX: gemm.cl's 16-slot tiles (the engine's) against tiles of 16 / 32 / 64 slots
 //         that read the weights once a tile, over the slot counts of a Qwen4 prompt chunk
 //   attn  the fast mode's sparse attention (QSA): attn_q8 (the engine's) against its XMX sums and against attn_fx with
-//         the mask (bench/pp_kit_attn.cl), on masks shaped like the model's
+//         the mask (zero/kernels/attn_fxq.cl), on masks shaped like the model's
 // usage: pp_kit [gdn|moe|attn|all]   from the repository's (or the package's) root: it reads zero/kernels and bench
 // env: PK_T (tokens of the DeltaNet's chunk, 8192), PK_ITERS (timed passes, 12), PK_EMU=1 (no XMX: DPAS emulated, the
 //      check alone means anything), PK_SG16=1 (the kernels of a GPU without 8-lane sub-groups)

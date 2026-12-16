@@ -330,16 +330,30 @@
     }
     return true;
   }
-  // attention with the QSA masks: attn_q8 for prompt chunks, attn_decode row by row (key splits as attn_decode_rows)
-  void qsa_attention(Layer& L, int T, int pos0) {
+  // attn_q8 with the QSA masks of blocks of QR keys (ARC_KV_V4R: both of QSA's int8 kernels read V)
+  std::string qsa_att_opt(int QR) const { return " -DQSA -DQR=" + std::to_string(QR) + v4r_opt(); }
+  cl_kernel qsa_q8_kernel(int QR) {
+    return attn_q8_kernel([&](int tpw) {
+      return "-cl-intel-256-GRF-per-thread -DHPG=" + std::to_string(hp.n_head / hp.n_head_kv) + " -DHS=" +
+             std::to_string(attn_hs()) + " -DTPW=" + std::to_string(tpw) + sb_opt(256) + qsa_att_opt(QR);
+    });
+  }
+  // attention with the QSA masks: attn_q8 for prompt chunks (or kfx, attnfxq_kernel's), attn_decode row by row (key
+  // splits as attn_decode_rows)
+  void qsa_attention(Layer& L, int T, int pos0, cl_kernel kfx = nullptr) {
     const int nh = hp.n_head, nkv = hp.n_head_kv, hd = hp.head_dim, hpg = nh / nkv, QR = L.qr;
-    const std::string q = " -DQSA -DQR=" + std::to_string(QR) + v4r_opt();  // (ARC_KV_V4R: both kernels read V)
+    const std::string q = qsa_att_opt(QR);
     int qmw = qsa_mask_words(ctx);
+    if (T > 8 && kfx) {
+      set_args(kfx, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, ctx, nh, pos0, T, o_, qsa_mask_, qmw);
+      size_t gws[2], lws[2];
+      attnfx_grid(T, nkv, gws, lws);
+      launch_bytes(attn_bytes(nkv, hd, pos0 + T, T, nh, 0), attn_ops(nh, hd, pos0, T, hp.qsa_topk), true);
+      run("attention", kfx, 2, gws, lws);
+      return;
+    }
     if (T > 8) {
-      cl_kernel k = attn_q8_kernel([&](int tpw) {
-        return "-cl-intel-256-GRF-per-thread -DHPG=" + std::to_string(hpg) + " -DHS=" + std::to_string(attn_hs()) +
-               " -DTPW=" + std::to_string(tpw) + sb_opt(256) + q;
-      });
+      cl_kernel k = qsa_q8_kernel(QR);
       int p0 = pos0, cx = ctx, nn = nh, TT = T, win = 0, nlo = -1, nhi = -1;
       set_args(k, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cx, nn, p0, TT, o_, win, nlo, nhi, qsa_mask_, qmw);
       const int tpw = attn_tpw(), lsz = attn_lsz();  // (the attention plan's: zero/gemm/attn_plan.h)
@@ -765,8 +779,9 @@
       const bool fg = ap.fa_fgate && v4r_opt().empty() && (hp.hc || !h8_out_ok(L.wo, nh * hd, Mp, T));
       gated = qsa_float_attention(L, T, pos, qsa, Mp, fg ? act32_for(true) : -1);
     } else if (qsa) {
-      attn_note(ar, T, "sparse masks");
-      qsa_attention(L, T, pos);
+      cl_kernel kfx = T > 8 ? attnfxq_kernel(L.qr) : nullptr;
+      attn_note(kfx ? gemm::AttnRoute::Fxq : ar, T, "sparse masks");
+      qsa_attention(L, T, pos, kfx);
     } else if (ar == gemm::AttnRoute::Dec) {
       // flash-decoding, token by token (single tokens and speculative verification): split the keys over many
       // sub-groups, then merge

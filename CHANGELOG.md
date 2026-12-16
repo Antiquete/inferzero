@@ -10,6 +10,14 @@
     27B, the Qwen3.6 35B and the Qwen3.5 4B. `ARC_GDN_AHEAD=0` brings the old form and its output back.
   - Flash Next keeps the old form: its accuracy was not checked with the new one. `ARC_GDN_AHEAD=1` turns it on there.
   - Other GPUs: nothing changes.
+- **A faster attention for Qwen4's fast mode, a switch to measure: `ARC_ATTN_PLAN=qfx=1`** (off by default), on the
+  B-series and the iGPUs with 16-lane XMX (Arc B390). It runs the sparse attention of long prompts on the GPU's XMX
+  units and still skips the keys the model skips. Timed alone on a Pro B60 that step took 43-56 % less time; a whole
+  prompt has not been timed yet.
+  - The output is not bit for bit the same, but as accurate: KL 0.0225 against 0.0228 on five texts, 0.0154 against
+    0.0156 at the end of 4,096-token prompts. The engine checks the new form at the start and keeps the old one if the
+    results differ. It takes no extra VRAM.
+  - Flash Next's fast mode reads the switch too, but its accuracy was not checked. Precise mode does not change.
 - **`pp_kit gdn` no longer times the form with 16 rows at a time**, which was slower on a Pro B60.
 - **Fixed: `pp_kit attn` stopped on B-series cards and the B390** with
   "required subgroup size 8 ... unsupported" and OpenCL error -11, before it timed anything (skipzx-lab, #121).

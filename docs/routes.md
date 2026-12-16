@@ -14,6 +14,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `asr.cl` | `q3a_pos` | Phase 3: encoders | stays Qwen3-ASR's own kernel | contributor with Qwen3-ASR | old default |
 | `attn_fx.cl` | `attn_fx` | Phase 2 (discrete) | attention on XMX, stays its own kernel | contributors, golden at depth | old default |
 | `attn_fx16.cl` | `attn_fx16` | Phase 2 (discrete) | attention on XMX, stays its own kernel | contributors, golden at depth | old default |
+| `attn_fxq.cl` | `attn_fxq` | Phase 2 (discrete) | opt-in (`ARC_ATTN_PLAN=qfx=1`): the fast mode's sparse prompt attention on XMX, stays its own kernel | contributors, KL against f32; golden Qwen4 with it off | old default |
 | `decode.cl` | `amax_probe` | Phase 2 | stays: the start check of the head's argmax (engine_compact.h amax_selfcheck); the argmax itself becomes the head GEMV's epilogue | golden, runz --sample-check | old default |
 | `decode.cl` | `decode_w8_sb` | Phase 2 (dense), item 7 (experts) | the weight loaders (W8 / H8 forms) | golden, gemm_check | old default |
 | `decode.cl` | `decode_w8_sl` | Phase 2 (dense), item 7 (experts) | the weight loaders (W8 / H8 forms) | golden, gemm_check | old default |

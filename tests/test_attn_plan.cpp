@@ -418,6 +418,13 @@ int main() {
     }
     check(def == 1 && got[0] == 0 && got[1] == 1 && got[2] == 2,
           std::string("QSA's decode split, ") + hw.what + ": default " + std::to_string(def));
+    // (attn_fxq for the sparse masks' prompt chunks, 2026-12-16: off by default, qfx=1 on; any other value left out)
+    Sw f, g;
+    f.plan = "qfx=1", g.plan = "qfx=2";
+    std::string fnote, gnote;
+    check(!gemm::plan_attention(in, env_of(Sw{})).qfx && gemm::plan_attention(in, env_of(f), &fnote).qfx &&
+              !gemm::plan_attention(in, env_of(g), &gnote).qfx && fnote.empty() && !gnote.empty(),
+          std::string("attn_fxq's key, ") + hw.what);
     // (a tensor shard's own target, 2026-12-10: off by default, qsh=N taken within 0..512)
     Sw a, b, c;
     a.plan = "qsh=128", b.plan = "qsh=9999", c.plan = "qsh=-3";

@@ -1,11 +1,14 @@
-// attn_fx (zero/kernels/attn_fx.cl) with a sparse mask: 8 query tokens of one q head a sub-group, int8 DPAS, for the
-// fast mode's sparse attention (QSA), which the engine runs through attn_q8 -DQSA. Timed by `pp_kit attn`; the engine
-// does not use it. A part of its own until a card says it wins: then the mask goes into attn_fx.cl.
+// attn_fx (attn_fx.cl) with a sparse mask: 8 query tokens of one q head a sub-group, int8 DPAS, for a prompt chunk of
+// the fast mode's sparse attention (QSA), in place of attn_q8 -DQSA. Opt-in: ARC_ATTN_PLAN=qfx=1 (2026-12-16;
+// zero/xe2/engine_xe2.h attnfxq_kernel). Not bit-identical to attn_q8: KL in docs/before-after.md. Timed alone by
+// bench/pp_kit attn. A file of its own: its loop over the spans is another one than attn_fx's (below), and attn_fx's
+// program stays as it is.
 // A query sees the keys of its selected blocks (QR keys a block, qmask: bit b of word b / 32) and those of its last,
 // incomplete block, up to itself: attn_q8's QSA_KEEP. A span of 32 keys that none of the 8 rows sees is not loaded.
 // The rest is attn_fx's: the online softmax a span, P quantized to 8 bits against one bound a row and span. Here the
 // bound takes the V scales of the keys that some row sees only.
-// -D: HD, HPG, NT (token groups of 8 a work-group), NH (q heads a work-group), QR (2, 4 or 8), FX_PF (the prefetch).
+// -D: HD, HPG, NT (token groups of 8 a work-group), NH (q heads a work-group), QR (2, 4 or 8), FX_PF (the prefetch),
+// V4R (ARC_KV_V4R: V's 4-bit blocks, as attn_fx reads them).
 // grid (ceil(M / (8 NT)) * 16 NT NH, nkv * HPG / NH), local (16 NT NH, 1). Behind kernels/gemm/tile.h.cl.
 #define FX_KB (HD / 32)
 #define FX_DG (HD / 16)
@@ -13,6 +16,16 @@
 #define FX_NSG (NT * NH)
 #define SPB (32 / QR)               // blocks in a span of 32 keys; a mask word holds QR spans
 #define SPM ((1u << SPB) - 1u)
+#if HD % 32 || HD > 256 || HPG % NH || (QR != 2 && QR != 4 && QR != 8)
+#error "attn_fxq: HD a multiple of 32 up to 256, NH dividing HPG, QR 2, 4 or 8"
+#endif
+#ifdef V4R
+#define FXQ_VU (FX_BU / 2)  // uints in one 16-key block of V
+#define FXQ_V(o) V4R_UNPACK(((__global const uint2*)vq)[o * HD + 16 * i + lane])
+#else
+#define FXQ_VU FX_BU
+#define FXQ_V(o) vq[o * HD + 16 * i + lane]  // (grouped so: with 16 * i + lane added first it spilled 2.7 KB)
+#endif
 #ifdef TILE_EMU  // (tile.h.cl has no emulated 8-row u8 product: two halves, as its tile_i8_r8)
 inline int8 tile_u8_r8(ushort8 a, int8 b, int8 acc) {
   return (int8)(tile_u8_r4(a.lo, b, acc.lo), tile_u8_r4(a.hi, b, acc.hi));
@@ -117,8 +130,9 @@ __kernel void attn_fxq(__global const char* qi, __global const float* qsc, __glo
           __attribute__((opencl_unroll_hint(1)))
           for (int p = sg; p < 32; p += FX_NSG) {
             const size_t ob = blk0 + (size_t)(min(2 * pf + ((p >> 3) & 1), bl) % nbc);
-            __global const uint* base = (p & 16) ? (__global const uint*)vq : kq;
-            intel_sub_group_block_prefetch_ui8(base + ob * FX_BU + (p & 7) * 128);
+            if ((p & 16) && (p & 7) * 128 >= FXQ_VU) continue;  // (V4R: a block of V is 4 pieces, not 8)
+            __global const uint* base = (p & 16) ? (__global const uint*)vq + ob * FXQ_VU : kq + ob * FX_BU;
+            intel_sub_group_block_prefetch_ui8(base + (p & 7) * 128);
           }
         }
       }
@@ -163,7 +177,7 @@ __kernel void attn_fxq(__global const char* qi, __global const float* qsc, __glo
       const ushort8 pa = as_ushort8(pr);  // (each pair: row r in its low half, r + 1 in its high)
 #pragma unroll
       for (int i = 0; i < FX_DG; ++i) {
-        const uint4 v0 = vq[o0 * HD + 16 * i + lane], v1 = vq[o1 * HD + 16 * i + lane];
+        const uint4 v0 = FXQ_V(o0), v1 = FXQ_V(o1);
         o[i] = fma(o[i], corr, convert_float8(tile_u8_r8(pa, as_int8((uint8)(v0, v1)), (int8)0)) * ps);
       }
     }
