@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-16: released as 2026.12.16.04
 
 - **Inkling 2 reads prompts faster on Meteor Lake, and on Arrow Lake without XMX units**: on a Core Ultra 5 125H, a
   2,048-token prompt goes from 245-276 to 290-300 tok/s. Two small steps of every layer now use the GPU's registers better. The
@@ -13,6 +13,11 @@
   - **The output changes slightly on these cards**, so the same prompt can get another answer than in the last release.
     Measured against the exact model on long texts, it is as accurate as before.
   - `ARC_ATTN_PLAN=qfx=0` brings the old form back. Precise mode, Flash Next, other models and other GPUs keep it.
+- **Fixed: the token count of a chat** (`/v1/messages/count_tokens`, which Claude Code and other Anthropic clients ask).
+  - For Inkling 2 it counted the chat as Qwen's format writes it. It now counts the prompt the model really gets.
+  - A request's thinking settings inside `chat_template_kwargs` and its `reasoning_effort` count too, for every model.
+- **DeepSeek-V4.1: the server says at the start that it does not write this model's chat format yet.** Chats go in with
+  Qwen's markers, so expect poor answers; `/v1/completions` with a prompt of your own is not affected.
 - **Inkling 2 reads long prompts much faster on the B-series with files whose experts are IQ4_NL, Q8_0 or Q5_0**: on a
   Pro B70 under Windows, a 4,096-token prompt goes from 1,290 to 2,050 tok/s (#122). With the GSQ-RCO IQ3_S file a Pro
   B60 under Linux goes from 1,317 to about 1,359 (#121). Both were timed with `ARC_MOE_GRF=128`; the new default uses
@@ -21,6 +26,14 @@
     reports a "spill". That line in the log is information, not a fault.
   - The output is the same bit for bit. Other models and other GPUs do not change. `ARC_MOE_GRF=256` gives 256
     everywhere.
+- **`pp_kit ink`: Inkling 2's experts timed without the model**, for owners of B-series cards and the B390
+  (`bin\pp_kit.exe ink`). Each weight form its files use, with 128 and 256 registers, and what the activation of the up
+  projection costs. Nothing in the engine changes.
+- **`--prof` and `--prof-gen` list a MoE model's experts by weight type and matrix** after the kernel table, because a
+  file mixes types whose kernels run at very different rates.
+- **Fixed: `pp_kit` could take an NVIDIA card in a PC that also has an Arc card**, and then ignored `ZE_AFFINITY_MASK`.
+  It now takes an Intel GPU first, as `runz` does, and the mask chooses among several. Not yet tested on a PC that has
+  both.
 
 ## 2026-12-16: released as 2026.12.16.03
 

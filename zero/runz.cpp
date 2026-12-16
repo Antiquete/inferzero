@@ -293,6 +293,24 @@ static std::string prof_bw(Engine& e, const std::string& n, double ms) {
   return b;
 }
 
+// --prof / --prof-gen: the experts' launches by weight type and matrix (Engine::launch_tag), after the table. (A "|"
+// after the name, so the scripts that read the table's rows skip these.)
+static void print_expert_types(Engine& e) {
+  if (e.prof_tags.empty()) return;
+  std::vector<std::pair<double, std::string>> rows;
+  for (auto& [n, p] : e.prof_tags) rows.push_back({p.ms, n});
+  std::sort(rows.rbegin(), rows.rend());
+  printf("The experts by weight type and matrix:\n");
+  for (auto& [ms, n] : rows) {
+    const Engine::PartStat& p = e.prof_tags[n];
+    printf("  %-32s %8.2f ms  (%d launches)", n.c_str(), ms, p.n);
+    if (p.nb == p.n && ms > 0)
+      printf("  %7.1f GB/s  %6.2f TOPS%s", p.bytes / ms / 1e6, e.prof_tag_ops[n] / ms / 1e9,
+             e.prof_tag_x[n] ? " XMX" : "");
+    printf("\n");
+  }
+}
+
 // --prof-gen of a drafted generation: the same launches apart by the part of the step, after the table above, whose
 // rows and names stay as they are. (A row here has a "|" after its name, so the scripts that read the first table skip
 // it.)
@@ -2947,6 +2965,7 @@ static int run_main(int argc, char** argv) {
       printf("  %-20s %8.2f ms  %5.1f%%  (%d launches)%s\n", n.c_str(), ms, 100 * ms / total, eng.prof_n[n],
              prof_bw(eng, n, ms).c_str());
     print_grf_names(eng, rows);
+    print_expert_types(eng);
     if (prof_steps) print_draft_parts(eng, prof_steps);
   }
   return 0;
