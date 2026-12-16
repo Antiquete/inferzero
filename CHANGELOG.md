@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
+  against the engine's, without a model: its products on XMX in f16, 8 rows at a time. Nothing in the engine changes.
+- **`pp_kit ink` runs on Alchemist and the Arc 140T too**, with the DP4a kernels their experts use, at 128 and 256
+  registers.
+
 ## 2026-12-16: released as 2026.12.16.06
 
 - **Faster prompts by default on the B-series and the A770**, with the same output, measured by owners:
