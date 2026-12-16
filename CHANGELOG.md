@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed: the token count of a chat** (`/v1/messages/count_tokens`, which Claude Code and other Anthropic clients ask).
+  - For Inkling 2 it counted the chat as Qwen's format writes it. It now counts the prompt the model really gets.
+  - A request's thinking settings inside `chat_template_kwargs` and its `reasoning_effort` count too, for every model.
+- **DeepSeek-V4.1: the server says at the start that it does not write this model's chat format yet.** Chats go in with
+  Qwen's markers, so expect poor answers; `/v1/completions` with a prompt of your own is not affected.
 - **Inkling 2 reads long prompts much faster on the B-series with files whose experts are IQ4_NL, Q8_0 or Q5_0**: on a
   Pro B70 under Windows, a 4,096-token prompt goes from 1,290 to 2,050 tok/s (#122). With the GSQ-RCO IQ3_S file a Pro
   B60 under Linux goes from 1,317 to about 1,359 (#121). Both were timed with `ARC_MOE_GRF=128`; the new default uses
