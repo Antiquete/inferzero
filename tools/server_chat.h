@@ -58,16 +58,13 @@
     // open marker is never drawn (no_call_tok, below)
     const bool no_calls = body["tool_choice"].str() == "none";
     int no_call_tok = -1, no_call_tok2 = -1;  // (no_call_tok2: Inkling 2's call as text, which parse() takes too)
+    if (no_calls) tools = prompt_tools(body);
     if (no_calls && tools.is_array() && tools.size()) {
-      const std::vector<int> o = tok_.encode(gemma_ ? "<|tool_call>" : ink_ ? "<|content_invoke_tool_json|>" : "<tool_call>", true);
-      if (o.size() == 1) no_call_tok = o[0];
-      else tools = Json();  // (not one token: the tools left out, as before)
+      no_call_tok = call_token();
       if (ink_) {
         const int t2 = tok_.token("<|content_invoke_tool_text|>");
         if (t2 >= 0) no_call_tok2 = t2;
       }
-    } else if (no_calls) {
-      tools = Json();
     }
     // tool_choice "required" / a named function: the answer starts with a tool call (to that function)
     std::string force_tool;
@@ -87,6 +84,8 @@
                                               !tc["function"]["name"].str(tc["name"].str()).empty())) {
         force_tool_on = true;
         force_tool = gemma_ ? "<|tool_call>call:" + (fname.empty() ? std::string() : fname + "{")
+                     : ds41_ ? std::string(deepseek::kNlCalls) + "\n" + deepseek::kInvoke +
+                                   (fname.empty() ? std::string() : fname + "\">\n")
                             : "<tool_call>\n<function=" + (fname.empty() ? std::string() : fname + ">\n");
       }
     }
@@ -105,7 +104,7 @@
         }
         jc = std::make_unique<jcon::Checker>(sch.is_object() ? sch : Json::object(), false);
       }
-      if (jc) tools = Json();  // (structured answers, no tool calls)
+      if (jc) tools = prompt_tools(body);  // (structured answers, no tool calls: none)
     }
     // tool calls (Gemma 4 and Qwen formats): while a call is open, only tokens that keep it well formed and fitting
     // its tool's schema (tools/tool_constraint.h; ARC_TOOL_CONSTRAINT=0 turns it off)
@@ -114,7 +113,8 @@
       const char* e = getenv("ARC_TOOL_CONSTRAINT");
       if (tools.is_array() && tools.size() && !no_calls && !(e && std::string(e) == "0")) {
         if (gemma_) tcc = std::make_unique<tcon::GemmaCall>(tools);
-        else if (!ink_) tcc = std::make_unique<tcon::QwenCall>(tools);  // (Inkling 2: no constraint yet)
+        // (Inkling 2, DeepSeek-V4.1: no constraint yet)
+        else if (!ink_ && !ds41_) tcc = std::make_unique<tcon::QwenCall>(tools);
         if (tcc && tcc->empty()) tcc.reset();
       }
       // (a tool's parameters keep what cannot be enforced, format "uri" and the like, since harnesses send them: not
@@ -150,7 +150,8 @@
     // asked for three names from a 30.5K-token document at temperature 0.7, its reasoning circled them to 2,500 tokens
     // 3 of 4 times without it on an A770, with it 0 of 4 there and 1 of 4 on a Pro B60 (#210; llama.cpp's CPU path
     // circles too: the model's, not the engine's)
-    const float think_pp = !gemma_ && !body["presence_penalty"].is_number() ? 1.5f : sp.presence_penalty;
+    // (not DeepSeek-V4.1: nothing measured there that asks for it)
+    const float think_pp = !gemma_ && !ds41_ && !body["presence_penalty"].is_number() ? 1.5f : sp.presence_penalty;
     if (body["frequency_penalty"].is_number()) sp.frequency_penalty = (float)body["frequency_penalty"].as_number();
     if (body["repeat_penalty"].is_number()) sp.repeat_penalty = (float)body["repeat_penalty"].as_number();
     if (body["repeat_last_n"].is_number()) sp.repeat_last_n = (int)body["repeat_last_n"].as_clamped(64, -1, INT_MAX);
@@ -385,7 +386,7 @@
     // Qwen: the start of the first assistant turn after the user's last message (tool results come as user messages
     // starting with <tool_response>, which do not count); a snapshot there survives the turn's tool calls
     size_t turn_cut = 0;
-    if (!jinja_ && !ink_ && im_start_ >= 0)
+    if (!jinja_ && !ink_ && !ds41_ && im_start_ >= 0)
       for (size_t i = gen_cut; i-- > 0;) {
         if (P[i] != im_start_ || i + 1 >= P.size() || tok_.piece(P[i + 1]) != "user") continue;
         std::string head;
@@ -676,6 +677,7 @@
       parser_p = std::make_unique<gemma4::OutputParser>(in_thought, tools);
     }
     else if (ink_) parser_p = std::make_unique<inkling::OutputParser>();  // (Inkling 2: src/chat_inkling.h)
+    else if (ds41_) parser_p = std::make_unique<deepseek::OutputParser>(co.enable_thinking);
     else parser_p = std::make_unique<chat::OutputParser>(co.enable_thinking, tools);
     chat::OutputParserBase& parser = *parser_p;
     std::vector<int> gen;
@@ -783,9 +785,9 @@
       d0.set("content", "");
       rs.sse_event(chunk(id, created, d0, Json()).dump());
     }
-    // (Qwen4: "</think>" alone, as its template writes a closed reasoning: no newlines around it)
+    // (Qwen4, DeepSeek-V4.1: "</think>" alone, as their formats write a closed reasoning: no newlines around it)
     const std::vector<int> close_think = tok_.encode(gemma_ ? "<channel|>" : ink_ ? "<|end_message|><|message_model|><|content_text|>"
-                                                     : q4_ ? "</think>" : "\n</think>\n\n", true);
+                                                     : q4_ || ds41_ ? "</think>" : "\n</think>\n\n", true);
     bool in_think = co.enable_thinking;
     int think_n = 0;
     std::vector<int> forced;  // tokens to emit instead of sampling (budget-forced end of reasoning)
@@ -1190,7 +1192,9 @@
     // ARC_LOG_TOOLCALLS=file: every answer that writes a tool call, raw text and parsed calls (to see what a model
     // wrote when a call fails), one JSON line each
     if (const char* lf = getenv("ARC_LOG_TOOLCALLS")) {
-      if (text.find(gemma_ ? "<|tool_call>" : ink_ ? "<|content_invoke_tool" : "<tool_call>") != std::string::npos) {
+      const char* opener = gemma_ ? "<|tool_call>" : ink_ ? "<|content_invoke_tool" : ds41_ ? deepseek::kCalls
+                                                                                      : "<tool_call>";
+      if (text.find(opener) != std::string::npos) {
         Json j = Json::object(), pc = Json::array();
         for (const auto& c : calls) {
           Json o = Json::object();

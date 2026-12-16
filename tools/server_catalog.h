@@ -282,6 +282,11 @@ static const char* qwen4_note() {
   return "Qwen4-35B-A3B: experimental (today's Flash Next path; the shared GEMM layer's faster version comes later)";
 }
 
+// DeepSeek-V4.1's, in the same places
+static const char* ds41_note() {
+  return "DeepSeek-V4.1: experimental (its chat format has only run on a tiny test model so far)";
+}
+
 // (Qwen4-35B-A3B: qwen4exp at 40 layers of 2048 without the MTP block, hp.qwen4's test)
 static bool qwen4_file(const GgufFile& g) {
   const std::string a = g.get_str("general.architecture", "");
@@ -482,6 +487,9 @@ static std::vector<ModelInfo> scan_models() {
     m.supported = m.arch == "qwen35" || m.arch == "qwen35moe" || m.arch == "gemma4";  // (MoE: GSQ or standard experts)
     // (Inkling 2, since the real file's KL against ref_forward, 2026-11-24: 0.0048 prompt / 0.0043 decode, docs/inkling2.md)
     m.supported = m.supported || m.arch == "inkling2" || m.arch == "inkling2_loop";
+    // (DeepSeek-V4.1, since the server writes its chat format, 2026-12-16, src/chat_deepseek.h)
+    m.supported = m.supported || m.arch == "deepseek41";
+    if (m.arch == "deepseek41") m.note = ds41_note();
     m.supported = m.supported || m.arch == "qwen4exp";  // (Qwen3.8 Flash Next: inferzero only, experts streamed)
     // (Qwen4-35B-A3B: offered as experimental on today's Flash Next path (the user, 2026-12-04 evening, reversing the
     //  morning's "never released on this path"), for users to test. Its KL is within the limit (0.0133 sparse,
@@ -491,7 +499,8 @@ static std::vector<ModelInfo> scan_models() {
     m.vision = mmproj;  // (Gemma 4 12B: gemma4uv; E2B / E4B: gemma4v)
     m.audio = audio;
     // (Qwen3.8 Flash Next: its MTP head in an mtp-*.gguf next to it, QUEUE F34; the engine checks the file)
-    m.mtp = ((m.arch == "gemma4" || m.arch == "qwen4exp") && drafter) || nextn > 0;
+    // (DeepSeek-V4.1: its drafter is not supported yet)
+    m.mtp = ((m.arch == "gemma4" || m.arch == "qwen4exp") && drafter) || (nextn > 0 && m.arch != "deepseek41");
     const auto k = known.find(m.file);
     if (k != known.end()) {
       m.alias = k->second.first;
@@ -1521,7 +1530,8 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
         }
       }
       // (what the server runs: the chunk --ctx auto chose (a smaller one for --mtp's context, a MoE model's 8,192),
-      //  else the engine's default (zero/engine.h max_chunk): DeepSeek-V4.1 1,024 (not in this list yet); Gemma 4's MoE 2,048; Flash Next 4,096 on a split or a
+      //  else the engine's default (zero/engine.h max_chunk): DeepSeek-V4.1 1,024; Gemma 4's MoE 2,048;
+      //  Flash Next 4,096 on a split or a
       //  GPU of 20 GiB or more (an iGPU's 15), else 2,048; MoE 4,096; a dense model with weights in host memory 1,024;
       //  resident decoded weights 512 on an iGPU or a card below 11 GiB, else 4,096. The repair list A1, 2026-11-22:
       //  this said "MoE 8192" while the server ran 4,096)

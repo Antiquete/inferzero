@@ -2972,5 +2972,6 @@ static int run_main(int argc, char** argv) {
     print_expert_types(eng);
     if (prof_steps) print_draft_parts(eng, prof_steps);
   }
+  eng.placement_recheck("after the generation");  // (ARC_XPLACE=3 only, #125; last, so that no figure counts its reads)
   return 0;
 }

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-16: released as 2026.12.16.05
+
+- **DeepSeek-V4.1 chats in its own format.** Until now the server wrote its prompts with Qwen's chat markers, which the
+  model does not know. Now messages, tools, tool results and thinking go in as DeepSeek's own encoding writes them, and
+  its answers are split into reasoning, text and tool calls.
+  - `reasoning_effort` takes `low`, `medium`, `high` (the default), `max`, or a number from 1 to 100. Thinking off works
+    as for the other models.
+  - Not yet: pictures (refused with a message), several conversations at once (`--slots`), and holding a tool call to
+    its schema while it is written.
+  - Experimental, and marked so in the model list: the format has only run on a tiny test model so far.
+- **Inkling 2 reads prompts faster on Meteor Lake, and on Arrow Lake without XMX units**: on a Core Ultra 5 125H, a
+  2,048-token prompt goes from 245-276 to 290-300 tok/s. Two small steps of every layer now use the GPU's registers better. The
+  output is the same bit for bit.
+  - `ARC_INK_SG=0` brings the old form back. On other GPUs it is off until somebody has timed it there:
+    `ARC_INK_SG=3` turns it on.
+- **`ARC_XPLACE=3` also checks after the generation (#125)**: `runz` rates every large buffer and every piece of the expert
+  cache again at the end of the run, and prints Windows' memory budget and use beside what they were after the load. On a
+  discrete card this shows weights that Windows moved to system memory during the run. Off unless set, as before.
+
 ## 2026-12-16: released as 2026.12.16.04
 
 - **Qwen4 in fast mode reads long prompts a little faster on the B-series**: the sparse attention on the XMX units
