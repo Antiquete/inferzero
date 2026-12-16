@@ -332,6 +332,10 @@ class Server {
       if (tid >= 0) stop_ids_.push_back(tid);
       think_close_ = "<|content_text|>";  // (the answer has begun: a text message)
     } else {
+      if (e.hp.ds41)
+        LOG_WRN("DeepSeek-V4.1: the server does not write this model's chat format yet: chats go in with Qwen's "
+                "markers, which it does not know, so expect poor answers. /v1/completions with a prompt of your own is "
+                "not affected\n");
       im_start_ = tok_.token("<|im_start|>");
       for (const char* s : {"<|im_end|>", "<|endoftext|>"}) {
         const int tid = tok_.token(s);
@@ -401,13 +405,10 @@ class Server {
   // before taking it). -1: the template could not render the messages. A prompt that cannot fit the context: the
   // count it has at least (more than the context), not tokenized (as chat() refuses it).
   int count_tokens(const Json& body) {
-    ChatOptions co;
-    if (body["enable_thinking"].is_bool()) co.enable_thinking = body["enable_thinking"].as_bool();
     std::string prompt;
     try {
       const Json msgs = defuse_contents(body["messages"]);
-      prompt = jinja_ ? jinja_->render(gemma_ ? gemma_history(msgs) : msgs, body["tools"], true, co.enable_thinking)
-                      : render_qwen(msgs, body["tools"], co);
+      prompt = render_prompt(gemma_ ? gemma_history(msgs) : msgs, body["tools"], chat_options(body), body);
     } catch (const std::exception&) {
       return -1;
     }
@@ -928,6 +929,34 @@ class Server {
   // the prompt text of the Qwen family's templates (not Gemma's or Inkling's)
   std::string render_qwen(const Json& messages, const Json& tools, const ChatOptions& co) const {
     return q4_ ? chat::render_qwen4(messages, tools, co) : chat::render(messages, tools, co, q38_);
+  }
+  // a chat request's thinking options
+  ChatOptions chat_options(const Json& body) const {
+    const Json& kw = body["chat_template_kwargs"];
+    ChatOptions co;
+    if (body["enable_thinking"].is_bool()) co.enable_thinking = body["enable_thinking"].as_bool();
+    if (kw["enable_thinking"].is_bool()) co.enable_thinking = kw["enable_thinking"].as_bool();
+    const std::string effort = body["reasoning_effort"].str(kw["reasoning_effort"].str());
+    if (effort == "none" || effort == "minimal" || effort == "off") co.enable_thinking = false;
+    else if (q4_) co.reasoning_effort = effort;  // (Qwen4: render_qwen4 maps the word, high by default)
+    else if (effort == "low") co.reasoning_effort = "low";
+    else if (effort == "medium") co.reasoning_effort = "medium";
+    else if (!effort.empty()) co.reasoning_effort = "xhigh";
+    // earlier turns keep their reasoning: only where the model's template offers it (Qwen3.6)
+    co.preserve_thinking = can_preserve_ && kw["preserve_thinking"].as_bool(default_preserve_);
+    return co;
+  }
+  // The prompt text of a chat request in this model's format, for the answer and for count_tokens alike. messages:
+  // Gemma's after gemma_history
+  std::string render_prompt(const Json& messages, const Json& tools, const ChatOptions& co, const Json& body) const {
+    if (jinja_) return jinja_->render(messages, tools, true, co.enable_thinking);
+    if (!ink_) return render_qwen(messages, tools, co);
+    // (Inkling 2: its effort message; thinking off is effort 0 ("none"), else the request's reasoning_effort, a name or
+    //  a number, and none given the template's default 0.9. A name the format does not know is a 400, as there)
+    const bool top = !body["reasoning_effort"].is_null();
+    const Json& re = top ? body["reasoning_effort"] : body["chat_template_kwargs"]["reasoning_effort"];
+    const bool given = re.is_number() || (re.is_string() && !re.as_string().empty());
+    return inkling::render(messages, tools, !co.enable_thinking ? Json("none") : given ? re : Json());
   }
  private:
 
