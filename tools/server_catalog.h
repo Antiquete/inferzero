@@ -875,7 +875,10 @@ static bool cached_ctx(const std::string& key, const EngineOptions& eo, AutoCtx&
     //  kept free differ from now (the key holds both since m27; this check catches a row written otherwise). The probe
     //  stores keep = Engine::driver_slack(), one figure a process; a margin of its own per GPU kind or per split would
     //  have to go into the probe's mo.keep and into ctx_key's "|k" alike, or every --ctx auto there computes again)
-    if (r.dev > 0 && (!ctx_row_holds(r.dev, now, moves) ||
+    // (Linux: a plan made under Sysman's cap may count a little less than the card, sysman_vram::cached_mem_matches)
+    const bool same = moves ? ctx_row_holds(r.dev, now, true)
+                            : sysman_vram::cached_mem_matches((uint64_t)r.dev, (uint64_t)now);
+    if (r.dev > 0 && (!same ||
                       std::fabs(r.keep - Engine::driver_slack()) > 1048576.0)) {
       r = AutoCtx();
       continue;
@@ -940,10 +943,21 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
                           (asked > 0 ? "|a" + std::to_string(asked) : std::string()) +
                           (reserve ? "|r" + std::to_string(reserve >> 20) : std::string());
   AutoCtx r;
-  // (a layer split's auto VRAM shares: a stage's device_mem is its GPU's free VRAM, which other processes move, so a
-  //  row remembered would come back wrong; ctx-auto.txt is neither read nor written)
-  const bool dyn_pp = eo.pp_size > 1 && ClRt::use_sysman();
-  if (!dyn_pp && cached_ctx(key, eo, r)) return r;
+  // (cross-process free VRAM via Sysman: a layer split's auto VRAM shares, or a Linux discrete card's one-GPU /
+  //  tensor-split plan moves with other processes, so ctx-auto.txt is neither read nor written)
+#ifdef _WIN32
+  const bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
+#else
+  bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
+  if (!dyn_vram && !device_integrated() && sysman_vram::enabled()) {
+    uint64_t free_bytes = 0, total_bytes = 0;
+    const bool queried = ze_sysman_mem(zrt::D().dev, free_bytes, total_bytes);
+    const uint64_t self_bytes = zrt::D().device_bytes.load();
+    const uint64_t cap = queried && (free_bytes != 0 || self_bytes != 0) ? free_bytes + self_bytes : UINT64_MAX;
+    dyn_vram = cap < zrt::D().global_mem && zrt::D().global_mem - cap > sysman_vram::kCtxCacheMargin;
+  }
+#endif
+  if (!dyn_vram && cached_ctx(key, eo, r)) return r;
   // (the model list's figures kept for the process too, the ones ctx-auto.txt does not remember included (a model
   //  that nearly fills the card): a rescan, run by a request naming a model the list does not have, repeated their dry
   //  loads each time, and the request waited for them; a benchmark saw tens of seconds of "prompt" now and then,
@@ -1195,7 +1209,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
       }
     }
   }
-  if (host || tight || dyn_pp) return r;  // (not remembered: see tight above; dyn_pp: the free VRAM moves)
+  if (host || tight || dyn_vram) return r;  // (not remembered: see tight above; dyn_vram: the free VRAM moves)
   std::error_code ec;
   fs::create_directories(fs::path(ctx_cache_file()).parent_path(), ec);
   {

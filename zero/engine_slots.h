@@ -100,6 +100,34 @@
     n += qsa_tail_bytes();
     return 2 * (n + (has_mtp ? (size_t)hp.n_embd * 4 : 0));
   }
+  void init_sysman_cap() {
+    if (opt.sysman_cap_override != 0) {
+      sysman_cap_ = opt.sysman_cap_override;
+      sysman_read_ = true;
+      return;
+    }
+    if (opt.pp_size > 1) return;
+#ifndef _WIN32
+    if (zrt::integrated() || tp_on() || !sysman_vram::enabled()) return;
+    std::vector<sysman_vram::Sample> xs(1);
+    xs[0].gpu = 0;
+    xs[0].pci = plan_dev_ ? plan_dev_->pci : "";
+    xs[0].self_bytes = (uint64_t)dev_bytes0_;
+    const ze_device_handle_t zd = plan_dev_ ? plan_dev_->dev : zrt::D().dev;
+    xs[0].ok = ze_sysman_mem(zd, xs[0].free_bytes, xs[0].total_bytes);
+    const sysman_vram::PlanCap c = sysman_vram::pick(xs);
+    sysman_read_ = true;
+    sysman_cap_ = c.available ? c.cap_bytes : UINT64_MAX;
+    uint64_t v = plan_dev_ ? plan_dev_->global_mem : zrt::D().global_mem;
+    static const double cap = getenv("ARC_GPU_MEM_GB") ? atof(getenv("ARC_GPU_MEM_GB")) : 0;
+    if (cap > 0) v = std::min<uint64_t>(v, (uint64_t)(cap * 1073741824.0));
+    static std::atomic<int> dry_said{0};
+    const bool say = !opt.dry || dry_said.exchange(1) == 0;
+    if (!say) return;
+    log_sysman_vram_cap(c, v, false);
+#endif
+  }
+#include "mgpu/tp_sysman.h"  // (a one-time Sysman VRAM ceiling for tensor-split plans)
   uint64_t device_mem() const {
     cl_ulong v = 0;
     clGetDeviceInfo(cl_.device, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof(v), &v, nullptr);
@@ -119,6 +147,9 @@
       }
       return std::min<uint64_t>(v, sysman_cap_);
     }
+#ifndef _WIN32
+    if (sysman_read_ && sysman_cap_ < UINT64_MAX) return std::min<uint64_t>(v, sysman_cap_);
+#endif
     // (a discrete card on Windows: at most what WDDM lets this process keep on it, read once a load; see wddm_room)
     if (wddm_cap_ == 0) {
       uint64_t b = 0, u = 0;

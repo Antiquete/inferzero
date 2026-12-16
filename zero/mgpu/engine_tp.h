@@ -1220,6 +1220,7 @@ class TpEngine {
       if (ClRt::open_devices(n, sim, err) != n) throw std::runtime_error("--gpus " + std::to_string(n) + ": " + err);
     }
     zlog::eprintf("inferzero: %d GPUs%s\n", n, sim ? " (ARC_TP_SIM: all on GPU 0)" : "");
+    const uint64_t tp_sysman_cap = Engine::snapshot_tp_sysman_cap(n, true);
     comm_.n = n;
     comm_.half.assign(n, 0);
     comm_.mtp_max.assign(n, -INFINITY);
@@ -1260,6 +1261,7 @@ class TpEngine {
       EngineOptions so = o;
       so.tp_rank = r;
       so.tp_size = n;
+      so.sysman_cap_override = tp_sysman_cap;
       zrt::oom_throws = true;  // (failsafe: a shard short of memory throws, the server loads on one GPU instead)
       zrt::oom_test = r == oom_rank;
       std::unique_ptr<Engine> made;
