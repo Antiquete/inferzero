@@ -629,11 +629,15 @@ inline void flush(Dev& d) {
   ZE_CHECK(batch_fns().close(l));
   Dev::RecList& r = d.rec_pool[d.rec_cur];
   const BatchAppend app = batch_append_for(d);  // (non-null: batching(d) let the recording start)
-  ze_result_t e = app(d.cl, 1, &l, r.done, 0, nullptr);
+  const auto submit = [&] {
+    const gpufail::DriverCall in;
+    return app(d.cl, 1, &l, r.done, 0, nullptr);
+  };
+  ze_result_t e = submit();
   // (out of device memory; the hook frees on the calling thread's GPU, zrt::D(): only when d is that GPU, as
   //  clReleaseMemObject can flush another GPU's list, whose shard thread may be using its cache)
   for (int i = 0; e == (ze_result_t)0x70000003 && i < 8 && &d == &D() && oom_hook && oom_hook(); ++i)
-    e = app(d.cl, 1, &l, r.done, 0, nullptr);
+    e = submit();
   ZE_CHECK(e);
   r.used = true;
 }
@@ -2160,7 +2164,12 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
     }
     // (a recording that failed: what the list holds goes now, and this kernel through the immediate list below)
   }
-  ze_result_t r = zeCommandListAppendLaunchKernel(zrt::imm_k(zrt::D()), k->k, &gc, sig, 0, nullptr);
+  const auto launch = [&] {
+    const gpufail::DriverCall in;  // (a recorded launch, above, is the host's work only: its list is watched in flush)
+    gpufail::stuck_test();
+    return zeCommandListAppendLaunchKernel(zrt::imm_k(zrt::D()), k->k, &gc, sig, 0, nullptr);
+  };
+  ze_result_t r = launch();
   zrt::idle_to_work();  // (ARC_LAUNCH_STATS: the first kernel after a wait)
   static const long fake_oom = getenv("ARC_FAKE_OOM") ? atol(getenv("ARC_FAKE_OOM")) : 0;  // (test: launch N "fails")
   static std::atomic<long> launches{0};  // (several threads launch: a split shard's main list and its sum thread)
@@ -2171,7 +2180,7 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
     if (zrt::oom_hook && zrt::oom_hook()) return CL_SUCCESS;
   }
   for (int i = 0; r == (ze_result_t)0x70000003 && i < 8 && zrt::oom_hook && zrt::oom_hook(); ++i)  // (out of device memory)
-    r = zeCommandListAppendLaunchKernel(zrt::imm_k(zrt::D()), k->k, &gc, sig, 0, nullptr);
+    r = launch();
   if (r != ZE_RESULT_SUCCESS) {
     LOG_ERR("Level Zero error 0x%x%s launching %s (global %u x %u x %u, local %u x %u x %u)\n", r, ze_result_text(r), k->name.c_str(),
             gs[0], gs[1], gs[2], ls[0], ls[1], ls[2]);

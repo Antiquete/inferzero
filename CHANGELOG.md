@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A graphics driver that stands still no longer hangs the program silently.** When a call into the driver does not
+  return for 180 s, the program ends with an error that names the last kernel (exit code 3), where it waited for good.
+  `ARC_GPU_WAIT_S` sets another limit.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
   against the engine's, without a model: its products on XMX in f16, 8 rows at a time. Nothing in the engine changes.
 - **`pp_kit ink` runs on Alchemist and the Arc 140T too**, with the DP4a kernels their experts use, at 128 and 256

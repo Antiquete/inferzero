@@ -917,6 +917,7 @@ inline void Engine::tpo_loop() {
   TpComm& c = *tp_;
   zrt::cur = &o.dev;
   zrt::tp_guarded = true;
+  gpufail::call_watched = false;  // (wait_idle has a limit)
   for (;;) {
     TpOverlap::Job j;
     bool skip;
@@ -1811,6 +1812,7 @@ class TpEngine {
   void loop(int r, std::shared_ptr<Life> life) {
     zrt::cur = zrt::devs[r];
     zrt::tp_guarded = true;
+    gpufail::call_watched = false;  // (wait_done gives up on this thread by itself)
     for (;;) {
       std::function<void(int)> job;
       {

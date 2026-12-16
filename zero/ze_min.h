@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include "../src/platform.h"  // (windows.h on Windows; the libraries' loading, plat::dl_*)
 #include "../src/gpu_fail.h"  // (gpu_fatal, the hang marker: docs/gpu-failsafe.md)
+#include "../src/driver_watch.h"  // (a call into the driver that never returns)
 
 typedef uint32_t ze_result_t;
 #define ZE_RESULT_SUCCESS 0u
@@ -329,6 +330,7 @@ inline const char* ze_result_text(uint32_t r) {
 }
 #define ZE_CHECK(x)                                                  \
   do {                                                               \
+    const gpufail::DriverCall in_;                                   \
     const ze_result_t r_ = (x);                                      \
     if (r_ != ZE_RESULT_SUCCESS) ze_fail(r_, __FILE__, __LINE__, #x); \
   } while (0)

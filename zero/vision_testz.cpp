@@ -33,6 +33,7 @@
 #include "audio_gemma4a.h"
 #include "vision_gemma4v.h"
 #include "vision_qwen3vl.h"
+#include "encoder_bytes.h"
 #include "../src/audio.h"
 #include "../src/tokenizer.h"
 #include <cmath>
@@ -340,6 +341,9 @@ int main(int argc, char** argv) {
       else if (a == "--inline") in_text = true;
       else if (a == "--no-image") no_image = true;
     }
+    // (the encoders' room, as the server keeps it: without it the expert cache took that memory, a 1,980-token picture
+    //  went past Windows' budget on two simulated GPUs, and the driver stood still: src/driver_watch.h)
+    eo.stream_reserve = encoder_gpu_bytes(GgufFile(argv[1]).get_str("general.architecture", ""), GgufFile(argv[2]), 0);
     std::unique_ptr<TpEngine> tp;
     std::unique_ptr<PpEngine> pp;
     std::unique_ptr<Engine> one;

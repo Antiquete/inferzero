@@ -891,18 +891,7 @@ static size_t encoder_reserve(const std::string& model, const std::string& mmpro
   if (mp.empty()) return 0;
   try {
     const GgufFile m(model), g(mp);
-    const std::string arch = m.get_str("general.architecture", "");
-    size_t b = 0;
-    // (qwen4exp: Qwen4-35B-A3B and Flash Next read images too. Without it their reserve was 0, the expert cache took
-    //  the room, and the first image request put the encoder past Windows' budget: generation 11 -> 2.8 tok/s, and
-    //  after a saved conversation was switched in, a GPU hang in moe_gateup_q on the laptop's 125H, 2026-12-04)
-    if ((arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp") && VisionQwen3VL::usable(g))
-      b += VisionQwen3VL::gpu_bytes(g, img_max > 0 ? img_max : 2048);
-    if (arch == "gemma4") {
-      if (g.get_str("clip.vision.projector_type", "") == "gemma4v") b += VisionGemma4V::gpu_bytes(g, img_max > 0 ? img_max : 1120);
-      if (g.get_str("clip.audio.projector_type", "") == "gemma4a") b += AudioGemma4A::gpu_bytes(g);
-    }
-    return b ? b + ((size_t)64 << 20) : 0;  // (+ kernels and slack)
+    return encoder_gpu_bytes(m.get_str("general.architecture", ""), g, img_max);
   } catch (const std::exception&) {
     return 0;
   }

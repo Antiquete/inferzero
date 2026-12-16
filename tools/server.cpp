@@ -31,6 +31,7 @@
 #include "../zero/vision_gemma4v.h"
 #include "../zero/audio_gemma4a.h"
 #include "../zero/vision_qwen3vl.h"
+#include "../zero/encoder_bytes.h"
 #include "../src/http.h"
 #include "../src/draft_guard.h"  // (--mtp: a slot drafts only while that is faster)
 #include "../src/full_speed.h"
