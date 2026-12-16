@@ -8,13 +8,16 @@
 //         activation (situ) costs, as it is and with native_exp
 //   attn  the fast mode's sparse attention (QSA): attn_q8 (the engine's) against its XMX sums and against attn_fx with
 //         the mask (zero/kernels/attn_fxq.cl), on masks shaped like the model's
+//   iattn Inkling 2's prompt attention: ink_attn_pt (the engine's) against flash attention on f16 DPAS
+//         (zero/kernels/ink_attn_x.cl), its keys and values by 2D reads, packed, or always in L1 (a ceiling)
 //   vit   the image encoders' product and attention: the engine's kernels against the XMX ones (zero/kernels/vit_x.cl)
-//         with plain and packed operands. The one part that runs on 8-lane XMX too (Alchemist, the Arc 140T)
-// usage: pp_kit [gdn|moe|ink|attn|vit|all]   from the repository's (or the package's) root: it reads
+//         with plain and packed operands. This part runs on 8-lane XMX too (Alchemist, the Arc 140T), and so do the
+//         DP4a forms of ink
+// usage: pp_kit [gdn|moe|ink|iattn|attn|vit|all]   from the repository's (or the package's) root: it reads
 // zero/kernels and bench
 // env: PK_T (tokens of the DeltaNet's chunk, 8192), PK_ITERS (timed passes, 12), PK_EMU=1 (no XMX: DPAS emulated, the
 //      check alone means anything), PK_SG16=1 (the kernels of a GPU without 8-lane sub-groups),
-//      PK_SG8=1 (with PK_EMU: vit at 8 lanes)
+//      PK_SG8=1 (with PK_EMU: vit and ink as on 8-lane XMX)
 #include "../src/clrt.h"
 #include <algorithm>
 #include <cmath>
@@ -204,13 +207,15 @@ static bool gdn_part(ClRt& cl, bool emu) {
 
 #include "pp_kit_moe.h"
 #include "pp_kit_ink.h"
+#include "pp_kit_iattn.h"
 #include "pp_kit_attn.h"
 #include "pp_kit_vit.h"
 
 int main(int argc, char** argv) {
   const std::string what = argc > 1 ? argv[1] : "all";
-  if (what != "gdn" && what != "moe" && what != "ink" && what != "attn" && what != "vit" && what != "all") {
-    printf("usage: pp_kit [gdn|moe|ink|attn|vit|all]\n"
+  if (what != "gdn" && what != "moe" && what != "ink" && what != "iattn" && what != "attn" && what != "vit" &&
+      what != "all") {
+    printf("usage: pp_kit [gdn|moe|ink|iattn|attn|vit|all]\n"
            "It takes the first Intel GPU; ZE_AFFINITY_MASK=N takes another (a number with no GPU ends in a crash of "
            "the driver)\n");
     return 2;
@@ -227,7 +232,7 @@ int main(int argc, char** argv) {
   // (DPAS at 16 lanes: the B-series and Xe3. Where 8-lane sub-groups exist, it takes those: other kernels)
   const bool xmx = strstr(ext, "cl_intel_subgroup_matrix_multiply_accumulate"), xmx16 = xmx && least >= 16;
   const bool emu = env("PK_EMU", 0) != 0;
-  if (!xmx16 && !emu && (!xmx || (what != "vit" && what != "all"))) {
+  if (!xmx16 && !emu && (!xmx || (what != "vit" && what != "ink" && what != "all"))) {
     printf("this GPU has no %sXMX: nothing to measure here (PK_EMU=1: the checks alone)\n", xmx ? "16-lane " : "");
     return 0;
   }
@@ -236,7 +241,8 @@ int main(int argc, char** argv) {
   const bool all = what == "all" && (xmx16 || emu);
   if (what == "gdn" || all) ok = gdn_part(cl, emu) && ok;
   if (what == "moe" || all) ok = moe_part(cl, emu) && ok;
-  if (what == "ink" || all) ok = ink_part(cl, emu) && ok;
+  if (what == "ink" || what == "all") ok = ink_part(cl, emu, emu ? env("PK_SG8", 0) != 0 : !xmx16) && ok;
+  if (what == "iattn" || all) ok = iattn_part(cl, emu) && ok;
   if (what == "attn" || all) ok = attn_part(cl, emu) && ok;
   if (what == "vit" || what == "all") ok = vit_part(cl, emu, emu ? env("PK_SG8", 0) != 0 : !xmx16) && ok;
   printf("\npp_kit: %s\n", ok ? "done, every check ok" : "done, SOMETHING FAILED, see above");

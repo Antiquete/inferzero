@@ -2,7 +2,8 @@
 // take, with 128 and 256 registers, and what the up pass's activation costs. A part of that file.
 #pragma once
 
-static bool ink_part(ClRt& cl, bool emu) {
+// (dp4a_only: a GPU with 8-lane XMX. gemm.cl has no XMX tile for it, and its experts run on DP4a)
+static bool ink_part(ClRt& cl, bool emu, bool dp4a_only) {
   // one of the engine's two groups of 64 experts over a 4,096-token chunk: 8 of 128 experts a token, so 16,384 slots;
   // the counts as uneven as Qwen4's above (their sum is about the same)
   const int G = 64, T = 4096, F = 1152, E = 2304, Fp = 1280;
@@ -143,9 +144,11 @@ static bool ink_part(ClRt& cl, bool emu) {
       // (the reference: DP4a; the native activation is held against the exact one)
       cl_kernel r = p == Gate ? gate : build(t.qt, p == UpSituNative ? UpSitu : p, false, true);
       const std::vector<float> ref = output(gate, r, p, bwh);
-      for (bool g256 : {false, true, false}) form(t, p, true, g256, bwh, gate, ref);  // (128 again: the card's drift)
-      if (p == Gate || p == UpSitu || p == Down)  // (DP4a too: on a B70 it beat XMX in some gates, #122)
+      if (!dp4a_only)  // (128 again: the card's drift)
+        for (bool g256 : {false, true, false}) form(t, p, true, g256, bwh, gate, ref);
+      if (dp4a_only || p == Gate || p == UpSitu || p == Down)  // (on a B70 it beat XMX in some gates, #122)
         for (bool g256 : {true, false}) form(t, p, false, g256, bwh, gate, ref);
+      if (dp4a_only) form(t, p, false, true, bwh, gate, ref);
     }
     clReleaseMemObject(bwh);
   }
