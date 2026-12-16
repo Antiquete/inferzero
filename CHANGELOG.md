@@ -20,6 +20,10 @@
   - Without the switch, and on GPUs without XMX, nothing changes.
 - **Their attention has an XMX form of its own: `ARC_VIT_ATTN_XMX=1`** (off by default), for every Qwen image and audio
   encoder and Gemma 4's image encoder, the dense models' included. The same check, and the same fallback.
+- **`pp_kit vit` times both without a model or a picture**, against the kernels in use today. It also runs on Alchemist
+  and the Arc 140T.
+- **The packages now hold `vision_testz`**, which times an image encoder on a picture: `vision_testz model.gguf
+  mmproj.gguf picture.png`, with `ARC_PROF=1` per kernel.
 - `ARC_VGDEFS`, `ARC_VCG`, `ARC_VWGY`, `ARC_ARDEFS` and `ARC_ARSG`, old test switches of the Qwen encoders, are gone. So
   are `ARC_INK_ATTN_PS`, `ARC_INK_ATTN_QB`, `ARC_INK_ATTN_QB_ROWS` and `ARC_INK_ATTN_QB_QPS`: two test forms of Inkling
   2's prompt attention that were slower than the default.

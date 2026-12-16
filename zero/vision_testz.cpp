@@ -99,6 +99,9 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
   eng.profile = getenv("ARC_PROF") != nullptr;
   emb = vis.encode(im, n_tok, gw, gh);  // (the second run: kernels built)
   printf("image %dx%d -> %d tokens (%d x %d), GPU encoder %.1f ms\n", im.w, im.h, n_tok, gw, gh, vis.encode_ms);
+  uint64_t fnv = 1469598103934665603ull;  // (two builds or switches with equal rows print the same)
+  for (size_t i = 0; i < emb.size() * 4; ++i) fnv = (fnv ^ ((const uint8_t*)emb.data())[i]) * 1099511628211ull;
+  printf("rows' hash %016llx\n", (unsigned long long)fnv);
   if (eng.profile) {
     std::vector<std::pair<double, std::string>> rows;
     double total = 0;

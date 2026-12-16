@@ -4,6 +4,8 @@
 // [512, 1024): nothing overflows, and values down to 1 / 8,000,000 of it keep f16's 11 bits. Not bit-identical to
 // vit_gemm_f16 (f32 inputs, one fma after another): KL-checked.
 // -DVX_LANES=16 (the B-series, Xe2 / Xe3 iGPUs, the Max) or 8 (Alchemist, the 140T): the sub-group its DPAS takes.
+// -DVX_PACKED (the engine's form): the weights, K and V lie as the DPAS reads them, so an operand is one block read;
+// without it they are gathered from plain rows, with the same result (bench/pp_kit.cpp times both).
 // -DTILE_EMU: the DPAS emulated with shuffles (gemm/tile.h.cl, put in front), for tests on GPUs without XMX.
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #ifndef VX_LANES
@@ -23,6 +25,8 @@ typedef short8 vx_a;
 typedef int8 vx_a;
 #define vx_mad tile_f16_sg8
 #endif
+// a DPAS's B operand in one read: 8 pairs of values for each of VX_LANES columns
+#define VX_B(p) as_int8(intel_sub_group_block_read8((__global const uint*)(p)))
 
 // Rows r0 .. of A [][lda] (K values each) as f16 into P, in blocks of 8 rows x 16 values (a DPAS operand is one block
 // read), and each row's scale back to its size into rs. Rows from M_valid on are zeros. A sub-group a row.
@@ -50,6 +54,7 @@ __kernel void vit_pack_x(__global const float* A, int lda, int K, int M_valid, _
 
 // C[m][c_off + n] (+)= sum_k A[m][k] * W[n][k] for rows m < M_valid, from vit_pack_x's P and rs. Lane = column; VX_TM
 // rows a sub-group, the sub-groups of a work-group share the weight columns through L1. K a multiple of 16.
+// VX_PACKED: W [N / VX_LANES][K / 16][8 pairs][VX_LANES columns][2] (Engine::f16_weight).
 // grid (N, rows / VX_TM), local (a multiple of VX_LANES, WGY)
 __attribute__((intel_reqd_sub_group_size(VX_LANES)))
 __kernel void vit_gemm_x(__global const half* P, __global const float* rs, __global const half* W, int K,
@@ -58,10 +63,16 @@ __kernel void vit_gemm_x(__global const half* P, __global const float* rs, __glo
   float8 s[VX_NA];
 #pragma unroll
   for (int i = 0; i < VX_NA; ++i) s[i] = (float8)(0.0f);
+#ifndef VX_PACKED
   __global const int* w = (__global const int*)(W + (size_t)n * K);
+#endif
   __global const half* p = P + (size_t)m0 * K;
   for (int k = 0; k < K; k += 16) {
+#ifdef VX_PACKED
+    const int8 b = VX_B(W + (size_t)n0 * K + (size_t)k * VX_LANES);
+#else
     const int8 b = vload8(0, w + k / 2);
+#endif
 #pragma unroll
     for (int i = 0; i < VX_NA; ++i) {
       __global const half* pi = p + (size_t)i * 8 * K + k * 8;
@@ -96,6 +107,7 @@ __kernel void vit_gemm_x(__global const half* P, __global const float* rs, __glo
 // l holds keys 2l and 2l + 1 and P's operand needs no shuffle. Every row sees every key (no mask).
 // -DHD: the head's dims, 64 or 72 (the last group of dims then runs over the row's end: the buffers hold 64 bytes past
 // the last row, and what lies past a row's dims is masked out of q).
+// VX_PACKED: each span of 16 rows of k and v as vit_attn_pack left it.
 // q, k, v [nh][Mp][HD]; out[m][h * HD + d]. grid (ceil(n / (8 NT)) * NT * VX_LANES, nh), local (NT * VX_LANES, 1)
 #ifdef HD
 #define VA_QG ((HD + 15) / 16)                    // 16-dim groups of q and k
@@ -119,6 +131,63 @@ inline float8 va_sum8(float8 v) {
 #define VA_MAX8 va_max8
 #define VA_SUM8 va_sum8
 #endif
+
+// vit_attn_x's keys and values laid out for its DPAS, in place: a span's 16 rows take the same bytes after as before.
+//   k  [16-dim group][VA_SK][8 pairs of dims][VX_LANES keys]; HD % 16 == 8: the last group has 4 pairs
+//   v  [group of VX_LANES dims][8 pairs of keys][VX_LANES dims]; HD 72 at 16 lanes: the last group is 8 dims wide
+// Rows from n on take the last valid row's values, as the unpacked form reads them.
+// grid (ceil(n / 16) * VX_LANES, nh), local (VX_LANES, 1)
+__attribute__((intel_reqd_sub_group_size(VX_LANES)))
+__kernel void vit_attn_pack(__global half* k, __global half* v, int n, int Mp) {
+  const int lane = get_sub_group_local_id(), j0 = 16 * (int)get_group_id(0);
+  const size_t head = (size_t)get_group_id(1) * Mp * HD;
+  __global half* ks = k + head + (size_t)j0 * HD;
+  __global half* vs = v + head + (size_t)j0 * HD;
+  uint8 x[VA_SK][VA_QG];
+#pragma unroll
+  for (int e = 0; e < VA_SK; ++e) {
+    __global const uint* kr = (__global const uint*)(k + head + (size_t)min(j0 + VA_SK * lane + e, n - 1) * HD);
+#pragma unroll
+    for (int g = 0; g < HD / 16; ++g) x[e][g] = vload8(0, kr + 8 * g);
+#if HD % 16 == 8
+    x[e][HD / 16] = (uint8)(vload4(0, kr + 8 * (HD / 16)), (uint4)(0));
+#endif
+  }
+  uint w[VA_OG][8];
+#pragma unroll
+  for (int c = 0; c < 8; ++c) {
+    __global const half* a = v + head + (size_t)min(j0 + 2 * c, n - 1) * HD;
+    __global const half* b = v + head + (size_t)min(j0 + 2 * c + 1, n - 1) * HD;
+#pragma unroll
+    for (int i = 0; i < HD / VX_LANES; ++i)
+      w[i][c] = (uint)VA_BR(a + VX_LANES * i) | (uint)VA_BR(b + VX_LANES * i) << 16;
+#if HD % VX_LANES != 0  // (72 dims at 16 lanes: the last 8 of two rows side by side)
+    const int d = HD / VX_LANES * VX_LANES + (lane & 7);
+    w[HD / VX_LANES][c] = (uint)as_ushort(a[d]) | (uint)as_ushort(b[d]) << 16;
+#endif
+  }
+  // (every row is read before one is written over)
+  sub_group_barrier(CLK_GLOBAL_MEM_FENCE);
+#pragma unroll
+  for (int e = 0; e < VA_SK; ++e) {
+#pragma unroll
+    for (int g = 0; g < HD / 16; ++g)
+      intel_sub_group_block_write8((__global uint*)(ks + 256 * g + 16 * VX_LANES * e), x[e][g]);
+#if HD % 16 == 8
+    intel_sub_group_block_write4((__global uint*)(ks + 256 * (HD / 16) + 8 * VX_LANES * e), x[e][HD / 16].lo);
+#endif
+  }
+#pragma unroll
+  for (int i = 0; i < HD / VX_LANES; ++i)
+    intel_sub_group_block_write8((__global uint*)(vs + 16 * VX_LANES * i), vload8(0, w[i]));
+#if HD % VX_LANES != 0
+  // (a write of 16 lanes holds two pairs of keys, 8 dims each)
+  uint h[4];
+#pragma unroll
+  for (int c = 0; c < 4; ++c) h[c] = lane < 8 ? w[HD / VX_LANES][2 * c] : w[HD / VX_LANES][2 * c + 1];
+  intel_sub_group_block_write4((__global uint*)(vs + 16 * (HD / VX_LANES * VX_LANES)), vload4(0, h));
+#endif
+}
 
 __attribute__((intel_reqd_sub_group_size(VX_LANES)))
 __kernel void vit_attn_x(__global const half* q, __global const half* k, __global const half* v, int n, int Mp, int nh,
@@ -162,13 +231,24 @@ __kernel void vit_attn_x(__global const half* q, __global const half* k, __globa
 #pragma unroll
     for (int e = 0; e < VA_SK; ++e) {
       const int key = j0 + VA_SK * lane + e;
-      __global const int* kr = (__global const int*)(kh + (size_t)min(key, n - 1) * HD);
       float8 x = (float8)(0.0f);
+#ifdef VX_PACKED
+      __global const half* ks = kh + (size_t)j0 * HD;
+#pragma unroll
+      for (int g = 0; g < HD / 16; ++g) x = vx_mad(qa[g], VX_B(ks + 256 * g + 16 * VX_LANES * e), x);
+#if HD % 16 == 8
+      const uint4 kl = intel_sub_group_block_read4(
+          (__global const uint*)(ks + 256 * (HD / 16) + 8 * VX_LANES * e));
+      x = vx_mad(qa[HD / 16], (int8)(as_int4(kl), (int4)(0)), x);
+#endif
+#else
+      __global const int* kr = (__global const int*)(kh + (size_t)min(key, n - 1) * HD);
 #pragma unroll
       for (int g = 0; g < HD / 16; ++g) x = vx_mad(qa[g], vload8(0, kr + 8 * g), x);
 #if HD % 16 == 8
       x = vx_mad(qa[HD / 16], (int8)(vload4(0, kr + 8 * (HD / 16)), (int4)(0)), x);
 #endif
+#endif  // VX_PACKED
       s[e] = key < n ? x : (float8)(-INFINITY);
     }
     // the softmax's step: the rows' running maxima, and what they grew by folded into the sums so far
@@ -193,7 +273,7 @@ __kernel void vit_attn_x(__global const half* q, __global const half* k, __globa
 #endif
     // V's rows, two keys a word (keys past n - 1: the last row's values, whose P is 0). At 8 lanes a row's first 64
     // dims in one read; at 16 the span's V rows would not fit 128 registers, so they are read a group of dims at a time
-#if VX_LANES == 8
+#if VX_LANES == 8 && !defined(VX_PACKED)
     uint vw[VA_OG][8];
 #pragma unroll
     for (int c = 0; c < 16; ++c) {
@@ -208,7 +288,21 @@ __kernel void vit_attn_x(__global const half* q, __global const half* k, __globa
 #endif
 #pragma unroll
     for (int i = 0; i < VA_OG; ++i) {
-#if VX_LANES == 8
+#ifdef VX_PACKED
+      __global const half* vs = vh + (size_t)j0 * HD + 16 * VX_LANES * i;
+#if HD % VX_LANES != 0
+      int8 b;
+      if (i == HD / VX_LANES) {  // (8 dims: two pairs of keys a read, the second moved to the lanes that hold them)
+        const uint4 y = intel_sub_group_block_read4((__global const uint*)vs);
+        const uint4 z = intel_sub_group_shuffle(y, lane | 8);
+        b = as_int8((uint8)(y.s0, z.s0, y.s1, z.s1, y.s2, z.s2, y.s3, z.s3));
+      } else {
+        b = VX_B(vs);
+      }
+#else
+      const int8 b = VX_B(vs);
+#endif
+#elif VX_LANES == 8
       const int8 b = as_int8(vload8(0, vw[i]));
 #else
       uint w[8];

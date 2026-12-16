@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the encoders' attention on the shared layer, with an XMX form (`ARC_VIT_ATTN_XMX=1`, opt-in), and packed
+  operands for both XMX forms** (`zero/gemm/strategies/vit_attn.h`, `zero/kernels/vit_x.cl`; Core Ultra 5 125H, the DPAS
+  emulated: no speed here)
+  - Before: each encoder launched `vit_attn_rows` itself, f32 multiply-adds on every GPU. The XMX product gathered its
+    weights from 16 plain rows.
+  - After: one strategy plans it. The XMX form takes 8 query rows a sub-group, the scores and P . V as f16 DPAS, 16 or 8
+    lanes. `vit_attn_pack`, one more launch a layer, first lays K and V out in place in the DPAS's order; the products'
+    weights are laid out at load. Every operand is then one block read.
+  - Off, the encoder's rows are the same bits as before (Qwen3.5 9B and 4B, heads of 72 and 64 dims, a 300-token picture).
+  - Packed against plain operands: the same bits, for the products and for the attention, at 16 and at 8 lanes, on the
+    same two encoders.
+  - The attention's XMX form against `vit_attn_rows`: within 5.7e-4 of a row's size on random rows. What it does to a
+    model's answers is not measured: the emulated form is too slow for that on the laptop.
+  - Compiled for the B-series (ocloc 26.40), the reads in the attention's code: 135 to 83 at 64 dims, 168 to 101 at 72.
+    No spills at the registers the engine takes.
+  - Memory: none more. The packing writes over K and V, and the weights keep their size.
+  - The cards' speed: `pp_kit vit`, not run on one yet.
 - **2026-12-16, gate / up of IQ2_S, IQ2_XS, IQ1_S and the other types of layout 100 at 128 registers on the B-series,
   every MoE model** (`zero/gemm/kind_defaults.h` `moe_tiles_spill_ok`), the same bits (the register file only):
   - Before: 128 for Inkling 2 alone; the other models' tiles went to 256, because they spill at 128.

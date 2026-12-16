@@ -3,8 +3,9 @@
 // head, q scaled by the model's factor; f32 sums and softmax. The caller describes it (gemm::VitAttnIn), plan_vit_attn
 // picks the form, run_vit_attn runs it; before, each encoder launched vit_attn_rows itself. Its forms:
 //   vit_attn_rows (ops_vit.cl): f32 fma, a query row a lane, every GPU; bit for bit as before
-//   vit_attn_x (vit_x.cl): 8 query rows a sub-group, the scores and P . V as f16 DPAS, at the GPU's 16 or 8 lanes. Not
-//   bit-identical: P is rounded to f16 and the sums run in another order
+//   vit_attn_x (vit_x.cl): 8 query rows a sub-group, the scores and P . V as f16 DPAS, at the GPU's 16 or 8 lanes, over
+//   k and v that vit_attn_pack first laid out in place for it. Not bit-identical: P is rounded to f16 and the sums run
+//   in another order
 // (Whisper has an engine of its own, zero/whisper_engine.h, and launches vit_attn_rows there)
 
 // ARC_VIT_ATTN_XMX: 1 on, 0 off, unset the GPU kind's default (GpuDefaults::vit_attn_xmx); 2 the DPAS emulated, on any
@@ -35,8 +36,13 @@ void run_vit_attn(const char* name, const gemm::VitAttnIn& a, const gemm::VitAtt
   if (f.lanes) {
     // (128 registers hold it at 16 lanes, 256 at 8: no spills with ocloc 26.40)
     const bool emu = vit_attn_xmx_mode() == 2;
-    k = kernel("vitx", std::string(f.lanes == 8 || emu ? "-cl-intel-256-GRF-per-thread" : "") +
-                           (emu ? " -DTILE_EMU" : "") + " -DVX_LANES=" + std::to_string(f.lanes) + hd, "vit_attn_x");
+    const std::string o = std::string(f.lanes == 8 || emu ? "-cl-intel-256-GRF-per-thread" : "") +
+                          (emu ? " -DTILE_EMU" : "") + " -DVX_PACKED -DVX_LANES=" + std::to_string(f.lanes) + hd;
+    cl_kernel kp = kernel("vitx", o, "vit_attn_pack");
+    set_args(kp, 0, a.k, a.v, n, mp);
+    size_t gp[2] = {(size_t)(n + 15) / 16 * f.lanes, (size_t)nh}, lp[2] = {(size_t)f.lanes, 1};
+    run(name, kp, 2, gp, lp);
+    k = kernel("vitx", o, "vit_attn_x");
   } else {
     // (tiles of 4 keys, or of 8 where the encoder asks for them)
     k = kernel("ops", "-DVIT -cl-intel-256-GRF-per-thread" + hd + (a.keys == 8 ? " -DFT=8" : ""), "vit_attn_rows");

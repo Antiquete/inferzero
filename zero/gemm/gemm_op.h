@@ -163,7 +163,8 @@ struct F32Params {
 struct F16In {
   cl_mem A = nullptr;  // the f32 input rows and their stride
   int lda = 0;
-  cl_mem w = nullptr;  // the f16 rows [N][K]
+  cl_mem w = nullptr;  // the f16 rows [N][K], or laid out for vit_gemm_x (Engine::f16_weight says which)
+  bool packed = false;
   int K = 0, N = 0;
   cl_mem C = nullptr;  // the output, its row stride and the first column written
   int ldc = 0, c_off = 0;
@@ -178,7 +179,8 @@ struct F16Params {
 
 // The encoders' attention (zero/gemm/strategies/vit_attn.h): out[m][h * hd + d] over n rows that all see each other
 struct VitAttnIn {
-  cl_mem q = nullptr, k = nullptr, v = nullptr;  // f16 [nh][Mp][hd], q scaled; 64 bytes of room past the last row
+  // f16 [nh][Mp][hd], q scaled; 64 bytes of room past the last row. The XMX form rewrites k and v in place
+  cl_mem q = nullptr, k = nullptr, v = nullptr;
   cl_mem out = nullptr;                          // f32
   int n = 0, Mp = 0, nh = 0, hd = 64;            // the valid and the padded rows, the heads and their dims
   int keys = 4;                                  // vit_attn_rows's keys a softmax step: 4 or 8

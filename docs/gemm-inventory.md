@@ -1103,6 +1103,7 @@ the models' own paths and the switches added since. Each with its fate from the 
 | the encoders (vision, audio, speech) | `ARC_VIT_F32` | registry row |
 | the encoders (vision, audio, speech) | `ARC_VIT_Q2` | registry row |
 | the encoders (vision, audio, speech) | `ARC_VIT_XMX` | catalog default per kind |
+| the encoders (vision, audio, speech) | `ARC_VIT_ATTN_XMX` | catalog default per kind |
 | the encoders (vision, audio, speech) | `ARC_WH_ARSG` | catalog + tuner |
 | the encoders (vision, audio, speech) | `ARC_WH_FT` | catalog + tuner |
 | the encoders (vision, audio, speech) | `ARC_WH_GEMV` | retire |
