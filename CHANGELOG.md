@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **The image and audio encoders can use a card's XMX units, a switch to measure: `ARC_VIT_XMX=1`** (off by default).
+  It concerns the encoders whose weights stay in f16: Qwen4, the Qwen3.6 35B, Flash Next and Gemma 4. The dense Qwen
+  models' image encoder already runs on XMX. The switch works on the B-series, the iGPUs with XMX and Alchemist.
+  - The output is not bit for bit the same. The engine compares the new form with the old one before its first use and
+    keeps the old one if they differ.
+  - Without the switch, and on GPUs without XMX, nothing changes.
+- `ARC_VGDEFS`, `ARC_VCG` and `ARC_VWGY`, old test switches of the Qwen image encoder, are gone.
+
 ## 2026-12-16: released as 2026.12.16.03
 
 - **Long prompts are a little faster on the B-series: `ARC_GDN_AHEAD` is on by default** for the Qwen3.5 / 3.6 / 3.8

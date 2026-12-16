@@ -392,9 +392,7 @@ ARC_TP_STAGE_PRE	multi-GPU	no	docs	registry row
 ARC_TP_SUM	multi-GPU	no	kind	registry row
 ARC_TP_TIMEOUT	the failsafe	no	kind	stays: the failsafe
 ARC_TP_WEIGHTS	multi-GPU	no	docs	registry row
-ARC_VCG	the prompt GEMMs	yes	docs	retire
 ARC_VCVARS	the kernels' build and cache	no	userdoc	stays: a user option
-ARC_VGDEFS	the prompt GEMMs	yes	docs	retire
 ARC_VIS_CTX	tests	no	none	stays hidden: test / log / profile
 ARC_VIS_EMB	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_LM	tests	no	userdoc	stays: a documented diagnostic
@@ -403,7 +401,8 @@ ARC_VIS_STATE	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_TEXT	tests	no	none	stays hidden: test / log / profile
 ARC_VIT_F32	the encoders (vision, audio, speech)	yes	docs	registry row
 ARC_VIT_Q2	the encoders (vision, audio, speech)	yes	docs	registry row
-ARC_VWGY	the prompt GEMMs	yes	docs	retire
+ARC_VIT_XMX	the encoders (vision, audio, speech)	yes	docs	opt-in (GPUs with XMX): each kind to measure, then its default (KindEntry::vit_xmx)
+ARC_VIT_XMX_LANES	the encoders (vision, audio, speech)	yes	none	stays hidden: test / log / profile
 ARC_W8_MINS	the prompt GEMMs	yes	docs	registry row
 ARC_W8_PARTIAL_GB	the prompt GEMMs	yes	sweep,kind	registry row
 ARC_W8_RESIDENT	the prompt GEMMs	yes	kind	registry row

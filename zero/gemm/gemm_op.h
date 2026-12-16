@@ -43,7 +43,7 @@ enum class Route : int {
   ExpertTile,   // layer_moe, GSQ experts (not moe_std): moe.cl moe_gateup / moe_down over the tiles
   ExpertCpu,    // xcpu_run: expert-cache misses computed by the CPU (ARC_XCPU)
   F32,          // gemv_bf16 / gemv_f32 / hc_gemm_f32 / ink_mm_f32
-  VitF16,       // the vision / audio encoders: ops_vit.cl vit_gemm_f16 on f16 rows
+  VitF16,       // the vision / audio encoders on f16 rows: ops_vit.cl vit_gemm_f16, vit_x.cl vit_gemm_x (XMX)
   // (the attention routes, gemm::AttnRoute's: zero/gemm/attn_plan.h, the Qwen models' attention)
   AttnQ8,       // attn_q8 (ops_attn.cl, DP4a; with Flash Next / Qwen4's sparse masks -DQSA)
   AttnQ8x,      // attn_q8 with attn_x.cl in front: its int8 dot products as DPAS (16-lane XMX)
@@ -156,6 +156,24 @@ struct F32Params {
   int nb = 1;          // hc_gemm_f32: output columns a work-item (-DHCF_NB, ARC_HCF_NB)
 };
 
+// The f16 strategy's product (design 3.3 `f16_encoder`; zero/gemm/strategies/f16.h), the vision and audio encoders':
+// C[m][c_off + n] (+)= A[m][0..K) . w[n] for the n valid of M padded rows, f32 in and out, the file's f16 weights
+struct F16In {
+  cl_mem A = nullptr;  // the f32 input rows and their stride
+  int lda = 0;
+  cl_mem w = nullptr;  // the f16 rows [N][K]
+  int K = 0, N = 0;
+  cl_mem C = nullptr;  // the output, its row stride and the first column written
+  int ldc = 0, c_off = 0;
+  bool acc = false;    // added to C
+  int M = 0, n = 0;    // the padded rows (a multiple of 16) and the valid ones
+};
+struct F16Params {
+  int lanes = 0;        // 0 vit_gemm_f16; 16 / 8 vit_gemm_x with sub-groups of that many lanes
+  int rows = 16;        // rows a sub-group
+  int wgy = 8;          // row tiles a work-group, halved until it divides theirs
+};
+
 // A MoE layer's experts over one chunk (design-qwen4 item 3, ExpertTiles; zero/gemm/strategies/expert.h): the
 // routes of gate / up and of the down projection, and what their kernels are built with and launched over. Planned
 // once a layer by plan_experts with today's rules (layer_moe's before), so the route functions only read them
@@ -211,6 +229,7 @@ struct Plan {
   GemvMtParams mt;
   TileParams tile;
   F32Params f32;
+  F16Params f16;
   ExpertParams ex;
 };
 
@@ -258,6 +277,7 @@ struct GemmOp {
   void (*body)(void*) = nullptr; // Experts / F32 / F16: today's code for the product, unchanged (Phase 1)
   void* ctx = nullptr;           // its captures
   const F32In* f32 = nullptr;    // F32 on the f32 strategy (no body): its operands
+  const F16In* f16 = nullptr;    // F16 (the f16 strategy): its operands
   const Plan* plan = nullptr;    // Experts: the layer's plan (plan_experts), for the check mode's line
   const std::source_location* from = nullptr;  // the model file's line (ARC_GEMM_PLAN)
 };
