@@ -311,7 +311,6 @@ struct GpuDefaults {
   bool moe_rg_xmx = false, moe_rg_fold = false, hc_w8 = false, hc_upmix = false, hc_cnorm = false;  // (KindEntry's)
   int gdn_ahead = 0;       // (KindEntry::gdn_ahead)
   bool vit_xmx = false, vit_attn_xmx = false;  // (KindEntry's)
-  bool vit_plain = false;                     // (defaults_for)
   // a two-pass model's long chunks' gate / up through decode + GEMM (expert.h q2gemm): Xe-LPG and
   // the 140T since 2026-12-08 (#127, with hc_w8 and vb: +10.9 % precise pp4096), Alchemist since 2026-12-10 (an A770,
   // #125, pp4096 A B B A: +12.6 %; with hc_w8 +18.7 %), the B-series since 2026-12-16 (a B580, #123: +2.8 %)
@@ -411,9 +410,6 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.hc_cnorm = e.hc_cnorm;
   d.gdn_ahead = e.gdn_ahead;
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
-  // (vit_gemm_x over the weights' plain rows: on a 140T 7.5 TFLOPS against 5.9 packed, pp_kit vit, #127, 2026-12-16;
-  //  a B580 33.2 packed, 32.0 plain. Alchemist has 8 lanes too, not measured)
-  d.vit_plain = k == Kind::XeLPGPlus;
   // (Xe-LPG, 2026-12-08: the laptop's 125H, Qwen4 UD-IQ4_XS precise mode pp4096 A B B A 238.4 -> 279.2 tok/s, its
   //  IQ4_XS gate / up 4,913 -> 1,808 ms plus 676 ms of decode_w8, KL against f32 as moe_rg's; the 140T too, #127.
   //  Alchemist since 2026-12-10: an A770, #125, driver 9175, Qwen4 35B-A3B UD-IQ4_XS precise pp4096 A B B A

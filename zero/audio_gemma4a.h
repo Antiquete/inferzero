@@ -72,7 +72,6 @@ class AudioGemma4A : public GemmaAudioEncoder {
   Engine& e_;
   struct FW {
     cl_mem w = nullptr;
-    bool packed = false;  // (f16 laid out for XMX: Engine::f16_weight)
     int N = 0, K = 0;
   };
   struct CW {
@@ -106,7 +105,7 @@ class AudioGemma4A : public GemmaAudioEncoder {
   cl_mem f32(const std::string& name) { return f32(host(name)); }
   FW f16(const std::vector<float>& v, int N, int K) {
     FW w;
-    w.w = e_.f16_weight(v, N, K, w.packed);
+    w.w = e_.f16_weight(v);
     w.N = N;
     w.K = K;
     return w;
@@ -405,7 +404,7 @@ class AudioGemma4A : public GemmaAudioEncoder {
       zlog::eprintf("inferzero: the audio encoder (Gemma 4): %s\n", e_.f16_path_name().c_str());
     }
     gemm::F16In a;
-    a.A = A, a.lda = lda, a.w = w.w, a.packed = w.packed, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
+    a.A = A, a.lda = lda, a.w = w.w, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
     a.acc = false, a.M = M, a.n = n;
     e_.linear_f16("a4_gemm", a);  // (the shared layer's f16 strategy, zero/gemm/strategies/f16.h)
   }

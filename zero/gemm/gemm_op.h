@@ -163,8 +163,7 @@ struct F32Params {
 struct F16In {
   cl_mem A = nullptr;  // the f32 input rows and their stride
   int lda = 0;
-  cl_mem w = nullptr;  // the f16 rows [N][K], or laid out for vit_gemm_x (Engine::f16_weight says which)
-  bool packed = false;
+  cl_mem w = nullptr;  // the f16 rows [N][K]
   int K = 0, N = 0;
   cl_mem C = nullptr;  // the output, its row stride and the first column written
   int ldc = 0, c_off = 0;
@@ -173,7 +172,6 @@ struct F16In {
 };
 struct F16Params {
   int lanes = 0;        // 0 vit_gemm_f16; 16 / 8 vit_gemm_x with sub-groups of that many lanes
-  bool packed = false;  // vit_gemm_x over weights laid out for its DPAS (false: the plain rows; the same bits)
   int rows = 16;        // rows a sub-group
   int wgy = 8;          // row tiles a work-group, halved until it divides theirs
 };

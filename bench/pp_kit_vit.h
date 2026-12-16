@@ -1,9 +1,8 @@
 // bench/pp_kit.cpp's fifth part: the image encoders' two costly kernels, one launch of each on made-up rows. The f16
-// product of a layer (vit_gemm_f16 against vit_gemm_x) and its attention (vit_attn_rows against vit_attn_x), the XMX
-// kernels with plain and with packed operands, 128 and 256 registers. On 16 and on 8 lanes. A part of that file.
+// product of a layer (vit_gemm_f16 against vit_gemm_x) and its attention (vit_attn_rows against vit_attn_x, with plain
+// and with packed keys and values), 128 and 256 registers. On 16 and on 8 lanes. A part of that file.
 #pragma once
 #include "../src/quants.h"
-#include "../zero/gemm/pack_f16.h"
 
 static bool vit_part(ClRt& cl, bool emu, bool sg8) {
   const int L = sg8 ? 8 : 16, iters = emu ? 1 : env("PK_ITERS", 12);
@@ -86,9 +85,7 @@ static bool vit_part(ClRt& cl, bool emu, bool sg8) {
     std::vector<float> A((size_t)M * K);
     for (auto& x : A) x = nd(rng);
     const std::vector<uint16_t> W = halves((size_t)N * K, 0.03f);
-    std::vector<uint16_t> Wp(W.size());
-    gemm::pack_f16(Wp.data(), N, K, L, [&](size_t i) { return W[i]; });
-    cl_mem a = buffer(A), w[2] = {buffer(W), buffer(Wp)};
+    cl_mem a = buffer(A), w = buffer(W);
     cl_mem p = cl.buffer(CL_MEM_READ_WRITE, (size_t)M * K * 2), rs = cl.buffer(CL_MEM_READ_WRITE, (size_t)M * 4);
     cl_mem c = cl.buffer(CL_MEM_READ_WRITE, (size_t)M * N * 4);
     printf("\n== an image encoder's product, %d rows x %d x %d (the rows' rounding to f16 counted):\n", M, K, N);
@@ -97,6 +94,7 @@ static bool vit_part(ClRt& cl, bool emu, bool sg8) {
     const std::vector<float> minus((size_t)M * N, -1.0f);
     const int few = 5;  // (a product of a few rows: the same kernels, the rows after them not written)
     for (const Form& f : forms) {
+      if (f.packed) continue;
       cl_kernel k = build(f, "", f.x ? "vit_gemm_x" : "vit_gemm_f16");
       {
         cl_mem c5 = buffer(minus);
@@ -105,10 +103,10 @@ static bool vit_part(ClRt& cl, bool emu, bool sg8) {
           cl_kernel kp = build(f, "", "vit_pack_x");
           set_args(kp, 0, a, K, K, few, p, rs);
           l5.push_back({"pack", kp, 2, {128, (size_t)rows / 8}, {128, 1}});
-          set_args(k, 0, p, rs, w[f.packed], K, c5, N, 0, 0, few);
+          set_args(k, 0, p, rs, w, K, c5, N, 0, 0, few);
           l5.push_back({"gemm", k, 2, {(size_t)N, 1}, {16, 1}});
         } else {
-          set_args(k, 0, a, K, w[0], K, c5, N, 0, 0, few);
+          set_args(k, 0, a, K, w, K, c5, N, 0, 0, few);
           l5.push_back({"gemm", k, 2, {(size_t)N, 1}, {16, 1}});
         }
         timed(l5);
@@ -125,10 +123,10 @@ static bool vit_part(ClRt& cl, bool emu, bool sg8) {
         cl_kernel kp = build(f, "", "vit_pack_x");
         set_args(kp, 0, a, K, K, M, p, rs);
         ls.push_back({"pack", kp, 2, {128, (size_t)M / 8}, {128, 1}});
-        set_args(k, 0, p, rs, w[f.packed], K, c, N, 0, 0, M);
+        set_args(k, 0, p, rs, w, K, c, N, 0, 0, M);
         ls.push_back({"gemm", k, 2, {(size_t)N, (size_t)M / rows}, {16, (size_t)std::min(8, M / rows)}});
       } else {
-        set_args(k, 0, a, K, w[0], K, c, N, 0, 0, M);
+        set_args(k, 0, a, K, w, K, c, N, 0, 0, M);
         ls.push_back({"gemm", k, 2, {(size_t)N, (size_t)M / 16}, {16, 8}});
       }
       timed(ls);
@@ -138,7 +136,7 @@ static bool vit_part(ClRt& cl, bool emu, bool sg8) {
       for (int i = 0; i < iters; ++i) ms.push_back(timed(ls));
       line(f, ms, 2.0 * M * K * N, cl.spill_bytes(k), v);
     }
-    for (cl_mem m : {a, w[0], w[1], p, rs, c}) clReleaseMemObject(m);
+    for (cl_mem m : {a, w, p, rs, c}) clReleaseMemObject(m);
   }
 
   // ---- the attention: 16 heads, every patch sees every patch

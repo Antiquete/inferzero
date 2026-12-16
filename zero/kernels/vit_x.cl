@@ -4,7 +4,7 @@
 // [512, 1024): nothing overflows, and values down to 1 / 8,000,000 of it keep f16's 11 bits. Not bit-identical to
 // vit_gemm_f16 (f32 inputs, one fma after another): KL-checked.
 // -DVX_LANES=16 (the B-series, Xe2 / Xe3 iGPUs, the Max) or 8 (Alchemist, the 140T): the sub-group its DPAS takes.
-// -DVX_PACKED (the engine's form): the weights, K and V lie as the DPAS reads them, so an operand is one block read;
+// -DVX_PACKED (the engine's form): the attention's K and V lie as the DPAS reads them, so an operand is one block read;
 // without it they are gathered from plain rows, with the same result (bench/pp_kit.cpp times both).
 // -DTILE_EMU: the DPAS emulated with shuffles (gemm/tile.h.cl, put in front), for tests on GPUs without XMX.
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
@@ -54,7 +54,6 @@ __kernel void vit_pack_x(__global const float* A, int lda, int K, int M_valid, _
 
 // C[m][c_off + n] (+)= sum_k A[m][k] * W[n][k] for rows m < M_valid, from vit_pack_x's P and rs. Lane = column; VX_TM
 // rows a sub-group, the sub-groups of a work-group share the weight columns through L1. K a multiple of 16.
-// VX_PACKED: W [N / VX_LANES][K / 16][8 pairs][VX_LANES columns][2] (Engine::f16_weight).
 // grid (N, rows / VX_TM), local (a multiple of VX_LANES, WGY)
 __attribute__((intel_reqd_sub_group_size(VX_LANES)))
 __kernel void vit_gemm_x(__global const half* P, __global const float* rs, __global const half* W, int K,
@@ -63,16 +62,10 @@ __kernel void vit_gemm_x(__global const half* P, __global const float* rs, __glo
   float8 s[VX_NA];
 #pragma unroll
   for (int i = 0; i < VX_NA; ++i) s[i] = (float8)(0.0f);
-#ifndef VX_PACKED
   __global const int* w = (__global const int*)(W + (size_t)n * K);
-#endif
   __global const half* p = P + (size_t)m0 * K;
   for (int k = 0; k < K; k += 16) {
-#ifdef VX_PACKED
-    const int8 b = VX_B(W + (size_t)n0 * K + (size_t)k * VX_LANES);
-#else
     const int8 b = vload8(0, w + k / 2);
-#endif
 #pragma unroll
     for (int i = 0; i < VX_NA; ++i) {
       __global const half* pi = p + (size_t)i * 8 * K + k * 8;
