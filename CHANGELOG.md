@@ -8,6 +8,9 @@
 - **More experts on a discrete card, for models that don't fit in it.** The automatic expert cache left room on the card
   for a buffer that is in the computer's RAM. A 122B model over four B50s now keeps 51 % of its experts on the cards,
   39 % before. Integrated GPUs are as before. `ARC_XSTAGE_VRAM=1` is the old size (catduckgnaf, #212).
+- **A RAM size for experts set by hand (`--expert-ram-gb`, `ARC_XRAM_GB`) is held to what Windows allows in a layer
+  split too.** With `--split layer` every GPU maps the whole size, but it was checked as for one GPU, so a load could run
+  out of memory. Two A770s with 64 GB of RAM asked for 18 GiB each and now get 7.5 (lact-lab, #218).
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
