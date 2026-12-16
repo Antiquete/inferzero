@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **DeepSeek-V4.1 chats in its own format.** Until now the server wrote its prompts with Qwen's chat markers, which the
+  model does not know. Now messages, tools, tool results and thinking go in as DeepSeek's own encoding writes them, and
+  its answers are split into reasoning, text and tool calls.
+  - `reasoning_effort` takes `low`, `medium`, `high` (the default), `max`, or a number from 1 to 100. Thinking off works
+    as for the other models.
+  - Not yet: pictures (refused with a message), several conversations at once (`--slots`), and holding a tool call to
+    its schema while it is written.
+  - Experimental, and marked so in the model list: the format has only run on a tiny test model so far.
 - **Inkling 2 reads prompts faster on Meteor Lake, and on Arrow Lake without XMX units**: on a Core Ultra 5 125H, a
   2,048-token prompt goes from 245-276 to 290-300 tok/s. Two small steps of every layer now use the GPU's registers better. The
   output is the same bit for bit.

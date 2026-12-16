@@ -22,6 +22,7 @@
 #include "../src/chat.h"
 #include "../src/chat_gemma4.h"
 #include "../src/chat_inkling.h"  // (Inkling 2)
+#include "../src/chat_deepseek.h"  // (DeepSeek-V4.1)
 #include "../src/chat_jinja.h"
 #include "../src/image.h"
 #include "../src/audio.h"
@@ -57,6 +58,7 @@
 #include "../src/crash_log.h"  // (a crash names its stack in the log)
 #include "../src/server_log.h"  // (the log file by default, logs/server.log)
 static const char* qwen4_note();  // (server_catalog.h: Qwen4-35B-A3B's note in the model lists)
+static const char* ds41_note();   // (DeepSeek-V4.1's)
 #include <atomic>
 #include <condition_variable>
 #include <chrono>
@@ -327,15 +329,18 @@ class Server {
       // <|content_model_end_sampling|> (the end-of-generation token); the reasoning is a <|content_thinking|> message
       ink_ = true;
       im_start_ = tok_.token("<|message_model|>");
-      ink_user_ = tok_.token("<|message_user|>");
+      user_tok_ = tok_.token("<|message_user|>");
       const int tid = tok_.token("<|content_model_end_sampling|>");
       if (tid >= 0) stop_ids_.push_back(tid);
       think_close_ = "<|content_text|>";  // (the answer has begun: a text message)
+    } else if (e.hp.ds41) {
+      // DeepSeek-V4.1: its own format (src/chat_deepseek.h); the answer ends with the end-of-sentence token
+      ds41_ = true;
+      im_start_ = tok_.token(deepseek::kAssistant);
+      user_tok_ = tok_.token(deepseek::kUser);
+      const int tid = tok_.token(deepseek::kEos);
+      if (tid >= 0) stop_ids_.push_back(tid);
     } else {
-      if (e.hp.ds41)
-        LOG_WRN("DeepSeek-V4.1: the server does not write this model's chat format yet: chats go in with Qwen's "
-                "markers, which it does not know, so expect poor answers. /v1/completions with a prompt of your own is "
-                "not affected\n");
       im_start_ = tok_.token("<|im_start|>");
       for (const char* s : {"<|im_end|>", "<|endoftext|>"}) {
         const int tid = tok_.token(s);
@@ -408,7 +413,7 @@ class Server {
     std::string prompt;
     try {
       const Json msgs = defuse_contents(body["messages"]);
-      prompt = render_prompt(gemma_ ? gemma_history(msgs) : msgs, body["tools"], chat_options(body), body);
+      prompt = render_prompt(gemma_ ? gemma_history(msgs) : msgs, prompt_tools(body), chat_options(body), body);
     } catch (const std::exception&) {
       return -1;
     }
@@ -445,6 +450,7 @@ class Server {
                  eng_.hp.n_vocab, eng_.hp.n_embd);
       set_modalities(m, has_vision(), has_audio());
       if (eng_.hp.qwen4) m.set("note", qwen4_note());  // (as --list-models says it)
+      if (ds41_) m.set("note", ds41_note());
       Json d = Json::array();
       d.push(m);
       Json r = Json::object();
@@ -554,7 +560,8 @@ class Server {
   Tokenizer& tok_;
   std::string model_id_, webui_;
   bool q38_ = false, gemma_ = false, ink_ = false;  // (ink_: Inkling 2, src/chat_inkling.h)
-  int ink_user_ = -1;  // (Inkling 2: <|message_user|>)
+  bool ds41_ = false;  // (DeepSeek-V4.1, src/chat_deepseek.h)
+  int user_tok_ = -1;  // (Inkling 2, DeepSeek-V4.1: the token that opens a user message)
   bool rings_ = false;  // (ring caches, no recurrent state: a prefix is reused by rewind(), not snapshots)
 
  public:
@@ -691,9 +698,10 @@ class Server {
   // end of the system prompt (the start of the second turn; Gemma's first turn follows <bos>): every conversation of
   // a client (Pi: its system prompt and tool list, ~4K tokens) shares it
   size_t system_end(const std::vector<int>& P) const {
-    if (ink_) {  // (Inkling 2: the tool list, the system messages and the effort message come before the first user one)
+    // (Inkling 2, DeepSeek-V4.1: the tool list, the system messages and the effort come before the first user message)
+    if (ink_ || ds41_) {
       for (size_t i = 0; i < P.size(); ++i)
-        if (P[i] == ink_user_) return i;
+        if (P[i] == user_tok_) return i;
       return 0;
     }
     size_t i0 = 0;
@@ -946,17 +954,32 @@ class Server {
     co.preserve_thinking = can_preserve_ && kw["preserve_thinking"].as_bool(default_preserve_);
     return co;
   }
+  // the token that opens a tool call in this model's format; -1: it is not one token there
+  int call_token() const {
+    const std::vector<int> o = tok_.encode(gemma_ ? "<|tool_call>" : ink_ ? "<|content_invoke_tool_json|>"
+                                           : ds41_ ? deepseek::kDsml : "<tool_call>", true);
+    return o.size() == 1 ? o[0] : -1;
+  }
+  // The tools a chat request's prompt holds, for the answer and for count_tokens alike: none for a JSON answer, nor
+  // with tool_choice "none" where no single token opens a call (with one they stay, and that token is never drawn)
+  Json prompt_tools(const Json& body) const {
+    const std::string format = body["response_format"]["type"].str();
+    if (format == "json_object" || format == "json_schema") return Json();
+    if (body["tool_choice"].str() == "none" && call_token() < 0) return Json();
+    return body["tools"];
+  }
   // The prompt text of a chat request in this model's format, for the answer and for count_tokens alike. messages:
   // Gemma's after gemma_history
   std::string render_prompt(const Json& messages, const Json& tools, const ChatOptions& co, const Json& body) const {
     if (jinja_) return jinja_->render(messages, tools, true, co.enable_thinking);
-    if (!ink_) return render_qwen(messages, tools, co);
-    // (Inkling 2: its effort message; thinking off is effort 0 ("none"), else the request's reasoning_effort, a name or
-    //  a number, and none given the template's default 0.9. A name the format does not know is a 400, as there)
+    if (!ink_ && !ds41_) return render_qwen(messages, tools, co);
+    // (the request's reasoning_effort, a name or a number; none given: the format's default. A name the format does not
+    //  know is a 400. Thinking off is Inkling 2's effort 0 ("none"), a closed <think> for DeepSeek-V4.1)
     const bool top = !body["reasoning_effort"].is_null();
     const Json& re = top ? body["reasoning_effort"] : body["chat_template_kwargs"]["reasoning_effort"];
-    const bool given = re.is_number() || (re.is_string() && !re.as_string().empty());
-    return inkling::render(messages, tools, !co.enable_thinking ? Json("none") : given ? re : Json());
+    const Json effort = re.is_number() || (re.is_string() && !re.as_string().empty()) ? re : Json();
+    if (ds41_) return deepseek::render(messages, tools, co.enable_thinking, effort);
+    return inkling::render(messages, tools, co.enable_thinking ? effort : Json("none"));
   }
  private:
 
@@ -1997,6 +2020,7 @@ static int server_main(int argc, char** argv) {
       set_window(j, cur->eng->ctx, 0, cur->eng->hp.n_vocab, cur->eng->hp.n_embd);
       set_modalities(j, cur->srv->has_vision(), cur->srv->has_audio());
       if (cur->eng->hp.qwen4) j.set("note", qwen4_note());
+      if (cur->eng->hp.ds41) j.set("note", ds41_note());
       sizes[cur->alias] = cur->srv->model_bytes_;
       d2.push(j);
       for (const Json& e : d.items()) d2.push(e);
