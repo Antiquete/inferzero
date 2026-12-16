@@ -362,6 +362,12 @@ static void print_grf_names(Engine& e, const std::vector<std::pair<double, std::
 }
 // ARC_LAUNCH_STATS: the generated tokens' host waits and the immediate list's cuts by cause, per token (zrt::Why,
 // zero/clrt.h; docs/design-step-waits.md step 0). Segments per token: the cuts, each ending a run of kernels
+// (ARC_LAUNCH_STATS=2: the longest chain of launches that wait for each other, src/dep_steps.h)
+static void print_dep_steps(uint64_t before, double n) {
+  if (zrt::dep_stats)
+    printf("dependent steps: %.0f per token (the launches that read or write what an earlier one wrote, the longest "
+           "chain)\n", (double)(zrt::dep_steps.count() - before) / n);
+}
 static void print_step_waits(const std::vector<zrt::WhySnap>& before, int n) {
   std::vector<zrt::WhySnap> d = zrt::why_snap();
   for (zrt::WhySnap& r : d)
@@ -2569,6 +2575,7 @@ static int run_main(int argc, char** argv) {
     }
     const uint64_t b0 = eng.rd_bytes;
     std::vector<double> step_ms;
+    const uint64_t ds0 = zrt::dep_steps.count();
     const uint64_t ln0 = zrt::launch_n, lt0 = zrt::launch_ns, sa0 = zrt::setarg_ns, sy0 = zrt::sync_n;
     const uint64_t ab0 = gemm::act_bytes_n.load();
     const std::vector<zrt::WhySnap> why0 = zrt::why_snap();
@@ -2593,6 +2600,7 @@ static int run_main(int argc, char** argv) {
       if (zrt::launch_stats)  // (the planned products' activation bytes a token, gemm_op.h act_bytes)
         printf("activation bytes: %.0f per token (the planned products)\n",
                (double)(gemm::act_bytes_n.load() - ab0) / n_gen);
+      print_dep_steps(ds0, n_gen);
       if (zrt::launch_stats) print_step_waits(why0, n_gen);
       if (prof_gen)  // (GPU idle per token: the plain step against its kernels' own times, from the profiled pass)
         printf("GPU idle per token: %.2f ms of a %.2f ms step (the plain tg%d above; its kernels %.2f ms in the profiled "
@@ -2838,6 +2846,7 @@ static int run_main(int argc, char** argv) {
     std::vector<int> gen;
     int tok = tk[0].first;
     const uint64_t rb0 = eng.rd_bytes;
+    const uint64_t g_ds0 = zrt::dep_steps.count();
     const uint64_t g_ln0 = zrt::launch_n, g_lt0 = zrt::launch_ns, g_sa0 = zrt::setarg_ns, g_sy0 = zrt::sync_n;  // (ARC_LAUNCH_STATS)
     const std::vector<zrt::WhySnap> g_why0 = zrt::why_snap();
     auto t1 = std::chrono::steady_clock::now();
@@ -2913,6 +2922,7 @@ static int run_main(int argc, char** argv) {
              (double)(zrt::launch_n - g_ln0) / ng, (double)(zrt::sync_n - g_sy0) / ng, (zrt::launch_ns - g_lt0) / 1e6 / ng,
              (zrt::setarg_ns - g_sa0) / 1e6 / ng,
              (zrt::launch_ns - g_lt0 + zrt::setarg_ns - g_sa0) / 1e3 / std::max<uint64_t>(1, zrt::launch_n - g_ln0));
+      print_dep_steps(g_ds0, ng);
       print_step_waits(g_why0, (int)gen.size());
     }
     if (!eng.expert_stats().empty()) printf("%s\n", eng.expert_stats().c_str());

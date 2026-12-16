@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`ARC_LAUNCH_STATS=2` with `runz` also prints a token's dependent steps**: the longest chain of launches that wait
+  for each other's results, beside the number of launches. Nothing changes without it.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
   against the engine's, without a model: its products on XMX in f16, 8 rows at a time. Nothing in the engine changes.
 - **`pp_kit ink` runs on Alchemist and the Arc 140T too**, with the DP4a kernels their experts use, at 128 and 256
