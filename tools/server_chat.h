@@ -158,7 +158,8 @@
     // endless reasoning: the 35B once circled "Let's run." for 7,000 tokens without closing </think>); the answer and
     // its tool calls keep the request's value (0: code is not penalized for reusing its tokens). Inkling 2 as well:
     // asked for three names from a 30.5K-token document at temperature 0.7, its reasoning circled them to 2,500 tokens
-    // 3 of 4 times without it, 1 of 4 with it (llama.cpp's CPU path the same at Q4_K_XL: the model's, not the engine's)
+    // 3 of 4 times without it on an A770, with it 0 of 4 there and 1 of 4 on a Pro B60 (#210; llama.cpp's CPU path
+    // circles too: the model's, not the engine's)
     const float think_pp = !gemma_ && !body["presence_penalty"].is_number() ? 1.5f : sp.presence_penalty;
     if (body["frequency_penalty"].is_number()) sp.frequency_penalty = (float)body["frequency_penalty"].as_number();
     if (body["repeat_penalty"].is_number()) sp.repeat_penalty = (float)body["repeat_penalty"].as_number();
