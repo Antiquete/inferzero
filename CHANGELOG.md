@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-16: released as 2026.12.16.05
+## Unreleased
 
 - **The image and audio encoders can use a card's XMX units, a switch to measure: `ARC_VIT_XMX=1`** (off by default).
   It concerns the encoders whose weights stay in f16: Qwen4, the Qwen3.6 35B, Flash Next and Gemma 4. The dense Qwen
