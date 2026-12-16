@@ -123,6 +123,25 @@ static void segment_order() {
   CHECK(!o.back(0, true, false, false));
 }
 
+// A pool with some slots held by fills in flight, and a layer's call of `wanted` distinct experts, `hits` of them
+// cached: whether every miss finds a slot, after the commit if commit_fills_first asks for one (or never: old)
+static bool slots_suffice(bool prompt, int slots, int held, int wanted, int hits, bool old) {
+  if (!old && commit_fills_first(prompt, held > 0, held, slots, (size_t)wanted)) held = 0;
+  return slots - held - hits >= wanted - hits;
+}
+static void fills_in_flight() {
+  // issue #214: 512 slots for one layer's 512 experts, 20 held, 504 wanted, 484 of them cached
+  CHECK(!slots_suffice(true, 512, 20, 504, 484, true));
+  CHECK(slots_suffice(true, 512, 20, 504, 484, false));
+  for (bool prompt : {false, true})
+    for (int held = 0; held <= 512; ++held)
+      for (int wanted = 1; wanted <= 512; ++wanted) CHECK(slots_suffice(prompt, 512, held, wanted, 0, false));
+  CHECK(commit_fills_first(true, 1, 0, 512, 10));    // (a prompt: those of other pools too)
+  CHECK(!commit_fills_first(false, 31, 20, 512, 10));  // (a token or a few rows that fit: left to fill_commit_at)
+  CHECK(!commit_fills_first(false, 31, 0, 512, 512));
+  CHECK(!commit_fills_first(true, 0, 0, 512, 512));
+}
+
 int main() {
   segment_order();
   // Qwen3.8 Flash Next (512 experts, 48 MoE layers + the MTP layer without experts), the type mix of
@@ -168,6 +187,7 @@ int main() {
     CHECK(P.n[1] == std::min((int)(m1 / 1507328), std::max(256, (int)((double)bytes * m1 / all / 1507328))));
     CHECK(xpools::min_bytes(two, 256) == (1409024ull + 1507328) * 256);
   }
+  fills_in_flight();
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;
 }

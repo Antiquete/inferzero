@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed: a prompt failed with "expert cache: no free slot", and so did every retry** (issue #214). It hit mixture of
+  experts models whose GPU cache has room for only about one layer of experts of some size. Experts being copied in the
+  background while the CPU computes them (`ARC_XCPU`) kept their slots until the next single token. A prompt now takes
+  them over first.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),

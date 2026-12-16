@@ -166,6 +166,16 @@ struct SegmentOrder {
   }
 };
 
+// Whether the background fills in flight (XCache::fill) are committed before a layer takes its slots (issue #214).
+// Their slots are out of the LRU list until then, and only one-token steps commit them: a pool of one layer's experts
+// then had no slot left for a prompt that used nearly all of them, and no retry could free one. A prompt always commits
+// them, so their experts count as cached too. Fewer rows only where the rest of the pool cannot hold their experts:
+// otherwise the commit by token and layer (fill_commit_at) keeps the CPU's share the same run to run.
+// pending: batches in flight; held: this pool's slots in them; wanted: the call's experts, at most
+inline bool commit_fills_first(bool prompt, size_t pending, int held, int slots, size_t wanted) {
+  return pending > 0 && (prompt || (held > 0 && (size_t)(slots - held) < wanted));
+}
+
 #ifndef XCACHE_POOLS_ONLY
 #include "expert_store.h"
 #include <system_error>
@@ -902,6 +912,13 @@ struct XCache {
     for (const Fill& F : fills_) zrt::event_wait(F.done);  // (guarded, as fill_commit_at)
     fill_commit();
   }
+  // the pool's slots that batches in flight hold
+  int fill_held(const Pool& P) const {
+    int held = 0;
+    for (const Fill& F : fills_)
+      if (&pools[pool_of[F.layer]] == &P) held += (int)F.ent.size();
+    return held;
+  }
   // the finished batches' experts entered as cached (most recent), the compute list waiting on their events first
   void fill_commit() {
     while (!fills_.empty() && zeEventHostSynchronize(fills_.front().done, 0) == ZE_RESULT_SUCCESS)  // (timeout 0: a query)
@@ -1195,6 +1212,7 @@ struct XCache {
     // (complement mode: the earlier ensure()'s demotions into the tier first, so the thread's reads below find the same
     //  records every run: else one of X's experts evicted there entered the tier, or not, by the time the thread read)
     settle_imm();
+    fill_drain();  // (a prompt's, as in ensure(): X's pending experts are cached, their slots back in the list)
     Pool& P = pools[pool_of[X]];
     const int cur = last_l;
     // (with the current layer in the same pool, X keeps to P.n - NE slots: the current layer's next chunks need up
@@ -1513,6 +1531,8 @@ struct XCache {
       pf_wait_[l % 2] = -1;
     }
     Pool& P = pools[pool_of[l]];
+    // (before the experts are looked up: one committed later would be read into a second slot)
+    if (commit_fills_first(prompt, fills_.size(), fill_held(P), P.n, std::min(n, (size_t)nloc()))) fill_drain();
     uint64_t* xa = xaddr + (size_t)l * NE;
     const int h = l % 2;
     static thread_local std::vector<uint8_t> seen;
