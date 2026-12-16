@@ -944,7 +944,7 @@
       for (int q : {100, 101})  // (the tile kernel has no layouts with mins)
         for (int acc : {0, 2}) {
           if ((cl_.sg8 && !moe_x8_env()) || mode != 0 || !xmx_check_moe()) continue;  // (DP4a on 8-lane GPUs: moe_gemm_kernel)
-          auto make = [&](int x) { return moe_gemm_kernel(q, x); };
+          auto make = [&](int x) { return moe_gemm_kernel(q, x, false, acc != 0); };  // (acc 0: the down's build)
           check(std::to_string(q) + "/moe" + (acc ? "/swiglu" : ""), make, [&](cl_kernel k) {
             int MM = M, NN = N, KK = K, ldc = N, ac = acc, e0 = 0, e1 = 2, um = acc ? 1 : 0, us = acc ? 0 : 1;
             set_args(k, 0, bq, bh, ba, bs, bb, bc, MM, NN, KK, ldc, ac, bt, bts, e0, e1, bm, um, bw, us);
