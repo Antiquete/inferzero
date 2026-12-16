@@ -27,6 +27,9 @@
     message that says why.
   - A request refused while it is translated (this one, or any other API format's) gets its error in that API's own
     format.
+- **Changed: a JSON answer format together with tools is refused** (400), in chat requests and every API translated into
+  them. Until now the tools were dropped without a word: a client that sends both gets an error where it got an answer.
+  Leave out the tools or the format, or set `tool_choice` to `none`.
 
 ## 2026-12-16: released as 2026.12.16.05
 

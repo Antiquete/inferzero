@@ -162,6 +162,16 @@ int main() {
     const std::string none = R"(,"tool_choice":{"type":"none"},"output_config":{"format":)" + fmt + "}}";
     expect(apic::to_chat("anthropic", Json::parse(m + tool + none), out, err),
            "anthropic: schema with tool_choice none");
+    // the chat request every API becomes: tools with a JSON format refused, unless no call is wanted
+    const auto both = [](const std::string& body) { return !apic::format_with_tools(Json::parse(body)).empty(); };
+    const std::string ct = R"({"tools":[{"type":"function","function":{"name":"f"}}])";
+    const std::string obj = R"(,"response_format":{"type":"json_object"})";
+    expect(both(ct + obj + "}") && both(ct + R"(,"response_format":{"type":"json_schema"}})"),
+           "chat: a JSON format with tools refused");
+    expect(both(ct + obj + R"(,"tool_choice":"required"})"), "chat: a JSON format with a forced tool refused");
+    expect(!both(ct + obj + R"(,"tool_choice":"none"})"), "chat: a JSON format with tool_choice none");
+    expect(!both(ct + "}") && !both(ct + R"(,"response_format":{"type":"text"}})"), "chat: tools alone, or plain text");
+    expect(!both(R"({"tools":[])" + obj + "}") && !both(R"({"tools":null)" + obj + "}"), "chat: no tools in the list");
     expect(apic::to_chat("anthropic", Json::parse(m + R"("output_config":{"effort":"low"}})"), out, err) &&
                out["response_format"].is_null(), "anthropic: output_config without a format");
     Json rsp = Json::parse(R"({"model":"m","instructions":"I","input":[{"role":"user","content":[{"type":"input_text","text":"a"}]},

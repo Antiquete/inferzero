@@ -93,7 +93,8 @@
     std::unique_ptr<jcon::Checker> jc;
     {
       const Json& rf = body["response_format"];
-      const std::string ty = rf["type"].str();
+      const std::string ty = rf["type"].str(), both = apic::format_with_tools(body);
+      if (!both.empty()) return rs.send(400, "application/json", err(both).dump());
       if (ty == "json_object") jc = std::make_unique<jcon::Checker>(Json::object(), true);
       else if (ty == "json_schema") {
         // (a keyword the answer could not be held to is refused, named with its path, not passed over: #144)

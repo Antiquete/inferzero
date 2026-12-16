@@ -153,6 +153,16 @@ inline Json schema_format(const std::string& name, const Json& schema) {
   return rf;
 }
 
+// Why a chat request cannot be answered as sent, "" when it can: an answer held to JSON cannot be a tool call, and
+// tools were dropped without a word before (2026-12-16; llama.cpp refuses it too). tool_choice "none" allows both
+inline std::string format_with_tools(const Json& chat) {
+  const std::string format = chat["response_format"]["type"].str();
+  if (format != "json_object" && format != "json_schema") return "";
+  if (!chat["tools"].size() || chat["tool_choice"].str() == "none") return "";
+  return "a JSON answer format cannot be used together with tools: leave out the tools or the format, or set "
+         "tool_choice to \"none\"";
+}
+
 // Ollama "options" (and the top-level fields both APIs share) into OpenAI sampling fields
 inline void ollama_options(const Json& in, Json& out) {
   const Json& o = in["options"];
@@ -320,12 +330,9 @@ inline bool to_chat(const std::string& kind, const Json& in, Json& out, std::str
         err = "output_config.format: only {\"type\": \"json_schema\", \"schema\": {...}} is supported";
         return false;
       }
-      // (a chat request with a JSON format gets no tools, server_chat.h: refused here, not dropped without a word)
-      if (in["tools"].size() && tc["type"].str() != "none") {
-        err = "output_config.format cannot be used together with tools (tool_choice \"none\" allows it)";
-        return false;
-      }
       out.set("response_format", schema_format("output", fmt["schema"]));
+      err = format_with_tools(out);  // (here as well as for the chat request, so count_tokens refuses it too)
+      if (!err.empty()) return false;
     }
   } else if (kind == "responses") {
     if (!in["instructions"].str().empty()) msgs.push(msg("system", Json(in["instructions"].str())));
