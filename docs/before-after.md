@@ -80,6 +80,18 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, two switches on by default where owners measured them** (`zero/gemm/kind_defaults.h`; release
+  2026.12.16.05, off / on / on / off, the logits equal each time):
+
+  | Switch, now on for | Card and file | 4K prompt, tok/s | 16K prompt, tok/s |
+  |---|---|---:|---:|
+  | `ARC_INK_SG=3`, the B-series and Alchemist | B70, Inkling 2 IQ4_NL (#122) | 2,051 -> 2,163 | not run |
+  | | A770, Inkling 2 (#125) | 1,293 -> 1,336 | not run |
+  | `ARC_MOE_Q2_GEMM=1`, the B-series | B580, Qwen4 GSQ-RCO IQ3_S, precise mode (#123) | 1,331 -> 1,368 | 1,248 -> 1,281 |
+
+  - `ARC_MOE_Q2_GEMM` does nothing for files whose gate / up are Q4_K or Q5_K: a B70 with Qwen4 UD-Q4_K_XL, unchanged.
+  - The other cards of each kind take the same defaults without a run of their own (the B50, the B60 for Inkling).
+  - Memory: none. `=0` brings the old form back.
 - **2026-12-16, two opt-in forms of Inkling 2's prompt attention removed: `ARC_INK_ATTN_PS` (keys in slices) and
   `ARC_INK_ATTN_QB` (query blocks)** (`zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Both were slower than the
   default on the laptop and missed the 98 % same-token limit at one length each (2026-12-01, below). Nothing else

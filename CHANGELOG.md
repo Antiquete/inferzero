@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Faster prompts by default on the B-series and the A770**, with the same output, measured by owners:
+  - Inkling 2 on both: `ARC_INK_SG=3` is the default now. A B70 went from 2,051 to 2,163 tokens/s on a 4K prompt, an
+    A770 from 1,293 to 1,336.
+  - Qwen4's precise mode on the B-series: `ARC_MOE_Q2_GEMM=1` is the default now. A B580 went from 1,331 to 1,368
+    tokens/s on a 4K prompt. It does nothing for files whose gate and up experts are Q4_K or Q5_K, such as UD-Q4_K_XL.
+  - `=0` turns either off.
 - **The image and audio encoders can use a card's XMX units, a switch to measure: `ARC_VIT_XMX=1`** (off by default).
   It concerns the encoders whose weights stay in f16: Qwen4, the Qwen3.6 35B, Flash Next and Gemma 4. The dense Qwen
   models' image encoder already runs on XMX. The switch works on the B-series, the iGPUs with XMX and Alchemist.
