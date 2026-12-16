@@ -939,11 +939,40 @@
   //  the driver moved to system memory after the load shows here and not at load. menaechus' B580, Inkling 2 Mini with
   //  ARC_GEMM_SHARED=1: decode_w8 / moe_gateup / moe_down 9-40x slower at pp512 with the same kernels and launches, no
   //  warning at load)
+  // (2026-12-16, #125: runz asks again after the generation, and the budget and use Windows gives are printed beside
+  //  the load's: an A770 whose load was fine read its experts slowly within the same run. Read before the checks,
+  //  whose own reads can bring a buffer back to the card)
   void placement_recheck(const char* when) {
     if (xplace_mode() < 3) return;
+    const PlacementMemory m = placement_memory(), &m0 = place_mem0_;
+    const double GiB = 1073741824.0;
+    if (m.ok && m0.ok)
+      zlog::eprintf("inferzero: ARC_XPLACE=3: GPU memory %s (after the load -> now): Windows budget %.2f -> %.2f GiB, "
+                    "in use %.2f -> %.2f GiB; RAM the GPU maps %.2f -> %.2f GiB; allocated by the engine %.2f -> %.2f "
+                    "GiB%s\n", when, m0.budget / GiB, m.budget / GiB, m0.use / GiB, m.use / GiB, m0.mapped / GiB,
+                    m.mapped / GiB, m0.engine / GiB, m.engine / GiB,
+                    m.budget < m.use ? "  <- over the budget" : m.budget < m0.budget ? "  <- a lower budget" : "");
+    else
+      zlog::eprintf("inferzero: ARC_XPLACE=3: GPU memory %s: no Windows budget for this GPU\n", when);
     zlog::eprintf("inferzero: ARC_XPLACE=3: the buffers' read rates %s\n", when);
     buffers_placement_check();
     xcache_placement_check();
+  }
+  // what Windows says of this GPU's memory: its budget and this process's use of it, the RAM the GPU maps for it, and
+  // what the engine allocated (ARC_XPLACE=3). ok false: no WDDM budget (Linux, an adapter not found)
+  struct PlacementMemory {
+    bool ok = false;
+    uint64_t budget = 0, use = 0, mapped = 0, engine = 0;
+  };
+  PlacementMemory place_mem0_;  // (after the load)
+  PlacementMemory placement_memory() const {
+    PlacementMemory m;
+    std::string name;
+    uint64_t mapped_budget = 0;
+    m.ok = zrt::video_budget_this(m.budget, m.use, name);
+    if (m.ok) zrt::video_budget_this(mapped_budget, m.mapped, name, true);
+    m.engine = zrt::D().device_bytes;
+    return m;
   }
   // expert cache statistics (empty without streaming)
   std::string expert_stats() const {  // (+ host times, see stream_layer)

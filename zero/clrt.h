@@ -1361,10 +1361,11 @@ inline bool video_budget(uint64_t& budget, uint64_t& usage, bool non_local = fal
 // device's LUID (a driver without the extension): the one Intel adapter with 1 GiB or more of memory of its own, if
 // there is only one (an iGPU's dedicated memory is a small carve-out); false otherwise, and on Linux
 // (2026-12-07, fix/xcache-budget, the Researcher's review)
-inline bool video_budget_this(uint64_t& budget, uint64_t& usage, std::string& name) {
+// non_local: the RAM the GPU maps instead, where WDDM moves a card's buffers to
+inline bool video_budget_this(uint64_t& budget, uint64_t& usage, std::string& name, bool non_local = false) {
   name.clear();
 #ifndef _WIN32
-  (void)budget, (void)usage;
+  (void)budget, (void)usage, (void)non_local;
   return false;
 #else
   uint8_t luid[8] = {};
@@ -1398,7 +1399,8 @@ inline bool video_budget_this(uint64_t& budget, uint64_t& usage, std::string& na
       const bool pick = have_luid ? memcmp(al, luid, 8) == 0 : card;
       DXGI_QUERY_VIDEO_MEMORY_INFO m{};
       if (pick && SUCCEEDED(a1->QueryInterface(__uuidof(IDXGIAdapter3), (void**)&a3))) {
-        if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &m))) {
+        const auto seg = non_local ? DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL : DXGI_MEMORY_SEGMENT_GROUP_LOCAL;
+        if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, seg, &m))) {
           budget = m.Budget;
           usage = m.CurrentUsage;
           char s[256] = "";
