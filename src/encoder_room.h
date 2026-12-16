@@ -1,6 +1,7 @@
 // Whether an image / audio encoder still fits the GPU before it is uploaded (docs/gpu-failsafe.md section 2). A load
 // keeps room for it (zero/encoder_bytes.h), but that is a plan: another program can take the room later, and an
-// upload past the card's memory slows the whole computer down or freezes it (a B580 on Linux, 2026-12-16).
+// upload past the card's memory can slow the whole computer down (a B580 on Linux froze with 11.78 of its
+// 11.93 GB in use, 2026-12-16; that this was the cause is likely, not proved).
 #pragma once
 #include <cstdint>
 #include <cstdio>

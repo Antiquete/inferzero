@@ -101,7 +101,7 @@ class VisionGemma4V : public GemmaImageEncoder {
   std::vector<float> encode(const ImageRGB& im, int& n_tok) override {
     int W, H;
     n_tok = plan(im.w, im.h, W, H);
-    e_.encoder_room(bytes_to_add((W / patch * (H / patch) + 127) / 128 * 128), "image");
+    e_.encoder_room(bytes_to_add((W / patch * (H / patch) + 127) / 128 * 128), "image", !loaded_);
     load();
     const ImageRGB r = img::resize_bicubic(im, W, H);
     const int px = W / patch, py = H / patch, N = px * py, E = n_embd, K0 = 3 * patch * patch;

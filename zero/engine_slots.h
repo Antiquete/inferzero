@@ -145,24 +145,41 @@
     static const bool on = !getenv("ARC_WDDM_BUDGET") || atoi(getenv("ARC_WDDM_BUDGET")) != 0;
     return on && !zrt::integrated() && zrt::video_budget_this(budget, usage, name) && budget > 0;
   }
-  // Before an encoder's upload on this thread's GPU: throws when `need` bytes do not fit the memory free now (the
-  // server answers with the message). Only on a discrete card, whose free memory the system tells: Windows' budget for
-  // this process less what it uses, Sysman's figure on Linux (0 there is taken as not told).
-  static void encoder_room(size_t need, const char* what) {
-    if (!need) return;
-    // (ARC_GPU_FAULT_TEST=noroom, a test: as on a full card, on any GPU)
+  // The GPU memory free now for this thread's discrete card, as the system tells it: Windows' budget for this process
+  // less what it uses, Sysman's figure on Linux (0 there is taken as not told); false: not told
+  static bool free_now(uint64_t& have) {
+    // (ARC_GPU_FAULT_TEST=noroom, a test: a full card, on any GPU)
     static const bool full = getenv("ARC_GPU_FAULT_TEST") && std::string(getenv("ARC_GPU_FAULT_TEST")) == "noroom";
-    if (full) throw std::runtime_error(encoder_room_error(need, 0, what));
-    if (zrt::integrated()) return;
-    uint64_t have = 0, all = 0;
+    have = 0;
+    if (full) return true;
+    if (zrt::integrated()) return false;
+    uint64_t all = 0;
 #ifdef _WIN32
     std::string name;
     uint64_t use = 0;
-    if (!wddm_budget(all, use, name)) return;
+    if (!wddm_budget(all, use, name)) return false;
     have = all > use ? all - use : 0;
+    return true;
 #else
-    if (!ze_sysman_mem(zrt::D().dev, have, all) || have == 0) return;
+    return ze_sysman_mem(zrt::D().dev, have, all) && have > 0;
 #endif
+  }
+  // Before an encoder puts `need` more bytes on this thread's GPU (first: its weights too). Short of room, the expert
+  // cache gives up slots, as it does for a launch out of memory; only if that is not enough it throws, and the server
+  // answers with the message
+  static void encoder_room(size_t need, const char* what, bool first) {
+    if (!need) return;
+    uint64_t have = 0;
+    const bool told = free_now(have);
+    if (first && told)
+      LOG_INF("inferzero: the %s encoder takes %.2f GiB of GPU memory, %.2f GiB are free\n", what, need / 1073741824.0,
+              have / 1073741824.0);
+    else if (first && !zrt::integrated())
+      LOG_INF("inferzero: the %s encoder takes %.2f GiB of GPU memory (the system does not tell how much is free)\n",
+              what, need / 1073741824.0);
+    if (!told) return;
+    for (int i = 0; have < need && i < 8 && zrt::oom_hook && zrt::oom_hook(); ++i)
+      if (!free_now(have)) return;
     const std::string e = encoder_room_error(need, have, what);
     if (!e.empty()) throw std::runtime_error(e);
   }

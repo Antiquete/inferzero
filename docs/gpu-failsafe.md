@@ -95,8 +95,10 @@ The limit (`ARC_GPU_WAIT_S`), as built (2026-11-23; the design above proposed 12
 - **An encoder that no longer fits** (2026-12-16, `src/encoder_room.h`): a load keeps room for the image / audio encoder,
   which is uploaded with the first picture or clip. Another program may have taken that room since. So before the
   upload, and before its buffers grow for a larger picture, its bytes are compared with the card's free memory:
-  Windows' budget less this process's use, Sysman's figure on Linux. Too little: the request ends with an error that
-  names both. Discrete cards only; no check where the system does not tell.
+  Windows' budget less this process's use, Sysman's figure on Linux. Too little: the expert cache gives up slots, up
+  to 1 GiB at a time and 8 times, as for a launch out of memory; still too little: the request ends with an error
+  that names both. The log says both figures at the first upload, or that the system does not tell: no check
+  then. Discrete cards only.
 - **The longest wait:** `ARC_WAIT_STATS=1` prints the run's longest single GPU wait at the end, to pick a default for
   iGPUs later.
 - **The last kernel launched:** each launch stores its kernel's name pointer in `gpufail::last_kernel`
@@ -253,8 +255,8 @@ The R3 hang was a case no sweep reached first: 20 tokens, shorter than one span.
 - `ARC_GPU_FAULT_TEST=hang`: `wait_for` acts as if the limit passed on the first wait of the first prompt. Expected: the message, the marker, exit code 3, and the next start refused.
 - `ARC_GPU_FAULT_TEST=lost`: the same path as a device lost (code 4).
 - `ARC_GPU_FAULT_TEST=stuck`: the first launch never returns; the watcher ends the process (code 3, the marker).
-- `ARC_GPU_FAULT_TEST=noroom`: an encoder finds no free memory. Expected: the message with both figures, nothing
-  uploaded, and a server that goes on answering requests without a picture.
+- `ARC_GPU_FAULT_TEST=noroom`: an encoder finds no free memory. Expected: the expert cache gives up
+  slots, then the message with both figures, nothing uploaded, and a server that goes on answering requests without a picture.
 - `gpu_guard` with a command that sleeps past `-TimeoutS` (no GPU at all): the kill, the marker, the refusal.
 - The results unchanged with the default limit on: `runz --dump-logits` the same before and after on the 4B, and the 27B's 4K prompt time the same within noise.
 
