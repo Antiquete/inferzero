@@ -152,7 +152,7 @@ Developer cuts them.
      `<|message_model|>NAME<|content_invoke_tool_json|>{"name":...,"args":{sorted}}`, and an assistant turn ends with
      `<|content_model_end_sampling|>`, token 200006, the end of generation. **There is no generation prompt:** the
      model writes its own `<|message_model|>`. `inkling::parse` turns the output back into reasoning, content and tool
-     calls. Images raise an error: the inkling2v projector isn't built.
+     calls. A picture is a message of its own, `<|content_image|>` and its rows (`zero/vision_inkling2.h`).
    - `tests/test_inkling_chat.cpp`: 12 splits worked from the regex by hand, the rendered prompts against the
      template worked by hand (turns, effort, tools, calls, the tool's name from its call), the parser.
    - Not yet: the server's use of it (the format's stop token, streaming the thinking and the calls). That goes with

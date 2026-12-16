@@ -146,6 +146,15 @@ int main() {
     check(none_yet && dc == "{\"name\":\"get\",\"ar", "OutputParser: an unfinished call becomes content at the end");
   }
 
+  // a picture is a message of its own, in the order of the content's parts
+  check(inkling::render(Json::parse(R"([{"role":"user","content":[{"type":"text","text":"A"},
+            {"type":"image_url","image_url":{"url":"data:,"}},{"type":"text","text":"B"}]}])"), Json()) ==
+            "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|>"
+            "<|message_user|><|content_text|>A<|end_message|>"
+            "<|message_user|><|content_image|><|unused_200054|><|end_message|>"
+            "<|message_user|><|content_text|>B<|end_message|>",
+        "render: text, a picture, text");
+
   if (fails) { std::printf("test_inkling_chat: %d failed\n", fails); return 1; }
   std::printf("test_inkling_chat: all passed\n");
   return 0;

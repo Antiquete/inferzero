@@ -32,7 +32,7 @@
 // usage: vision_testz model.gguf mmproj.gguf image.(png|jpg) [max_tokens] [--gpus N [--split layer]] [--inline]
 //                     [--ask "words"] [--steps N] [--compare]
 //        vision_testz model.gguf mmproj.gguf clip.(wav|mp3|...)
-// An Inkling 2 mmproj: the encoder alone, the files for tools/inkling2v_ref (the model given only has to load).
+// An Inkling 2 mmproj: the encoder, its files for tools/inkling2v_ref; ARC_VIS_LM with Inkling 2 itself: inkling_main.
 #include "engine.h"
 #include "mgpu/engine_pp.h"
 #include "mgpu/engine_tp.h"
@@ -43,6 +43,7 @@
 #include "vision_qwen3vl.h"
 #include "encoder_bytes.h"
 #include "../src/audio.h"
+#include "../src/chat_inkling.h"
 #include "../src/tokenizer.h"
 #include <cmath>
 #include <cstdio>
@@ -157,6 +158,20 @@ static void write_g4v(const std::string& image, const std::vector<float>& rows, 
   fwrite(px.px.data(), 1, px.px.size(), fp);
   fclose(fb);
   fclose(fp);
+}
+// for tools/ref_forward: <base>.bin the picture's rows (REF_EMB: header n_tok, n_out, the first row's position) and
+// <base>.ids the prompt and the steps' tokens
+static void write_ref(const std::string& base, const std::vector<float>& rows, int n_tok, int first,
+                      const std::vector<int>& ids) {
+  const int hd[3] = {n_tok, (int)(rows.size() / n_tok), first};
+  FILE* fb = fopen((base + ".bin").c_str(), "wb");
+  FILE* fi = fopen((base + ".ids").c_str(), "w");
+  if (!fb || !fi) throw std::runtime_error("cannot write " + base + ".*");
+  fwrite(hd, 4, 3, fb);
+  fwrite(rows.data(), 4, rows.size(), fb);
+  for (size_t j = 0; j < ids.size(); ++j) fprintf(fi, j ? ",%d" : "%d", ids[j]);  // (ref_forward's @file form)
+  fclose(fb);
+  fclose(fi);
 }
 // ARC_PROF=1: the GPU time per kernel
 static void print_profile(Engine& eng) {
@@ -338,17 +353,10 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
         ps[3 * j + 1] = img ? rp[3 * (j - t) + 1] : (int)j + sh;
         ps[3 * j + 2] = img ? rp[3 * (j - t) + 2] : (int)j + sh;
       }
-      const int hd[3] = {n_tok, eng.hp.n_embd, t};
-      FILE* fb = fopen((base + ".bin").c_str(), "wb");
-      FILE* fi = fopen((base + ".ids").c_str(), "w");
+      write_ref(base, emb, n_tok, t, ids);
       FILE* fp = fopen((base + ".pos").c_str(), "wb");
-      if (!fb || !fi || !fp) throw std::runtime_error("cannot write " + base + ".*");
-      fwrite(hd, 4, 3, fb);
-      fwrite(emb.data(), 4, emb.size(), fb);
-      for (size_t j = 0; j < ids.size(); ++j) fprintf(fi, j ? ",%d" : "%d", ids[j]);  // (ref_forward's @file form)
+      if (!fp) throw std::runtime_error("cannot write " + base + ".pos");
       fwrite(ps.data(), 4, ps.size(), fp);
-      fclose(fb);
-      fclose(fi);
       fclose(fp);
       printf("%s.bin / .ids / .pos: %zu positions, the steps from REF_ALL_FROM=%zu\n", base.c_str(), ids.size(), n_prompt - 1);
     }
@@ -356,8 +364,11 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
   return 0;
 }
 
-// An Inkling 2 mmproj: the encoder alone, timed, its files for tools/inkling2v_ref (so any model that loads will do).
-static int inkling_main(Engine& eng, const char* mmproj, const ImageRGB& im, const std::string& image, int max_tokens) {
+// An Inkling 2 mmproj: the encoder, timed, its files for tools/inkling2v_ref (any model that loads will do). With
+// ARC_VIS_LM and Inkling 2 itself the model run too, its prompt as the server renders it, and <image>.ink.bin / .ids
+// for tools/ref_forward (REF_EMB, REF_ALL_FROM as printed)
+static int inkling_main(Engine& eng, const char* mmproj, const ImageRGB& im, const std::string& image, int max_tokens,
+                        bool in_text) {
   VisionInkling2 vis(mmproj, eng);
   if (max_tokens > 0) vis.max_tokens = max_tokens;
   int n_tok, gw, gh, W, H;
@@ -369,6 +380,51 @@ static int inkling_main(Engine& eng, const char* mmproj, const ImageRGB& im, con
          vis.encode_ms);
   if (eng.profile) print_profile(eng);
   write_g4v(image, rows, n_tok, vis.n_out, W == im.w && H == im.h ? im : img::resize_bicubic(im, W, H));
+  const char* lm = getenv("ARC_VIS_LM");
+  if (!lm) return 0;
+  if (!eng.hp.inkling || vis.n_out != eng.hp.n_embd) throw std::runtime_error("ARC_VIS_LM: not this projector's model");
+  eng.profile = false;
+  if (const char* ef = getenv("ARC_VIS_EMB")) {  // (the rows of tools/inkling2v_ref's REF_VOUT instead)
+    FILE* f = fopen(ef, "rb");
+    int hd[3] = {0, 0, 0};
+    const bool ok = f && fread(hd, 4, 3, f) == 3 && hd[0] == n_tok && hd[1] == vis.n_out &&
+                    fread(rows.data(), 4, rows.size(), f) == rows.size();
+    if (f) fclose(f);
+    if (!ok) throw std::runtime_error("ARC_VIS_EMB: not this image's embeddings");
+  }
+  const Tokenizer tok(eng.gguf());
+  const Json msgs = Json::parse(R"([{"role":"user","content":[{"type":"image"},
+                                     {"type":"text","text":"Describe this image in detail."}]}])");
+  std::vector<int> ids;
+  std::vector<const float*> media;
+  int first = 0;
+  const int ph = tok.token(inkling::kImageToken);
+  for (int t : tok.encode(inkling::render(msgs, Json()), true)) {
+    const bool pic = t == ph;
+    if (pic) first = (int)ids.size();
+    for (int r = 0; r < (pic ? n_tok : 1); ++r) {
+      ids.push_back(t);
+      media.push_back(pic ? &rows[(size_t)r * vis.n_out] : nullptr);
+    }
+  }
+  eng.reset();
+  std::vector<float> l;
+  if (in_text) {
+    eng.set_media(ids.data(), ids.size(), &media, nullptr);
+    l = eng.forward(ids.data(), (int)ids.size());
+    eng.clear_media();
+  } else {
+    eng.forward(ids.data(), first);
+    for (int o = 0; o < n_tok; o += eng.max_chunk)
+      eng.forward_embd(&rows[(size_t)o * vis.n_out], std::min(eng.max_chunk, n_tok - o), false, false);
+    l = eng.forward(&ids[first + n_tok], (int)ids.size() - first - n_tok);
+  }
+  const size_t n_prompt = ids.size();
+  const std::vector<int> steps = lm_steps(eng, tok, l, lm);
+  ids.insert(ids.end(), steps.begin(), steps.end() - 1);
+  write_ref(image + ".ink", rows, n_tok, first, ids);
+  printf("%s.ink.bin / .ids: %zu positions, the steps from REF_ALL_FROM=%zu\n", image.c_str(), ids.size(),
+         n_prompt - 1);
   return 0;
 }
 
@@ -546,7 +602,7 @@ int main(int argc, char** argv) {
     if (audio) return audio_main(eng, argv[2], argv[3]);
     const ImageRGB im = read_image(argv[3]);
     if (VisionQwen3VL::usable(GgufFile(argv[2]))) return qwen_main(eng, argv[2], im, argv[3], in_text, no_image, img_max);
-    if (VisionInkling2::usable(GgufFile(argv[2]))) return inkling_main(eng, argv[2], im, argv[3], img_max);
+    if (VisionInkling2::usable(GgufFile(argv[2]))) return inkling_main(eng, argv[2], im, argv[3], img_max, in_text);
     VisionGemma4V vis(argv[2], eng);
     if (img_max > 0) vis.min_tokens = vis.max_tokens = img_max;
     int n_tok, W, H;

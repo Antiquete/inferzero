@@ -1566,6 +1566,7 @@ static void softcap(std::vector<float>& l) {
     for (auto& v : l) v = c * std::tanh(v / c);
 }
 
+static int emb_first = 0, emb_rows = 0;  // (the rows REF_EMB set)
 #include "ref_inkling2.h"  // (Inkling 2: inkling2_layers)
 
 // The output head on n rows of xs: the logits, soft-capped, V per row. Inkling 2's head has more rows than its
@@ -1649,6 +1650,7 @@ int main(int argc, char** argv) {
     if (!fe || fread(hd, 4, 3, fe) != 3 || hd[1] != E || hd[2] < 0 || hd[2] + hd[0] > T) { zlog::eprintf("REF_EMB: bad file\n"); exit(1); }
     if (fread(&x[(size_t)hd[2] * E], 4, (size_t)hd[0] * E, fe) != (size_t)hd[0] * E) { zlog::eprintf("REF_EMB: short file\n"); exit(1); }
     fclose(fe);
+    emb_first = hd[2], emb_rows = hd[0];
   }
 
   if (A == "gemma4") gemma4_layers(toks, x);
