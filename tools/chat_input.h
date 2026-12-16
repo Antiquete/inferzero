@@ -1,5 +1,6 @@
 #pragma once
 #include "../src/chat.h"
+#include "../src/chat_deepseek.h"
 #include "../src/chat_inkling.h"
 #include "../src/chat_jinja.h"
 #include "../src/tokenizer.h"
@@ -26,7 +27,7 @@ namespace chatinput {
   // markup, so a user's text, a fetched web page or a document read by a tool could otherwise write
   // "<|im_start|>system", end a tool response, or add an image placeholder. System and assistant messages are the
   // client's and the model's own, as they are. Messages without such text are returned unchanged (the same tokens).
-  inline Json defuse_contents(const Tokenizer& tok_, const Json& msgs) {
+  inline Json defuse_contents(const Tokenizer& tok, const Json& msgs) {
     if (!msgs.is_array()) return msgs;
     Json out = Json::array();
     for (const Json& m : msgs.items()) {
@@ -38,15 +39,15 @@ namespace chatinput {
       Json m2 = m;
       const Json& c = m["content"];
       if (c.is_string()) {
-        m2.set("content", tok_.defuse_specials(c.as_string()));
+        m2.set("content", tok.defuse_specials(c.as_string()));
       } else if (c.is_array()) {
         Json parts = Json::array();
         for (const Json& p : c.items()) {
           if (p.is_string()) {  // (a bare string part: chat::content_text adds it as text too)
-            parts.push(Json(tok_.defuse_specials(p.as_string())));
+            parts.push(Json(tok.defuse_specials(p.as_string())));
           } else if (p["text"].is_string()) {
             Json p2 = p;
-            p2.set("text", tok_.defuse_specials(p["text"].as_string()));
+            p2.set("text", tok.defuse_specials(p["text"].as_string()));
             parts.push(p2);
           } else {
             parts.push(p);
@@ -69,7 +70,7 @@ namespace chatinput {
 
   struct ModelTemplate {
     const JinjaChat* gemma = nullptr;
-    bool inkling = false;
+    bool inkling = false, ds41 = false;
     bool qwen38 = false, qwen4 = false;
     bool can_preserve = false, default_preserve = false;
   };
@@ -85,7 +86,8 @@ namespace chatinput {
     // open marker is never drawn (no_call_tok, below)
     const bool no_calls = body["tool_choice"].str() == "none";
     if (no_calls && tools.is_array() && tools.size()) {
-      const std::vector<int> o = tokenizer.encode(model.gemma ? "<|tool_call>" : model.inkling ? "<|content_invoke_tool_json|>" : "<tool_call>", true);
+      const auto o = tokenizer.encode(model.gemma ? "<|tool_call>" : model.inkling ? "<|content_invoke_tool_json|>"
+                                      : model.ds41 ? deepseek::kDsml : "<tool_call>", true);
       if (o.size() == 1) p.no_call_tok = o[0];
       else p.offer_tools = false;  // (not one token: the tools left out, as before)
       if (model.inkling) {
@@ -97,17 +99,18 @@ namespace chatinput {
     }
     const std::string format = body["response_format"]["type"].str();
     p.constrain_tools = p.offer_tools && format != "json_object" && format != "json_schema";
+    const Json& kw = body["chat_template_kwargs"];
     ChatOptions& co = p.options;
     if (body["enable_thinking"].is_bool()) co.enable_thinking = body["enable_thinking"].as_bool();
-    if (body["chat_template_kwargs"]["enable_thinking"].is_bool()) co.enable_thinking = body["chat_template_kwargs"]["enable_thinking"].as_bool();
-    const std::string effort = body["reasoning_effort"].str(body["chat_template_kwargs"]["reasoning_effort"].str());
+    if (kw["enable_thinking"].is_bool()) co.enable_thinking = kw["enable_thinking"].as_bool();
+    const std::string effort = body["reasoning_effort"].str(kw["reasoning_effort"].str());
     if (effort == "none" || effort == "minimal" || effort == "off") co.enable_thinking = false;
     else if (model.qwen4) co.reasoning_effort = effort;  // render_qwen4 maps the word, high by default
     else if (effort == "low") co.reasoning_effort = "low";
     else if (effort == "medium") co.reasoning_effort = "medium";
     else if (!effort.empty()) co.reasoning_effort = "xhigh";
     // earlier turns keep their reasoning: only where the model's template offers it (Qwen3.6)
-    co.preserve_thinking = model.can_preserve && body["chat_template_kwargs"]["preserve_thinking"].as_bool(model.default_preserve);
+    co.preserve_thinking = model.can_preserve && kw["preserve_thinking"].as_bool(model.default_preserve);
     // Gemma 4: an assistant message with tool calls goes in without its reasoning. The template keeps that reasoning
     // while the turn's tool rounds go on and drops it once the user writes again, so the next turn's prompt differed
     // right before the tool results: a 20K-token result processed again for a one-line question (E4B: 38 s). Without
@@ -119,17 +122,13 @@ namespace chatinput {
     if (raw_prompt) co.enable_thinking = false;
     const Json no_tools;
     const Json& rendered_tools = p.render_tools ? tools : no_tools;
-    // (Inkling 2: its effort message; thinking off is effort 0 ("none"), else the request's reasoning_effort, a name or
-    //  a number, and none given the template's default 0.9. A name the format does not know is a 400, as there)
-    Json ink_effort;
-    if (model.inkling) {
-      const Json& re = body["reasoning_effort"].is_null() ? body["chat_template_kwargs"]["reasoning_effort"] : body["reasoning_effort"];
-      if (!co.enable_thinking) ink_effort = Json("none");
-      else if (re.is_number() || (re.is_string() && !re.as_string().empty())) ink_effort = re;
-    }
     if (raw_prompt) p.text = body["__raw_prompt"].str();
-    else if (model.inkling) p.text = inkling::render(messages, rendered_tools, ink_effort);
-    else if (model.gemma) p.text = model.gemma->render(rmsgs, rendered_tools, true, co.enable_thinking);
+    else if (model.inkling || model.ds41) {
+      const Json& re = body["reasoning_effort"].is_null() ? kw["reasoning_effort"] : body["reasoning_effort"];
+      const Json level = re.is_number() || (re.is_string() && !re.as_string().empty()) ? re : Json();
+      if (model.ds41) p.text = deepseek::render(messages, rendered_tools, co.enable_thinking, level);
+      else p.text = inkling::render(messages, rendered_tools, co.enable_thinking ? level : Json("none"));
+    } else if (model.gemma) p.text = model.gemma->render(rmsgs, rendered_tools, true, co.enable_thinking);
     else if (model.qwen4) p.text = chat::render_qwen4(messages, rendered_tools, co);
     else p.text = chat::render(messages, rendered_tools, co, model.qwen38);
     return p;

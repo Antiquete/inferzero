@@ -18,14 +18,16 @@
       return true;
     }
   };
+  struct MissingEncoder : std::runtime_error { using std::runtime_error::runtime_error; };
   ChatMedia chat_media(const Json& messages) const {
     ChatMedia media;
     for (const Json& m : messages.items())
       for (const Json& part : m["content"].items()) {
         const std::string ty = part["type"].str();
-        if (ty == "image_url") media.urls.push_back(part["image_url"].is_string() ? part["image_url"].str() : part["image_url"]["url"].str());
-        else if (ty == "image") media.urls.push_back(part["image"].is_string() ? part["image"].str() : part["image_url"]["url"].str());
-        else if (ty == "input_audio" || ty == "audio") {
+        if (ty == "image_url" || ty == "image") {
+          const Json& u = part[ty];
+          media.urls.push_back(u.is_string() ? u.str() : part["image_url"]["url"].str());
+        } else if (ty == "input_audio" || ty == "audio") {
           // OpenAI: {"input_audio": {"data": <base64>, "format": "wav" | "mp3" ...}}; a data URL also works
           const Json& a = part[ty == "audio" ? "audio" : "input_audio"];
           const std::string d = a.is_string() ? a.str() : a["data"].str();
@@ -35,9 +37,9 @@
         }
       }
     if (!media.urls.empty() && (!has_vision() || img_tok_ < 0))
-      throw std::runtime_error("this model was loaded without an image encoder (mmproj)");
+      throw MissingEncoder("this model was loaded without an image encoder (mmproj)");
     if (!media.clips.empty() && !has_audio())
-      throw std::runtime_error("this model was loaded without an audio encoder (mmproj with audio)");
+      throw MissingEncoder("this model was loaded without an audio encoder (mmproj with audio)");
     return media;
   }
   struct ImgSpan {
@@ -58,7 +60,8 @@
       int w, h;
       m.rows = qvision_ ? qvision_->plan(im.w, im.h, w, h) : vision_->plan(im.w, im.h, w, h);
       if (encode) {
-        m.e = std::make_shared<std::vector<float>>(qvision_ ? qvision_->encode(im, actual, m.gw, m.gh) : vision_->encode(im, actual));
+        m.e = std::make_shared<std::vector<float>>(
+            qvision_ ? qvision_->encode(im, actual, m.gw, m.gh) : vision_->encode(im, actual));
         zlog::eprintf("image %dx%d -> %d tokens, encoded in %.0f ms\n", im.w, im.h, actual, ms_since(t0));
       }
     } else {
@@ -66,7 +69,8 @@
       m.rows = (int)audio_->token_count(samples.size());
       if (encode) {
         m.e = std::make_shared<std::vector<float>>(audio_->encode(samples, actual));
-        zlog::eprintf("audio %.1f s -> %d tokens, decoded and encoded in %.0f ms\n", samples.size() / 16000.0, actual, ms_since(t0));
+        zlog::eprintf("audio %.1f s -> %d tokens, decoded and encoded in %.0f ms\n",
+                      samples.size() / 16000.0, actual, ms_since(t0));
       }
     }
     if (encode) {
@@ -117,7 +121,8 @@
       }
       const int beg = image ? img_beg_ : aud_beg_, end = image ? img_end_ : aud_end_;
       if (beg >= 0) append(beg);
-      if (spans) spans->push_back({count, m.rows, m.e, !image || qvision_ != nullptr || eng_.hp.n_ple != 0, m.gw, m.gh});
+      if (spans)
+        spans->push_back({count, m.rows, m.e, !image || qvision_ != nullptr || eng_.hp.n_ple != 0, m.gw, m.gh});
       append(placeholder, m.rows);
       if (end >= 0) append(end);
     }

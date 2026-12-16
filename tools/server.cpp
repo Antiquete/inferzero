@@ -373,7 +373,8 @@ class Server {
     if (!rq.foreign) return false;
     for (const Json& m : body["messages"].items())
       for (const Json& p : m["content"].items())
-        if (p["type"].str() == "file" || p["type"].str() == "input_file" || p.dump().find("\"/files/") != std::string::npos) {
+        if (p["type"].str() == "file" || p["type"].str() == "input_file" ||
+            p.dump().find("\"/files/") != std::string::npos) {
           rs.send(403, "application/json", err("saved files and chats are only for the server's own page").dump());
           return true;
         }
@@ -384,7 +385,8 @@ class Server {
     {  // the web UI's saved files ("file" parts): as text, or as references to the image / audio (server_files.h)
       bool any = false;
       for (const Json& m : body["messages"].items())
-        for (const Json& p : m["content"].items()) any = any || p["type"].str() == "file" || p["type"].str() == "input_file";
+        for (const Json& p : m["content"].items())
+          any = any || p["type"].str() == "file" || p["type"].str() == "input_file";
       bool tools = false;  // (the file tools offered: a long document goes in as its outline)
       for (const Json& t : body["tools"].items()) tools = tools || t["function"]["name"].str() == "read_file";
       if (any) body.set("messages", files::expand_files(body["messages"], tools, eng_.ctx));
@@ -394,14 +396,16 @@ class Server {
     // (an OCR model: its own task prompt, tools/server_ocr.h; after the saved files became image parts: the web UI
     //  sends its images as files)
     if (ocr_) body = ocr_request(body);
-    return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .qwen38 = q38_, .qwen4 = q4_,
+    return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .ds41 = ds41_,
+                                          .qwen38 = q38_, .qwen4 = q4_,
                                           .can_preserve = can_preserve_, .default_preserve = default_preserve_});
   }
 
   void send_input_tokens(const HttpRequest& rq, HttpResponse& rs, Json chat_body) {
     try {
       Json single_input;
-      const bool ocr_page = ocr_ && (ocr_batch(rq, chat_body, rs, &single_input) || ocr_pdf(rq, chat_body, rs, &single_input));
+      const bool ocr_page = ocr_ && (ocr_batch(rq, chat_body, rs, &single_input) ||
+                                     ocr_pdf(rq, chat_body, rs, &single_input));
       if (ocr_page) {
         if (single_input.is_null()) return;  // OCR already returned the reason it cannot supply one prompt.
         chat_body = std::move(single_input);
@@ -1770,17 +1774,17 @@ static int server_main(int argc, char** argv) {
   //  once, from the package's scripts/options.tsv)
   const srvstart::OptionCatalog opt_cat = srvstart::option_catalog(exe_dir);
   std::deque<ModelInfo> variant_infos;
-  auto variant_entry = [&](const std::string& want) -> const ModelInfo* {
+  // Shared lookup never publishes a variant. Only a switch may keep it in variant_infos.
+  auto catalog_entry = [&](const std::string& want, ModelInfo& variant) -> const ModelInfo* {
+    for (const ModelInfo& m : catalog)
+      if (m.supported && (alias_is(m, want) || m.name == want || m.file == want)) return &m;
     for (const ModelInfo& m : catalog)
       for (const ModelVariant& v : variants_of(m, opt_cat)) {
         if (m.alias + v.suffix != want && (m.shortcut.empty() || m.shortcut + v.suffix != want)) continue;
         EngineOptions probe;
         if (!apply_variant(probe, v.option, v.value)) continue;
-        ModelInfo x = with_variant(m, v);
-        for (ModelInfo& y : variant_infos)
-          if (y.alias == x.alias) return &(y = x);  // (made again: the catalog may have been scanned since)
-        variant_infos.push_back(x);
-        return &variant_infos.back();
+        variant = with_variant(m, v);
+        return &variant;
       }
     return nullptr;
   };
@@ -1818,9 +1822,22 @@ static int server_main(int argc, char** argv) {
     auto it = unknown_names.find(want);
     return it != unknown_names.end() && clk::now() - it->second < std::chrono::seconds(60);
   };
-  auto find_model = [&](const std::string& want0) -> const ModelInfo* {
+  auto model_name = [](const std::string& want0) {
     // (the data folder's models were "arcinferzero/<name>" before the rename to inferzero, 2026-11-10)
-    const std::string want = want0.rfind("arcinferzero/", 0) == 0 ? want0.substr(3) : want0;
+    return want0.rfind("arcinferzero/", 0) == 0 ? want0.substr(3) : want0;
+  };
+  auto former_entry = [&](const std::string& want) -> const ModelInfo* {
+    // (a name a model had while loaded, which the catalog lists under another: -m <file> names it by the file's stem,
+    //  "Qwen3.5-4B-UD-Q4_K_XL", the catalog by its own alias. After an unload, or a switch away, a request naming the
+    //  old name got "no chat model is loaded" though Settings had offered the unload as one a request undoes
+    //  (can_unload matches the file). That file's catalog entry, its first variant)
+    if (auto it = former_alias.find(want); it != former_alias.end())
+      for (const ModelInfo& m : catalog)
+        if (m.supported && same_file(m.path, it->second)) return &m;
+    return nullptr;
+  };
+  auto find_model = [&](const std::string& want0) -> const ModelInfo* {
+    const std::string want = model_name(want0);
     // (an entry made stale since the scan: its file deleted, or a GGUF packed since (zero-server pack while this server
     //  ran another model): loaded from the catalog as it was, the original's expert file would be written again next
     //  to the package, or the load fails once the original is gone. The scan again lists the package under its id)
@@ -1837,20 +1854,16 @@ static int server_main(int argc, char** argv) {
       return fs::exists(d / (stem + ".gguf"), ec) && fs::exists(d / (stem + ".experts"), ec);
     };
     for (int pass = 0; pass < 2; ++pass) {
-      bool was_stale = false;
-      for (const ModelInfo& m : catalog)
-        if (m.supported && (alias_is(m, want) || m.name == want || m.file == want)) {
-          if (pass == 0 && stale(m)) { was_stale = true; break; }
-          return &m;
-        }
-      if (!was_stale)
-        if (const ModelInfo* v = variant_entry(want)) {  // (an option variant: QUEUE row 15)
-          if (pass == 0 && stale(*v)) {
-            was_stale = true;
-          } else {
-            return v;
-          }
-        }
+      ModelInfo variant;
+      const ModelInfo* m = catalog_entry(want, variant);
+      const bool was_stale = m && pass == 0 && stale(*m);
+      if (m && !was_stale) {
+        if (m != &variant) return m;
+        for (ModelInfo& y : variant_infos)
+          if (y.alias == variant.alias) return &(y = variant);
+        variant_infos.push_back(variant);
+        return &variant_infos.back();
+      }
       if (pass == 0) {  // (again only when the model files changed since, or the entry went stale: a download, a
                         //  file added, removed or packed)
         const std::string fp = models_fingerprint();
@@ -1859,14 +1872,7 @@ static int server_main(int argc, char** argv) {
         catalog = scan_models();
       }
     }
-    // (a name a model had while loaded, which the catalog lists under another: -m <file> names it by the file's stem,
-    //  "Qwen3.5-4B-UD-Q4_K_XL", the catalog by its own alias. After an unload, or a switch away, a request naming the
-    //  old name got "no chat model is loaded" though Settings had offered the unload as one a request undoes
-    //  (can_unload matches the file). That file's catalog entry, its first variant)
-    if (auto it = former_alias.find(want); it != former_alias.end())
-      for (const ModelInfo& m : catalog)
-        if (m.supported && same_file(m.path, it->second)) return &m;
-    return nullptr;
+    return former_entry(want);
   };
 
   HttpServer http;
@@ -2786,38 +2792,38 @@ static int server_main(int argc, char** argv) {
       return dispatch(rq2, rs);
     }
     const bool native_count = rq.path == "/v1/chat/completions/input_tokens";
-    if (rq.method == "POST" && (native_count || rq.path == "/v1/messages/count_tokens" || rq.path == "/messages/count_tokens")) {
-      Json chat_body;
+    const bool anthropic_count = rq.path == "/v1/messages/count_tokens" || rq.path == "/messages/count_tokens";
+    if (rq.method == "POST" && (native_count || anthropic_count)) {
+      Json in, chat_body;
+      auto fail = [&](int status, const std::string& message) {
+        apic::Adapter(anthropic_count ? "anthropic" : "chat", in, rs).error(status, message);
+      };
       if (native_count) {
         if (!Json::try_parse(rq.body, chat_body) || !chat_body.is_object())
-          return rs.send(400, "application/json", "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"a Chat Completions JSON object is required\"}}");
+          return fail(400, "a Chat Completions JSON object is required");
       } else {
-        Json in;
-        std::string e;
-        if (!Json::try_parse(rq.body, in) || !apic::to_chat("anthropic", in, chat_body, e))
-          return rs.send(400, "application/json", "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad request\"}}");
+        std::string e = "invalid JSON body";
+        if (!Json::try_parse(rq.body, in) || !apic::to_chat("anthropic", in, chat_body, e)) return fail(400, e);
       }
       if (Server::reject_foreign_files(rq, chat_body, rs)) return;
-      auto count_loaded = [&] {  // caller pins the model for preprocessing, rendering and tokenization
-        if (!cur) return rs.send(503, "application/json", "{\"error\":{\"type\":\"server_error\",\"message\":\"load a chat model before counting its input tokens\"}}");
-        if (wh && srvwh::Service::has_audio_parts(chat_body) && wh->needs_transcript(chat_body, cur->srv->has_audio()))
-          return rs.send(400, "application/json", "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"the prompt depends on a speech transcript\"}}");
-        return cur->srv->send_input_tokens(rq, rs, std::move(chat_body));
-      };
-      const std::string want = chat_body["model"].str();
       std::shared_lock<std::shared_mutex> lk(swap_mu);
-      if (swap && cur && !want.empty() && want != cur->alias && !known_unknown(want)) {
-        lk.unlock();
-        std::unique_lock<std::shared_mutex> catalog_lock(swap_mu);
-        // The same catalog lookup as Chat. Never swap a model or save/evict a held prefix to count.
-        if (cur && want != cur->alias) {
-          const ModelInfo* target = find_model(want);
-          if (target && target->alias != cur->alias)
-            return rs.send(409, "application/json", "{\"error\":{\"message\":\"load the requested model before counting its input tokens\"}}");
-        }
-        return count_loaded();
+      if (!cur) {
+        if (native_count) return no_model(rs);
+        apic::Adapter adapter("anthropic", in, rs);
+        return no_model(rs);
       }
-      return count_loaded();
+      const std::string name = chat_body["model"].str();
+      if (swap && !name.empty() && name != cur->alias) {
+        const std::string want = model_name(name);
+        ModelInfo variant;
+        const ModelInfo* target = catalog_entry(want, variant);
+        if (!target) target = former_entry(want);
+        if (target && target->alias != cur->alias)
+          return fail(409, "load the requested model before counting its input tokens");
+      }
+      if (wh && srvwh::Service::has_audio_parts(chat_body) && wh->needs_transcript(chat_body, cur->srv->has_audio()))
+        return fail(400, "the prompt depends on a speech transcript");
+      return cur->srv->send_input_tokens(rq, rs, std::move(chat_body));
     }
     // the saved transcripts and their queue (the Transcript tab; tools/server_whisper.h)
     if (rq.path == "/v1/transcripts" || rq.path.rfind("/v1/transcripts/", 0) == 0 || rq.path == "/v1/live" ||

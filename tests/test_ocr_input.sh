@@ -21,5 +21,6 @@ check_error() {
     jq -e "$3" "$reply" >/dev/null
 }
 check_error 'Extract the text in the image.' 0 '.error.message | contains("no single chat prompt")'
-check_error 'Extract the text in the image. Page 1.' "$ctx" '.error.type == "exceed_context_size_error" and .error.n_prompt_tokens > .error.n_ctx'
+check_error 'Extract the text in the image. Page 1.' "$ctx" \
+  '.error.type == "exceed_context_size_error" and .error.n_prompt_tokens > .error.n_ctx'
 echo 'test_ocr_input: all passed'

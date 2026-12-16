@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added `POST /v1/chat/completions/input_tokens` to count the loaded model's Chat Completions input (#108).
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
@@ -1707,8 +1708,6 @@
     measured yet.
   - `ARC_REPLAY_WHY=1` now says, for each list recorded after the first step, why (a new shape, a second list, memory
     freed). The exit line counts steps replayed whole, steps with a list recorded, lists, and arguments updated.
-
-- Added `POST /v1/chat/completions/input_tokens` to count the loaded model's Chat Completions input (#108).
 
 - **Fixed: `/v1/models` now says that Qwen4-35B-A3B is experimental**, as `--list-models` already did. The note is on
   the loaded model and on its catalog entries, so the web UI and other clients can show it.

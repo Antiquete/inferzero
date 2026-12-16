@@ -9,7 +9,8 @@
   void overflow(HttpResponse& rs, size_t n, const char* at_least = "") const {
     Json e = Json::object();
     e.set("code", 400);
-    e.set("message", std::string("the request exceeds the available context size (prompt ") + at_least + std::to_string(n) +
+    e.set("message", std::string("the request exceeds the available context size (prompt ") + at_least +
+                         std::to_string(n) +
                          " tokens, context " + std::to_string(eng_.ctx) + " tokens), try increasing it");
     e.set("type", "exceed_context_size_error");
     e.set("n_prompt_tokens", (int)std::min<size_t>(n, INT_MAX));
@@ -88,7 +89,8 @@
       const char* e = getenv("ARC_TOOL_CONSTRAINT");
       if (input.constrain_tools && offered.is_array() && offered.size() && !no_calls && !(e && std::string(e) == "0")) {
         if (gemma_) tcc = std::make_unique<tcon::GemmaCall>(offered);
-        else if (!ink_ && !ds41_) tcc = std::make_unique<tcon::QwenCall>(offered);  // (Inkling 2: no constraint yet)
+        // Inkling 2 and DeepSeek have no tool constraint yet.
+        else if (!ink_ && !ds41_) tcc = std::make_unique<tcon::QwenCall>(offered);
         if (tcc && tcc->empty()) tcc.reset();
       }
       // (a tool's parameters keep what cannot be enforced, format "uri" and the like, since harnesses send them: not
@@ -182,6 +184,8 @@
         acquire(lock);  // the media cache and encoders share the engine's queue
         expand_media(std::move(media), P, &spans);
       }
+    } catch (const MissingEncoder& e) {
+      return rs.send(400, "application/json", err(e.what()).dump());
     } catch (const std::exception& e) {
       return rs.send(400, "application/json", err(std::string("media: ") + e.what()).dump());
     }

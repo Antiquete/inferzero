@@ -523,7 +523,8 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
     return req;
   }
   // One image read by the model, with the task's words, through chat().
-  bool ocr_image(const HttpRequest& rq, HttpResponse& outer, const std::string& image_url, const std::string& task, OcrTally& t, std::string& text) {
+  bool ocr_image(const HttpRequest& rq, HttpResponse& outer, const std::string& image_url, const std::string& task,
+                 OcrTally& t, std::string& text) {
     HttpRequest rq2 = rq;
     rq2.body = ocr_image_body(image_url, task).dump();
     HttpResponse r2(plat::kNoSocket);
@@ -666,8 +667,10 @@ static constexpr int kOcrMaxPages = 50;  // (a PDF's pages read per request; mor
       if (it.info.id.rfind("project:", 0) != 0) return "/files/" + it.info.id;
       std::string bytes;
       std::error_code ec;
-      if (std::filesystem::file_size(std::filesystem::path(it.info.path), ec) > kOcrMaxImageBytes || ec) why = "the image is larger than 64 MB";
-      else if (files::Store::read(it.info.path, bytes)) return "data:" + ocr_image_mime(it.info.name) + ";base64," + apic::base64_encode(bytes);
+      if (std::filesystem::file_size(std::filesystem::path(it.info.path), ec) > kOcrMaxImageBytes || ec)
+        why = "the image is larger than 64 MB";
+      else if (files::Store::read(it.info.path, bytes))
+        return "data:" + ocr_image_mime(it.info.name) + ";base64," + apic::base64_encode(bytes);
       else why = "the file cannot be read";
       return "";
     };

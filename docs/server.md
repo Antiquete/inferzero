@@ -141,8 +141,11 @@
   `{"input_tokens": N}` for the loaded model's rendered prompt, including message history, tool declarations,
   template options and native image or audio positions. Clients can count prompts longer than the context window.
   Counting does not generate a reply, claim a conversation slot or update the prompt cache. A template error,
-  a prompt that needs a speech transcript, or an OCR workflow without a single page that fits returns HTTP 400. If Chat would switch to
-  another model, load that model before counting (HTTP 409).
+  a prompt that needs a speech transcript, or an OCR workflow without a single page that fits returns HTTP 400.
+  Both this endpoint and POST /v1/messages/count_tokens look up the requested model in the current catalog
+  without rescanning or switching models. Another name for the loaded model works. A name that identifies a
+  different model returns HTTP 409. An unknown name uses the loaded model. This includes a model downloaded
+  after the catalog was built, until the server refreshes the catalog.
 - Other API formats, on the same models and features (`tools/api_compat.h`):
   - OpenAI `POST /v1/completions` (a raw prompt, no chat template: code completion) and `POST /v1/responses`
     (Responses API: input items, function calls and their outputs, reasoning, streamed events).

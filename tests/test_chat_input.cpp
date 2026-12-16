@@ -38,6 +38,9 @@ int main(int argc, char** argv) try {
   check_prompts(tokenizer, "q35", {});
   check_prompts(tokenizer, "q38", {.qwen38 = true});
   check_prompts(tokenizer, "q4", {.qwen4 = true, .can_preserve = true, .default_preserve = true});
+  const Json ds = Json::parse(R"({"reasoning_effort":42,"messages":[{"role":"user","content":"Hi"}]})");
+  check(chatinput::render(ds, tokenizer, {.ds41 = true}).text ==
+            deepseek::render(ds["messages"], Json(), true, Json(42)), "DeepSeek prompt or reasoning effort");
   const Json body = Json::parse(R"({"messages":[{"role":"unknown","content":"Hello"}]})");
   bool rejected = false;
   try {
