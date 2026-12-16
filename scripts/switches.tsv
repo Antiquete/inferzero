@@ -229,10 +229,6 @@ ARC_INK_ATTN_DEC_SG	a model's own path: Inkling 2	yes	docs	decide in item 7: an 
 ARC_INK_ATTN_OWN	a model's own path: Inkling 2	yes	docs	stays hidden: test / log / profile
 ARC_INK_ATTN_PP	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_ATTN_PP_TT	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
-ARC_INK_ATTN_PS	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
-ARC_INK_ATTN_QB	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
-ARC_INK_ATTN_QB_QPS	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
-ARC_INK_ATTN_QB_ROWS	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_CHUNK_AUTO	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_CTRL_TILE	a model's own path: Inkling 2	yes	docs	catalog: the kind's (ink_ctrl_rt / ink_ctrl_re); the switch for sweeps
 ARC_INK_DOWN_RG	a model's own path: Inkling 2	yes	kind	opt-in (16-lane XMX): a B70 and a B60 to measure, then the default where it wins
@@ -244,7 +240,7 @@ ARC_INK_MOE_GEMM	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt
 ARC_INK_MOE_GEMM_MIN	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_O_CONV	a model's own path: Inkling 2	yes	docs	the default on Alchemist since 2026-12-15 (bit for bit, single tokens; an A770 +0.7 %), =0 off; =1 elsewhere to try (a Pro B60 flat)
 ARC_INK_RESIDENT	a model's own path: Inkling 2	yes	docs	registry row
-ARC_INK_SG	a model's own path: Inkling 2	yes	docs	3 on Meteor Lake / Arrow Lake without XMX, else opt-in (bit for bit): the B60 / B70 / A770 to measure first
+ARC_INK_SG	a model's own path: Inkling 2	yes	docs	3 on Meteor Lake / Arrow Lake without XMX, the B-series and Alchemist (2026-12-16), else opt-in (bit for bit)
 ARC_INK_STACK	a model's own path: Inkling 2	yes	docs	retire (after the pilot)
 ARC_IQ3S_TILE	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_JSON_FIRST	the server and its files	no	docs	stays: the failsafe
@@ -285,7 +281,7 @@ ARC_MOE_GU_MC	the experts	yes	docs	decide in item 7: an opt-in form, kept or del
 ARC_MOE_GU2	the experts	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_MOE_PLAN	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_Q2_DOWN	the experts	yes	kind	opt-in (KL-checked: 0.0057 / 0.0033 prose / code against moe_rg's 0.0035 / 0.0018; the laptop +1.7 % pp4096 inside its drift): the Xe-LPG / 140T owners to measure, then the default where it wins
-ARC_MOE_Q2_GEMM	the experts	yes	kind	on for Xe-LPG and the 140T, Alchemist since 2026-12-10 (KL as moe_rg's; an A770 +12.6 % precise pp4096, +18.7 % with HC_W8, #125): Qwen4 precise mode's long chunks' gate / up through decode + GEMM, two passes on one decode; K-quant gate / up and every down stay on moe_rg; =0 off, =1 on other kinds
+ARC_MOE_Q2_GEMM	the experts	yes	kind	on for Xe-LPG and the 140T, Alchemist since 2026-12-10 (an A770 +12.6 %, #125), the B-series since 2026-12-16 (a B580 +2.8 %, #123), precise pp4096: Qwen4 precise mode's long chunks' gate / up through decode + GEMM, two passes on one decode; K-quant gate / up and every down stay on moe_rg; =0 off, =1 on other kinds
 ARC_MOE_Q2F_GRF	the experts	yes	kind	the default (fit: 128 for the types that spill nothing there) on Xe-LPG and the 140T since 2026-12-09 (bit for bit; the laptop's IQ4_XS gate / up -9 %), on Lunar Lake too since 2026-12-09 (a 140V's moe_down -18 %), on Alchemist too since 2026-12-10 (an A770's moe_gateup -11 %, #125), =256 off; =fit elsewhere to try (the 140T to confirm in an A B B A)
 ARC_MOE_RG_FOLD	the experts	yes	kind	the default on the B-series since 2026-12-08 (bit for bit; a B60 +8 % precise pp4096 on top of XMX) and the B390 since 2026-12-16 (+5 %), =0 off; opt-in elsewhere (the laptop's DP4a 2x slower in gate / up)
 ARC_MOE_RG_GRF	the experts	yes	kind	the default (128, the DP4a form) on Lunar Lake since 2026-12-09 (bit for bit; 0 scratch messages at 128, ocloc 26.40 lnl-m; a 140V +13 % precise pp4096), =256 off; =128 elsewhere to try
