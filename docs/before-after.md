@@ -80,6 +80,10 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, two opt-in forms of Inkling 2's prompt attention removed: `ARC_INK_ATTN_PS` (keys in slices) and
+  `ARC_INK_ATTN_QB` (query blocks)** (`zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Both were slower than the
+  default on the laptop and missed the 98 % same-token limit at one length each (2026-12-01, below). Nothing else
+  changes.
 - **2026-12-16, the encoders' f16 products on the shared GEMM layer, with an XMX form (`ARC_VIT_XMX=1`, opt-in)**
   (`zero/gemm/strategies/f16.h`, `zero/kernels/vit_x.cl`, `zero/vision_qwen3vl.h`, `zero/vision_gemma4v.h`,
   `zero/audio_gemma4a.h`, `zero/audio_qwen3a.h`):

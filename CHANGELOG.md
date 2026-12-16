@@ -9,7 +9,9 @@
   - The output is not bit for bit the same. The engine compares the new form with the old one before its first use and
     keeps the old one if they differ.
   - Without the switch, and on GPUs without XMX, nothing changes.
-- `ARC_VGDEFS`, `ARC_VCG` and `ARC_VWGY`, old test switches of the Qwen image encoder, are gone.
+- `ARC_VGDEFS`, `ARC_VCG` and `ARC_VWGY`, old test switches of the Qwen image encoder, are gone. So are
+  `ARC_INK_ATTN_PS`, `ARC_INK_ATTN_QB`, `ARC_INK_ATTN_QB_ROWS` and `ARC_INK_ATTN_QB_QPS`: two test forms of Inkling 2's
+  prompt attention that were slower than the default.
 
 ## 2026-12-16: released as 2026.12.16.05
 

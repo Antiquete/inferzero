@@ -704,7 +704,7 @@ The kernels are what we can take everywhere; the launch gaps only matter on disc
 As elsewhere, the gain on the 125H is mostly fewer passes over the rows, though launch cost counts too (~7 ms of the gap at ~7 µs a launch). The biggest items for the laptop are the kernels themselves:
 - `moe_down` through the shared expert GEMM;
 - the controllers as real GEMMs in prompts;
-- the query-block attention (3.6), with `ARC_INK_ATTN_QB` still to measure.
+- the query-block attention (3.6): measured slower on the laptop, removed 2026-12-16.
 
 ### 3.14 Fusion as a goal: the bytes between kernels
 
@@ -854,7 +854,7 @@ That's 6 launches a visit, plus 4 on a later pass. At a token: 24 × 6 + 24 × 1
 | Experts, prompt | `tile_dp4a` with ExpertTiles and the fused loader: NVFP4 exact per 16 (Q8_16); Q5_K / Q4_K / IQ4_XS through W8 / Q8_0, chosen per layer, never per model | `tile_xmx16` with ExpertTiles | `tile_xmx8` with ExpertTiles, the big-tile form (today's `gemm_x8` tiles lose to DP4a on the A770) |
 | Experts, decode / small chunks | `expert_small` (`moe_gateup_q` / `moe_down_q` with GU2 at T ≤ 8) | `expert_small` | `expert_small` |
 | Controllers | decode: `f32_small`; prompt: the tile strategy as real GEMMs (today `ink_ctrl_fused`: 10.2 ms against oneDNN's 0.06 for the shape) | the same | the same |
-| Attention | decode: the split form on DP4a / f16 tiles; prompt: the query-block form (`ARC_INK_ATTN_QB`, still to measure) | XMX tiles for long slices | XMX8 tiles |
+| Attention | decode: the split form on DP4a / f16 tiles; prompt: one sub-group a row and head (the query-block form was slower, removed) | XMX tiles for long slices | XMX8 tiles |
 | Submission | immediate | the token recorded once per shape bucket and replayed (3.13) | measured per card (the A770 was slower in every in-order form) |
 
 **Its fusions and what they save** (3.14), at a 4K prompt:

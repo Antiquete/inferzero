@@ -229,10 +229,6 @@ ARC_INK_ATTN_DEC_SG	a model's own path: Inkling 2	yes	docs	decide in item 7: an 
 ARC_INK_ATTN_OWN	a model's own path: Inkling 2	yes	docs	stays hidden: test / log / profile
 ARC_INK_ATTN_PP	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_ATTN_PP_TT	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
-ARC_INK_ATTN_PS	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
-ARC_INK_ATTN_QB	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
-ARC_INK_ATTN_QB_QPS	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
-ARC_INK_ATTN_QB_ROWS	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_CHUNK_AUTO	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_CTRL_TILE	a model's own path: Inkling 2	yes	docs	catalog: the kind's (ink_ctrl_rt / ink_ctrl_re); the switch for sweeps
 ARC_INK_DOWN_RG	a model's own path: Inkling 2	yes	kind	opt-in (16-lane XMX): a B70 and a B60 to measure, then the default where it wins
