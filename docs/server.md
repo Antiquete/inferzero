@@ -325,12 +325,18 @@ effort the Qwen3.8 template thinks at `xhigh`, which can take very long on a lap
 
 ```powershell
 .\bin\runz.exe model.gguf --bench-pp 2048 --n 64                       # prompt-processing and generation speed
+.\bin\runz.exe model.gguf --bench-pp 4096 --n 64 --text-file zero\kernels\decode.cl   # the same on a real text
 .\bin\runz.exe model.gguf --tokens-file ids.txt --n 64 --show --prof   # time to first token + kernel profile
 .\bin\runz.exe model.gguf --text-file prompt.txt --n 128 --prof-gen    # generation speed + per-kernel profile
 .\bin\runz.exe model.gguf --perplexity corpus.txt --ppl-chunks 40      # perplexity (llama-perplexity method)
 .\bin\runz.exe model.gguf --tokens-file ids.txt --kl-ref ref.bin       # KL vs an f32 reference (tools\ref_forward)
 .\bin\runz.exe model.gguf --tokens-file ids.txt --kl-ref ref.bin --kl-decode   # the same, token by token
 ```
+
+`--bench-pp` alone feeds made-up tokens, which a mixture-of-experts model sends to few of its experts. Settings of its
+expert cache are measured on a text: any file with at least N tokens, the first N are used. `zero\kernels\decode.cl`
+comes with every package and has over 16K. The first run fills the expert cache, the next ones repeat the same text.
+To compare two versions, give both the same copy of the file: it changes with the kernels.
 
 `--mtp` turns on speculative decoding, `--ctx N` sets the context; with `ARC_PROF_LAYERS=8` the profile is split
 into groups of 8 layers.

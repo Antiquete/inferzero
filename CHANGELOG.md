@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N
+  tokens, and generation goes on from the text. Its lines end in `(text)`. A text with fewer than N tokens is an error.
+  Without a text it uses the same made-up tokens as before, so older figures still compare.
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
