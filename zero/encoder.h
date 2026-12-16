@@ -14,6 +14,7 @@
 #pragma once
 #include "engine.h"
 #include "../src/gguf.h"
+#include "../src/image.h"
 #include "../src/quants.h"
 #include <cfloat>
 #include <cstring>
@@ -24,6 +25,7 @@ class Encoder {
  public:
   int n_embd = 0, n_ff = 0, n_layer = 0, n_head = 0, n_out = 0;
   float eps = 1e-6f;
+  virtual ~Encoder() = default;
 
  protected:
   struct Desc {
@@ -34,7 +36,6 @@ class Encoder {
     bool pairs = false;  // the file's rotary pairs are neighbouring dims (0, 1), not a half head apart (0, hd / 2)
   };
   Encoder(const std::string& path, Engine& eng, const Desc& d) : f_(path), e_(eng), d_(d) {}
-  virtual ~Encoder() = default;
 
   GgufFile f_;
   Engine& e_;
@@ -384,4 +385,16 @@ class Encoder {
     e_.run("g4v_clamp", k, 2, g, nullptr);
   }
   bool path_said_ = false;  // (E0: the GEMM path's log line written)
+};
+
+// An encoder whose picture becomes gw x gh rows of the text model, row by row: what the server holds
+class ImageGridEncoder : public Encoder {
+ public:
+  int min_tokens = 0, max_tokens = 2048;  // tokens per image: smaller pictures are scaled up, larger ones down
+  double encode_ms = 0;                   // last image, GPU part
+  // the picture -> n_tok x n_out embeddings
+  virtual std::vector<float> encode(const ImageRGB& im, int& n_tok, int& gw, int& gh) = 0;
+
+ protected:
+  using Encoder::Encoder;
 };

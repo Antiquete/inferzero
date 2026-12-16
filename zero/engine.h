@@ -1512,6 +1512,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         ple_embed(ids.data(), n);
       }
     } else {
+      if (hp.inkling) raw_rows_.assign(n, 1);
       std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * hp.n_embd, 0.0f);
       std::copy(embd, embd + (size_t)n * hp.n_embd, x_host_.begin());
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, (size_t)Mp * hp.n_embd * 4, x_host_.data(), 0, nullptr,
@@ -2332,6 +2333,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * hp.n_embd, 0.0f);
     const float* const* med = media_rows(tokens, T);
+    raw_rows_.clear();
+    if (med && hp.inkling)
+      for (int t = 0; t < T; ++t) raw_rows_.push_back(med[t] != nullptr);
 #pragma omp parallel for if (T > 64)
     for (int t = 0; t < T; ++t) {
       if (med && med[t]) {  // (an image's row as given, as forward_embd copies it)

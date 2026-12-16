@@ -22,6 +22,9 @@
 
 namespace inkling {
 
+// the template's placeholder for a picture; the server puts the picture's rows in its place
+inline constexpr const char* kImageToken = "<|unused_200054|>";
+
 // Python's repr of a float (Jinja's {{ num }}): the shortest digits that read back the same; an exponent below 1e-4
 inline std::string py_float(double v) {
   if (v == std::floor(v) && std::fabs(v) < 1e16) {
@@ -154,8 +157,7 @@ inline std::string render(const Json& messages, const Json& tools, const Json& e
         else if (!part.has("type") || ty == "text" || ty == "input_text")
           out += rtok + "<|content_text|>" + (part["text"].is_string() ? part["text"].as_string() : "") + "<|end_message|>";
         else if (ty == "image" || ty == "input_image" || ty == "image_url")
-          // (the template's placeholder is <|content_image|><|unused_200054|>: the inkling2v projector is not built)
-          throw std::runtime_error("images are not supported for Inkling 2 yet");
+          out += rtok + "<|content_image|>" + kImageToken + "<|end_message|>";
         else if (ty == "audio" || ty == "input_audio" || ty == "audio_url")
           throw std::runtime_error("Inkling 2 does not accept audio input");
         else throw std::runtime_error("Unsupported content part type: " + ty);

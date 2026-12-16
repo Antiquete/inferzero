@@ -1564,7 +1564,16 @@
     // (a forward that stopped midway (an exception) may have left the loop's stream swapped, or its start set)
     if (ink_swaps_ & 1) std::swap(ink_cur_, ink_bank_out_);
     ink_swaps_ = 0, ink_sin_ = nullptr, ink_chain_nb_ = -1;
-    ink_rmsnorm(x_, E, ink_tok_norm_, ink_cur_, T);
+    // (a picture's rows, embed() or forward_embd, go in as the encoder gives them: only tokens take the token norm)
+    for (int t = 0; t < T;) {
+      const bool raw = !raw_rows_.empty() && raw_rows_[t];
+      int n = 1;
+      while (t + n < T && (!raw_rows_.empty() && raw_rows_[t + n]) == raw) ++n;
+      if (raw) ink_copy(x_, t * rowE, ink_cur_, t * rowE, n * rowE);
+      else ink_rmsnorm(from(x_, t * rowE), E, ink_tok_norm_, from(ink_cur_, t * rowE), n);
+      t += n;
+    }
+    raw_rows_.clear();
     // (I1.7 step 2: the expert cache follows the execution order, not the layer index. ink_next_il_ is the physical
     //  layer that runs after the one about to run (-1 after the last): the prefetch reads its missing experts, and after
     //  layer end - 1 of an earlier pass that is layer start, not end. ink_seq_ counts the forward calls, so the MoE

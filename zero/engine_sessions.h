@@ -549,6 +549,7 @@
   size_t media_n_ = 0;
   const std::vector<const float*>* media_ = nullptr;
   const std::vector<int>* media_rpos_ = nullptr;
+  std::vector<char> raw_rows_;  // (Inkling 2: which rows of x_ are a picture's, for the next forward; empty: none)
   // the media rows of tokens[0 .. T) when they lie in the set_media prompt (nullptr: none there)
   cl_mem rpos_all_ = nullptr;  // (forward_layer_major's segment of positions)
   const float* const* media_rows(const int* tokens, int T) const {

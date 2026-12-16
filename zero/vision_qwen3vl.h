@@ -19,17 +19,17 @@
 #include <string>
 #include <vector>
 
-class VisionQwen3VL : public Encoder {
+class VisionQwen3VL : public ImageGridEncoder {
  public:
   int patch = 16, merge = 2, side = 0, hd_ = 64;
-  // merged tokens per image (32x32 pixels each): smaller images are scaled up to min_tokens (the 4B misread short
-  // text at ~240 tokens with some questions), larger ones down to max_tokens; llama.cpp allows 8..4096
-  int min_tokens = 256, max_tokens = 2048;  // 2048: small text in large images (a 6750-px logo misread at 1024)
-  double encode_ms = 0;  // last image, GPU part
+  // merged tokens per image (32x32 pixels each): smaller images are scaled up to min_tokens, 256 (the 4B misread short
+  // text at ~240 tokens with some questions), larger ones down to max_tokens, 2048 (small text in large images: a
+  // 6750-px logo misread at 1024); llama.cpp allows 8..4096
 
   VisionQwen3VL(const std::string& path, Engine& eng)
-      : Encoder(path, eng, {"the vision encoder (Qwen3-VL)", "vit_gemm", "vit_attn", "vit_ln", "vit_bias_act",
-                            "vit_add", 1}) {
+      : ImageGridEncoder(path, eng, {"the vision encoder (Qwen3-VL)", "vit_gemm", "vit_attn", "vit_ln",
+                                     "vit_bias_act", "vit_add", 1}) {
+    min_tokens = 256;
     if (f_.get_str("clip.projector_type") != "qwen3vl_merger")
       throw std::runtime_error("mmproj: not a Qwen3-VL vision projector (qwen3vl_merger)");
     n_embd = (int)f_.get_int("clip.vision.embedding_length", 0);
@@ -96,7 +96,7 @@ class VisionQwen3VL : public Encoder {
   }
 
   // Image -> n_tok x n_out embeddings (row-major), merged tokens in row-major order over a gw x gh grid.
-  std::vector<float> encode(const ImageRGB& im, int& n_tok, int& gw, int& gh) {
+  std::vector<float> encode(const ImageRGB& im, int& n_tok, int& gw, int& gh) override {
     int W, H;
     n_tok = plan(im.w, im.h, W, H);
     e_.encoder_room(bytes_to_add((W / patch * (H / patch) + 127) / 128 * 128), "image", !loaded_);

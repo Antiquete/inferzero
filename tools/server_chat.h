@@ -412,7 +412,8 @@
     static const bool passes = getenv("ARC_MEDIA_PASSES") != nullptr;
     const bool inline_media = !passes && !spans.empty() && eng_.media_inline_ok() && qvision_ &&
                               std::all_of(spans.begin(), spans.end(), [&](const ImgSpan& s2) {
-                                return s2.causal && s2.gw > 0 && (int)(s2.embd->size() / s2.n) == eng_.hp.n_embd;
+                                return s2.causal && (s2.gw > 0 || ink_) &&
+                                       (int)(s2.embd->size() / s2.n) == eng_.hp.n_embd;
                               });
     if (inline_media) {
       media_rows.assign(P.size(), nullptr);
@@ -426,6 +427,7 @@
         for (int r = 0; r < s2.n; ++r) {
           const size_t i = s2.start + r;
           media_rows[i] = s2.embd->data() + (size_t)r * eng_.hp.n_embd;
+          if (!s2.gw) continue;
           media_pos[3 * i] = t;
           media_pos[3 * i + 1] = t + r / s2.gw;
           media_pos[3 * i + 2] = t + r % s2.gw;
@@ -434,7 +436,7 @@
     }
     auto feed = [&](size_t upto) {
       if (inline_media && done < upto) {
-        eng_.set_media(P.data(), P.size(), &media_rows, &media_pos);
+        eng_.set_media(P.data(), P.size(), &media_rows, ink_ ? nullptr : &media_pos);
         struct Clear { Engine& e; ~Clear() { e.clear_media(); } } clear{eng_};
         const bool ok = feed_tokens(upto);
         eng_.rope_shift = shift_at(done);

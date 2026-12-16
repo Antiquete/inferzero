@@ -4,7 +4,8 @@
 // pixels. The layers are the shared ones (zero/encoder.h).
 //
 // The picture is not stretched: padded at the right and at the bottom to a multiple of 40 pixels, with the pixel value
-// -1 that the model's own code uses. Only a picture of more than max_tokens is made smaller.
+// -1 that the model's own code uses. Only a picture of more than max_tokens is made smaller (and one of less than
+// min_tokens, 0 unless the user sets it, larger).
 // The f32 reference: tools/inkling2v_ref.cpp.
 #pragma once
 #include "encoder.h"
@@ -14,16 +15,14 @@
 #include <string>
 #include <vector>
 
-class VisionInkling2 : public Encoder {
+class VisionInkling2 : public ImageGridEncoder {
  public:
   static constexpr int kMerge = 2, kHead = 64;
   int patch = 20, side = 0;
-  int max_tokens = 2048;
-  double encode_ms = 0;  // last image, GPU part
 
   VisionInkling2(const std::string& path, Engine& eng)
-      : Encoder(path, eng, {"the vision encoder (Inkling 2)", "vit_gemm", "vit_attn", "vit_ln", "vit_bias_act",
-                            "vit_add", 2, false, true}) {
+      : ImageGridEncoder(path, eng, {"the vision encoder (Inkling 2)", "vit_gemm", "vit_attn", "vit_ln",
+                                     "vit_bias_act", "vit_add", 2, false, true}) {
     if (!usable(f_)) throw std::runtime_error("mmproj: this Inkling 2 vision projector's shape is not supported");
     n_embd = (int)f_.get_int("clip.vision.embedding_length", 0);
     n_ff = (int)f_.get_int("clip.vision.feed_forward_length", 0);
@@ -55,19 +54,30 @@ class VisionInkling2 : public Encoder {
            g.get_int("clip.vision.spatial_merge_size", 2) == kMerge;
   }
 
+  // GPU memory the encoder takes for pictures of up to max_tokens (weights + the buffers of reserve())
+  static size_t gpu_bytes(const GgufFile& g, int max_tokens) {
+    const size_t E = g.get_int("clip.vision.embedding_length", 0), F = g.get_int("clip.vision.feed_forward_length", 0);
+    const size_t P = g.get_int("clip.vision.patch_size", 0), mm1 = g.get("mm.1.weight").dims.back();
+    const size_t out = g.get("mm.2.weight").dims.back(), K0 = 3 * P * P;
+    const size_t Mp = ((size_t)max_tokens * kMerge * kMerge + 1 + 127) / 128 * 128;
+    const size_t per = K0 * 4 + 8 + 3 * E * 4 + std::max({3 * E, F, mm1}) * 4 + std::max(E, out) * 4 + 3 * E * 2;
+    return enc_weight_bytes(g, {"v.", "mm."}, {"v.position_embd.weight"}) + Mp * per;
+  }
+
   // the size a picture is drawn at (its own, or smaller where it would pass max_tokens) and its tokens' grid
   int plan(int w, int h, int& W, int& H, int& gw, int& gh) const {
     const int unit = patch * kMerge;
     auto cells = [&](int n) { return (n + unit - 1) / unit; };
     W = w, H = h;
-    if ((int64_t)cells(w) * cells(h) > max_tokens)
-      img::fit_size(w, h, unit, 0, (int64_t)max_tokens * unit * unit, W, H);
+    const int64_t n = (int64_t)cells(w) * cells(h);
+    if (n > max_tokens || n < min_tokens)
+      img::fit_size(w, h, unit, (int64_t)min_tokens * unit * unit, (int64_t)max_tokens * unit * unit, W, H);
     gw = cells(W), gh = cells(H);
     return gw * gh;
   }
 
   // Image -> n_tok x n_out embeddings (row-major), the tokens row by row over a gw x gh grid
-  std::vector<float> encode(const ImageRGB& im, int& n_tok, int& gw, int& gh) {
+  std::vector<float> encode(const ImageRGB& im, int& n_tok, int& gw, int& gh) override {
     load();
     int W, H;
     n_tok = plan(im.w, im.h, W, H, gw, gh);
