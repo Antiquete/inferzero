@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Qwen4 in fast mode reads long prompts a little faster on the B-series**: the sparse attention on the XMX units
+  (`ARC_ATTN_PLAN=qfx=1`, new in 2026.12.16.03) is now the default there. A Pro B60 gained 2.1 % at 4K and 6.3 % at
+  16K, a Pro B70 2.5 % (3,948 tok/s) and 5.3 % (3,728 tok/s).
+  - **The output changes slightly on these cards**, so the same prompt can get another answer than in the last release.
+    Measured against the exact model on long texts, it is as accurate as before.
+  - `ARC_ATTN_PLAN=qfx=0` brings the old form back. Precise mode, Flash Next, other models and other GPUs keep it.
+- **Inkling 2 reads long prompts much faster on the B-series with files whose experts are IQ4_NL, Q8_0 or Q5_0**: on a
+  Pro B70 under Windows, a 4,096-token prompt goes from 1,290 to 2,050 tok/s (#122). With the GSQ-RCO IQ3_S file a Pro
+  B60 under Linux goes from 1,317 to about 1,359 (#121). Both were timed with `ARC_MOE_GRF=128`; the new default uses
+  that setting wherever it was faster.
+  - The expert kernels now choose their registers per thread by the form of the weights, also where the driver then
+    reports a "spill". That line in the log is information, not a fault.
+  - The output is the same bit for bit. Other models and other GPUs do not change. `ARC_MOE_GRF=256` gives 256
+    everywhere.
+
 ## 2026-12-16: released as 2026.12.16.03
 
 - **Long prompts are a little faster on the B-series: `ARC_GDN_AHEAD` is on by default** for the Qwen3.5 / 3.6 / 3.8

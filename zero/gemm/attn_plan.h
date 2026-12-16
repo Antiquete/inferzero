@@ -25,7 +25,8 @@
 // 1 over the seen tiles, 2 that with a check), qsh (a tensor shard's own target for that split, 0 off); ds, dslen, dsfrom (attn_dsplit: -1 the
 // rules / 0 never / 1 every Qwen model, its keys a split, the position it starts at for fewer than 8 q heads a kv head).
 // qfx: the sparse masks' prompt chunks (Qwen4 / Flash Next's fast mode) through attn_fxq, attn_fx with QSA's mask, on
-// 16-lane XMX (0, the default / 1; KL, not bit-identical), with attn_fx's nt, nh, pf, grf.
+// 16-lane XMX (0 / 1; the default 1 for Qwen4 on the B-series, else 0; KL, not bit-identical), with attn_fx's nt, nh,
+// pf, grf.
 // A value the kernels cannot take is left out with a note. The older switches are its aliases and keep working, with a
 // one-line note: ARC_QWEN_PS="pns,phg,ptt,tpw[,from]" (ps keys), ARC_ATTN_FX_WG="NT,NH" (nt, nh), ARC_ATTN_FA_GQ=n (gq)
 #pragma once
@@ -43,7 +44,7 @@ enum class AttnRoute : int {
   Q8x,  // attn_q8 built from attn_x.cl in front: its int8 dot products as DPAS, bit-identical to attn_q8
   Ps,   // attn_ps: the head dims split over sub-groups, bit-identical to attn_q8
   Fx,   // attn_fx (attn_fx.cl): flash attention on XMX, 8 tokens a sub-group
-  Fxq,  // attn_fxq (attn_fxq.cl): attn_fx with the sparse masks, opt-in (qfx)
+  Fxq,  // attn_fxq (attn_fxq.cl): attn_fx with the sparse masks (qfx)
   Fa,   // attn_fa: the float attention (Qwen4 / Flash Next's precise mode, -DFA_QSA)
   Dec   // up to 8 rows: attn_decode / attn_split / attn_dsplit + attn_combine (QSA: attn_decode -DQSA)
 };
@@ -120,6 +121,7 @@ struct AttnIn {
   int hd = 256;             // the head's dims (attn_ps: 256 only)
   int fx_hd = 256;          // attn_fx's head dims (hp.qwen3 ? head_dim : 256, as attnfx_defs)
   bool inkling = false;     // Inkling 2 (the plan's ink_gq; the Qwen routes are not read)
+  bool qwen4 = false;       // Qwen4 (attn_fxq's KL was checked on it alone: the kind's qfx)
   bool gemma = false;       // Gemma 4 (attn_ps off; the plan's hs is not read for Gemma, attn_hs keeps its rule)
 #ifdef _WIN32
   bool os_linux = false;    // Linux (a kind's fa_gq_linux; the driver differs by OS)
@@ -145,7 +147,7 @@ struct AttnPlan {
   bool fx_kind = false;
   int fx_nt = 16, fx_nh = 2, fx_pfd = 1;  // token groups of 8 and q heads a work-group; the prefetch's distance
   bool fx_pf = true, fx_grf128 = false, fx_qre = false;
-  // the sparse masks' prompt chunks through attn_fxq, not attn_q8 -DQSA: off until a card has run it in the engine
+  // the sparse masks' prompt chunks through attn_fxq, not attn_q8 -DQSA: the kind's default for Qwen4 (KindAttn::qfx)
   bool qfx = false;
   // attn_q8 on XMX (attn_x.cl): -1 the kind's default (q8x_kind, as fx), 0 off, 1 on
   int q8x = -1;
@@ -363,7 +365,7 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
   p.fx_grf128 = grf.set ? grf.v == 128 : env.fx_grf_set ? env.fx_grf == "128" : k.fx_grf128;
   p.fx_qre = qre.set ? qre.v != 0 : env.fx_qre < 0 ? k.fx_qre : env.fx_qre == 1;
 
-  p.qfx = qfx.set && qfx.v == 1;
+  p.qfx = qfx.set && (qfx.v == 0 || qfx.v == 1) ? qfx.v == 1 : k.qfx && in.qwen4;
   if (qfx.set && qfx.v != 0 && qfx.v != 1) note("qfx=" + std::to_string(qfx.v) + " left out: 0 or 1");
 
   // ---- attn_q8 on XMX: on by default where attn_fx is (16-lane XMX)
