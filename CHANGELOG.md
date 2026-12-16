@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-16: released as 2026.12.16.04
 
 - **Qwen4 in fast mode reads long prompts a little faster on the B-series**: the sparse attention on the XMX units
   (`ARC_ATTN_PLAN=qfx=1`, new in 2026.12.16.03) is now the default there. A Pro B60 gained 2.1 % at 4K and 6.3 % at
