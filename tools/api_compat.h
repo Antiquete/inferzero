@@ -143,6 +143,16 @@ inline std::string strip_tag(const std::string& m) {
   return c == std::string::npos ? m : m.substr(0, c);
 }
 
+// a chat request's response_format for an answer that fits a JSON schema
+inline Json schema_format(const std::string& name, const Json& schema) {
+  Json js = Json::object(), rf = Json::object();
+  js.set("name", name);
+  js.set("schema", schema);
+  rf.set("type", "json_schema");
+  rf.set("json_schema", js);
+  return rf;
+}
+
 // Ollama "options" (and the top-level fields both APIs share) into OpenAI sampling fields
 inline void ollama_options(const Json& in, Json& out) {
   const Json& o = in["options"];
@@ -165,12 +175,7 @@ inline void ollama_options(const Json& in, Json& out) {
     rf.set("type", "json_object");
     out.set("response_format", rf);
   } else if (in["format"].is_object()) {
-    Json js = Json::object(), rf = Json::object();
-    js.set("name", "output");
-    js.set("schema", in["format"]);
-    rf.set("type", "json_schema");
-    rf.set("json_schema", js);
-    out.set("response_format", rf);
+    out.set("response_format", schema_format("output", in["format"]));
   }
 }
 
@@ -308,6 +313,20 @@ inline bool to_chat(const std::string& kind, const Json& in, Json& out, std::str
     for (const char* k : {"max_tokens", "temperature", "top_p", "top_k", "stream"})
       if (!in[k].is_null()) out.set(k, in[k]);
     if (in["stop_sequences"].is_array()) out.set("stop", in["stop_sequences"]);
+    // structured answers: output_config.format, or output_format, its name in the beta
+    const Json& fmt = in["output_config"]["format"].is_null() ? in["output_format"] : in["output_config"]["format"];
+    if (!fmt.is_null()) {
+      if (fmt["type"].str() != "json_schema" || !fmt["schema"].is_object()) {
+        err = "output_config.format: only {\"type\": \"json_schema\", \"schema\": {...}} is supported";
+        return false;
+      }
+      // (a chat request with a JSON format gets no tools, server_chat.h: refused here, not dropped without a word)
+      if (in["tools"].size() && tc["type"].str() != "none") {
+        err = "output_config.format cannot be used together with tools (tool_choice \"none\" allows it)";
+        return false;
+      }
+      out.set("response_format", schema_format("output", fmt["schema"]));
+    }
   } else if (kind == "responses") {
     if (!in["instructions"].str().empty()) msgs.push(msg("system", Json(in["instructions"].str())));
     const Json& input = in["input"];
@@ -385,12 +404,7 @@ inline bool to_chat(const std::string& kind, const Json& in, Json& out, std::str
       if (!in[k].is_null()) out.set(k, in[k]);
     const Json& fmt = in["text"]["format"];
     if (fmt["type"].str() == "json_schema") {
-      Json js = Json::object(), rf = Json::object();
-      js.set("name", fmt["name"].str("output"));
-      js.set("schema", fmt["schema"]);
-      rf.set("type", "json_schema");
-      rf.set("json_schema", js);
-      out.set("response_format", rf);
+      out.set("response_format", schema_format(fmt["name"].str("output"), fmt["schema"]));
     } else if (fmt["type"].str() == "json_object") {
       Json rf = Json::object();
       rf.set("type", "json_object");
