@@ -1062,10 +1062,6 @@ the models' own paths and the switches added since. Each with its fate from the 
 | a model's own path: Inkling 2 | `ARC_INK_ATTN_DEC_SG` | decide in item 7: an opt-in form, kept or deleted with its check |
 | a model's own path: Inkling 2 | `ARC_INK_ATTN_PP` | decide in item 7: an opt-in form, kept or deleted with its check |
 | a model's own path: Inkling 2 | `ARC_INK_ATTN_PP_TT` | decide in item 7: an opt-in form, kept or deleted with its check |
-| a model's own path: Inkling 2 | `ARC_INK_ATTN_PS` | decide in item 7: an opt-in form, kept or deleted with its check |
-| a model's own path: Inkling 2 | `ARC_INK_ATTN_QB` | decide in item 7: an opt-in form, kept or deleted with its check |
-| a model's own path: Inkling 2 | `ARC_INK_ATTN_QB_QPS` | decide in item 7: an opt-in form, kept or deleted with its check |
-| a model's own path: Inkling 2 | `ARC_INK_ATTN_QB_ROWS` | decide in item 7: an opt-in form, kept or deleted with its check |
 | a model's own path: Inkling 2 | `ARC_INK_CHUNK_AUTO` | decide in item 7: an opt-in form, kept or deleted with its check |
 | a model's own path: Inkling 2 | `ARC_INK_CTRL_TILE` | decide in item 7: an opt-in form, kept or deleted with its check |
 | a model's own path: Inkling 2 | `ARC_INK_DOWN_TILE` | decide in item 7: an opt-in form, kept or deleted with its check |
