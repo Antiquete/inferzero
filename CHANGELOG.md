@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-16: released as 2026.12.16.06
 
 - **Faster prompts by default on the B-series and the A770**, with the same output, measured by owners:
   - Inkling 2 on both: `ARC_INK_SG=3` is the default now. A B70 went from 2,051 to 2,163 tokens/s on a 4K prompt, an
