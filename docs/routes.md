@@ -217,7 +217,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops_vit.cl` | `g4v_qkv_hd` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
 | `ops_vit.cl` | `g4v_std` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
 | `ops_vit.cl` | `vit_add` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
-| `ops_vit.cl` | `vit_attn_rows` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
+| `ops_vit.cl` | `vit_attn_rows` | Phase 3: encoders | the encoders' attention (`strategies/vit_attn.h`) since 2026-12-16; Whisper launches it itself | contributor with vision / audio models | old default |
 | `ops_vit.cl` | `vit_bias_act` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
 | `ops_vit.cl` | `vit_gemm_f16` | Phase 3: encoders | the `f16_encoder` strategy (`strategies/f16.h`) since 2026-12-16 | contributor with vision models | old default |
 | `ops_vit.cl` | `vit_ln` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
@@ -233,6 +233,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `tp.cl` | `tp_rs_add` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
 | `tp.cl` | `tp_rs_add_r` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
 | `tp.cl` | `tp_rs_sum` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
+| `vit_x.cl` | `vit_attn_x` | Phase 3: encoders | the encoders' attention on XMX, 16 and 8 lanes (`strategies/vit_attn.h`, `ARC_VIT_ATTN_XMX=1`) | owners of XMX cards with vision models | opt-in |
 | `vit_x.cl` | `vit_gemm_x` | Phase 3: encoders | the `f16_encoder` strategy on XMX, 16 and 8 lanes (`strategies/f16.h`, `ARC_VIT_XMX=1`) | owners of XMX cards with vision models | opt-in |
 | `vit_x.cl` | `vit_pack_x` | Phase 3: encoders | the `f16_encoder` strategy on XMX: the rows to f16 in front of `vit_gemm_x` | owners of XMX cards with vision models | opt-in |
 | `whisper.cl` | `wh_bias` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |

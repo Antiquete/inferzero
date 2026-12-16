@@ -18,9 +18,11 @@
   - The output is not bit for bit the same. The engine compares the new form with the old one before its first use and
     keeps the old one if they differ.
   - Without the switch, and on GPUs without XMX, nothing changes.
-- `ARC_VGDEFS`, `ARC_VCG` and `ARC_VWGY`, old test switches of the Qwen image encoder, are gone. So are
-  `ARC_INK_ATTN_PS`, `ARC_INK_ATTN_QB`, `ARC_INK_ATTN_QB_ROWS` and `ARC_INK_ATTN_QB_QPS`: two test forms of Inkling 2's
-  prompt attention that were slower than the default.
+- **Their attention has an XMX form of its own: `ARC_VIT_ATTN_XMX=1`** (off by default), for every Qwen image and audio
+  encoder and Gemma 4's image encoder, the dense models' included. The same check, and the same fallback.
+- `ARC_VGDEFS`, `ARC_VCG`, `ARC_VWGY`, `ARC_ARDEFS` and `ARC_ARSG`, old test switches of the Qwen encoders, are gone. So
+  are `ARC_INK_ATTN_PS`, `ARC_INK_ATTN_QB`, `ARC_INK_ATTN_QB_ROWS` and `ARC_INK_ATTN_QB_QPS`: two test forms of Inkling
+  2's prompt attention that were slower than the default.
 
 ## 2026-12-16: released as 2026.12.16.05
 

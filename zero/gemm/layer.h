@@ -284,6 +284,10 @@ static std::string plan_params_text(const gemm::Plan& p) {
       if (p.f16.lanes) snprintf(b, sizeof b, "vit_gemm_x lanes %d rows %d", p.f16.lanes, p.f16.rows);
       else snprintf(b, sizeof b, "vit_gemm_f16 rows %d", p.f16.rows);
       return b;
+    case gemm::Route::VitAttn:
+      if (p.vit_attn.lanes) snprintf(b, sizeof b, "vit_attn_x lanes %d", p.vit_attn.lanes);
+      else snprintf(b, sizeof b, "vit_attn_rows");
+      return b;
     case gemm::Route::ExpertSmall:  // (a planned expert route: plan_experts' values; ExpertCpu has none)
     case gemm::Route::ExpertTile:
     case gemm::Route::ExpertRg:
@@ -335,6 +339,7 @@ std::set<std::string> gemm_outside_;
 #include "strategies/tile.h"  // (the W8 tile strategy of prompt chunks)
 #include "strategies/f32.h"  // (the f32 / BF16 strategy: f32_small)
 #include "strategies/f16.h"  // (the f16 strategy: the encoders' products, f16_encoder)
+#include "strategies/vit_attn.h"  // (the encoders' attention)
 #include "strategies/mixer.h"  // (the HC mixers' up projection and gated mean in one launch: hc_upmix)
 #include "strategies/expert.h"  // (the expert strategy: a MoE layer's routes, tiles and kernels; ExpertTiles)
 #include "strategies/attn.h"  // (the attention strategy: the Qwen models' attention plan, ARC_ATTN_PLAN)

@@ -87,3 +87,149 @@ __kernel void vit_gemm_x(__global const half* P, __global const float* rs, __glo
     }
   }
 }
+
+// ---- The encoders' attention on XMX (vit_attn_rows' result, ops_vit.cl; zero/gemm/strategies/f16.h vit_attention)
+// 8 query rows of one head a sub-group, keys in spans of 16, all in f16 with f32 sums:
+//   scores  S[8 rows][keys]  = Q[8][16 dims] . K[16 dims][keys]    the products exact: q and k are f16 already
+//   P . V   O[8 rows][dims] += P[8][16 keys] . V[16 keys][dims]    P rounded to f16 (at most 1: 11 bits down to 2^-14)
+// and one online softmax step a span. At 8 lanes a span's scores come in two halves, the even and the odd keys, so lane
+// l holds keys 2l and 2l + 1 and P's operand needs no shuffle. Every row sees every key (no mask).
+// -DHD: the head's dims, 64 or 72 (the last group of dims then runs over the row's end: the buffers hold 64 bytes past
+// the last row, and what lies past a row's dims is masked out of q).
+// q, k, v [nh][Mp][HD]; out[m][h * HD + d]. grid (ceil(n / (8 NT)) * NT * VX_LANES, nh), local (NT * VX_LANES, 1)
+#ifdef HD
+#define VA_QG ((HD + 15) / 16)                    // 16-dim groups of q and k
+#define VA_OG ((HD + VX_LANES - 1) / VX_LANES)    // groups of VX_LANES output dims
+#define VA_SK (16 / VX_LANES)                     // keys a lane holds
+#define VA_BR(p) intel_sub_group_block_read_us((__global const ushort*)(p))
+#if VX_LANES == 16
+#define VA_MAX8 tile_rmax8
+#define VA_SUM8 tile_rsum8
+#else
+inline float8 va_max8(float8 v) {
+  return (float8)(sub_group_reduce_max(v.s0), sub_group_reduce_max(v.s1), sub_group_reduce_max(v.s2),
+                  sub_group_reduce_max(v.s3), sub_group_reduce_max(v.s4), sub_group_reduce_max(v.s5),
+                  sub_group_reduce_max(v.s6), sub_group_reduce_max(v.s7));
+}
+inline float8 va_sum8(float8 v) {
+  return (float8)(sub_group_reduce_add(v.s0), sub_group_reduce_add(v.s1), sub_group_reduce_add(v.s2),
+                  sub_group_reduce_add(v.s3), sub_group_reduce_add(v.s4), sub_group_reduce_add(v.s5),
+                  sub_group_reduce_add(v.s6), sub_group_reduce_add(v.s7));
+}
+#define VA_MAX8 va_max8
+#define VA_SUM8 va_sum8
+#endif
+
+__attribute__((intel_reqd_sub_group_size(VX_LANES)))
+__kernel void vit_attn_x(__global const half* q, __global const half* k, __global const half* v, int n, int Mp, int nh,
+                         __global float* out) {
+  const int lane = get_sub_group_local_id(), h = get_group_id(1);
+  const int m0 = 8 * (int)(get_global_id(0) / VX_LANES);
+  if (m0 >= n) return;
+  __global const half* qh = q + (size_t)h * Mp * HD;
+  __global const half* kh = k + (size_t)h * Mp * HD;
+  __global const half* vh = v + (size_t)h * Mp * HD;
+
+  // q's rows as the scores' A operand (a row past n: the last one's values, never stored)
+  vx_a qa[VA_QG];
+#pragma unroll
+  for (int g = 0; g < VA_QG; ++g) {
+#if VX_LANES == 16
+    short x[8];
+    const bool in = 16 * g + lane < HD;
+#else
+    int x[8];
+    const bool in = 16 * g + 2 * lane < HD;
+#endif
+#pragma unroll
+    for (int r = 0; r < 8; ++r) {
+      __global const half* p = qh + (size_t)min(m0 + r, n - 1) * HD + 16 * g;
+#if VX_LANES == 16
+      const short w = as_short(VA_BR(p));
+#else
+      const int w = as_int(intel_sub_group_block_read((__global const uint*)p));
+#endif
+      x[r] = in ? w : 0;
+    }
+    qa[g] = (vx_a)(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]);
+  }
+
+  float8 o[VA_OG], mx = (float8)(-INFINITY), l = (float8)(0.0f);
+#pragma unroll
+  for (int i = 0; i < VA_OG; ++i) o[i] = (float8)(0.0f);
+  for (int j0 = 0; j0 < n; j0 += 16) {
+    float8 s[VA_SK];
+#pragma unroll
+    for (int e = 0; e < VA_SK; ++e) {
+      const int key = j0 + VA_SK * lane + e;
+      __global const int* kr = (__global const int*)(kh + (size_t)min(key, n - 1) * HD);
+      float8 x = (float8)(0.0f);
+#pragma unroll
+      for (int g = 0; g < HD / 16; ++g) x = vx_mad(qa[g], vload8(0, kr + 8 * g), x);
+#if HD % 16 == 8
+      x = vx_mad(qa[HD / 16], (int8)(vload4(0, kr + 8 * (HD / 16)), (int4)(0)), x);
+#endif
+      s[e] = key < n ? x : (float8)(-INFINITY);
+    }
+    // the softmax's step: the rows' running maxima, and what they grew by folded into the sums so far
+#if VA_SK == 1
+    const float8 mn = fmax(mx, VA_MAX8(s[0]));
+#else
+    const float8 mn = fmax(mx, VA_MAX8(fmax(s[0], s[1])));
+#endif
+    const float8 corr = native_exp(mx - mn);  // (the first span: exp(-inf) = 0)
+    mx = mn;
+    l *= corr;
+#if VA_SK == 1
+    const float8 p = native_exp(s[0] - mx);
+    l += p;
+    const vx_a pa = as_short8(convert_half8_rte(p));
+#else
+    const float8 p0 = native_exp(s[0] - mx), p1 = native_exp(s[1] - mx);
+    l += p0 + p1;
+    const uint8 w0 = convert_uint8(as_ushort8(convert_half8_rte(p0)));
+    const uint8 w1 = convert_uint8(as_ushort8(convert_half8_rte(p1)));
+    const vx_a pa = as_int8(w0 | w1 << 16);
+#endif
+    // V's rows, two keys a word (keys past n - 1: the last row's values, whose P is 0). At 8 lanes a row's first 64
+    // dims in one read; at 16 the span's V rows would not fit 128 registers, so they are read a group of dims at a time
+#if VX_LANES == 8
+    uint vw[VA_OG][8];
+#pragma unroll
+    for (int c = 0; c < 16; ++c) {
+      __global const half* vr = vh + (size_t)min(j0 + c, n - 1) * HD;
+      ushort w[VA_OG];
+      vstore8(intel_sub_group_block_read_us8((__global const ushort*)vr), 0, w);
+#pragma unroll
+      for (int i = 8; i < VA_OG; ++i) w[i] = VA_BR(vr + 8 * i);
+#pragma unroll
+      for (int i = 0; i < VA_OG; ++i) vw[i][c / 2] = c & 1 ? vw[i][c / 2] | (uint)w[i] << 16 : (uint)w[i];
+    }
+#endif
+#pragma unroll
+    for (int i = 0; i < VA_OG; ++i) {
+#if VX_LANES == 8
+      const int8 b = as_int8(vload8(0, vw[i]));
+#else
+      uint w[8];
+#pragma unroll
+      for (int c = 0; c < 8; ++c)
+        w[c] = (uint)VA_BR(vh + (size_t)min(j0 + 2 * c, n - 1) * HD + 16 * i) |
+               (uint)VA_BR(vh + (size_t)min(j0 + 2 * c + 1, n - 1) * HD + 16 * i) << 16;
+      const int8 b = as_int8(vload8(0, w));
+#endif
+      o[i] = vx_mad(pa, b, o[i] * corr);
+    }
+  }
+  const float8 inv = 1.0f / VA_SUM8(l);
+#pragma unroll
+  for (int i = 0; i < VA_OG; ++i) {
+    const float8 x = o[i] * inv;
+    const float xr[8] = {x.s0, x.s1, x.s2, x.s3, x.s4, x.s5, x.s6, x.s7};
+    const int d = VX_LANES * i + lane;
+#pragma unroll
+    for (int r = 0; r < 8; ++r)
+      if (m0 + r < n && d < HD) out[((size_t)(m0 + r) * nh + h) * HD + d] = xr[r];
+  }
+}
+#endif  // HD

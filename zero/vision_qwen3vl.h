@@ -150,16 +150,13 @@ class VisionQwen3VL {
       set_args(k, 0, h_, l.qkv_b, bpos_, nh, log2_base, mp, q_, k_, v_);
       size_t g[2] = {(size_t)n_head * hd_ / 2, (size_t)N};
       e_.run("vit_qkv_rope", k, 2, g, nullptr);
-      int n = N;
       {
         // (head 72 (Qwen3.5 9B, Qwen3.8 27B): tiles of 8 keys, attention -3 to -7 %, KL against tiles of 4 <= 0.0006, 31-32 / 32
         //  tokens; not with Flash Next (hc), whose model turns the same rounding difference into KL 0.015; head 64 (4B) no faster)
-        const std::string ft = hd_ == 72 && !e_.hp.hc ? " -DFT=8" : "";
-        cl_kernel k2 = kern("vit_attn_rows", "-cl-intel-256-GRF-per-thread -DHD=" + std::to_string(hd_) + ft + " " + ardefs_);
-        set_args(k2, 0, q_, k_, v_, n, mp, nh, o_);
-        const size_t rows = (size_t)8 * arsg_;
-        size_t g2[2] = {((size_t)N + rows - 1) / rows * rows, (size_t)n_head}, lw2[2] = {rows, 1};
-        e_.run("vit_attn", k2, 2, g2, lw2);
+        gemm::VitAttnIn a;
+        a.q = q_, a.k = k_, a.v = v_, a.out = o_, a.n = N, a.Mp = Mp, a.nh = n_head, a.hd = hd_;
+        a.keys = hd_ == 72 && !e_.hp.hc ? 8 : 4;
+        e_.vit_attention("vit_attn", a);  // (the shared layer, zero/gemm/strategies/vit_attn.h)
       }
       gemm(o_, E, l.out, x_, E, 0, true, Mp, N);
       add(x_, E, l.out_b, false, N);
@@ -215,8 +212,6 @@ class VisionQwen3VL {
   int cap_ = 0;  // rows the buffers hold
   cl_mem bin_ = nullptr, badd_ = nullptr, bpos_ = nullptr, x_ = nullptr, hn_ = nullptr, h_ = nullptr, o_ = nullptr,
          q_ = nullptr, k_ = nullptr, v_ = nullptr, dummy_ = nullptr;
-  const int arsg_ = getenv("ARC_ARSG") ? atoi(getenv("ARC_ARSG")) : 4;  // sub-groups (of 8 query rows) per work-group
-  const std::string ardefs_ = getenv("ARC_ARDEFS") ? getenv("ARC_ARDEFS") : "";
 
   std::vector<float> host(const std::string& name) const {
     const GgufTensor& t = f_.get(name);
@@ -325,8 +320,8 @@ class VisionQwen3VL {
     hn_ = e_.buf((size_t)Mp * E * 4);
     h_ = e_.buf((size_t)Mp * F * 4);
     o_ = e_.buf((size_t)Mp * std::max<size_t>(E, n_out) * 4);
-    q_ = e_.buf((size_t)Mp * E * 2);
-    k_ = e_.buf((size_t)Mp * E * 2 + 64);  // (+64: the 16-lane vit_attn_rows reads a block past the last row)
+    q_ = e_.buf((size_t)Mp * E * 2 + 64);  // (+64: the attention kernels read a block past the last row)
+    k_ = e_.buf((size_t)Mp * E * 2 + 64);
     v_ = e_.buf((size_t)Mp * E * 2 + 64);
     if (!dummy_) dummy_ = e_.buf(64);
     cap_ = Mp;
