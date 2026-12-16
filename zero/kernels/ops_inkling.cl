@@ -555,7 +555,9 @@ inline void ink_wr(__global float* p, float v) { intel_sub_group_block_write((__
 
 // ink_rows_kv: a sub-group a row (ink_row1's steps on n / 16 vectors). n: INK_D or INK_NREL, 16 x a power of two.
 // The squares through an fma with z0, a 0 the compiler cannot know: a plain a * a here was fused with the tree's first
-// addition (one rounding in place of two; ink_row1's squares go through local memory first), and the last bits differed
+// addition (one rounding in place of two; ink_row1's squares go through local memory first), and the last bits
+// differed. Checked bit for bit with the laptop's compiler only (125H, Windows, driver 32.0.101.9175): another may
+// fuse elsewhere
 #define INK_SG_ROW(n, v, has_scale, scale, r, t, thr, use_tau, mode) \
   float a[(n) / 16], q2[(n) / 16]; \
   _Pragma("unroll") for (int i = 0; i < (n) / 16; ++i) { \
@@ -637,96 +639,6 @@ __kernel void ink_ctrl_fused_sg(__global float* x, __global const float* Wf, __g
   }
 }
 
-// ink_mix: a sub-group a token. A state's square and its products with the queries from the same reads, 256 values (16
-// vectors) a step; then each output from one read of every state. E a multiple of 256. The few values a state (its norm
-// rs, its score sc for each query) sit in lane s of one register each: at most 16 states
-#if INK_MAXS != 16
-#error "ink_mix_sg: a state a lane"
-#endif
-ISG
-__kernel void ink_mix_sg(__global const float* blocks, int nb, long bstride, __global const float* cur,
-                             __global const float* q, int nq, __global float* out, int E, __global float* out1,
-                             __global float* out2, int sep, int T) {
-  const int t = get_group_id(0) * get_num_sub_groups() + get_sub_group_id(), S = nb + 1;
-  if (t >= T) return;
-#define INK_STATE(s) ((s) < nb ? blocks + (s) * bstride + (size_t)t * E : cur + (size_t)t * E)
-  const int lane = get_sub_group_local_id();
-  float rs = 0.0f, sc[INK_NQ];  // (the lanes past the last state: not read)
-#pragma unroll
-  for (int j = 0; j < INK_NQ; ++j) sc[j] = -INFINITY;
-  const float inv = rsqrt((float)E);
-  for (int s = 0; s < S; ++s) {
-    __global const float* x = INK_STATE(s);
-    // (two of the sums at a time: the squares and query 0, then the other queries)
-    float d0[16], d1[16];
-#pragma unroll
-    for (int p = 0; p <= INK_NQ; p += 2) {
-#pragma unroll
-      for (int u = 0; u < 16; ++u) d0[u] = d1[u] = 0.0f;
-      for (int i = 0; i < E; i += 256)
-#pragma unroll
-        for (int u = 0; u < 16; ++u) {
-          const float v = ink_rd(x + i + 16 * u);
-          if (p == 0) d0[u] += v * v;
-          else d0[u] += v * ink_rd(q + (size_t)(p - 1) * E + i + 16 * u);
-          if (p < INK_NQ) d1[u] += v * ink_rd(q + (size_t)p * E + i + 16 * u);
-        }
-      INK_SG_TREE(d0, 16)
-      const float a = ink_sg_lanes(d0[0]);
-      if (p == 0) rs = lane == s ? rsqrt(a / (float)E + 1e-6f) : rs;
-      else sc[p > 0 ? p - 1 : 0] = lane == s ? a * rs * inv : sc[p > 0 ? p - 1 : 0];
-      if (p < INK_NQ) {
-        INK_SG_TREE(d1, 16)
-        const float b = ink_sg_lanes(d1[0]);
-        sc[p] = lane == s ? b * rs * inv : sc[p];
-      }
-    }
-  }
-#pragma unroll
-  for (int j = 0; j < INK_NQ; ++j) {
-    float mx = -INFINITY, z = 0.0f;
-    for (int s = 0; s < S; ++s) mx = fmax(mx, intel_sub_group_shuffle(sc[j], s));
-    sc[j] = exp(sc[j] - mx);
-    for (int s = 0; s < S; ++s) z += intel_sub_group_shuffle(sc[j], s);
-    sc[j] = sc[j] / z * rs;
-  }
-  for (int i = 0; i < E; i += 64) {
-    float acc[INK_NQ][4];
-#pragma unroll
-    for (int j = 0; j < INK_NQ; ++j)
-#pragma unroll
-      for (int u = 0; u < 4; ++u) acc[j][u] = 0.0f;
-    for (int s = 0; s < S; ++s) {
-      __global const float* x = INK_STATE(s) + i;
-      float w[INK_NQ];
-#pragma unroll
-      for (int j = 0; j < INK_NQ; ++j) w[j] = intel_sub_group_shuffle(sc[j], s);
-#pragma unroll
-      for (int u = 0; u < 4; ++u) {
-        const float v = ink_rd(x + 16 * u);
-#pragma unroll
-        for (int j = 0; j < INK_NQ; ++j) acc[j][u] += w[j] * v;
-      }
-    }
-#pragma unroll
-    for (int u = 0; u < 4; ++u) {
-      const size_t o = (size_t)t * E + i + 16 * u;
-      if (sep == 0) {
-#pragma unroll
-        for (int j = 0; j < INK_NQ; ++j) ink_wr(out + ((size_t)t * nq + j) * E + i + 16 * u, acc[j][u]);
-      } else if (sep == 2) {
-        ink_wr(out + o, acc[0][u]);
-        ink_wr(out1 + o, acc[0][u]);
-        ink_wr(out2 + o, acc[0][u]);
-      } else {
-        ink_wr(out + o, acc[0][u]);
-        if (INK_NQ > 1) ink_wr(out1 + o, acc[INK_NQ > 1 ? 1 : 0][u]);
-        if (INK_NQ > 2) ink_wr(out2 + o, acc[INK_NQ > 2 ? 2 : 0][u]);
-      }
-    }
-  }
-#undef INK_STATE
-}
 #endif  // INK_SGF
 
 // K and V of a chunk into the slot's f16 cache (any size). The cache is per KV head: kc[kvh][cap][D], so the keys of a

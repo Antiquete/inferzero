@@ -189,7 +189,6 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops_inkling.cl` | `ink_kv_store` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_mask_logits` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_mix` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
-| `ops_inkling.cl` | `ink_mix_sg` | item 7 (Inkling) | `ink_mix`, the sums in registers (`ARC_INK_SG`) | golden Inkling | opt-in |
 | `ops_inkling.cl` | `ink_mix_out` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_mix_sums` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
 | `ops_inkling.cl` | `ink_mm_f32` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |

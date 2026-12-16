@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-- **Inkling 2 reads prompts faster on Intel's integrated GPUs without XMX units**: on a Core Ultra 5 125H, a 2,048-token
-  prompt goes from 245-276 to 290-300 tok/s. Two small steps of every layer now use the GPU's registers better. The
+- **Inkling 2 reads prompts faster on Meteor Lake, and on Arrow Lake without XMX units**: on a Core Ultra 5 125H, a
+  2,048-token prompt goes from 245-276 to 290-300 tok/s. Two small steps of every layer now use the GPU's registers better. The
   output is the same bit for bit.
-  - `ARC_INK_SG=0` brings the old form back. On cards and on integrated GPUs with XMX it is off until somebody has
-    timed it there: `ARC_INK_SG=3` turns it on.
+  - `ARC_INK_SG=0` brings the old form back. On other GPUs it is off until somebody has timed it
+    there: `ARC_INK_SG=3` turns it on.
 - **Qwen4 in fast mode reads long prompts a little faster on the B-series**: the sparse attention on the XMX units
   (`ARC_ATTN_PLAN=qfx=1`, new in 2026.12.16.03) is now the default there. A Pro B60 gained 2.1 % at 4K and 6.3 % at
   16K, a Pro B70 2.5 % (3,948 tok/s) and 5.3 % (3,728 tok/s).
