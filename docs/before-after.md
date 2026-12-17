@@ -104,6 +104,8 @@ That property is what every speed change is held to:
   - The laptop (no XMX, so its default is the old form): the encoder's rows bit for bit those of the build before, Qwen4
     and Qwen3.5 4B at 1,064 image tokens, and the products emulated at 234. With the copy made to fail, the rows are
     `vit_gemm_f16`'s bit for bit.
+  - The laptop, launch budget with this and the row below: 6 models, none over; Qwen4's precise logits over a
+    480-token prompt the same bytes as the build before.
   - Memory: that copy, now on these cards by default; the attention takes none. Not run yet with the default itself: any
     card, a B50, a B70, Windows.
 - **2026-12-17, `--ctx auto` remembers a plan with weights in RAM** (`src/ctx_row.h`, `tools/server_catalog.h`; issue
