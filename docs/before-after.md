@@ -101,6 +101,9 @@ That property is what every speed change is held to:
     4's or the audio encoders, which no card has compared. `=1` still turns them on there.
   - New: where the products' f16 copy of the rows (at most 9 MiB) finds no room, the encoder runs `vit_gemm_f16` and
     says so. It failed the picture before.
+  - The laptop (no XMX, so its default is the old form): the encoder's rows bit for bit those of the build before, Qwen4
+    and Qwen3.5 4B at 1,064 image tokens, and the products emulated at 234. With the copy made to fail, the rows are
+    `vit_gemm_f16`'s bit for bit.
   - Memory: that copy, now on these cards by default; the attention takes none. Not run yet with the default itself: any
     card, a B50, a B70, Windows.
 - **2026-12-18, Inkling 2's prompt attention on XMX by default on the B-series** (`KindAttn::ink_pp_tile` 2 -> 3,
