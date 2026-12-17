@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Inkling 2's prompts are faster on Arc B-series cards.** The prompt attention now runs on XMX by default there
+  (`ARC_ATTN_PLAN=tile=3`, a switch in 2026.12.18.01). Measured on Linux with real text (Andr010-lang):
+  - a Pro B60 with every expert cached: +25 % at 4,096 tokens, +46 % at 16,384;
+  - a B580 with 68 % of them cached: +8 % and +19 %.
+  - Generation is as before. The output is not bit for bit the same; its accuracy against f32 is as good as before.
+  - The first chunk is still computed both ways and compared. `ARC_ATTN_PLAN=tile=2` brings the old form back.
+- **`vision_testz` refuses a model and projector it has no test for before it loads the model**, and says which it takes.
 - **More RAM for experts in a layer split under Windows, a switch to measure: `ARC_PP_XRAM=1`** (off by default;
   lact-lab, #219, #225). Windows counts RAM that several GPUs can reach once for each of them. With the switch each GPU
   gets a context of its own, so it counts once and the RAM tier can be about twice as large on two GPUs.

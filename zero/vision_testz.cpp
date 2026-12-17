@@ -419,6 +419,23 @@ static int audio_main(Engine& eng, const char* mmproj, const std::string& clip) 
   return 0;
 }
 
+// Whether this program has an encoder for the pair, read from the two files before the model loads (a whole model took
+// minutes to load, then "not a Gemma 4 vision projector"); throws with the pairs it takes
+static void check_pair(const GgufFile& model, const GgufFile& proj, bool audio) {
+  const std::string arch = model.get_str("general.architecture", "");
+  const std::string image = proj.get_str("clip.vision.projector_type", proj.get_str("clip.projector_type", ""));
+  const std::string sound = proj.get_str("clip.audio.projector_type", "");
+  const bool gemma = arch == "gemma4", qwen = arch.rfind("qwen", 0) == 0;
+  if (audio ? gemma && (sound == "gemma4a" || sound == "gemma4ua")
+            : (gemma && image == "gemma4v") || (qwen && VisionQwen3VL::usable(proj)))
+    return;
+  const std::string have = audio ? sound : image;
+  throw std::runtime_error("vision_testz has no " + std::string(audio ? "audio" : "image") + " test for this model (" +
+                           arch + ") with a projector of type \"" + (have.empty() ? "none" : have) +
+                           "\". It takes, for images: Gemma 4 with its gemma4v projector; Qwen3.5, 3.6, 3.8, Qwen4 and "
+                           "Flash Next with their qwen3vl_merger one; for audio: Gemma 4 with gemma4a or gemma4ua");
+}
+
 int main(int argc, char** argv) {
   if (argc < 4) {
     zlog::eprintf("usage: vision_testz model.gguf mmproj.gguf image.(png|jpg) [max_tokens]\n");
@@ -431,6 +448,7 @@ int main(int argc, char** argv) {
     std::string ext = std::filesystem::path(argv[3]).extension().string();
     for (char& c : ext) c = (char)tolower((unsigned char)c);
     const bool audio = ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp" && ext != ".bmp" && ext != ".gif";
+    check_pair(GgufFile(argv[1]), GgufFile(argv[2]), audio);
     if (audio && getenv("ARC_AUDIO_PREP")) {  // (gemma4ua on the CPU: the reference's files without the GPU)
       AudioGemma4 enc(argv[2]);
       const GgufFile mf(argv[1]);

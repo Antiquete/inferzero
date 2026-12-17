@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, Inkling 2's prompt attention on XMX by default on the B-series** (`KindAttn::ink_pp_tile` 2 -> 3,
+  `zero/gemm/kind_defaults.h`; the form is the 2026-12-17 row below)
+  - Linux, driver 26.40.40196.15, release 2026.12.18.01, Inkling-2-Mini-GSQ-RCO-IQ3_S, real text, warm runs, tok/s,
+    `tile=2` / `3` / `3` / `2` (Andr010-lang, #121, #123):
+
+    | Card | Prompt | `tile=2` | `tile=3` | `tile=3` | `tile=2` | |
+    |---|---:|---:|---:|---:|---:|---:|
+    | Pro B60, all experts cached, chunks of 4,096 | 4K | 1,460 | 1,818 | 1,818 | 1,458 | +25 % |
+    | | 16K | 1,183 | 1,733 | 1,732 | 1,182 | +46 % |
+    | B580, 68 % cached, chunks of 2,048 | 4K | 1,045 | 1,129 | 1,127 | 1,037 | +8 % |
+    | | 16K | 926 | 1,106 | 1,105 | 927 | +19 % |
+
+  - Generation equal on both. The first chunk's check there: at most 1.5e-4 of the output range in the layers with a
+    window, 3.7e-4 in those that see every key (limit 5e-2).
+  - KL against f32: the 2026-12-17 row (0.00450 -> 0.00434 prose, 0.00444 -> 0.00372 code, 0.00624 -> 0.00583 past the
+    ring).
+  - Memory: 34 KB a layer for the bias, now on these cards by default.
+  - Other GPUs with 16-lane XMX (the B390, Lunar Lake) keep their form until one is measured. Way back:
+    `ARC_ATTN_PLAN=tile=2`, or `ARC_ATTN_XMX=0` for every attention. No Pro B70, Pro B50 or Windows run yet.
 - **2026-12-18, a context for each GPU of a layer split, opt-in: `ARC_PP_XRAM=1`** (lact-lab, #219, #225; `zero/clrt.h`
   isolate_devices and video_budget_nonlocal_sum, `zero/mgpu/engine_pp.h`, `zero/engine_stream.h`, `zero/xram_plan.h`
   avail_tier_cap)

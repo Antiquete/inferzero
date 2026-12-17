@@ -555,8 +555,8 @@ int main() {
               a.ink_kb == 2 && g.ink_rows == 4 &&
               notes.find("rows=9 taken as 4") != std::string::npos,
           std::string("Inkling's prompt attention, rows a sub-group, ") + hw.what);
-    // (tile, 2026-12-15: 1 by default on Xe-LPG and Alchemist, 2 on the B-series, 0 on the others; tile=0 and rows by
-    //  hand turn it off; one row a sub-group, 256 registers on the 32-byte ones at any gq)
+    // (tile, 2026-12-15: 1 by default on Xe-LPG and Alchemist, 2 on the B-series where no 16-lane XMX is said, 0 on the
+    //  others; tile=0 and rows by hand turn it off; one row a sub-group, 256 registers on the 32-byte ones at any gq)
     Sw t0, t1, t9;
     t0.plan = "tile=0", t1.plan = "gq=1,tile=1", t9.plan = "tile=9,rows=2";
     const int tile = in.kind == gemm::Kind::Xe2HPG ? 2 : three ? 1 : 0;
@@ -571,14 +571,20 @@ int main() {
               notes.find("tile=3 taken as 2") != std::string::npos &&
               notes.find("rows left out") != std::string::npos,
           std::string("Inkling's prompt attention, 16 keys a tile, ") + hw.what);
-    // (tile=3, 2026-12-17: ink_attn_x where the GPU has 16-lane XMX, by hand only)
-    Sw t3;
-    t3.plan = "tile=3";
+    // (tile=3, 2026-12-17: ink_attn_x where the GPU has 16-lane XMX; the B-series' default since 2026-12-18, tile=2
+    //  and ARC_ATTN_XMX=0 the form before; a default lowered to 2 says nothing)
+    Sw t3, t2, x0;
+    t3.plan = "tile=3", t2.plan = "tile=2", x0.xmx = "0";
+    const bool bs = in.kind == gemm::Kind::Xe2HPG;
+    std::string quiet;
+    gemm::plan_attention(in, env_of(Sw{}), &quiet);
     gemm::AttnIn x16 = in;
     x16.xmx16 = true;
     const gemm::AttnPlan tx = gemm::plan_attention(x16, env_of(t3)), tn = gemm::plan_attention(in, env_of(t3));
     check(tx.ink_tile == 3 && tx.ink_rows == 1 && tn.ink_tile == (reg64 ? 2 : 1) &&
-              gemm::plan_attention(x16, env_of(Sw{})).ink_tile == tile,
+              gemm::plan_attention(x16, env_of(Sw{})).ink_tile == (bs ? 3 : tile) &&
+              gemm::plan_attention(x16, env_of(t2)).ink_tile == (reg64 ? 2 : 1) &&
+              gemm::plan_attention(x16, env_of(x0)).ink_tile == tile && quiet.find("tile=") == std::string::npos,
           std::string("Inkling's prompt attention on XMX, ") + hw.what);
   }
   printf("%d cases, %d failed\n", cases, fails);
