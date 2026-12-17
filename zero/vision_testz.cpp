@@ -426,7 +426,8 @@ int main(int argc, char** argv) {
       const std::vector<int> pre = tok.encode("<bos><|turn>user\n<|image>", true);
       const std::vector<int> post = tok.encode("<image|>Describe this image in detail.<turn|>\n<|turn>model\n", true);
       eng.forward(pre.data(), (int)pre.size());
-      eng.forward_embd(gpu.data(), n_tok, true, false);
+      // (E2B / E4B, with per-layer embeddings, read an image causally, as the server does; the others both ways)
+      eng.forward_embd(gpu.data(), n_tok, eng.hp.n_ple == 0, false);
       std::vector<float> l = eng.forward(post.data(), (int)post.size());
       FILE* fl = fopen(lm, "wb");
       FILE* ft = fopen((std::string(lm) + ".tok").c_str(), "wb");
