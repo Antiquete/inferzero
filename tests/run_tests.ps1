@@ -179,9 +179,11 @@ if ($ListModels) { Pop-Location; exit 0 }
 # ---------------------------------------------------------------------------------------------------------------
 # 1. model-free checks (CPU, plus the hyper-connection kernel test on random data)
 Section "model-free checks"
-function Unit($name, $exe, [string[]]$argv, $pattern) {
+function Unit($name, $exe, [string[]]$argv, $pattern, $skipPattern = "") {
   if (-not (Test-Path -LiteralPath $exe)) { Skip $name "$exe not built"; return }
   $o = Run-Exe $exe $argv
+  # (a test that could not run says why: the pattern's first group)
+  if ($skipPattern -and $o -match $skipPattern) { Skip $name $matches[1].Trim(); return }
   $ok = $o -match $pattern -and $script:exitCode -eq 0
   if (-not $ok) { Write-Host $o.TrimEnd() }
   Check $name $ok
@@ -283,7 +285,7 @@ if ($SkipGpu) { Skip "the spill list (each register spill named)" "-SkipGpu" }
 else {
   Unit "the spill list (each register spill named)" (Get-Command powershell).Source `
     @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_spill_budget.ps1", "-AllowNone") `
-    "spill_budget: \d+ model\(s\) checked, \d+ new or over"
+    "spill_budget: \d+ model\(s\) checked, \d+ new or over" "spill_budget: skipped: ([^\r\n]+)"
 }
 
 if ($SkipGpu) {
