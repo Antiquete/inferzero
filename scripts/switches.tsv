@@ -236,7 +236,7 @@ ARC_INK_DOWN_TILE	a model's own path: Inkling 2	yes	docs	decide in item 7: an op
 ARC_INK_DUMP	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_INK_F32SG	a model's own path: Inkling 2	yes	docs	catalog: the kind's (ink_f32sg); retire with ink_mm_f32_sg's prompt form
 ARC_INK_FUSE	a model's own path: Inkling 2	yes	test	stays hidden: test / log / profile
-ARC_INK_MOE_GEMM	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
+ARC_INK_MOE_GEMM	a model's own path: Inkling 2	yes	kind	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_MOE_GEMM_MIN	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_O_CONV	a model's own path: Inkling 2	yes	docs	the default on Alchemist since 2026-12-15 (bit for bit, single tokens; an A770 +0.7 %), =0 off; =1 elsewhere to try (a Pro B60 flat)
 ARC_INK_RESIDENT	a model's own path: Inkling 2	yes	docs	registry row
@@ -273,6 +273,7 @@ ARC_MOE_DPASW	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_G	the experts	yes	docs	catalog + tuner
 ARC_MOE_GEMM_MIN	the experts	yes	kind,test	catalog + tuner
 ARC_MOE_GEMM_PAD	the experts	yes	sweep,kind	catalog + tuner
+ARC_MOE_GEMM_Q8	the experts	yes	kind	catalog + tuner
 ARC_MOE_GR_DN	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_GR_DN_S	the experts	yes	kind	catalog + tuner
 ARC_MOE_GR_GU	the experts	yes	sweep,kind	catalog + tuner
