@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026-12-18: released as 2026.12.18.03
+
 - **Fixed: a first start that compiles kernels for longer than 10 minutes is no longer stopped** (#226, an A770 with
   Qwen4). `zero-server` and the Windows launcher gave up 10 minutes after the start. Now they give up only after 10
   minutes without any progress from the server, or after an hour in all. Compiled kernels are kept in
