@@ -80,6 +80,18 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-17, Inkling 2's prompt attention for 8-lane XMX, a kit form (`pp_kit iattn`), no engine route**
+  (`zero/kernels/ink_attn_x8.cl`, `bench/pp_kit_iattn.h`)
+  - Why: `ink_attn_x` needs 16 lanes and 2D block reads; Alchemist and the Arc 140T have neither.
+  - The form: 8 rows of one query head a sub-group, f16 DPAS for the scores, the bias and P . V. The keys are laid out
+    in local memory by sub-groups that only load, one buffer filled while the rows work on the other. Forms timed: 32 and
+    64 keys a buffer, packed spans in global memory, and spans that are always in L1 (a ceiling).
+  - Checked on the laptop, DPAS emulated, against the exact rule in double: largest error 6.6e-3 of the outputs' size in
+    every form, the 16-lane forms' own (`ink_attn_pt` 1.4e-5). Cases: 5, 45, 37 and 173 rows, a window shorter than the
+    chunk, slots that wrap, every key seen.
+  - ocloc 26.40, dg2-g10 and arl-h: 672 bytes of spill a thread at 256 registers, about 16 of one register a span in the
+    loop (packed: 544); 5,696 at 128, so the kit builds it at 256 only.
+  - Speed: not measured on XMX. Extra memory in the engine: none, it has no route there.
 - **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
   #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
   Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:

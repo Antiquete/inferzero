@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`pp_kit iattn` runs on Alchemist (A770, A750, A580) and the Arc 140T too.** It times a new form of Inkling 2's
+  prompt attention for GPUs whose XMX takes 8 lanes, `ink_attn_x8`, against the engine's. A work-group loads each span of keys
+  once into local memory, and all its rows read it there. The engine does not use it yet: the owners' timings decide.
+
 ## 2026-12-17: released as 2026.12.17.01
 
 - **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N
