@@ -164,6 +164,64 @@ int main() {
     CHECK(grow(gib(6.1), need, gib(1), gib(4), 0) == gib(6.1));             // (RAM taken since: never smaller)
     CHECK(pack_room(gib(1)) == gib(0.5) && pack_room(gib(64)) == gib(4));
   }
+  // a layer split's automatic RAM tier by stage (#219): the offer from the budget still free, weighted by this
+  // stage's layers over the layers left, and what a stage that kept less than its offer leaves for the stages
+  // after it (zero/xram_plan.h pp_stage_offer / pp_stage_remaining, engine_pp.h's loop)
+  // 2x A770 (the 47.18 GiB budget above): 15.6 GiB for all the stages, 12 layers on GPU 0 and 36 on GPU 1. Stage
+  // 0's offer is its share (3.9 GiB); its cache holds all of its experts, so it keeps no tier and stage 1 is
+  // offered the whole budget
+  {
+    const uint64_t o0 = pp_stage_offer(gib(15.6), 12, 48, 0);
+    CHECK(o0 >= gib(3.89) && o0 <= gib(3.91));
+    const uint64_t rem0 = pp_stage_remaining(gib(15.6), 0);
+    CHECK(rem0 == gib(15.6));
+    CHECK(pp_stage_offer(rem0, 36, 36, 0) == gib(15.6));
+  }
+  // the same 2 GPUs, 24 layers each: stage 0's offer is 7.8 GiB, of which it keeps 2.5 GiB (its experts need less),
+  // so stage 1 is offered the rest in full
+  {
+    const uint64_t o0 = pp_stage_offer(gib(15.6), 24, 48, 0);
+    CHECK(o0 >= gib(7.79) && o0 <= gib(7.81));
+    const uint64_t rem0 = pp_stage_remaining(gib(15.6), gib(2.5));
+    CHECK(rem0 >= gib(13.09) && rem0 <= gib(13.11));
+    CHECK(pp_stage_offer(rem0, 24, 24, 0) == rem0);
+  }
+  // the prompt checkpoints' reserve counts as kept too (engine_pp.h: the tier plus ckpt_cap()), 1.0 GiB of them on
+  // the 15.6 GiB budget and on a tight 2.0 GiB one: the stages together never take more than the budget
+  {
+    const uint64_t rem0 = pp_stage_remaining(gib(15.6), gib(2.5) + gib(1.0));
+    CHECK(rem0 >= gib(12.09) && rem0 <= gib(12.11));
+    CHECK(gib(2.5) + gib(1.0) + pp_stage_offer(rem0, 24, 24, 0) <= gib(15.6));
+    const uint64_t t0 = pp_stage_offer(gib(2.0), 24, 48, 0);
+    CHECK(t0 >= gib(0.99) && t0 <= gib(1.01));
+    CHECK(pp_stage_remaining(gib(2.0), t0 + gib(1.0)) == 0);  // (stage 0 kept it all)
+    CHECK(pp_stage_offer(0, 24, 24, 0) == 0);                 // (stage 1: nothing left to take)
+  }
+  // 3 GPUs, 16 layers each, 24 GiB: stage 0 keeps none of its 8 GiB offer, so stage 1 is offered half of what is
+  // left (12 GiB); it keeps 9 GiB, and stage 2 gets the remaining 15 GiB in full
+  {
+    const uint64_t o0 = pp_stage_offer(gib(24), 16, 48, 0);
+    CHECK(o0 >= gib(7.99) && o0 <= gib(8.01));
+    const uint64_t o1 = pp_stage_offer(pp_stage_remaining(gib(24), 0), 16, 32, 0);
+    CHECK(o1 >= gib(11.99) && o1 <= gib(12.01));
+    CHECK(pp_stage_offer(pp_stage_remaining(gib(24), gib(9)), 16, 16, 0) == gib(15));
+  }
+  // Linux, no budget known (engine_pp.h): 92 GiB for all the stages, 3 GPUs x 16 layers, a stage at most 32 GiB
+  // until its limit is measured. Stage 0 keeps none, and stages 1 and 2 are capped at 32 GiB although their shares
+  // of 92 and of the 60 left would be more
+  {
+    const uint64_t cap = gib(32);
+    const uint64_t o0 = pp_stage_offer(gib(92), 16, 48, cap);
+    CHECK(o0 >= gib(30.6) && o0 <= gib(30.8));  // (stage 0's share, under the cap)
+    CHECK(pp_stage_offer(gib(92), 16, 32, cap) == cap);  // (stage 1: its share would be 46 GiB)
+    CHECK(pp_stage_offer(pp_stage_remaining(gib(92), cap), 16, 16, cap) == cap);  // (stage 2: 60 left, still 32)
+  }
+  // the guards: no offer from an empty budget, a stage without layers, or none left after it; a keep past the
+  // budget never underflows
+  CHECK(pp_stage_offer(0, 12, 36, 0) == 0);
+  CHECK(pp_stage_offer(gib(15.6), 0, 36, 0) == 0);
+  CHECK(pp_stage_offer(gib(15.6), 12, 0, 0) == 0);
+  CHECK(pp_stage_remaining(gib(2), gib(5)) == 0);
   if (fails) { printf("%d FAILED\n", fails); return 1; }
   printf("ALL OK\n");
   return 0;

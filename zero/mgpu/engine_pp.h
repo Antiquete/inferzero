@@ -127,34 +127,39 @@ class PpEngine {
     zrt::Dev* const saved = zrt::cur;
     struct Back { zrt::Dev* s; ~Back() { zrt::cur = s; } } back{saved};
     // (a MoE model's RAM tier, one budget for all the stages, measured once before any of them pins memory: the free
-    //  RAM beyond 16 GiB halved, as a tensor split's, at most 32 GiB a stage and 128 GiB in all, shared by each stage's
-    //  share of the layers. Each stage took the one-GPU rule before, the free RAM less 16 GiB, and the stages are
-    //  built one after another, so the first could pin nearly all of it (QUEUE row: a layer split's memory plan, B.2).
-    //  ARC_XRAM_GB or --expert-ram still give each stage that much; a dense model has no tier)
+    //  RAM beyond 16 GiB halved, as a tensor split's, offered by each stage's share of the layers, and a stage that
+    //  keeps less than its offer (its experts fit its card's cache) leaves the unused part for the stages after it
+    //  (#219). Each stage took the one-GPU rule before, the free RAM less 16 GiB, and the stages are built one after
+    //  another, so the first could pin nearly all of it (QUEUE row: a layer split's memory plan, B.2). ARC_XRAM_GB or
+    //  --expert-ram still give each stage that much; a dense model has no tier)
     std::vector<double> ram_gb(n, -1.0);
-    if (o.expert_ram_gb < 0 && !getenv("ARC_XRAM_GB") && !zrt::integrated()) {
-      const double GiB = 1073741824.0, keep = 16 * GiB, avail = (double)plat::ram_available();
-      double total = avail > keep ? std::min((avail - keep) / 2, 128 * GiB) : 0.0;
-      // (Windows: what it lets the GPUs map of RAM (the non-local budget, less what is in use and 4 GiB), measured once
-      //  here for all the stages, not by each against the whole: together they could pass it; the audit of 2026-11-23)
-      // (and divided by the GPUs, since 2026-11-26: the stages' engines pin their tiers in the one context of the
-      //  driver, which every GPU counts against the budget in full, as a tensor split's shards do (manoreken2's PR #100:
-      //  the failures at 205.45 GiB mapped against an ~818 GiB budget over 4 GPUs, engine_stream.h). In return no fixed
-      //  128 / 32 GiB caps there: the stages share budget / n less what is mapped and 8 GiB (the use off after the
-      //  division, as engine_stream.h's; the Researcher's review of 77d6ab8) by their layers, each at most its experts.
-      //  Linux, no budget known: as before)
+    const bool auto_xram = o.expert_ram_gb < 0 && !getenv("ARC_XRAM_GB") && !zrt::integrated();
+    uint64_t xram_total_b = 0, xram_rem_b = 0, xram_stage_cap = 0;
+    if (auto_xram) {
+      const double GiB = 1073741824.0;
+      const uint64_t keep = 16ull << 30, avail = plat::ram_available();
+      const uint64_t avail_half = avail > keep ? (avail - keep) / 2 : 0;
+      // (Windows: what it lets the GPUs map of RAM (the non-local budget), measured once here for all the stages,
+      //  not by each against the whole: together they could pass it; the audit of 2026-11-23. And divided by the
+      //  GPUs, since 2026-11-26: the stages' engines pin their tiers in the one context of the driver, which every
+      //  GPU counts against the budget in full, as a tensor split's shards do (manoreken2's PR #100: the failures at
+      //  205.45 GiB mapped against an ~818 GiB budget over 4 GPUs, engine_stream.h). In return no fixed 128 / 32 GiB
+      //  caps there: zero/xram_plan.h room, budget / n less what is in use and a margin of max(8 GiB, 5 %). Linux, no
+      //  budget known: the caps below, 32 GiB a stage and 128 in all, until a Linux run measures the limit)
       uint64_t nb = 0, nu = 0;
-      bool win = false;
-      if (zrt::video_budget(nb, nu, true)) {
-        const double top = (double)nb / n, used = (double)nu + (double)(8ull << 30), room = top > used ? top - used : 0.0;
-        total = std::min(avail > keep ? (avail - keep) / 2 : 0.0, room);
-        win = true;
+      if (zrt::video_budget(nb, nu, true) && nb > 0) {
+        const uint64_t room = xram::room(nb, nu, 0, n, true).total;
+        xram_total_b = std::min(avail_half, room);
+        xram_stage_cap = 0;
+      } else {
+        xram_total_b = std::min<uint64_t>(avail_half, 128ull << 30);
+        xram_stage_cap = 32ull << 30;
       }
+      xram_rem_b = xram_total_b;
+      // (the dry probes take these shares of the whole budget: the load below hands each stage what is still free)
       const int nl = std::max(1, c[n] - c[0]);
-      for (int r = 0; r < n; ++r) {
-        const double part = total * (double)(c[r + 1] - c[r]) / nl;
-        ram_gb[r] = (win ? part : std::min(32 * GiB, part)) / GiB;
-      }
+      for (int r = 0; r < n; ++r)
+        ram_gb[r] = (double)xram::pp_stage_offer(xram_total_b, c[r + 1] - c[r], nl, xram_stage_cap) / GiB;
     }
     // (each stage's fit, said before any of them loads: a dry probe per stage on its own GPU, with the exact plan the
     //  load gives it (its host weights, the RAM tier), so a GPU that cannot hold its layers is refused here with ways
@@ -259,13 +264,28 @@ class PpEngine {
         if (!probe.fits_share() && (is_auto || probe.max_fitting_ctx() == 0)) throw_unfit(r, probe);
       }
     }
+    bool any_streamed = false;
     try {
       for (int r = 0; r < n; ++r) {
         zrt::cur = zrt::devs[gpu_of(r, n)];
         EngineOptions so = stage_options(o, c, r, mtp_want);
         if (r < (int)host_gb.size() && host_gb[r] >= 0 && so.host_weights_gb < 0) so.host_weights_gb = host_gb[r];
-        if (ram_gb[r] >= 0) so.expert_ram_gb = ram_gb[r], so.expert_ram_auto = true;  // (0: no tier; automatic, not hand-set)
+        if (auto_xram) {
+          // (this stage's offer from the budget still free, not its share of the whole: a stage that kept less
+          //  leaves the rest for the stages after it; 0: no tier)
+          const uint64_t offer = xram::pp_stage_offer(xram_rem_b, c[r + 1] - c[r], c[n] - c[r], xram_stage_cap);
+          so.expert_ram_gb = (double)offer / GiB;
+          so.expert_ram_auto = true;
+        } else if (ram_gb[r] >= 0) {
+          so.expert_ram_gb = ram_gb[r], so.expert_ram_auto = true;  // (0: no tier; automatic, not hand-set)
+        }
         stages_.push_back(std::make_unique<Engine>(path, so));
+        if (auto_xram && stages_.back()->has_expert_stream()) {
+          any_streamed = true;
+          // (open_experts() reserves ckpt_cap() from the same automatic RAM budget, so keep it out of rem)
+          const uint64_t used = stages_.back()->ram_tier_cap_bytes() + stages_.back()->ckpt_cap();
+          xram_rem_b = xram::pp_stage_remaining(xram_rem_b, used);
+        }
       }
     } catch (...) {
       // (a stage that failed to load: the ones built freed each on its own GPU, as ~PpEngine does, before Back puts
@@ -276,6 +296,13 @@ class PpEngine {
       }
       stages_.clear();
       throw;
+    }
+    if (auto_xram && any_streamed) {
+      zlog::eprintf("inferzero: RAM tier by stage (%.1f GiB budget):", xram_total_b / GiB);
+      for (int r = 0; r < n; ++r)
+        zlog::eprintf("%s GPU %d (stage %d) %.1f GiB", r ? "," : "", gpu_of(r, n), r,
+                      stages_[r]->ram_tier_cap_bytes() / GiB);
+      zlog::eprintf("\n");
     }
     rows_.resize(n);
     mtp_on_ = stages_.back()->mtp_placed();

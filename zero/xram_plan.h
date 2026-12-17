@@ -90,4 +90,19 @@ void* guarded_alloc(Read read, Alloc alloc, int n_gpus, bool split, uint64_t pie
   return alloc(piece);
 }
 
+// A layer split's automatic RAM tier offer for stage r from the budget still free (`rem`), weighted by this stage's
+// layers over the remaining stages' layers (`rem_layers`), with an optional per-stage ceiling (`stage_cap`, 0: none;
+// Linux keeps 32 GiB a stage until its limit is measured). A stage whose experts fit on its card (or need less than
+// its offer) keeps less, leaving the unused part in `rem` for the stages after it (#219).
+inline uint64_t pp_stage_offer(uint64_t rem, int stage_layers, int rem_layers, uint64_t stage_cap = 0) {
+  if (rem == 0 || stage_layers <= 0 || rem_layers <= 0) return 0;
+  const uint64_t share = stage_layers >= rem_layers
+                             ? rem
+                             : (uint64_t)((double)rem * (double)stage_layers / (double)rem_layers);
+  return stage_cap > 0 ? std::min(share, stage_cap) : share;
+}
+
+// Budget remaining after a layer-split stage kept `used` bytes (its RAM tier plus any prompt-checkpoint reserve).
+inline uint64_t pp_stage_remaining(uint64_t rem, uint64_t used) { return rem > used ? rem - used : 0; }
+
 }  // namespace xram

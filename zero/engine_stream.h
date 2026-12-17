@@ -274,10 +274,37 @@
   // Where the tier is short of it, one line says by how much: those experts are read from the SSD. A tier that holds
   // every expert (not complement mode: the cache's fill at load puts them all in) is left as it is
   bool tier_auto_ = false;  // (the tier's size is the engine's own, not --expert-ram-gb / ARC_XRAM_GB)
+ public:
+  // (a layer split's stage loop, zero/mgpu/engine_pp.h: whether this engine streams experts, and the RAM tier it kept)
+  bool has_expert_stream() const { return xc_ != nullptr; }
+  uint64_t ram_tier_cap_bytes() const { return xc_ ? xc_->st.ram_capacity() : 0; }
+ private:
   void fit_tier_to_complement() {
     ExpertStore& st = xc_->st;
-    if (!st.complement() || !st.ram_cap()) return;
+    if (!st.ram_cap()) return;
     const double GiB = 1073741824.0;
+    const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 speaks for all, its own figures)
+    // (a layer split's stage, its automatic tier (#219): where every pool has slots for all of its layers' experts,
+    //  the tier is lowered to none so its offer stays free for the stages after it, engine_pp.h's carry-forward. If
+    //  the cache shrinks later for an encoder or on OOM, dropped experts read from the SSD instead of a 1 GiB tier;
+    //  giving the RAM to the next stage is still the better trade)
+    if (opt.pp_size > 1 && tier_auto_) {
+      bool all_fit = true;
+      for (size_t p = 0; p < xc_->pools.size(); ++p) {
+        int64_t want = 0;
+        for (size_t l = 0; l < xc_->lrec.size() && l < xc_->pool_of.size(); ++l)
+          if (xc_->pool_of[l] == (int)p && xc_->lrec[l]) want += xc_->nloc();
+        if (xc_->pools[p].n < want) { all_fit = false; break; }
+      }
+      if (all_fit) {
+        if (say)
+          zlog::eprintf("inferzero: the RAM tier lowered from %.1f to 0.0 GiB: the GPU's cache holds all of its "
+                        "experts\n", st.ram_cap() / GiB);
+        st.set_ram(0);
+        return;
+      }
+    }
+    if (!st.complement()) return;
     const uint64_t all = xc_->all_bytes(), cached = xc_->cache_real_bytes();
     uint64_t comp = all > cached ? all - cached : 0;
     if (st.slot()) {  // (the experts left out, at the mean record, each in a slot)
@@ -286,7 +313,6 @@
       if (n && all) comp = (uint64_t)((double)comp / ((double)all / n) * st.slot());
     }
     const uint64_t need = comp + xram::pack_room(comp);
-    const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 speaks for all, its own figures)
     // (an automatic size short of that grows towards it, 2026-12-17: it starts from half the free RAM before the
     //  cache's size is known. StealthDrifter's B580 (#133), 12.5 GB free: 6.1 GiB, 7.05 GB read from the SSD a
     //  request; 8.0 set by hand: 0.22 GB. One GPU: a split's GPUs share the RAM, their sizes come from its own plan)

@@ -39,6 +39,12 @@
   - The room added for packing is smaller too (a sixteenth, at least 0.5 GiB; it was an eighth, at least 1 GiB), so the
     "short of the experts" line no longer overstates what is missing.
   - Not measured on a card yet.
+- **A layer split (`--split layer`) uses the RAM one GPU leaves free for the next one's experts** (lact-lab, #221). Where
+  a GPU's cache holds all of its layers' experts, it keeps no RAM tier, and the later GPUs are offered that room. Before,
+  it was lost. Mixture-of-experts models with the automatic size only.
+  - Two A770s, Flash Next split 0.80 / 0.20, three turns in the server: 10 % less read from the SSD, 1 % faster
+    generation. The output is bit for bit the same.
+  - A line at the start says each GPU's share.
 
 ## 2026-12-17: released as 2026.12.17.01
 

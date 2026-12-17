@@ -80,6 +80,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-17, a layer split's unused RAM tier goes to the later GPUs** (lact-lab, #219, #221; `zero/mgpu/engine_pp.h`,
+  `zero/xram_plan.h` pp_stage_offer and pp_stage_remaining, `zero/engine_stream.h` fit_tier_to_complement)
+  - Before: the tier's budget was divided by layers once. A GPU whose cache held all of its experts kept 1 GiB and the
+    rest of its share was lost.
+  - After: such a GPU keeps none, and each later one is offered what is still free.
+  - lact-lab's two A770s (Windows, 64 GB of RAM), Flash Next IQ3_S, `--tensor-split 0.80,0.20`: the second GPU's tier
+    12.3 -> 14.8 GiB. In `serverz`, turns 2 and 3: the SSD 33.88 -> 30.39 GB, generation 12.40 / 11.44 -> 12.53 / 11.53
+    tok/s. One short run of `runz`: 11.60 -> 11.58.
+  - Logits bit for bit the same on six models split over two cards, and in the modes it does not touch.
+  - Memory: the same budget. A GPU with no tier reads an expert its cache drops later from the SSD.
 - **2026-12-17, Inkling 2's prompt attention for 8-lane XMX, a kit form (`pp_kit iattn`), no engine route**
   (`zero/kernels/ink_attn_x8.cl`, `bench/pp_kit_iattn.h`)
   - Why: `ink_attn_x` needs 16 lanes and 2D block reads; Alchemist and the Arc 140T have neither.
