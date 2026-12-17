@@ -6,7 +6,9 @@
   to measure: `ARC_H8_DENSE=1`** (off by default). These models use no XMX for prompts on those GPUs today. Only the
   attention's and the DeltaNet's projections move; the experts stay as they are.
   - It takes prompt chunks of 512 tokens and more. The output is not bit for bit the same.
-  - Its speed in a model and its accuracy are not measured yet.
+  - Accuracy: Inkling 2 stays inside our limits. Qwen4's fast mode loses a little (its KL against f32 grows from 0.015 to
+    0.018, the top token changes in under 1 % more places), so it stays a switch there unless a card gains clearly.
+  - Its speed in a model is not measured on these cards yet.
 
 ## 2026-12-17: released as 2026.12.17.01
 
