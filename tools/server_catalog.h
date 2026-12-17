@@ -1,5 +1,6 @@
 // The model catalog (the Hugging Face cache and extra folders), DFlash2 drafters, --ctx auto, --list-models.
 #include <charconv>  // (std::from_chars: cached_ctx)
+#include "../src/ctx_row.h"
 // Included by tools/server.cpp only, at the place it was cut from (after class Server); not a header of its
 // own. Split out of tools/server.cpp unchanged on 2026-10-24 (QUEUE item 11).
 
@@ -20,6 +21,7 @@ struct ModelInfo {
   bool moe = false;  // routed experts (inferzero streams them from the SSD)
   bool audio = false;  // the image projector also holds a Gemma 4 audio encoder (loaded with it: vision variants only)
   bool flashnext = false, qsa = false;  // (Qwen3.8 Flash Next; a trained QSA attention indexer: the catalog's applies words)
+  std::string projector;  // the file behind the vision variant, for comparison with --mmproj
   std::string vopt, vval;  // (an option variant, with_variant: the catalog option and its value; empty: none)
   // inferzero, a file with a DFlash2 drafter: 0 both drafters, picked per step (the file's id); 1 the MTP block
   // only (-nodf); 2 DFlash2 only, the MTP block not loaded (-df)
@@ -474,6 +476,7 @@ static std::vector<ModelInfo> scan_models() {
           mmproj = m.arch == "gemma4" ? pt == "gemma4uv" || (pt == "gemma4v" && g4v_ok)
                                       : (m.arch == "qwen35" || m.arch == "qwen35moe" || m.arch == "qwen4exp") &&  // (qwen4exp:
                                             VisionQwen3VL::usable(g);  //  Flash Next, its projector found since 2026-10-29)
+          if (mmproj) m.projector = mp.string();
           // (audio: the encoders load_model loads, AudioGemma4A for gemma4a, AudioGemma4 for gemma4ua)
           const std::string at = g.get_str("clip.audio.projector_type", "");
           audio = mmproj && m.arch == "gemma4" && (at == "gemma4a" || at == "gemma4ua");
@@ -835,7 +838,15 @@ struct AutoCtx {
   //  summary shows them, so the memory they take is never a surprise; the user, 2026-12-02: "user must be aware of this")
   double w8 = 0;
 };
-static bool cached_ctx(const std::string& key, AutoCtx& r) {
+static bool cached_ctx(const std::string& key, const EngineOptions& eo, AutoCtx& r) {
+  // (what a plan counts now, as Engine::device_mem: on a discrete card under Windows at most its WDDM budget. Compared
+  //  with the card's whole memory until 2026-12-16, so no row was ever used again where the budget is less)
+  double now = (double)device_global_mem();
+  uint64_t budget = 0, usage = 0;
+  std::string name;
+  const bool moves = eo.tp_size <= 1 && eo.pp_size <= 1 && Engine::wddm_budget(budget, usage, name) &&
+                     (double)budget < now;
+  if (moves) now = (double)budget;
   std::ifstream f(ctx_cache_file());
   std::string line;
   while (std::getline(f, line)) {
@@ -866,7 +877,10 @@ static bool cached_ctx(const std::string& key, AutoCtx& r) {
     //  kept free differ from now (the key holds both since m27; this check catches a row written otherwise). The probe
     //  stores keep = Engine::driver_slack(), one figure a process; a margin of its own per GPU kind or per split would
     //  have to go into the probe's mo.keep and into ctx_key's "|k" alike, or every --ctx auto there computes again)
-    if (r.dev > 0 && (std::fabs(r.dev - (double)device_global_mem()) > 1048576.0 ||
+    // (Linux: a plan made under Sysman's cap may count a little less than the card, sysman_vram::cached_mem_matches)
+    const bool same = moves ? ctx_row_holds(r.dev, now, true)
+                            : sysman_vram::cached_mem_matches((uint64_t)r.dev, (uint64_t)now);
+    if (r.dev > 0 && (!same ||
                       std::fabs(r.keep - Engine::driver_slack()) > 1048576.0)) {
       r = AutoCtx();
       continue;
@@ -891,18 +905,7 @@ static size_t encoder_reserve(const std::string& model, const std::string& mmpro
   if (mp.empty()) return 0;
   try {
     const GgufFile m(model), g(mp);
-    const std::string arch = m.get_str("general.architecture", "");
-    size_t b = 0;
-    // (qwen4exp: Qwen4-35B-A3B and Flash Next read images too. Without it their reserve was 0, the expert cache took
-    //  the room, and the first image request put the encoder past Windows' budget: generation 11 -> 2.8 tok/s, and
-    //  after a saved conversation was switched in, a GPU hang in moe_gateup_q on the laptop's 125H, 2026-12-04)
-    if ((arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp") && VisionQwen3VL::usable(g))
-      b += VisionQwen3VL::gpu_bytes(g, img_max > 0 ? img_max : 2048);
-    if (arch == "gemma4") {
-      if (g.get_str("clip.vision.projector_type", "") == "gemma4v") b += VisionGemma4V::gpu_bytes(g, img_max > 0 ? img_max : 1120);
-      if (g.get_str("clip.audio.projector_type", "") == "gemma4a") b += AudioGemma4A::gpu_bytes(g);
-    }
-    return b ? b + ((size_t)64 << 20) : 0;  // (+ kernels and slack)
+    return encoder_gpu_bytes(m.get_str("general.architecture", ""), g, img_max);
   } catch (const std::exception&) {
     return 0;
   }
@@ -931,10 +934,21 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
                           (asked > 0 ? "|a" + std::to_string(asked) : std::string()) +
                           (reserve ? "|r" + std::to_string(reserve >> 20) : std::string());
   AutoCtx r;
-  // (a layer split's auto VRAM shares: a stage's device_mem is its GPU's free VRAM, which other processes move, so a
-  //  row remembered would come back wrong; ctx-auto.txt is neither read nor written)
-  const bool dyn_pp = eo.pp_size > 1 && ClRt::use_sysman();
-  if (!dyn_pp && cached_ctx(key, r)) return r;
+  // (cross-process free VRAM via Sysman: a layer split's auto VRAM shares, or a Linux discrete card's one-GPU /
+  //  tensor-split plan moves with other processes, so ctx-auto.txt is neither read nor written)
+#ifdef _WIN32
+  const bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
+#else
+  bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
+  if (!dyn_vram && !device_integrated() && sysman_vram::enabled()) {
+    uint64_t free_bytes = 0, total_bytes = 0;
+    const bool queried = ze_sysman_mem(zrt::D().dev, free_bytes, total_bytes);
+    const uint64_t self_bytes = zrt::D().device_bytes.load();
+    const uint64_t cap = queried && (free_bytes != 0 || self_bytes != 0) ? free_bytes + self_bytes : UINT64_MAX;
+    dyn_vram = cap < zrt::D().global_mem && zrt::D().global_mem - cap > sysman_vram::kCtxCacheMargin;
+  }
+#endif
+  if (!dyn_vram && cached_ctx(key, eo, r)) return r;
   // (the model list's figures kept for the process too, the ones ctx-auto.txt does not remember included (a model
   //  that nearly fills the card): a rescan, run by a request naming a model the list does not have, repeated their dry
   //  loads each time, and the request waited for them; a benchmark saw tens of seconds of "prompt" now and then,
@@ -1186,7 +1200,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
       }
     }
   }
-  if (host || tight || dyn_pp) return r;  // (not remembered: see tight above; dyn_pp: the free VRAM moves)
+  if (host || tight || dyn_vram) return r;  // (not remembered: see tight above; dyn_vram: the free VRAM moves)
   std::error_code ec;
   fs::create_directories(fs::path(ctx_cache_file()).parent_path(), ec);
   {

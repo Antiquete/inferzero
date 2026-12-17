@@ -51,6 +51,17 @@ struct ServeOpts {
   // default: each layer's matrices split); --tensor-split a,b,...: GPU g's share of the layers (GPU 0: the last ones)
   bool split_layer = false;
   std::vector<double> shares;
+  std::string vopt, vval;  // the catalog option selected for this load, if any
+  void select_variant(const ModelInfo& m) {
+    eo.mtp = m.mtp;
+    dflash_auto = m.draft != 1;
+    eo.mtp_block = m.draft != 2;
+    if (m.draft == 1) eo.dflash.clear();
+    mmproj = m.vision ? "" : "-";
+    vopt = m.vopt;
+    vval = m.vval;
+    if (!vopt.empty()) apply_variant(eo, vopt, vval);
+  }
 };
 // the engine a Loaded refers to: its own, or shard 0 of its TpEngine (which owns and frees it)
 struct EngineHold {
@@ -76,7 +87,14 @@ struct Loaded {  // destroyed in reverse order: the server before the tokenizer 
   std::unique_ptr<Engine, EngineHold> eng;
   std::unique_ptr<Tokenizer> tok;
   std::unique_ptr<Server> srv;
-  std::string alias, path;
+  std::string alias, path, projector;
+  // A custom --alias says nothing about which variant of the file is running.
+  bool matches(const ModelInfo& m, const ServeOpts& so) const {
+    if (!same_file(path, m.path) || m.vision != srv->has_vision() || m.audio != srv->has_audio()) return false;
+    if (m.vision && !same_file(projector, m.projector)) return false;
+    const int draft = !so.dflash_auto ? 1 : !so.eo.mtp_block ? 2 : 0;
+    return m.mtp == so.eo.mtp && (!m.mtp || m.draft == draft) && m.vopt == so.vopt && m.vval == so.vval;
+  }
 };
 // general.architecture from a GGUF's header, without parsing the rest: every key read until that one (converters
 // write general.* first, but nothing requires it), each other value skipped by its size, a string array (the
@@ -243,6 +261,14 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
       } else if (so.gpus > 1) {
         EngineOptions s = o;
         s.tp_size = so.gpus, s.tp_rank = 0;
+#ifndef _WIN32
+        if (sysman_vram::enabled()) {
+          ClRt rt;
+          std::string err;
+          if (rt.init() && ClRt::open_devices(so.gpus, false, err) == so.gpus)
+            s.sysman_cap_override = Engine::snapshot_tp_sysman_cap(so.gpus, false);
+        }
+#endif
         try {
           return auto_ctx(model, s, so.budget_given, enc);
         } catch (const std::exception& e) {
@@ -471,7 +497,9 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
       const double left = used_ctx.dev - used_ctx.keep - used_ctx.snap - used_ctx.reserve - mp.weights - mp.mtp -
                           mp.buffers - mp.context - w8p - xr;
       char tail[128] = "", xs[48] = "";
-      if (xr > 0) snprintf(xs, sizeof xs, " + expert staging %.2f", xr / g);
+      // (a discrete card's staging is in host memory: only the margin is left in the term there, #212)
+      if (xr > 0)
+        snprintf(xs, sizeof xs, " + expert %s %.2f", eng.expert_stage_on_card() ? "staging" : "margin", xr / g);
       if (one && w8p > 0) snprintf(tail, sizeof tail, " + resident W8 %.2f%s + left %.2f", w8p / g, xs, left / g);
       else if (one) snprintf(tail, sizeof tail, "%s + left %.2f", xs, left / g);
       LOG_INF("memory (--ctx auto): device %.2f GiB = kept free %.2f + snapshots %.2f + encoders / speech %.2f + "
@@ -625,6 +653,7 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
       }
     }
   }
+  L->projector = mmproj;
   srv.default_think_budget_ = so.think_budget;
   srv.default_preserve_ = so.preserve_thinking || srv.q4_;  // (Qwen4's template keeps the reasoning by default)
   if (srv.q4_)  // (offered as experimental since 2026-12-04: tools/server_catalog.h)

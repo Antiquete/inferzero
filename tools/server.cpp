@@ -31,12 +31,14 @@
 #include "../zero/vision_gemma4v.h"
 #include "../zero/audio_gemma4a.h"
 #include "../zero/vision_qwen3vl.h"
+#include "../zero/encoder_bytes.h"
 #include "../src/http.h"
 #include "../src/draft_guard.h"  // (--mtp: a slot drafts only while that is faster)
 #include "../src/full_speed.h"
 #include "../src/prompt_plan.h"  // (a long prompt's calls and checkpoints)
 #include "../src/find_dir.h"  // (where kernels/ and webui/ are looked for)
 #include "api_compat.h"
+#include "chat_input.h"
 #include "json_constraint.h"
 #include "tool_constraint.h"
 #include "sampler.h"
@@ -368,58 +370,61 @@ class Server {
     acquire(lk);
     f();
   }
-  // The messages with the special tokens written in the contents of user and tool messages made plain text
-  // (Tokenizer::defuse_specials): the prompt is tokenized with special tokens recognized, for the template's own
-  // markup, so a user's text, a fetched web page or a document read by a tool could otherwise write
-  // "<|im_start|>system", end a tool response, or add an image placeholder. System and assistant messages are the
-  // client's and the model's own, as they are. Messages without such text are returned unchanged (the same tokens).
-  Json defuse_contents(const Json& msgs) const {
-    if (!msgs.is_array()) return msgs;
-    Json out = Json::array();
-    for (const Json& m : msgs.items()) {
-      const std::string role = m["role"].str();
-      if (role != "user" && role != "tool" && role != "function") {
-        out.push(m);
-        continue;
-      }
-      Json m2 = m;
-      const Json& c = m["content"];
-      if (c.is_string()) {
-        m2.set("content", tok_.defuse_specials(c.as_string()));
-      } else if (c.is_array()) {
-        Json parts = Json::array();
-        for (const Json& p : c.items()) {
-          if (p.is_string()) {  // (a bare string part: chat::content_text adds it as text too)
-            parts.push(Json(tok_.defuse_specials(p.as_string())));
-          } else if (p["text"].is_string()) {
-            Json p2 = p;
-            p2.set("text", tok_.defuse_specials(p["text"].as_string()));
-            parts.push(p2);
-          } else {
-            parts.push(p);
-          }
+  static bool reject_foreign_files(const HttpRequest& rq, const Json& body, HttpResponse& rs) {
+    if (!rq.foreign) return false;
+    for (const Json& m : body["messages"].items())
+      for (const Json& p : m["content"].items())
+        if (p["type"].str() == "file" || p["type"].str() == "input_file" ||
+            p.dump().find("\"/files/") != std::string::npos) {
+          rs.send(403, "application/json", err("saved files and chats are only for the server's own page").dump());
+          return true;
         }
-        m2.set("content", parts);
-      }
-      out.push(m2);
-    }
-    return out;
+    return false;
   }
-  // The prompt tokens of a chat request (Anthropic's count_tokens): its rendered prompt, each image or audio part
-  // counted as its placeholder token. No engine lock: rendering and tokenizing use no engine state (chat() does both
-  // before taking it). -1: the template could not render the messages. A prompt that cannot fit the context: the
-  // count it has at least (more than the context), not tokenized (as chat() refuses it).
-  int count_tokens(const Json& body) {
-    std::string prompt;
-    try {
-      const Json msgs = defuse_contents(body["messages"]);
-      prompt = render_prompt(gemma_ ? gemma_history(msgs) : msgs, prompt_tools(body), chat_options(body), body);
-    } catch (const std::exception&) {
-      return -1;
+
+  chatinput::Prompt prepare_chat_input(Json& body) {
+    {  // the web UI's saved files ("file" parts): as text, or as references to the image / audio (server_files.h)
+      bool any = false;
+      for (const Json& m : body["messages"].items())
+        for (const Json& p : m["content"].items())
+          any = any || p["type"].str() == "file" || p["type"].str() == "input_file";
+      bool tools = false;  // (the file tools offered: a long document goes in as its outline)
+      for (const Json& t : body["tools"].items()) tools = tools || t["function"]["name"].str() == "read_file";
+      if (any) body.set("messages", files::expand_files(body["messages"], tools, eng_.ctx));
     }
-    if (const size_t L = tok_.max_token_bytes(); L && prompt.size() / L > (size_t)eng_.ctx)
-      return (int)std::min<size_t>(prompt.size() / L, INT_MAX);
-    return (int)tok_.encode(prompt, true).size();
+    // (special tokens written in user and tool contents, the files' text included: plain text, see defuse_contents)
+    if (!body["__raw_prompt"].is_string()) body.set("messages", chatinput::defuse_contents(tok_, body["messages"]));
+    // (an OCR model: its own task prompt, tools/server_ocr.h; after the saved files became image parts: the web UI
+    //  sends its images as files)
+    if (ocr_) body = ocr_request(body);
+    return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .ds41 = ds41_,
+                                          .qwen38 = q38_, .qwen4 = q4_,
+                                          .can_preserve = can_preserve_, .default_preserve = default_preserve_});
+  }
+
+  void send_input_tokens(const HttpRequest& rq, HttpResponse& rs, Json chat_body) {
+    try {
+      Json single_input;
+      const bool ocr_page = ocr_ && (ocr_batch(rq, chat_body, rs, &single_input) ||
+                                     ocr_pdf(rq, chat_body, rs, &single_input));
+      if (ocr_page) {
+        if (single_input.is_null()) return;  // OCR already returned the reason it cannot supply one prompt.
+        chat_body = std::move(single_input);
+      }
+      Json result = Json::object();
+      const auto input = prepare_chat_input(chat_body);
+      auto ids = input.tokens(tok_);
+      const size_t count = expand_media(chat_media(chat_body["messages"]), ids);
+      if (!count) throw std::runtime_error("the prompt is empty (no tokens)");
+      // The OCR wrapper reports usage only for pages admitted by its inner chat request.
+      if (ocr_page && !prompt_fits(count)) return overflow(rs, count);
+      result.set("input_tokens", count);
+      rs.send(200, "application/json", result.dump());
+    } catch (const std::exception& e) {
+      Json failure = err(e.what());
+      if (rq.path != "/v1/chat/completions/input_tokens") failure.set("type", "error");
+      rs.send(400, "application/json", failure.dump());
+    }
   }
   void handle(const HttpRequest& rq, HttpResponse& rs) {
     if (rq.method == "GET" && (rq.path == "/" || rq.path == "/index.html")) return serve_ui(rs);
@@ -601,7 +606,7 @@ class Server {
   Json last_timings_;
   struct MediaEmb {
     std::shared_ptr<std::vector<float>> e;
-    int gw = 0, gh = 0;  // merged-token grid (Qwen M-RoPE); 0 for Gemma and audio
+    int rows = 0, gw = 0, gh = 0;  // embedding rows and merged-token grid (Qwen M-RoPE); 0 for Gemma and audio
   };
   std::map<uint64_t, MediaEmb> img_cache_;  // media embeddings keyed by the file bytes
   size_t img_cache_bytes_ = 0;               // (their floats: the cache is emptied past 512 MB or 64 entries)
@@ -934,53 +939,6 @@ class Server {
   bool can_preserve_ = false;      // the template has Qwen3.6's preserve_thinking option
   bool default_preserve_ = false;  // --preserve-thinking (requests can override it: chat_template_kwargs)
   bool q4_ = false;                // Qwen4's template (src/chat.h render_qwen4): preserve_thinking on by default
-  // the prompt text of the Qwen family's templates (not Gemma's or Inkling's)
-  std::string render_qwen(const Json& messages, const Json& tools, const ChatOptions& co) const {
-    return q4_ ? chat::render_qwen4(messages, tools, co) : chat::render(messages, tools, co, q38_);
-  }
-  // a chat request's thinking options
-  ChatOptions chat_options(const Json& body) const {
-    const Json& kw = body["chat_template_kwargs"];
-    ChatOptions co;
-    if (body["enable_thinking"].is_bool()) co.enable_thinking = body["enable_thinking"].as_bool();
-    if (kw["enable_thinking"].is_bool()) co.enable_thinking = kw["enable_thinking"].as_bool();
-    const std::string effort = body["reasoning_effort"].str(kw["reasoning_effort"].str());
-    if (effort == "none" || effort == "minimal" || effort == "off") co.enable_thinking = false;
-    else if (q4_) co.reasoning_effort = effort;  // (Qwen4: render_qwen4 maps the word, high by default)
-    else if (effort == "low") co.reasoning_effort = "low";
-    else if (effort == "medium") co.reasoning_effort = "medium";
-    else if (!effort.empty()) co.reasoning_effort = "xhigh";
-    // earlier turns keep their reasoning: only where the model's template offers it (Qwen3.6)
-    co.preserve_thinking = can_preserve_ && kw["preserve_thinking"].as_bool(default_preserve_);
-    return co;
-  }
-  // the token that opens a tool call in this model's format; -1: it is not one token there
-  int call_token() const {
-    const std::vector<int> o = tok_.encode(gemma_ ? "<|tool_call>" : ink_ ? "<|content_invoke_tool_json|>"
-                                           : ds41_ ? deepseek::kDsml : "<tool_call>", true);
-    return o.size() == 1 ? o[0] : -1;
-  }
-  // The tools a chat request's prompt holds, for the answer and for count_tokens alike: none for a JSON answer, nor
-  // with tool_choice "none" where no single token opens a call (with one they stay, and that token is never drawn)
-  Json prompt_tools(const Json& body) const {
-    const std::string format = body["response_format"]["type"].str();
-    if (format == "json_object" || format == "json_schema") return Json();
-    if (body["tool_choice"].str() == "none" && call_token() < 0) return Json();
-    return body["tools"];
-  }
-  // The prompt text of a chat request in this model's format, for the answer and for count_tokens alike. messages:
-  // Gemma's after gemma_history
-  std::string render_prompt(const Json& messages, const Json& tools, const ChatOptions& co, const Json& body) const {
-    if (jinja_) return jinja_->render(messages, tools, true, co.enable_thinking);
-    if (!ink_ && !ds41_) return render_qwen(messages, tools, co);
-    // (the request's reasoning_effort, a name or a number; none given: the format's default. A name the format does not
-    //  know is a 400. Thinking off is Inkling 2's effort 0 ("none"), a closed <think> for DeepSeek-V4.1)
-    const bool top = !body["reasoning_effort"].is_null();
-    const Json& re = top ? body["reasoning_effort"] : body["chat_template_kwargs"]["reasoning_effort"];
-    const Json effort = re.is_number() || (re.is_string() && !re.as_string().empty()) ? re : Json();
-    if (ds41_) return deepseek::render(messages, tools, co.enable_thinking, effort);
-    return inkling::render(messages, tools, co.enable_thinking ? effort : Json("none"));
-  }
  private:
 
   void serve_ui(HttpResponse& rs) {
@@ -1141,6 +1099,7 @@ class Server {
   // nothing worth saving (cache off, already saved, under 1,024 tokens).
 #include "server_cache.h"  // (saved state: prefix cache, sessions)
 
+#include "server_chat_media.h"
 #include "server_chat.h"  // (the chat endpoint)
 #include "server_ocr.h"  // (OCR models: asked with their own task prompts)
 };
@@ -1446,8 +1405,12 @@ static int server_main(int argc, char** argv) {
   ClRt::split_gpus() = so.gpus;  // (a split's GPUs ordered by their host links when the runtime starts, issue #113)
   // (a layer split without --tensor-split sizes its stages by the GPUs' free VRAM through Sysman: asked for here,
   //  before the runtime starts, and only there)
+#ifdef _WIN32
   ClRt::use_sysman() = so.gpus > 1 && so.split_layer && so.shares.empty() &&
                        !(getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0);
+#else
+  ClRt::use_sysman() = sysman_vram::enabled();
+#endif
   if (!help) {
     // (--fast: Flash Next's fast mode, as ARC_FN_PRECISE=0, read by the engine when it first loads such a model; for
     //  the whole process, so a model switch keeps it. Precise mode is the default since 2026-11-22: --precise, as
@@ -1816,17 +1779,17 @@ static int server_main(int argc, char** argv) {
   //  once, from the package's scripts/options.tsv)
   const srvstart::OptionCatalog opt_cat = srvstart::option_catalog(exe_dir);
   std::deque<ModelInfo> variant_infos;
-  auto variant_entry = [&](const std::string& want) -> const ModelInfo* {
+  // Shared lookup never publishes a variant. Only a switch may keep it in variant_infos.
+  auto catalog_entry = [&](const std::string& want, ModelInfo& variant) -> const ModelInfo* {
+    for (const ModelInfo& m : catalog)
+      if (m.supported && (alias_is(m, want) || m.name == want || m.file == want)) return &m;
     for (const ModelInfo& m : catalog)
       for (const ModelVariant& v : variants_of(m, opt_cat)) {
         if (m.alias + v.suffix != want && (m.shortcut.empty() || m.shortcut + v.suffix != want)) continue;
         EngineOptions probe;
         if (!apply_variant(probe, v.option, v.value)) continue;
-        ModelInfo x = with_variant(m, v);
-        for (ModelInfo& y : variant_infos)
-          if (y.alias == x.alias) return &(y = x);  // (made again: the catalog may have been scanned since)
-        variant_infos.push_back(x);
-        return &variant_infos.back();
+        variant = with_variant(m, v);
+        return &variant;
       }
     return nullptr;
   };
@@ -1864,9 +1827,22 @@ static int server_main(int argc, char** argv) {
     auto it = unknown_names.find(want);
     return it != unknown_names.end() && clk::now() - it->second < std::chrono::seconds(60);
   };
-  auto find_model = [&](const std::string& want0) -> const ModelInfo* {
+  auto model_name = [](const std::string& want0) {
     // (the data folder's models were "arcinferzero/<name>" before the rename to inferzero, 2026-11-10)
-    const std::string want = want0.rfind("arcinferzero/", 0) == 0 ? want0.substr(3) : want0;
+    return want0.rfind("arcinferzero/", 0) == 0 ? want0.substr(3) : want0;
+  };
+  auto former_entry = [&](const std::string& want) -> const ModelInfo* {
+    // (a name a model had while loaded, which the catalog lists under another: -m <file> names it by the file's stem,
+    //  "Qwen3.5-4B-UD-Q4_K_XL", the catalog by its own alias. After an unload, or a switch away, a request naming the
+    //  old name got "no chat model is loaded" though Settings had offered the unload as one a request undoes
+    //  (can_unload matches the file). That file's catalog entry, its first variant)
+    if (auto it = former_alias.find(want); it != former_alias.end())
+      for (const ModelInfo& m : catalog)
+        if (m.supported && same_file(m.path, it->second)) return &m;
+    return nullptr;
+  };
+  auto find_model = [&](const std::string& want0) -> const ModelInfo* {
+    const std::string want = model_name(want0);
     // (an entry made stale since the scan: its file deleted, or a GGUF packed since (zero-server pack while this server
     //  ran another model): loaded from the catalog as it was, the original's expert file would be written again next
     //  to the package, or the load fails once the original is gone. The scan again lists the package under its id)
@@ -1883,20 +1859,16 @@ static int server_main(int argc, char** argv) {
       return fs::exists(d / (stem + ".gguf"), ec) && fs::exists(d / (stem + ".experts"), ec);
     };
     for (int pass = 0; pass < 2; ++pass) {
-      bool was_stale = false;
-      for (const ModelInfo& m : catalog)
-        if (m.supported && (alias_is(m, want) || m.name == want || m.file == want)) {
-          if (pass == 0 && stale(m)) { was_stale = true; break; }
-          return &m;
-        }
-      if (!was_stale)
-        if (const ModelInfo* v = variant_entry(want)) {  // (an option variant: QUEUE row 15)
-          if (pass == 0 && stale(*v)) {
-            was_stale = true;
-          } else {
-            return v;
-          }
-        }
+      ModelInfo variant;
+      const ModelInfo* m = catalog_entry(want, variant);
+      const bool was_stale = m && pass == 0 && stale(*m);
+      if (m && !was_stale) {
+        if (m != &variant) return m;
+        for (ModelInfo& y : variant_infos)
+          if (y.alias == variant.alias) return &(y = variant);
+        variant_infos.push_back(variant);
+        return &variant_infos.back();
+      }
       if (pass == 0) {  // (again only when the model files changed since, or the entry went stale: a download, a
                         //  file added, removed or packed)
         const std::string fp = models_fingerprint();
@@ -1905,14 +1877,7 @@ static int server_main(int argc, char** argv) {
         catalog = scan_models();
       }
     }
-    // (a name a model had while loaded, which the catalog lists under another: -m <file> names it by the file's stem,
-    //  "Qwen3.5-4B-UD-Q4_K_XL", the catalog by its own alias. After an unload, or a switch away, a request naming the
-    //  old name got "no chat model is loaded" though Settings had offered the unload as one a request undoes
-    //  (can_unload matches the file). That file's catalog entry, its first variant)
-    if (auto it = former_alias.find(want); it != former_alias.end())
-      for (const ModelInfo& m : catalog)
-        if (m.supported && same_file(m.path, it->second)) return &m;
-    return nullptr;
+    return former_entry(want);
   };
 
   HttpServer http;
@@ -2831,20 +2796,39 @@ static int server_main(int argc, char** argv) {
       apic::Adapter ad(kit->second, in, rs);
       return dispatch(rq2, rs);
     }
-    // Anthropic token count
-    if (rq.method == "POST" && (rq.path == "/v1/messages/count_tokens" || rq.path == "/messages/count_tokens")) {
+    const bool native_count = rq.path == "/v1/chat/completions/input_tokens";
+    const bool anthropic_count = rq.path == "/v1/messages/count_tokens" || rq.path == "/messages/count_tokens";
+    if (rq.method == "POST" && (native_count || anthropic_count)) {
       Json in, chat_body;
-      std::string e = "invalid JSON body";
-      if (!Json::try_parse(rq.body, in) || !apic::to_chat("anthropic", in, chat_body, e))
-        return apic::Adapter("anthropic", in, rs).error(400, e);
+      auto fail = [&](int status, const std::string& message) {
+        apic::Adapter(anthropic_count ? "anthropic" : "chat", in, rs).error(status, message);
+      };
+      if (native_count) {
+        if (!Json::try_parse(rq.body, chat_body) || !chat_body.is_object())
+          return fail(400, "a Chat Completions JSON object is required");
+      } else {
+        std::string e = "invalid JSON body";
+        if (!Json::try_parse(rq.body, in) || !apic::to_chat("anthropic", in, chat_body, e)) return fail(400, e);
+      }
+      if (Server::reject_foreign_files(rq, chat_body, rs)) return;
       std::shared_lock<std::shared_mutex> lk(swap_mu);
-      if (!cur) return no_model(rs);
-      const int n = cur->srv->count_tokens(chat_body);
-      if (n < 0)  // (the template could not render these messages)
-        return rs.send(400, "application/json", "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"the chat template cannot render these messages\"}}");
-      Json r = Json::object();
-      r.set("input_tokens", n);
-      return rs.send(200, "application/json", r.dump());
+      if (!cur) {
+        if (native_count) return no_model(rs);
+        apic::Adapter adapter("anthropic", in, rs);
+        return no_model(rs);
+      }
+      const std::string name = chat_body["model"].str();
+      if (swap && !name.empty() && name != cur->alias) {
+        const std::string want = model_name(name);
+        ModelInfo variant;
+        const ModelInfo* target = catalog_entry(want, variant);
+        if (!target) target = former_entry(want);
+        if (target && !cur->matches(*target, cur_so))
+          return fail(409, "load the requested model before counting its input tokens");
+      }
+      if (wh && srvwh::Service::has_audio_parts(chat_body) && wh->needs_transcript(chat_body, cur->srv->has_audio()))
+        return fail(400, "the prompt depends on a speech transcript");
+      return cur->srv->send_input_tokens(rq, rs, std::move(chat_body));
     }
     // the saved transcripts and their queue (the Transcript tab; tools/server_whisper.h)
     if (rq.path == "/v1/transcripts" || rq.path.rfind("/v1/transcripts/", 0) == 0 || rq.path == "/v1/live" ||
@@ -2968,24 +2952,13 @@ static int server_main(int argc, char** argv) {
       if (Json::try_parse(rq.body, in) && srvwh::Service::has_audio_parts(in)) {
         // (a page of another local server: the rule of chat() (server_chat.h) before Whisper reads a saved file it
         //  names, whose transcript would reach that page in the answer; self audit 2026-11-19)
-        if (rq.foreign)
-          for (const Json& m : in["messages"].items())
-            for (const Json& p : m["content"].items())
-              if (p["type"].str() == "file" || p["type"].str() == "input_file" ||
-                  p.dump().find("\"/files/") != std::string::npos)
-                return rs.send(403, "application/json",
-                               "{\"error\":{\"message\":\"saved files and chats are only for the server's own page\","
-                               "\"type\":\"invalid_request_error\"}}");
+        if (Server::reject_foreign_files(rq, in, rs)) return;
         bool hears = false;
         {
           std::shared_lock<std::shared_mutex> lk(swap_mu);
           hears = cur && cur->srv->has_audio();
         }
-        const std::string speech = in["speech"].str();
-        // (nothing of the service loaded and nothing asked of it: as without the service, the request goes to the model
-        //  it names, which may hear it; every server has the service now, to load speech models from Settings)
-        const bool none = speech.empty() && !wh->has_whisper() && !wh->asr_loaded();
-        if (!none && (speech == "whisper" || (speech != "model" && !hears))) {
+        if (wh->needs_transcript(in, hears)) {
           std::string bad;
           int st = 400;
           if (!wh->audio_to_text(in, bad, st, [&] { return rs.client_gone(); }))
@@ -3090,12 +3063,7 @@ static int server_main(int argc, char** argv) {
           // The startup context belongs to this model too when it is loaded again after an explicit unload.
           // Other models still choose their own context, as before.
           if (!same_file(m->path, model)) s2.ctx_auto = true;
-          s2.eo.mtp = m->mtp;  // the variant's settings: MTP block / drafter, image projector
-          s2.dflash_auto = m->draft != 1;  // (-nodf: the MTP block only; -df: DFlash2 only)
-          s2.eo.mtp_block = m->draft != 2;
-          if (m->draft == 1) s2.eo.dflash.clear();
-          s2.mmproj = m->vision ? "" : "-";
-          if (!m->vopt.empty()) apply_variant(s2.eo, m->vopt, m->vval);  // (an option variant: QUEUE row 15)
+          s2.select_variant(*m);
           // (a --dflash drafter is for the first model, and only with MTP; other models find their own)
           if (!m->mtp || !same_file(m->path, model)) s2.eo.dflash.clear();
           try {
@@ -3111,15 +3079,7 @@ static int server_main(int argc, char** argv) {
                     prev_path.empty() ? "no model was loaded before it" : ("loading " + prev_alias + " again").c_str());
             ServeOpts s3 = so;
             if (!same_file(prev_path, model)) s3.ctx_auto = true;
-            if (const ModelInfo* pmp = entry_of(prev_alias)) {  // (the previous variant's settings, an option one's too)
-              const ModelInfo& pm = *pmp;
-              s3.eo.mtp = pm.mtp;
-              s3.dflash_auto = pm.draft != 1;
-              s3.eo.mtp_block = pm.draft != 2;
-              if (pm.draft == 1) s3.eo.dflash.clear();
-              s3.mmproj = pm.vision ? "" : "-";
-              if (!pm.vopt.empty()) apply_variant(s3.eo, pm.vopt, pm.vval);
-            }
+            if (const ModelInfo* pm = entry_of(prev_alias)) s3.select_variant(*pm);
             if (!s3.eo.mtp || !same_file(prev_path, model)) s3.eo.dflash.clear();
             if (!prev_path.empty()) set_loading(hold, prev_alias);
             std::string also;

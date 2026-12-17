@@ -23,6 +23,7 @@ const gemm::AttnPlan& attn_plan() const {
     in.kind = gemm_kind(), in.dpas = cl_.xmx, in.integrated = zrt::integrated();
     in.hpg = hpg;
     in.hd = hp.head_dim, in.fx_hd = hp.qwen3 ? hp.head_dim : 256, in.gemma = hp.gemma, in.inkling = hp.inkling;
+    in.xmx16 = (cl_.xmx && !cl_.sg8) || attn_xemu();
     in.qwen4 = hp.qwen4;
     const gemm::AttnEnv env = gemm::attn_env_read();
     std::string notes;

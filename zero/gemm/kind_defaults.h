@@ -239,7 +239,7 @@ struct KindEntry {
   // +1.6 %, noisy); 0: gdn_recur, until a card of the kind measures it
   int gdn_ahead = 0;
   // (the image and audio encoders' f16 products on XMX, vit_x.cl, where DPAS is offered: zero/gemm/strategies/f16.h,
-  //  ARC_VIT_XMX. No kind yet: no card has measured it)
+  //  ARC_VIT_XMX. No kind yet: a B580 and a 140T measured it faster (#123, #127), its effect on answers is not checked)
   bool vit_xmx = false;
   // (their attention on XMX, vit_x.cl vit_attn_x: zero/gemm/strategies/vit_attn.h, ARC_VIT_ATTN_XMX. No kind yet)
   bool vit_attn_xmx = false;
@@ -311,10 +311,12 @@ struct GpuDefaults {
   bool moe_rg_xmx = false, moe_rg_fold = false, hc_w8 = false, hc_upmix = false, hc_cnorm = false;  // (KindEntry's)
   int gdn_ahead = 0;       // (KindEntry::gdn_ahead)
   bool vit_xmx = false, vit_attn_xmx = false;  // (KindEntry's)
+  bool vit_attn_grf128 = true;  // (vit_attn_x in 128 registers at 16 lanes and heads of 64: defaults_for)
   // a two-pass model's long chunks' gate / up through decode + GEMM (expert.h q2gemm): Xe-LPG and
   // the 140T since 2026-12-08 (#127, with hc_w8 and vb: +10.9 % precise pp4096), Alchemist since 2026-12-10 (an A770,
   // #125, pp4096 A B B A: +12.6 %; with hc_w8 +18.7 %), the B-series since 2026-12-16 (a B580, #123: +2.8 %)
   bool moe_q2_gemm = false;
+  int moe_rg_max = 1280;     // prompt chunks of fewer rows: moe_rg, from here decode + GEMM (expert.h, ARC_MOE_RG_MAX)
   bool moe_q2_down = false;  // ... and their Q4_K / Q5_K down projection, with its mins (expert.h q2dn, ARC_MOE_Q2_DOWN)
 
   // decode_w8_sb (decode.cl) with its superblock loops unrolled (-DW8_UNROLL; ARC_W8SB_UNROLL=0 / 1): on the kinds with
@@ -410,6 +412,12 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.hc_cnorm = e.hc_cnorm;
   d.gdn_ahead = e.gdn_ahead;
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
+  // (the encoders' XMX attention, heads of 64, pp_kit vit, 2026-12-16, ms at 4,096 / 8,192 patches in 128 and in 256
+  //  registers: a B580 (#123) 1.57 / 5.64 and 2.14 / 8.21, a Pro B60 (#121) 1.87 / 6.41 and 2.38 / 9.35, a Pro B50
+  //  (1,024 threads, #124) 6.02 / 26.24 and 5.53 / 18.09. So 256 below 1,152 threads. A B70 (#122, packed as
+  //  the engine runs it) 0.926 / 4.519 and 1.682 / 8.909. The B570 (1,152) is not measured: 128, as a B580 with fewer
+  //  cores, where a B50 has half its memory bandwidth or less; a count not known keeps 128)
+  d.vit_attn_grf128 = !(k == Kind::Xe2HPG && threads > 0 && threads < 1152);
   // (Xe-LPG, 2026-12-08: the laptop's 125H, Qwen4 UD-IQ4_XS precise mode pp4096 A B B A 238.4 -> 279.2 tok/s, its
   //  IQ4_XS gate / up 4,913 -> 1,808 ms plus 676 ms of decode_w8, KL against f32 as moe_rg's; the 140T too, #127.
   //  Alchemist since 2026-12-10: an A770, #125, driver 9175, Qwen4 35B-A3B UD-IQ4_XS precise pp4096 A B B A
@@ -417,6 +425,11 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  bit-identical SHA256 on a 1,998-token prompt; with HC_W8 959.1 / 961.6 tok/s (+18.7 %), 0 spills.
   //  The B-series since 2026-12-16: a B580, #123, Qwen4 GSQ-RCO IQ3_S precise, A B B A, equal logits: pp4096 1,331 ->
   //  1,368 tok/s, pp16384 1,248 -> 1,281; the down stays on moe_rg's XMX form. The other kinds unmeasured)
+  // (2026-12-17, the laptop's 125H on real code, in turns: moe_rg's speed over decode + GEMM's, Qwen3.6 35B / Qwen4
+  //  fast: 1,024 rows +27 / +32 %, 1,536 +10 / +16 %, 2,048 0 / +3 %, 4,096 -19 / -7 %. 1,280 came from made-up tokens,
+  //  whose rows use fewer experts, so fewer were decoded. The same results bit for bit but for Q2_K / Q4_K /
+  //  Q5_K parts, which the GEMM requantizes and moe_rg reads as they are. Not measured on other kinds)
+  if (k == Kind::XeLPG) d.moe_rg_max = 2048;
   d.moe_q2_gemm = k == Kind::XeLPG || k == Kind::XeLPGPlus || k == Kind::XeHPG || k == Kind::Xe2HPG;
   d.gemv_mt_grf256_from = k == Kind::Xe2HPG ? 15 : 0;
   d.gemv_mt_v_grf256_from = k == Kind::Xe2HPG ? 20 : 0;

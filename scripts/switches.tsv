@@ -101,6 +101,7 @@ ARC_GDN_FUSE2	DeltaNet	yes	kind,test	catalog + tuner
 ARC_GDN_L1PF	DeltaNet	yes	sweep,kind	catalog + tuner
 ARC_GDN_NORM_EPI	DeltaNet	yes	sweep,kind,test	opt-in everywhere: flat on Xe-LPG (2026-12-07); the B-series to measure (bit for bit)
 ARC_GDN_PF	DeltaNet	yes	sweep,kind	catalog + tuner
+ARC_GDN_SPEC_FUSE	DeltaNet	yes	kind	opt-in everywhere (bit for bit): measured on A770, other kinds to measure before default
 ARC_GDN_XEMU	tests	no	kind,test	stays hidden: test / log / profile
 ARC_GEMM_2D	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_2D_PF	the prompt GEMMs	yes	sweep,kind	catalog + tuner
@@ -182,6 +183,7 @@ ARC_H8	H8 (rotated int8 prompt GEMMs)	yes	user,sweep,kind,test	stays: a user opt
 ARC_H8_D	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
 ARC_H8_DEC_PRIV	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
 ARC_H8_DEC_R	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
+ARC_H8_DENSE	H8 (rotated int8 prompt GEMMs)	yes	docs	opt-in: the larger dense prompt products of Qwen4 fast and Inkling 2 on 8-lane XMX (Alchemist, the Arc 140T); other logits, KL and the owners' timings decide
 ARC_H8_E2E	tests	no	docs	stays: the failsafe
 ARC_H8_FUSE	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind	catalog + tuner
 ARC_H8_GRF	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind	catalog + tuner
@@ -234,7 +236,7 @@ ARC_INK_DOWN_TILE	a model's own path: Inkling 2	yes	docs	decide in item 7: an op
 ARC_INK_DUMP	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_INK_F32SG	a model's own path: Inkling 2	yes	docs	catalog: the kind's (ink_f32sg); retire with ink_mm_f32_sg's prompt form
 ARC_INK_FUSE	a model's own path: Inkling 2	yes	test	stays hidden: test / log / profile
-ARC_INK_MOE_GEMM	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
+ARC_INK_MOE_GEMM	a model's own path: Inkling 2	yes	kind	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_MOE_GEMM_MIN	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_O_CONV	a model's own path: Inkling 2	yes	docs	the default on Alchemist since 2026-12-15 (bit for bit, single tokens; an A770 +0.7 %), =0 off; =1 elsewhere to try (a Pro B60 flat)
 ARC_INK_RESIDENT	a model's own path: Inkling 2	yes	docs	registry row
@@ -271,6 +273,7 @@ ARC_MOE_DPASW	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_G	the experts	yes	docs	catalog + tuner
 ARC_MOE_GEMM_MIN	the experts	yes	kind,test	catalog + tuner
 ARC_MOE_GEMM_PAD	the experts	yes	sweep,kind	catalog + tuner
+ARC_MOE_GEMM_Q8	the experts	yes	kind	catalog + tuner
 ARC_MOE_GR_DN	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_GR_DN_S	the experts	yes	kind	catalog + tuner
 ARC_MOE_GR_GU	the experts	yes	sweep,kind	catalog + tuner
@@ -360,6 +363,7 @@ ARC_SELFTEST_START	tests	no	docs	stays hidden: test / log / profile
 ARC_SLOT_BYTES	memory and the memory plan	no	docs	stays hidden: test / log / profile
 ARC_SPEECH_OOM	tests	no	none	stays hidden: test / log / profile
 ARC_SPILL_REBUILD	the kernels' build and cache	no	docs	the default since 2026-12-09 (bit for bit: a kernel built at 128 registers that the driver says spills is built again at 256 and that build used, one log line; a kernel that still spills, or was built at 256, then takes its narrower form where zrt::narrow_form lists one, gemm QTYPE 101 -DTP=8 first; not on Xe-LP for the 256 step, under --spill-scan, or where ARC_GRF decides); =0 off; =2 a test: every kernel taken as spilling and both steps used where they build, the logits equal to =0's
+ARC_SYSMAN_VRAM	memory and the memory plan	no	kind	stays: a Linux discrete-GPU escape hatch when a driver's Sysman free-VRAM number is wrong
 ARC_TEST_DRIVER	tests	no	kind	stays hidden: test / log / profile
 ARC_TIGHT_SMALL	the prompt GEMMs	yes	kind	registry row
 ARC_TOOL_CONSTRAINT	the server and its files	no	userdoc	stays: a user option
@@ -455,7 +459,9 @@ ARC_XSPLIT	the expert cache and its file	no	kind	registry row
 ARC_XSPLIT_TAB	the expert cache and its file	no	kind	registry row
 ARC_XSPLIT_TP	the expert cache and its file	no	docs	stays hidden: test / log / profile
 ARC_XSTAGE	the expert cache and its file	no	docs	registry row
+ARC_XSTAGE_VRAM	the expert cache and its file	no	docs	registry row
 ARC_XTIER_COMP	the expert cache and its file	no	kind	the default since 2026-12-04 (three owners: the SSD's reads 815 -> 215, 62.3 -> 20.7, 196.5 -> 132.3 GB); =0 the old tier
+ARC_XTIER_FILL	the expert cache and its file	no	kind	registry row
 ARC_XTIER_SCAN	the expert cache and its file	no	kind	the default since 2026-12-09 with XTIER_COMP (#123: a full tier evicts nothing on prompt chunks; bench/xtrace_sim -41 % SSD reads at 85 % cache + tier); =0 evicts on prompts too: a B580 owner's run to confirm
 ARC_XTMP_DAYS	the expert cache and its file	no	docs	registry row
 ARC_XTRACE	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile

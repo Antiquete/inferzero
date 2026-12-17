@@ -4,6 +4,111 @@
 
 - **`ARC_LAUNCH_STATS=2` with `runz` also prints a token's dependent steps**: the longest chain of launches that wait
   for each other's results, beside the number of launches. Nothing changes without it.
+- **Faster prompts for mixture-of-experts files with Q8_0, Q4_0, IQ4_NL or Q5_0 experts, a switch to measure:
+  `ARC_MOE_GEMM_Q8=1`** (off by default; #122). One layer with such experts sends the whole model's long prompts through
+  the slow per-tile kernels today. With the switch each layer takes a fast path.
+  - On our Core Ultra 5 125H, with two test files of four layers cut from Qwen3.6 35B, a 4,096-token prompt is 55 to
+    60 % faster, with the same accuracy. No whole model and no other GPU is measured yet.
+  - It needs about 78 MB more GPU memory with such a 35B file. `ARC_MOE_GEMM_Q8=2` is a second form, for XMX cards to compare.
+  - The start-up log now names the expert types when they keep a model's long prompts on the slow path.
+- **The RAM tier filled while the model loads, a switch to measure: `ARC_XTIER_FILL=1`** (off by default; #133). On a
+  discrete card that cannot hold every expert, the RAM set aside for the rest starts empty today, so the first requests
+  read those experts from the SSD. With the switch the load reads them into RAM, and a line says how much and how long.
+  It stops where less than 4 GiB of RAM would stay free. The load takes longer by that read. Not run on a card yet.
+
+## 2026-12-18: released as 2026.12.18.01
+
+- **`ARC_XHOST=1` is ignored where the RAM tier cannot hold every expert**, with a line that names the settings it needs.
+  Without `ARC_XTIER_COMP=0` it could overwrite an expert kept in RAM and use wrong weights, with model files whose
+  experts differ a little in size. Found by reading the code; nobody has reported it. The switch was never on by default.
+- **Faster drafting with `--mtp` on Qwen models, a switch to measure: `ARC_GDN_SPEC_FUSE=1`** (off by default; lact-lab,
+  #223, #224). Checking the drafted tokens takes fewer kernel launches and no copies.
+  - On A770s generation is 15 to 31 % faster, and 6 to 10 % faster with `ARC_BATCH=0`. The output is bit for bit the same.
+  - Not measured on other cards.
+- **`pp_kit iattn` runs on Alchemist (A770, A750, A580) and the Arc 140T too.** It times a new form of Inkling 2's
+  prompt attention for GPUs whose XMX takes 8 lanes, `ink_attn_x8`, against the engine's. A work-group loads each span of keys
+  once into local memory, and all its rows read it there. The engine does not use it yet: the owners' timings decide.
+- **`pp_kit vit` times the encoders' product in other work-groups** (32 x 4, 64 x 2), with its weights by 2D block reads
+  (16-lane XMX), and with rows that fit the L1 cache, to find what holds it back. Nothing in the engine changes.
+- **The encoders' XMX switches take the forms that measured fastest** (both still off by default):
+  - `ARC_VIT_ATTN_XMX=1` on the B-series: 256 registers for Qwen's image encoders (heads of 72), 128 as before for heads
+    of 64, but 256 on the Pro B50. On the Arc 140T and the A770 this switch is slower than leaving it off.
+  - `ARC_VIT_XMX=1`: the weights stay in their plain order on every card.
+- **`vision_testz --compare` measures the encoder's XMX forms in one run**: each form's time a picture, how far its
+  output is from today's, and the KL and the top token of the model's answer. `bench/small-text.png` is a page to try.
+  - `--ask "words"` sets the request and `--steps N` the length of the answer.
+- **`vision_testz` shows Gemma 4 E2B / E4B a picture as the server does.** It fed these two models pictures with the
+  wrong attention, so its answers were worse than the server's. The server was right.
+- **Qwen4's fast mode and Inkling 2 can run their larger dense products on XMX on Alchemist and the Arc 140T, a switch
+  to measure: `ARC_H8_DENSE=1`** (off by default). These models use no XMX for prompts on those GPUs today. Only the
+  attention's and the DeltaNet's projections move; the experts stay as they are.
+  - It takes prompt chunks of 512 tokens and more. The output is not bit for bit the same.
+  - Accuracy: Inkling 2 stays inside our limits. Qwen4's fast mode loses a little (its KL against f32 grows from 0.015 to
+    0.018, the top token changes in under 1 % more places), so it stays a switch there unless a card gains clearly.
+  - Its speed in a model is not measured on these cards yet.
+- **Inkling 2's prompt attention can run on XMX on Arc B-series cards and the B390, a switch to measure:
+  `ARC_ATTN_PLAN=tile=3`** (off by default). It takes prompt chunks of more than 8 tokens.
+  - The output is not bit for bit the same; its accuracy against f32 is as good as today's form.
+  - The first chunk is computed both ways and compared. Where they differ, the engine keeps today's form and says so.
+  - Its speed in the engine is not measured on any card yet.
+- **Mixture-of-experts prompts are faster on Core Ultra 100 iGPUs (Xe-LPG) in chunks of 1,280 to 2,047 tokens**: 9-17 %
+  at 1,536 tokens with Qwen3.6 35B and Qwen4's fast mode. Such chunks are whole prompts of that length and the last part
+  of longer ones. Full chunks of 4,096 tokens are as before.
+  - `ARC_MOE_RG_MAX=1280` brings the old switch point back.
+- **The automatic RAM tier for a MoE model's experts grows to what it is for** (#133). It started from half the free RAM
+  and could only shrink. Once the GPU's expert cache is sized, it now grows towards the experts that cache does not
+  hold. At least 4 GiB of RAM stays free, and it stays within what Windows lets the card map.
+  - One discrete GPU only. A size set with `--expert-ram-gb` and the split models keep their sizes.
+  - The room added for packing is smaller too (a sixteenth, at least 0.5 GiB; it was an eighth, at least 1 GiB), so the
+    "short of the experts" line no longer overstates what is missing.
+  - Not measured on a card yet.
+- **A layer split (`--split layer`) uses the RAM one GPU leaves free for the next one's experts** (lact-lab, #221). Where
+  a GPU's cache holds all of its layers' experts, it keeps no RAM tier, and the later GPUs are offered that room. Before,
+  it was lost. Mixture-of-experts models with the automatic size only.
+  - Two A770s, Flash Next split 0.80 / 0.20, three turns in the server: 10 % less read from the SSD, 1 % faster
+    generation. The output is bit for bit the same.
+  - A line at the start says each GPU's share.
+
+## 2026-12-17: released as 2026.12.17.01
+
+- **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N
+  tokens, and generation goes on from the text. Its lines end in `(text)`. A text with fewer than N tokens is an error.
+  Without a text it uses the same made-up tokens as before, so older figures still compare.
+- **A graphics driver that stands still no longer hangs the program silently.** When a call into the driver does not
+  return for 180 s, the program ends with an error that names the last kernel (exit code 3), where it waited for good.
+  `ARC_GPU_WAIT_S` sets another limit, `0` none.
+- **A picture or an audio clip is refused when the GPU has no room for its encoder**, with a message that names both
+  figures, where the upload went past the card's memory. It is refused only when
+  the expert cache cannot give up enough of its own room. On discrete cards, in the server and in `vision_testz`;
+  the log says both figures at the first picture or clip.
+- **On Linux, the memory plan counts what is free on a discrete card, not the whole card.** Another program's memory
+  (a desktop, a second server) was not seen before, so a model could be planned past the card's room. One GPU and
+  tensor splits, where the fullest card decides. `ARC_SYSMAN_VRAM=0` turns it off (catduckgnaf, #213).
+- **A Qwen model's tool call is no longer lost when it forgets to close its reasoning** (issue #215). Complete calls of
+  the request's tools at the very end of an answer count without the missing `</think>` before them, streamed or not.
+  A call the reasoning goes on after, and one cut off, stay reasoning.
+  - When such a model ends its answer inside its reasoning without a call, the server closes the reasoning once and the
+    model goes on with its answer, as at the end of a thinking budget. Before, the answer came back empty.
+- **`POST /v1/chat/completions/input_tokens` counts a chat's prompt without answering it**, tools, images and audio
+  included, with the preparation the answer itself uses (gplume, #136, for #108). `/v1/messages/count_tokens` counts
+  the same way now: before, a picture or a clip counted as one token.
+  - Both answer 409 when the request names another model than the loaded one, where the second counted on it.
+- **More experts on a discrete card, for models that don't fit in it.** The automatic expert cache left room on the card
+  for a buffer that is in the computer's RAM. A 122B model over four B50s now keeps 51 % of its experts on the cards,
+  39 % before. Integrated GPUs are as before. `ARC_XSTAGE_VRAM=1` is the old size (catduckgnaf, #212).
+- **Fixed: a prompt failed with "expert cache: no free slot", and so did every retry** (issue #214). It hit mixture of
+  experts models whose GPU cache has room for only about one layer of experts of some size. Experts being copied in the
+  background while the CPU computes them (`ARC_XCPU`) kept their slots until the next single token. A prompt now takes
+  them over first.
+- **The model list and `--ctx auto` no longer convert a model's weights only to count their bytes** (issue #217). Each
+  model is loaded on paper several times there, and every time its float matrices were requantized, others stacked or
+  padded, and the result dropped. Qwen4's mixer matrices, whose values decide how they are stored, are now judged without
+  converting them whole, in a real load too. The sizes and the weights on the GPU are the same.
+- **A RAM size for experts set by hand (`--expert-ram-gb`, `ARC_XRAM_GB`) is held to what Windows allows in a layer
+  split too.** With `--split layer` every GPU maps the whole size, but it was checked as for one GPU, so a load could run
+  out of memory. Two A770s with 64 GB of RAM asked for 18 GiB each and now get 7.5 (lact-lab, #218).
+- **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
+  Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),
   against the engine's, without a model: its products on XMX in f16, 8 rows at a time. Nothing in the engine changes.
 - **`pp_kit ink` runs on Alchemist and the Arc 140T too**, with the DP4a kernels their experts use, at 128 and 256

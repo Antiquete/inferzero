@@ -631,16 +631,18 @@
   // rows of a matrix the GEMM must see in whole tiles of 16: a split model's DeltaNet alpha / beta (2 x its v-heads:
   // 24 for the 27B's 12 over 4 GPUs) padded with rows of zeros; unchanged in one piece
   int tp_rows(int n) const { return tp_on() ? (n + 15) / 16 * 16 : n; }
-  // DeltaNet's alpha / beta projection into gb_ ([rows][2 nv], as gdn_gates / gdn_recur read it). Padded rows go
+  // DeltaNet's alpha / beta projection into gb_ ([rows][2 nv], as gdn_gates / gdn_recur read it), or `out` where a
+  // verification pass saves its rows straight into L.abin (ARC_GDN_SPEC_FUSE=1, zero/engine_qwen.h). Padded rows go
   // to a scratch buffer and are packed back, the kernels stay as they are.
-  void gdn_ab(const Layer& L, int Mp, int act32) {
+  void gdn_ab(const Layer& L, int Mp, int act32, cl_mem out = nullptr) {
+    if (!out) out = gb_;
     const int nab = 2 * hp.ssm_nv;
-    if (L.ab.N == nab) return linear("gemm_ab", L.ab, Mp, gb_, nab, 0, 0, act32);
+    if (L.ab.N == nab) return linear("gemm_ab", L.ab, Mp, out, nab, 0, 0, act32);
     if (!tp_ab_) tp_ab_ = buf((size_t)max_chunk * L.ab.N * 4);
     linear("gemm_ab", L.ab, Mp, tp_ab_, L.ab.N, 0, 0, act32);
     tp_build();
     int ld = L.ab.N, n = nab, rows = cur_T_;
-    set_args(k_tp_pack_, 0, tp_ab_, ld, gb_, n, rows);
+    set_args(k_tp_pack_, 0, tp_ab_, ld, out, n, rows);
     size_t g2[2] = {(size_t)(n + 15) / 16 * 16, (size_t)rows}, l2[2] = {16, 1};
     run("tp_pack", k_tp_pack_, 2, g2, l2);
   }

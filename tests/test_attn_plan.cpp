@@ -567,8 +567,19 @@ int main() {
     check(d.ink_tile == tile && tz.ink_tile == 0 && tz.ink_gq == d.ink_gq && e.ink_tile == 0 &&
               ta.ink_tile == 1 && ta.ink_grf256 == !reg64 && tb.ink_tile == (reg64 ? 2 : 1) &&
               tb.ink_rows == 1 && (notes.find("tile=2 taken as 1") != std::string::npos) == !reg64 &&
-              notes.find("tile=9 taken as 2") != std::string::npos && notes.find("rows left out") != std::string::npos,
+              notes.find("tile=9 taken as 3") != std::string::npos &&
+              notes.find("tile=3 taken as 2") != std::string::npos &&
+              notes.find("rows left out") != std::string::npos,
           std::string("Inkling's prompt attention, 16 keys a tile, ") + hw.what);
+    // (tile=3, 2026-12-17: ink_attn_x where the GPU has 16-lane XMX, by hand only)
+    Sw t3;
+    t3.plan = "tile=3";
+    gemm::AttnIn x16 = in;
+    x16.xmx16 = true;
+    const gemm::AttnPlan tx = gemm::plan_attention(x16, env_of(t3)), tn = gemm::plan_attention(in, env_of(t3));
+    check(tx.ink_tile == 3 && tx.ink_rows == 1 && tn.ink_tile == (reg64 ? 2 : 1) &&
+              gemm::plan_attention(x16, env_of(Sw{})).ink_tile == tile,
+          std::string("Inkling's prompt attention on XMX, ") + hw.what);
   }
   printf("%d cases, %d failed\n", cases, fails);
   if (fails == 0) printf("ALL OK\n");

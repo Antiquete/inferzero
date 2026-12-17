@@ -673,7 +673,8 @@ front does them, and its own updates keep them secure.
 
 **`--no-webui`** (`INFERZERO_NO_WEBUI=1`; the launchers' option "API only (no web UI)", `zero-server -NoWebui`,
 `zero-launcher.sh --no-webui`) serves only the model API:
-`/v1/chat/completions`, `/v1/completions`, `/v1/responses`, `/v1/messages` (and `/count_tokens`), `/v1/embeddings`,
+`/v1/chat/completions` (and `/v1/chat/completions/input_tokens`), `/v1/completions`, `/v1/responses`,
+`/v1/messages` (and `/count_tokens`), `/v1/embeddings`,
 `/v1/models`, `/v1/audio/transcriptions` / `translations`, `/health` and `/props`. Everything else answers 404, from this
 computer too: the web UI, its files, projects, memory, MCP servers, the tools, saved sessions, slots, remote access,
 `/metrics`, `/tokenize` and Ollama's `/api/*`. Requests can't refer to files saved on the server. Tool calls go back to

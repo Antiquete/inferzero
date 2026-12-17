@@ -74,14 +74,14 @@
   size_t h8f_off_ = 0;
   bool h8_float() const {
     static const bool i8 = getenv("ARC_H8_INT") && atoi(getenv("ARC_H8_INT")) != 0;
-    return h8_row() && !i8 && !hp.hc && !hp.gemma;
+    return h8_row() && !i8 && !hp.hc && !hp.gemma && !h8p_;  // (h8p_: from the int8 rows, Inkling's too)
   }
   // (q2_init has run: q2mm_ known)
   void h8_init() {
     // (never with the NPU: its shares copy a weight (N.gate = L.gate) over the same buffers, so the in-place conversion
     //  ran twice on the shared rows, and the NPU read its own rows as W8 after they had become H8; kernel audit 2026-11-03)
     // (p140_: the Arc 140T preset; h8_auto_: the default on discrete cards for Qwen dense models; zero/xe2/engine_xe2.h)
-    h8_ = (h8_env() || p140_ || h8_auto_ || h8_dp4a_) && !q2mm_ && !npu_wanted();
+    h8_ = (h8_env() || p140_ || h8_auto_ || h8_dp4a_ || h8p_) && !q2mm_ && !npu_wanted();
     if (h8_ && h8_float()) {
       h8f_off_ = (size_t)max_chunk * aq_max_k();
       h8f_defs_ = " -DH8F=" + std::to_string(h8f_off_);
@@ -97,7 +97,7 @@
                     "(an Arc B390's 27B 4K prompt 628 tok/s alone, at most 330 with the NPU)\n");
     // (once per kind of GPU: a split model's shards each init, one kind; a layer split of unlike cards says it for each.
     //  bench/gemm_sweep.ps1 reads this line)
-    if (h8_ && !opt.dry && first_for_device("h8_on"))
+    if (h8_ && !h8p_ && !opt.dry && first_for_device("h8_on"))  // (h8p_: h8p_init's line)
       zlog::eprintf("inferzero: H8 on for the prompt GEMMs (Hadamard-rotated int8, one scale per %s)\n",
                     h8_row() ? "column and token" : "256 values");
     if (h8_ && h8f_off_ && !opt.dry && first_for_device("h8f"))
@@ -268,7 +268,8 @@
   // rotation reads big_ itself and swiglu_quant is left out. Bit-identical; ARC_H8_SWI=0 as before.
   // h8_takes: matmul1's prompt path takes the H8 GEMM for w (its first branch past the GEMVs)
   bool h8_takes(const GpuWeight& w, int Mp) const {
-    return cur_T_ > 8 && !q2mm_ && h8_ok(w) && (!p140_ || h8_env() || p140_take(w, Mp)) && (w.wq || h8_igpu_rows_ok(Mp));
+    return cur_T_ > 8 && !q2mm_ && h8_ok(w) && (!p140_ || h8_env() || p140_take(w, Mp)) &&
+           (!h8p_ || h8p_take(w, Mp)) && (w.wq || h8_igpu_rows_ok(Mp));
   }
   // (2026-11-19) iGPUs with 16-lane XMX (Lunar Lake's Arc 140V, Panther Lake's B390) take the default H8 from chunks
   // of ARC_H8_MIN rows (default 256), shorter chunks the plain XMX GEMM. a1ex4's 140V (issue #60), the 27B, --bench-pp
