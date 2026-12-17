@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Inkling 2's prompt attention can run on XMX on Arc B-series cards and the B390, a switch to measure:
+  `ARC_ATTN_PLAN=tile=3`** (off by default). It takes prompt chunks of more than 8 tokens.
+  - The output is not bit for bit the same; its accuracy against f32 is as good as today's form.
+  - The first chunk is computed both ways and compared. Where they differ, the engine keeps today's form and says so.
+  - Its speed in the engine is not measured on any card yet.
+
 ## 2026-12-17: released as 2026.12.17.01
 
 - **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N
