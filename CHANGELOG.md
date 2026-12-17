@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-17: released as 2026.12.17.01
 
 - **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N
   tokens, and generation goes on from the text. Its lines end in `(text)`. A text with fewer than N tokens is an error.
