@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`order_probe --help` shows how to run it.** It took any word as 0 launches and stopped with a Level Zero error.
+
 ## 2026-12-18: released as 2026.12.18.02
 
 - **`pp_kit moe` times a leaner form of the experts' prompt kernel** on cards with 16-lane XMX (the B-series, Xe3), no

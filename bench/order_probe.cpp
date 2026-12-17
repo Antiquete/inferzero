@@ -11,6 +11,9 @@
 #include "../zero/ze_min.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,6 +46,13 @@ __kernel void mixk(__global const uint* src, __global uint* dst, uint add, int r
 
 int main(int argc, char** argv) {
   const int N = argc > 1 ? atoi(argv[1]) : 2000, W = argc > 2 ? atoi(argv[2]) : 1, E = 2304;
+  if (N < 1 || W < 1) {  // (--help, or a word where a number goes)
+    const bool help = argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"));
+    fprintf(help ? stdout : stderr, "usage: order_probe [launches=2000] [work-groups a launch=1]\n"
+            "Tests whether small launches may run side by side on the GPU, and whether that is faster. No model needed.\n"
+            "It takes the first Intel GPU; ZE_AFFINITY_MASK=N takes another.\n");
+    return help ? 0 : 1;
+  }
   ClRt cl;
   if (!cl.init(false)) return 1;
   cl_program prog = cl.build(kSrc, "-cl-std=CL3.0");
