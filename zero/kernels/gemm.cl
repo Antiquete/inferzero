@@ -141,7 +141,9 @@
 #endif
 // A: 8 token rows x 32 int8 (lane l holds values 2l, 2l + 1 of each row); B: 32 x 16 (lane n = column n = weight row
 // n, its 32 values as 8 words of 4); C: int32, component r = token r, lane = column
-#if QTYPE == Q4_K || QTYPE == Q5_K
+#ifdef TILE_EMU  // (tests without XMX: gemm/tile.h.cl's emulation, put in front; signed weights only)
+#define XMAD(a, b) tile_i8_r8((a), as_int8(b), (int8)(0))
+#elif QTYPE == Q4_K || QTYPE == Q5_K
 #define XMAD(a, b) intel_sub_group_i8_u8_matrix_mad_k32((a), (b), (int8)(0))
 #else
 #define XMAD(a, b) intel_sub_group_i8_i8_matrix_mad_k32((a), as_int8(b), (int8)(0))
@@ -200,6 +202,19 @@ inline float gemm_situ(float g, float u) {
 #if defined(MOE_TILES) && HAS_MIN && defined(XMX)
 #error "MOE_TILES with mins: DP4a only"
 #endif
+// (the XMX expert tile with fewer instructions around its DPAS, 2026-12-18, W8 layouts 100 / 101; timed in
+//  bench/pp_kit_moe.h only, no engine path sets them. Each alone or together, the same results bit for bit:
+//  -DTILE_RD64: a slot's 64 bytes of a chunk in one read instead of two of 32
+//  -DTILE_2D:   8 slots' 64 bytes in one 2D block read (cl_intel_subgroup_2d_block_io): only where the activation rows
+//               lie in slot order (use_map 0); rows past the tile's end are its neighbours', computed and not stored
+//  -DTILE_FSC:  a sum times its weight scale in f32 instead of int32 (two instructions with a 16-bit factor). Layout
+//               101 rounds the one product once either way. 100: the first product has to be exact, |sum x scale| <=
+//               2^24 with |sum| <= 16 * 127 * max |q|: always for scales up to 65, and for every type that takes this
+//               layout but Q2_K, whose requantized values and scales both reach 127)
+#if (defined(TILE_RD64) || defined(TILE_2D) || defined(TILE_FSC)) && \
+    !(defined(MOE_TILES) && defined(XMX) && (QTYPE == 100 || QTYPE == 101))
+#error "TILE_RD64 / TILE_2D / TILE_FSC: the XMX expert tile of layouts 100 / 101"
+#endif
 
 __attribute__((intel_reqd_sub_group_size(SG)))
 #ifdef MOE_TILES
@@ -219,6 +234,9 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
   const int g = (e - e0) * (N / SG) + gc;  // column group in the stacked decoded experts
   const int rl = r0 + min(lane, nr - 1);   // this lane's slot (rows past the tile repeat its last slot)
   const int tokl = use_map ? rowmap[rl] : rl;
+#ifdef TILE_2D
+  const int slot0 = r0;  // (r0: a weight chunk's words inside the loops below)
+#endif
 #else
 __kernel void gemm(__global const uint* restrict wq, __global const uint* restrict wh,
                    __global const char* restrict aq, __global const float* restrict asc,
@@ -438,6 +456,20 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 #endif
         const short8 al = as_short8((ushort8)(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]));
         const short8 ah = as_short8((ushort8)(d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15]));
+#elif defined(TILE_2D)
+        ushort d[16];
+#ifdef TILE_EMU
+#pragma unroll
+        for (int p = 0; p < 8; ++p) {
+          const ushort2 rw = intel_sub_group_block_read_us2(
+              (__global const ushort*)(aq + (size_t)min(slot0 + mg + p, M - 1) * K + s * 256 + j * 64));
+          d[p] = rw.s0, d[8 + p] = rw.s1;
+        }
+#else
+        intel_sub_group_2d_block_read_8b_8r32x2c(aq, K, M, K, (int2)(s * 256 + j * 64, slot0 + mg), d);
+#endif
+        const short8 al = as_short8((ushort8)(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]));
+        const short8 ah = as_short8((ushort8)(d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15]));
 #else
         short ta[8], tb[8];  // this chunk's values 0..31 and 32..63 of the 8 tokens' rows
 #pragma unroll
@@ -447,8 +479,13 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 #else
           __global const char* rp = ap + (size_t)(mg + p) * K + s * 256 + j * 64;
 #endif
+#ifdef TILE_RD64
+          const ushort2 rw = intel_sub_group_block_read_us2((__global const ushort*)rp);
+          ta[p] = as_short(rw.s0), tb[p] = as_short(rw.s1);
+#else
           ta[p] = as_short(intel_sub_group_block_read_us((__global const ushort*)rp));
           tb[p] = as_short(intel_sub_group_block_read_us((__global const ushort*)(rp + 32)));
+#endif
         }
         const short8 al = (short8)(ta[0], ta[1], ta[2], ta[3], ta[4], ta[5], ta[6], ta[7]);
         const short8 ah = (short8)(tb[0], tb[1], tb[2], tb[3], tb[4], tb[5], tb[6], tb[7]);
@@ -526,6 +563,8 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 #endif
 #elif defined(H8)
         const int plo = acc0, phi = acc1;
+#elif defined(TILE_FSC)
+        const float plo = (float)acc0 * (float)sc0, phi = (float)acc1 * (float)sc2;
 #else
         const int plo = MULS(acc0, sc0), phi = MULS(acc1, sc2);
 #endif
@@ -536,7 +575,12 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
                  fma(ah * dq2, (float)c2[p], fma(ah * dq3, (float)c3[p], res[m]))));
 #else
         const int acc0 = c0[p], acc1 = c1[p], acc2 = c2[p], acc3 = c3[p];
+#ifdef TILE_FSC
+        const float plo = fma((float)acc1, (float)sc1, (float)acc0 * (float)sc0);
+        const float phi = fma((float)acc3, (float)sc3, (float)acc2 * (float)sc2);
+#else
         const int plo = MULS(acc0, sc0) + MULS(acc1, sc1), phi = MULS(acc2, sc2) + MULS(acc3, sc3);
+#endif
 #endif
 #if !F32S
 #if defined(DBG_NOPOST)

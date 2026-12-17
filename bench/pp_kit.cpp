@@ -2,8 +2,8 @@
 // Qwen4's prompt on one B70, the encoders on XMX). Synthetic data; every form is checked before it is timed.
 //   gdn   the DeltaNet of a prompt chunk: gdn_recur (the engine's) against zero/kernels/gdn_ahead.cl, whose small
 //         products are made ahead in launches of their own. Both against the rule in double on the CPU
-//   moe   a layer's gate experts on XMX: gemm.cl's 16-slot tiles (the engine's) against tiles of 16 / 32 / 64 slots
-//         that read the weights once a tile, over the slot counts of a Qwen4 prompt chunk
+//   moe   a layer's experts on 16-lane XMX: gemm.cl's tile (the engine's) against the same tile with fewer reads and
+//         multiplies around its DPAS, over the slot counts of a Qwen4 prompt chunk
 //   ink   Inkling 2's experts in each weight form they take, with 128 and 256 registers, and what the up pass's
 //         activation (situ) costs, as it is and with native_exp
 //   attn  the fast mode's sparse attention (QSA): attn_q8 (the engine's) against its XMX sums and against attn_fx with

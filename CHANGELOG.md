@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`pp_kit moe` times a leaner form of the experts' prompt kernel** on cards with 16-lane XMX (the B-series, Xe3), no
+  model needed. The kernel spends most of its instructions around the XMX ones, not in them. The new forms read and
+  multiply with fewer, and give the same results bit for bit. The engine does not use them yet: no card has timed them.
+  They replace the tiles of 32 and 64 slots, which took 2 and 4 times as long on a Pro B60.
 - **`--ctx auto` and the model list remember a model that keeps part of its weights in RAM** (issue #217). It was worked
   out anew at every start and every listing, with up to four loads on paper. The answer is used again while as much RAM is
   free as its plan needed; a plan made with too little free RAM is still worked out each time.
