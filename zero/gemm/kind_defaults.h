@@ -246,8 +246,8 @@ struct KindEntry {
   //  a B580's products 626 -> 360 ms (#123). The 140T measured the products faster (#127), without a KL)
   bool vit_xmx = false;
   // (their attention on XMX, vit_x.cl vit_attn_x: zero/gemm/strategies/vit_attn.h, ARC_VIT_ATTN_XMX;
-  //  VitAttnIn::kind_xmx, as above. No kind yet: a B60 560 ms alone and 260 with the products, but a B580's log ended in
-  //  this form on 2026-12-18 and why is not known, #123; slower on 8 lanes, the 140T and the A770)
+  //  VitAttnIn::kind_xmx, as above. No kind yet: a B60 560 ms alone and 260 with the products, but a B580's log ended
+  //  in this form on 2026-12-18 and why is not known, #123; slower on 8 lanes, the 140T and the A770)
   bool vit_attn_xmx = false;
 };
 
