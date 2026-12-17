@@ -519,6 +519,9 @@
     fit_tier_to_complement();
     xbuf_auto();  // (the expert file through the OS file cache where the cache and the tier cannot hold every expert)
     if (!getenv("ARC_XWARM") || atoi(getenv("ARC_XWARM")) != 0) {
+      // (each GPU of a split checks the free RAM for itself, so the others' next 1 GiB pieces are left free too)
+      const uint64_t gpus = tp_on() ? std::max(1, opt.tp_size) : 1;
+      xc_->tier_floor = (4ull << 30) + ckpt_reserve() * gpus + ((gpus - 1) << 30);
       xc_->warm();
       zlog::eprintf("inferzero: cache filled from the SSD: %.2f GB in %.1f s\n", xc_->warm_bytes / 1e9, xc_->warm_ms / 1000);
     }

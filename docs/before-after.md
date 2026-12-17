@@ -106,6 +106,18 @@ That property is what every speed change is held to:
   - Not measured: a whole model, XMX cards, Qwen4 with such a file. A 4-layer model is a weak judge of the top token: a
     default needs the KL of a whole one.
   - The load now says when a file's expert types keep its long prompts on the per-tile kernels, and names them.
+- **2026-12-18, the RAM tier filled at load, opt-in: `ARC_XTIER_FILL=1`** (#133; `zero/xcache.h` warm_tier,
+  `zero/expert_store.h` comp_fill)
+  - Before: in complement mode (`ARC_XTIER_COMP`) the tier starts empty and gets only the experts the GPU's cache drops,
+    so each expert outside the cache is read from the SSD once by a request.
+  - After: once the cache is filled, the experts no slot took are read into the tier's own records, the last run's
+    cached ones first, then the first of every layer, until the tier is full. Before each batch that needs a new 1 GiB
+    piece the free RAM is read again: under 4 GiB left (plus the prompt checkpoints' part) it stops.
+  - The same bytes in the same kernels: the logits do not change. No VRAM; the RAM is the tier's own size, taken at load
+    instead of during the first requests.
+  - Checked: `tests/test_tier_free.cpp` case 10, on the host (a record each, the order, the stops, a failed read).
+  - Not measured: an iGPU has no RAM tier, so the laptop cannot run it. The owners' first and second request, with and
+    without, decide.
 - **2026-12-18, `ARC_XHOST=1` ignored in complement mode** (`zero/xcache.h` xhost, `zero/expert_store.h` read and reserve,
   `zero/engine_stream.h`; found by reading the code)
   - Before: the load read the experts without a slot into the tier at their own size, outside its LRU list. Such a record
