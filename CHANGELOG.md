@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026-12-18: released as 2026.12.18.02
+
 - **`pp_kit moe` times a leaner form of the experts' prompt kernel** on cards with 16-lane XMX (the B-series, Xe3), no
   model needed. The kernel spends most of its instructions around the XMX ones, not in them. The new forms read and
   multiply with fewer, and give the same results bit for bit. The engine does not use them yet: no card has timed them.
