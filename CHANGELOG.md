@@ -8,6 +8,11 @@
   - `ARC_VIT_ATTN_XMX=1` on the B-series: 256 registers for Qwen's image encoders (heads of 72), 128 as before for heads
     of 64, but 256 on the Pro B50. On the Arc 140T and the A770 this switch is slower than leaving it off.
   - `ARC_VIT_XMX=1`: the weights stay in their plain order on every card.
+- **`vision_testz --compare` measures the encoder's XMX forms in one run**: each form's time a picture, how far its
+  output is from today's, and the KL and the top token of the model's answer. `bench/small-text.png` is a page to try.
+  - `--ask "words"` sets the request and `--steps N` the length of the answer.
+- **`vision_testz` shows Gemma 4 E2B / E4B a picture as the server does.** It fed these two models pictures with the
+  wrong attention, so its answers were worse than the server's. The server was right.
 
 ## 2026-12-17: released as 2026.12.17.01
 

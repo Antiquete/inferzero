@@ -12,6 +12,7 @@
 // GPU (tests; ARC_VIT_XMX_LANES=8 its 8-lane form)
 int vit_attn_xmx_mode() const {
   static const int env = getenv("ARC_VIT_ATTN_XMX") ? atoi(getenv("ARC_VIT_ATTN_XMX")) : -1;
+  if (vit_forms >= 0) return !(vit_forms & 2) ? 0 : env == 2 ? 2 : cl_.xmx ? 1 : 0;
   if (env == 2) return 2;
   return (env < 0 ? gemm_defaults().vit_attn_xmx : env != 0) && cl_.xmx ? 1 : 0;
 }

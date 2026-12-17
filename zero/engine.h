@@ -223,6 +223,14 @@ class Engine {
   // the rotary position by max(gw, gh) instead of gw * gh); kept by the caller with the conversation
   int rope_shift = 0;
   bool profile = false, w8_resident = false, has_mtp = false;
+  // the encoders' XMX forms set by a caller between runs (vision_testz --compare), over ARC_VIT_XMX (bit 0) and
+  // ARC_VIT_ATTN_XMX (bit 1); -1: as the switches say. vit_forms_here: the ones this GPU can run
+  int vit_forms = -1;
+  int vit_forms_here() {
+    const int was = std::exchange(vit_forms, 3), can = (vit_xmx_mode() ? 1 : 0) | (vit_attn_xmx_mode() ? 2 : 0);
+    vit_forms = was;
+    return can;
+  }
   // w8_jit_chunked: ARC_W8_RESIDENT=0 on a streamed MoE model (zero/engine_setup.h plan_weights): the dense
   // matrices' W8 copies are decoded just in time and the expert cache takes their room, but the prompt runs as with
   // resident weights: in chunks of max_chunk with its checkpoints (tools/server_chat.h feed_tokens and the checkpoint

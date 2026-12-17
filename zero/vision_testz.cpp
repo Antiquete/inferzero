@@ -25,7 +25,12 @@
 // --gpus N [--split layer] (Qwen): the model split as serverz splits it, the encoder on GPU 0 (ARC_TP_SIM=1: on one
 // GPU): its .lm file against one GPU's. --inline (Qwen): text and image in one pass, as the server sends them to a
 // model without a drafter (Engine::set_media); else the image as rows of its own (forward_embd), as with --mtp.
+// --ask "words", --steps N: that request in place of "Describe this image in detail", N steps in place of 32.
+// --compare: the encoder's forms on XMX against today's, in one run, whatever their switches say: each form's time a
+// picture, how far its rows are from today's, and the KL and the top token of the model's answer on them, today's
+// tokens forced (bench/small-text.png is a page for it). On a GPU without XMX only with ARC_VIT_XMX=2 (emulated).
 // usage: vision_testz model.gguf mmproj.gguf image.(png|jpg) [max_tokens] [--gpus N [--split layer]] [--inline]
+//                     [--ask "words"] [--steps N] [--compare]
 //        vision_testz model.gguf mmproj.gguf clip.(wav|mp3|...)
 #include "engine.h"
 #include "mgpu/engine_pp.h"
@@ -38,6 +43,92 @@
 #include "../src/tokenizer.h"
 #include <cmath>
 #include <cstdio>
+
+static std::string g_ask = "Describe this image in detail";  // (--ask)
+static int g_steps = 32;                                    // (--steps)
+static bool g_compare = false;                              // (--compare)
+
+static std::vector<float> log_probs(const std::vector<float>& l) {
+  const double mx = *std::max_element(l.begin(), l.end());
+  double z = 0;
+  for (float v : l) z += std::exp((double)v - mx);
+  std::vector<float> lp(l.size());
+  for (size_t i = 0; i < l.size(); ++i) lp[i] = (float)(l[i] - mx - std::log(z));
+  return lp;
+}
+
+// --compare: encode() -> the picture's rows (ms: its time), answer(rows) -> the logits after the prompt
+template <typename Encode, typename Answer>
+static int compare_forms(Engine& eng, const Tokenizer& tok, Encode encode, Answer answer) {
+  struct Form { const char* name; int bits; };
+  std::vector<Form> forms{{"today's forms", 0}};
+  const int can = eng.vit_forms_here();
+  const bool products = can & 1, attention = can & 2;
+  if (products) forms.push_back({"products on XMX", 1});
+  if (attention) forms.push_back({"attention on XMX", 2});
+  if (products && attention) forms.push_back({"both on XMX", 3});
+  if (forms.size() == 1) {
+    printf("--compare: this GPU has no XMX: nothing to compare\n");
+    return 1;
+  }
+  forms.push_back({"today's forms again", 0});
+  std::vector<float> rows0;
+  std::vector<std::vector<float>> lp0;
+  std::vector<int> toks;
+  printf("\n%-20s %10s %12s %10s %10s %16s\n", "encoder", "ms", "rows differ", "KL mean", "KL max", "same top token");
+  std::string text;
+  for (const Form& f : forms) {
+    eng.vit_forms = f.bits;
+    std::vector<double> ms;
+    std::vector<float> rows;
+    for (int i = 0; i < 4; ++i) {  // (the first run builds the kernels)
+      double t = 0;
+      rows = encode(t);
+      if (i) ms.push_back(t);
+    }
+    std::sort(ms.begin(), ms.end());
+    const bool first = rows0.empty();
+    if (first) rows0 = rows;
+    double d2 = 0, n2 = 0;
+    for (size_t i = 0; i < rows.size(); ++i)
+      d2 += ((double)rows[i] - rows0[i]) * ((double)rows[i] - rows0[i]), n2 += (double)rows0[i] * rows0[i];
+    std::vector<float> l = answer(rows);
+    double kl = 0, worst = 0;
+    int same = 0, clear = 0;  // (clear: the reference's top token leads by 0.08 nats or more)
+    const int n = first ? g_steps : (int)toks.size();
+    for (int s = 0; s < n; ++s) {
+      const std::vector<float> lp = log_probs(l);
+      const int top = (int)(std::max_element(lp.begin(), lp.end()) - lp.begin());
+      if (first) {
+        toks.push_back(top), lp0.push_back(lp), text += tok.piece(top);
+        const std::string p = tok.piece(top);
+        if (p.find("<|im_end|>") != std::string::npos || p.find("<turn|>") != std::string::npos) break;
+      } else {
+        double k = 0;
+        float a = -1e9f, b = -1e9f;
+        for (size_t i = 0; i < lp.size(); ++i) {
+          const float r = lp0[s][i];
+          if (r > -40.0f) k += std::exp((double)r) * ((double)r - lp[i]);
+          if (r > a) b = a, a = r;
+          else if (r > b) b = r;
+        }
+        kl += k, worst = std::max(worst, k);
+        if (a - b >= 0.08f) ++clear, same += top == toks[s];
+      }
+      if (s + 1 < n) l = eng.forward(&toks[s], 1);
+    }
+    if (first)
+      printf("%-20s %10.1f\n", f.name, ms[ms.size() / 2]);
+    else
+      printf("%-20s %10.1f %11.4f%% %10.5f %10.5f %9d / %d\n", f.name, ms[ms.size() / 2], 100 * std::sqrt(d2 / n2),
+             kl / toks.size(), worst, same, clear);
+    fflush(stdout);
+  }
+  eng.vit_forms = -1;
+  printf("(against today's forms over %zu tokens of the answer, near-ties left out of the top token)\nthe answer: %s\n",
+         toks.size(), text.c_str());
+  return 0;
+}
 
 // 32 greedy (or forced) steps from logits l, their log-probs to lm and the tokens to lm.tok; the text printed
 static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<float> l, const char* lm) {
@@ -52,7 +143,7 @@ static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<
   FILE* fl = fopen(lm, "wb");
   FILE* ft = fopen((std::string(lm) + ".tok").c_str(), "wb");
   std::string text;
-  for (int step = 0; step < 32; ++step) {
+  for (int step = 0; step < g_steps; ++step) {
     const double mx = *std::max_element(l.begin(), l.end());
     double z = 0;
     for (float v : l) z += std::exp((double)v - mx);
@@ -112,7 +203,8 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
     for (auto& [ms, n] : rows) printf("  %-14s %9.1f ms  %5.1f%%  (%d launches)\n", n.c_str(), ms, 100 * ms / total, eng.prof_n[n]);
   }
   eng.profile = false;
-  if (const char* lm = getenv("ARC_VIS_LM")) {
+  const char* lm = getenv("ARC_VIS_LM");
+  if (lm || g_compare) {
     Tokenizer tok(eng.gguf());
     eng.reset();
     eng.rope_shift = 0;
@@ -129,7 +221,7 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
       fclose(f);
       extra = ", then say how it relates to this text:\n\n" + extra;
     }
-    const std::vector<int> post = tok.encode("<|vision_end|>Describe this image in detail" + extra +
+    const std::vector<int> post = tok.encode("<|vision_end|>" + g_ask + extra +
                                                  (extra.empty() ? "." : "") +
                                                  "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", true);
     if (no_image) {  // (the same words alone: what a split changes without the image)
@@ -140,7 +232,7 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
       return 0;
     }
     printf("prompt: %zu + %d image + %zu tokens\n", pre.size(), n_tok, post.size());
-    if (!in_text) eng.forward(pre.data(), (int)pre.size());
+    if (!in_text && !g_compare) eng.forward(pre.data(), (int)pre.size());
     const int t = (int)pre.size();  // (t, t + row, t + column), as the server writes them
     std::vector<int> rp((size_t)n_tok * 3);
     for (int i = 0; i < n_tok; ++i) {
@@ -148,6 +240,20 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
       rp[3 * i + 1] = t + i / gw;
       rp[3 * i + 2] = t + i % gw;
     }
+    if (g_compare)
+      return compare_forms(eng, tok, [&](double& ms) {
+        int n = 0, w = 0, h = 0;
+        std::vector<float> e = vis.encode(im, n, w, h);
+        ms = vis.encode_ms;
+        return e;
+      }, [&](const std::vector<float>& e) {
+        eng.reset();
+        eng.rope_shift = 0;
+        eng.forward(pre.data(), (int)pre.size());
+        eng.forward_embd(e.data(), n_tok, false, false, rp.data());
+        eng.rope_shift = std::max(gw, gh) - n_tok;
+        return std::vector<float>(eng.forward(post.data(), (int)post.size()));
+      });
     // (ARC_VIS_STATE=file: a saved image conversation, as the server's session cache keeps one. No file yet: the
     //  prompt's state is saved there with its last logits after the prompt; the file there: the prompt is not run,
     //  the state and logits are loaded instead (a fresh process, its image encoded as the server would) and the
@@ -341,6 +447,9 @@ int main(int argc, char** argv) {
       else if (a == "--split" && i + 1 < argc) layer = std::string(argv[++i]) == "layer";
       else if (a == "--inline") in_text = true;
       else if (a == "--no-image") no_image = true;
+      else if (a == "--compare") g_compare = true;
+      else if (a == "--ask" && i + 1 < argc) g_ask = argv[++i];
+      else if (a == "--steps" && i + 1 < argc) g_steps = std::max(1, atoi(argv[++i]));
     }
     // (the encoders' room, as the server keeps it: without it the expert cache took that memory, a 1,980-token picture
     //  went past Windows' budget on two simulated GPUs, and the driver stood still: src/driver_watch.h)
@@ -403,7 +512,8 @@ int main(int argc, char** argv) {
     fwrite(dim, 4, 2, fo);
     fwrite(r.px.data(), 1, r.px.size(), fo);
     fclose(fo);
-    if (const char* lm = getenv("ARC_VIS_LM")) {
+    const char* lm = getenv("ARC_VIS_LM");
+    if (lm || g_compare) {
       Tokenizer tok(eng.gguf());
       std::vector<int> forced;
       if (const char* ff = getenv("ARC_VIS_LM_FORCE")) {
@@ -422,17 +532,27 @@ int main(int argc, char** argv) {
           throw std::runtime_error("ARC_VIS_EMB: not this image's embeddings");
         fclose(f);
       }
-      eng.reset();
       const std::vector<int> pre = tok.encode("<bos><|turn>user\n<|image>", true);
-      const std::vector<int> post = tok.encode("<image|>Describe this image in detail.<turn|>\n<|turn>model\n", true);
-      eng.forward(pre.data(), (int)pre.size());
-      // (E2B / E4B, with per-layer embeddings, read an image causally, as the server does; the others both ways)
-      eng.forward_embd(gpu.data(), n_tok, eng.hp.n_ple == 0, false);
-      std::vector<float> l = eng.forward(post.data(), (int)post.size());
+      const std::vector<int> post = tok.encode("<image|>" + g_ask + ".<turn|>\n<|turn>model\n", true);
+      const auto answer = [&](const std::vector<float>& e) {
+        eng.reset();
+        eng.forward(pre.data(), (int)pre.size());
+        // (E2B / E4B, with per-layer embeddings, read an image causally, as the server does; the others both ways)
+        eng.forward_embd(e.data(), n_tok, eng.hp.n_ple == 0, false);
+        return std::vector<float>(eng.forward(post.data(), (int)post.size()));
+      };
+      if (g_compare)
+        return compare_forms(eng, tok, [&](double& ms) {
+          int n = 0;
+          std::vector<float> e = vis.encode(im, n);
+          ms = vis.encode_ms;
+          return e;
+        }, answer);
+      std::vector<float> l = answer(gpu);
       FILE* fl = fopen(lm, "wb");
       FILE* ft = fopen((std::string(lm) + ".tok").c_str(), "wb");
       std::string text;
-      for (int step = 0; step < 32; ++step) {
+      for (int step = 0; step < g_steps; ++step) {
         const double mx = *std::max_element(l.begin(), l.end());
         double z = 0;
         for (float v : l) z += std::exp((double)v - mx);

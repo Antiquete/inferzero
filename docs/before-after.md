@@ -179,9 +179,25 @@ That property is what every speed change is held to:
     from 4,096 patches on, on both the 140T and the A770.
   - Before: 128 registers at 16 lanes for both head sizes; the products' weights packed at upload.
   - After: 256 registers for heads of 72 at 16 lanes, and for heads of 64 on B-series cards below 1,152 hardware
-    threads (the B50). A B570 and a B70 have not run this test and stay at 128. The weights stay plain everywhere and
-    the packing is gone. Same arithmetic, so the same output is expected; not run on a GPU yet, and no card has timed
-    the engine with it. Without the two switches nothing changes. Memory: none.
+    threads (the B50). A B570 has not run this test and stays at 128. The weights stay plain everywhere and the packing is
+    gone. A B70's `pp_kit vit` (#122) agrees: heads of 64 fastest packed at 128 registers (0.926 / 4.519 ms at 4,096 /
+    8,192 patches), heads of 72 at 256 (2.421 / 11.403 ms).
+  - Checked on the laptop (no XMX) with the switches off: the encoder's rows bit for bit those of the build before, for
+    Qwen4 and Gemma 4 E4B on a 1,064-token picture. No card has timed the engine with it. Memory: none.
+  - Reading small text (`bench/small-text.png`, 1,200 x 900, 180 words at 10-12 px; "write down all the text"),
+    words read, switches off:
+
+    | Model | 1,064 image tokens | 266 image tokens |
+    |---|---:|---:|
+    | Qwen4 | 178 | 176 |
+    | Gemma 4 E4B | 166 | 82 |
+    | Gemma 4 E4B in llama.cpp b12973, CPU | 161 | 94 |
+
+    Qwen4's answer (262 tokens) against f32: KL 0.00014, max 0.015, same top token 262 / 262; on two GPUs, simulated on
+    one, KL 0.00042, max 0.082, 262 / 262.
+  - `vision_testz` gave E2B / E4B a picture with attention both ways; they read pictures in order, as `serverz` always
+    fed them. It read 56 of the 180 words that way. Answers quoted from it for E4B pictures in older rows (such as
+    10-24's) may have this fault; the encoder errors do not.
 - **2026-12-16, the encoders' f16 products on the shared GEMM layer, with an XMX form (`ARC_VIT_XMX=1`, opt-in)**
   (`zero/gemm/strategies/f16.h`, `zero/kernels/vit_x.cl`, `zero/vision_qwen3vl.h`, `zero/vision_gemma4v.h`,
   `zero/audio_gemma4a.h`, `zero/audio_qwen3a.h`):
