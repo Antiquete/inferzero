@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Faster drafting with `--mtp` on Qwen models, a switch to measure: `ARC_GDN_SPEC_FUSE=1`** (off by default; lact-lab,
+  #223, #224). Checking the drafted tokens takes fewer kernel launches and no copies.
+  - On A770s generation is 15 to 31 % faster, and 6 to 10 % faster with `ARC_BATCH=0`. The output is bit for bit the same.
+  - Not measured on other cards.
 - **`pp_kit iattn` runs on Alchemist (A770, A750, A580) and the Arc 140T too.** It times a new form of Inkling 2's
   prompt attention for GPUs whose XMX takes 8 lanes, `ink_attn_x8`, against the engine's. A work-group loads each span of keys
   once into local memory, and all its rows read it there. The engine does not use it yet: the owners' timings decide.

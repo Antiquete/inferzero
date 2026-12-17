@@ -262,6 +262,10 @@ $overrides["GV_SGNMASK"] = "opt-in everywhere (bit for bit): the A770 / B70 / B6
 $overrides["OUTCH"] = "opt-in (accuracy only, at a cost; the 27B's KL): the owners' coding task tests decide"
 $overrides["GV_DEEP"] = "opt-in everywhere (bit for bit): the B60 to measure (gemv_probe's gvdeep rows), then the default where it wins"
 $overrides["GEMV_WIDE"] = "opt-in everywhere (bit for bit): the B60 to measure (gemv_probe's wide rows), then the default where it wins"
+# (feat/gdn-spec-fuse: a MTP verification pass's GDN gates fused with the conv history saved in the update;
+#  bit for bit, opt-in until the owners measure)
+$overrides["GDN_SPEC_FUSE"] = ("opt-in everywhere (bit for bit): measured on A770, " +
+  "other kinds to measure before default")
 # (phase2/attn-plan: the attention plan by hand, zero/gemm/attn_plan.h; the three switches it replaces are its aliases
 #  for a release, each with a one-line note, then retired)
 $overrides["ATTN_PLAN"] = "catalog + tuner: the attention plan by hand (route,key=value; zero/gemm/attn_plan.h)"

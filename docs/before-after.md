@@ -80,6 +80,32 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, a drafted pass's DeltaNet layers with fewer launches and no copies, opt-in: `ARC_GDN_SPEC_FUSE=1`**
+  (lact-lab, #223, #224; `zero/engine_qwen.h` layer_gdn, `zero/engine_drafters.h` verify_done, `zero/kernels/ops.cl`
+  conv_state_update -DCONV_SAVE / -DCONV_SRC)
+  - Before: each such layer made its gates in a launch of its own and copied four buffers, in case a draft is rejected.
+    A copy ends a recorded command list, so `ARC_BATCH=64` gained little there.
+  - After: `gdn_recur` makes the gates, the GEMVs and the convolution write straight into the saved rows, and the history
+    is saved as it is updated. Batched passes keep the copies of the shared rows. Qwen3.5 9B: 228 -> 219 launches a
+    token, 14.8 -> 1.3 list segments a token.
+  - lact-lab's A770s (Windows, driver 32.0.101.9175), `--mtp`, 128 tokens, A B B A, tok/s:
+
+    | Model | Text | `ARC_BATCH=64` (the default) | `ARC_BATCH=0` |
+    |---|---|---:|---:|
+    | Qwen4 precise, two cards | code | 47.7 -> 57.4 (+20 %) | 20.8 -> 22.1 (+6 %) |
+    | Qwen4 precise, two cards | story | 39.8 -> 48.4 (+22 %) | 16.5 -> 17.7 (+7 %) |
+    | Qwen4 fast, two cards | code | 64.8 -> 80.3 (+24 %) | 26.4 -> 28.4 (+8 %) |
+    | Qwen4 fast, two cards | story | 49.5 -> 63.7 (+29 %) | 19.7 -> 21.2 (+8 %) |
+    | Tiel-Coder 35B, two cards | code | 80.0 -> 100.7 (+26 %) | 34.4 -> 36.8 (+7 %) |
+    | Tiel-Coder 35B, two cards | story | 57.2 -> 75.0 (+31 %) | 22.9 -> 25.3 (+10 %) |
+    | Qwen3.8 27B, one card | code | 42.1 -> 48.4 (+15 %) | - |
+    | Qwen3.8 27B, one card | story | 29.1 -> 34.8 (+20 %) | - |
+    | Qwen3.5 9B, one card | code | 77.3 -> 91.7 (+19 %) | 50.0 -> 54.4 (+9 %) |
+    | Qwen3.5 9B, one card | story | 55.5 -> 68.5 (+24 %) | 36.0 -> 39.5 (+10 %) |
+
+  - Logits bit for bit the same in its ten runs, with up to 47 of 72 passes holding a rejected draft, and the same text
+    in two server slots at once.
+  - Memory: none. Not measured: Linux, the iGPUs, the B-series, DFlash2 drafters.
 - **2026-12-17, a layer split's unused RAM tier goes to the later GPUs** (lact-lab, #219, #221; `zero/mgpu/engine_pp.h`,
   `zero/xram_plan.h` pp_stage_offer and pp_stage_remaining, `zero/engine_stream.h` fit_tier_to_complement)
   - Before: the tier's budget was divided by layers once. A GPU whose cache held all of its experts kept 1 GiB and the
