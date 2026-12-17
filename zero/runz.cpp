@@ -581,8 +581,9 @@ static int run_pp(const std::string& model, const EngineOptions& eo, int gpus, c
   if (!step_ms.empty()) {
     std::vector<double> st = step_ms;
     std::sort(st.begin(), st.end());
-    printf("tg%zu: %.1f ms  ->  %.2f tokens/s | steps min %.1f, median %.1f ms%s\n", step_ms.size(), gms,
-           step_ms.size() / gms * 1000.0, st.front(), st[st.size() / 2], prof_gen ? " (profiled: slower)" : "");
+    printf("tg%zu: %.1f ms  ->  %.2f tokens/s%s | steps min %.1f, median %.1f ms%s\n", step_ms.size(), gms,
+           step_ms.size() / gms * 1000.0, bench_note(bench_pp, toks), st.front(), st[st.size() / 2],
+           prof_gen ? " (profiled: slower)" : "");
     if (bench_pp > 0 && el.has_mtp)
       printf("(tg%zu is plain decoding even with --mtp: MTP's speed comes from a prompt, e.g. "
              "runz <model> \"<text>\" --gpus %d --split layer --n 256 --mtp)\n", step_ms.size(), gpus);
@@ -981,8 +982,10 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
   if (!step_ms.empty()) {
     std::vector<double> st = step_ms;
     std::sort(st.begin(), st.end());
-    printf("tg%zu: %.1f ms  ->  %.2f tokens/s | steps min %.1f, median %.1f ms | sums per token %.0f, %.2f ms of each token waiting\n",
-           step_ms.size(), gms, step_ms.size() / gms * 1000.0, st.front(), st[st.size() / 2],
+    printf("tg%zu: %.1f ms  ->  %.2f tokens/s%s | steps min %.1f, median %.1f ms | sums per token %.0f, "
+           "%.2f ms of each token waiting\n",
+           step_ms.size(), gms, step_ms.size() / gms * 1000.0, bench_note(bench_pp, toks), st.front(),
+           st[st.size() / 2],
            (double)(n1 - n0) / step_ms.size(), (w1 - w0) / step_ms.size());
     if (tp.comm().devsync) printf("(ARC_TP_DEVSYNC: the direct sums wait on the GPUs, not counted in that waiting time)\n");
     const double gb = (read_bytes() - b0) / 1e9;
