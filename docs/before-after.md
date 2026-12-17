@@ -94,6 +94,16 @@ That property is what every speed change is held to:
   - Logits bit for bit the same off and on, and with release 2026.12.18.01, on eight model and split settings.
   - Memory: up to 20 GiB more RAM pinned there; 14.3 to 16.7 GiB stayed free. No more GPU memory.
   - Not run: Linux, three GPUs or more, the B-series.
+- **2026-12-18, `hc_down` alone at 128 registers, opt-in: `ARC_HC_DOWN_GRF=128`** (#127; `zero/gemm/strategies/tile.h`)
+  - Why: the slowest product per byte of a 140T's Qwen4 prompt. The owner's runs, fast mode, UD-Q4_K_XL, pp4096, with
+    every `gemm` at 256 / 128 / 256 registers (`ARC_GRF=gemm=128`): `hc_down` 747.5 / 613.5 / 751.3 ms, the prompt
+    626.4 / 431.9 / 624.2 tok/s. The other products need their 256.
+  - After: the switch builds that product alone at 128, with or without spills (`-DKEEP_GRF128`); the rest as before. On
+    the DP4a tile only. Off: the same builds as before.
+  - Expected from those runs: ~134 ms of a 6.5 s prompt, ~2 %. Not measured with the switch yet.
+  - The laptop's 125H, Qwen4 UD-IQ4_XS, 1,536 tokens: the logits bit for bit, precise and fast. One run each, so only a
+    sign: `hc_down` 260-299 ms -> 388 precise, 278 -> 328 fast, slower; its driver spills 352 bytes a thread at 128.
+    Not a default for Xe-LPG.
 - **2026-12-18, long prompts with Q8_0 / Q4_0 / IQ4_NL / Q5_0 experts, opt-in: `ARC_MOE_GEMM_Q8=1`** (#122;
   `zero/gemm/strategies/expert.h` moe_gemm_part_ok, plan_experts)
   - Why: a B70 read a prompt at 2,090 tok/s with a 35B file whose experts are Q8_0, 4,301 with a Q6_K one. `moe_gemm_ok`
