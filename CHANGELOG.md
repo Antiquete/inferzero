@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`--ctx auto` and the model list remember a model that keeps part of its weights in RAM** (issue #217). It was worked
+  out anew at every start and every listing, with up to four loads on paper. The answer is used again while as much RAM is
+  free as its plan needed; a plan made with too little free RAM is still worked out each time.
+  On our Core Ultra 5 125H a start with such a model is about 0.2 s shorter.
 - **Inkling 2's prompts are faster on Arc B-series cards.** The prompt attention now runs on XMX by default there
   (`ARC_ATTN_PLAN=tile=3`, a switch in 2026.12.18.01). Measured on Linux with real text (Andr010-lang):
   - a Pro B60 with every expert cached: +25 % at 4,096 tokens, +46 % at 16,384;

@@ -51,6 +51,7 @@
   double w8_partial_bytes() const { return w8_part_bytes_; }  // (layer matrices' resident W8 of a just-in-time model)
   bool tight() const { return tight_; }                  // (plan_tight: weights over 85 % of an iGPU's share)
   size_t host_weight_bytes() const { return host_bytes_; }  // (weights in host memory: plan_tight)
+  const HostWant& host_plan() const { return host_plan_; }  // (their split, with the free RAM it needs)
   // (the room the automatically sized expert cache leaves beside it: the expert staging area (host USM) and 0.1 GiB,
   //  size_expert_cache. The server's memory line said "left 0.78" for it on Inkling 2 Mini, read as an over-plan of
   //  0.70 GiB; item 3 C, 2026-12-02. 0 without streamed experts or with a cache size asked)

@@ -825,7 +825,7 @@ struct AutoCtx {
   int ctx = 4096;
   bool resident = false;
   double dev = 0, keep = 0, snap = 0, reserve = 0, weights = 0, mtp = 0, buffers = 0, context = 0, per_1k = 0;
-  double host_gb = 0;  // (weights the probe put in host memory, Engine::plan_tight: the load puts the same; not cached)
+  double host_gb = 0;  // (weights the probe put in host memory, Engine::plan_tight: the load puts the same)
   int chunk = 0;  // (the prompt chunk a choice below took, mtp_trade_chunk / moe_grow_chunk; 0: the engine's default)
   // (the W8 budget of the probe whose context was chosen (1e9 every weight resident, the asked or default budget, or 0
   //  just in time): the load takes the same, so it allocates what the plan counted. Only `resident` was passed on: a
@@ -833,11 +833,22 @@ struct AutoCtx {
   //  an 8 GiB cap planned 147,456 tokens just in time and loaded 9.04 GiB resident, over the cap. Item 3 C,
   //  2026-12-02. -1: not known)
   double budget_gb = -1;
-  bool tight = false;  // (the chosen probe forced the tight plan, EngineOptions::tight: the load does too; not cached)
+  bool tight = false;  // (the chosen probe forced the tight plan, EngineOptions::tight: the load does too)
   // (bytes of the decoded W8 copies kept resident beside the model file, Engine::w8_resident_bytes: the launchers'
   //  summary shows them, so the memory they take is never a surprise; the user, 2026-12-02: "user must be aware of this")
   double w8 = 0;
 };
+// A tight plan's row (Engine::plan_tight: weights in host memory, or its smaller chunks) has a key of its own, with
+// what only that plan follows: the caller's snapshots (the server 3, the model list none), the plan forced by the
+// caller, and the switches of its room. An older program does not find the key, so it never takes the row for a plan
+// with every weight on the GPU. "": not remembered (the weights in host memory set by hand)
+static std::string tight_key(const std::string& key, const EngineOptions& eo) {
+  if (eo.host_weights_gb >= 0 || getenv("ARC_HOST_WEIGHTS_GB")) return std::string();
+  std::string k = key + "|t1/" + std::to_string(eo.state_snaps) + (eo.tight ? "f" : "");
+  for (const char* e : {"ARC_HOST_KEEP_GB", "ARC_TIGHT_SMALL", "ARC_HOST_CPU", "ARC_HOST_CPU_NATIVE"})
+    if (const char* v = getenv(e)) k += std::string("/") + e + "=" + v;
+  return k;
+}
 static bool cached_ctx(const std::string& key, const EngineOptions& eo, AutoCtx& r) {
   // (what a plan counts now, as Engine::device_mem: on a discrete card under Windows at most its WDDM budget. Compared
   //  with the card's whole memory until 2026-12-16, so no row was ever used again where the budget is less)
@@ -847,11 +858,15 @@ static bool cached_ctx(const std::string& key, const EngineOptions& eo, AutoCtx&
   const bool moves = eo.tp_size <= 1 && eo.pp_size <= 1 && Engine::wddm_budget(budget, usage, name) &&
                      (double)budget < now;
   if (moves) now = (double)budget;
+  const std::string tkey = tight_key(key, eo);
   std::ifstream f(ctx_cache_file());
   std::string line;
   while (std::getline(f, line)) {
     const size_t t = line.find('\t');
-    if (t == std::string::npos || line.substr(0, t) != key) continue;
+    if (t == std::string::npos) continue;
+    const std::string k = line.substr(0, t);
+    const bool tight = !tkey.empty() && k == tkey;
+    if (!tight && k != key) continue;
     std::vector<std::string> c;
     for (size_t a = t + 1;;) {
       const size_t b = line.find('\t', a);
@@ -873,6 +888,14 @@ static bool cached_ctx(const std::string& key, const EngineOptions& eo, AutoCtx&
     for (size_t i = 0; i < 9 && i + 2 < c.size(); ++i) *mem[i] = atof(c[i + 2].c_str());
     if (c.size() > 11) r.budget_gb = atof(c[11].c_str());  // (m28's last column; the key's version keeps older rows out)
     if (c.size() > 12) r.w8 = atof(c[12].c_str());  // (m30's)
+    if (tight) {  // (a tight plan's: the bytes in host memory, the plan forced, the free RAM it was made for)
+      if (c.size() < 16 || !ctx_ram_holds(atof(c[15].c_str()), (double)plat::ram_available())) {
+        r = AutoCtx();
+        continue;
+      }
+      r.host_gb = atof(c[13].c_str()) / 1073741824.0;
+      r.tight = c[14] == "1";
+    }
     // (a row whose own figures are not this plan's is computed again, never reused as is: its device size or the memory
     //  kept free differ from now (the key holds both since m27; this check catches a row written otherwise). The probe
     //  stores keep = Engine::driver_slack(), one figure a process; a margin of its own per GPU kind or per split would
@@ -975,9 +998,12 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
     trained = (int)g.get_int(g.get_str("general.architecture") + ".context_length", 32768);
   }
   AutoCtx m1, m2;  // (memory counts of each probe)
-  // (a model that nearly fills the share, Engine::plan_tight: contexts under 4096 too, in steps of 1024, and the result
-  //  not remembered, as its weights in host memory follow the RAM free at each start)
+  // (a model that nearly fills the share, Engine::plan_tight: contexts under 4096 too, in steps of 1024. Its weights in
+  //  host memory follow the RAM free at each start only where that is short: the result is remembered with the RAM its
+  //  probes needed (ram_need), and not at all when one of them had less)
   bool tight = false, host = false, force_tight = false;
+  double ram_need = 0;
+  bool ram_short = false;
   auto fit = [&](double budget_gb, bool& res, AutoCtx& mo) {
     EngineOptions e2 = eo;
     e2.tight = e2.tight || force_tight;
@@ -999,6 +1025,8 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
     int ctx = 0;
     tight = tight || probe.tight();
     host = host || probe.host_weight_bytes() > 0;
+    ram_need = std::max(ram_need, probe.host_plan().need);
+    ram_short = ram_short || probe.host_plan().cut;
     if (probe.tight())
       for (int c = 1024; c < 4096; c += 1024)
         if (need(c) <= budget) ctx = c;
@@ -1200,7 +1228,10 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
       }
     }
   }
-  if (host || tight || dyn_vram) return r;  // (not remembered: see tight above; dyn_vram: the free VRAM moves)
+  const bool tight_row = host || tight;
+  const std::string row_key = tight_row ? tight_key(key, eo) : key;
+  // (not remembered: dyn_vram, the free VRAM moves; a tight plan short of RAM, or set by hand)
+  if (dyn_vram || row_key.empty() || (tight_row && ram_short)) return r;
   std::error_code ec;
   fs::create_directories(fs::path(ctx_cache_file()).parent_path(), ec);
   {
@@ -1222,9 +1253,13 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
       if (ec) fs::remove(tmp, ec);
     }
     std::ofstream o(ctx_cache_file(), std::ios::app);
-    o << key << "\t" << r.ctx << "\t" << (r.resident ? 1 : 0);
+    o << row_key << "\t" << r.ctx << "\t" << (r.resident ? 1 : 0);
     for (double v : {r.dev, r.keep, r.snap, r.reserve, r.weights, r.mtp, r.buffers, r.context, r.per_1k}) o << "\t" << (long long)v;
-    o << "\t" << r.budget_gb << "\t" << (long long)r.w8 << "\n";
+    o << "\t" << r.budget_gb << "\t" << (long long)r.w8;
+    if (tight_row)
+      o << "\t" << (long long)(r.host_gb * 1073741824.0) << "\t" << (r.tight ? 1 : 0) << "\t"
+        << (long long)std::ceil(ram_need);
+    o << "\n";
   }
   return r;
 }

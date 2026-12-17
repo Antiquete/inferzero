@@ -80,6 +80,19 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-17, `--ctx auto` remembers a plan with weights in RAM** (`src/ctx_row.h`, `tools/server_catalog.h`; issue
+  #217)
+  - Before: the context of a dense model that nearly fills the GPU was worked out anew at every start and in every model
+    list, up to four loads on paper, since its weights in host memory follow the free RAM.
+  - After: they follow it only where RAM is short. The row keeps the free RAM its plan needed and is used again while
+    that much is free, so it gives the plan a new one would. A plan cut short by the RAM is not remembered, as before.
+  - Checked 2026-12-18 on the laptop (Core Ultra 5 125H), Qwen3.5 9B UD-Q4_K_XL, `ARC_GPU_MEM_GB=6`, 2.00 GiB of the
+    weights in host memory, `serverz --ctx auto`: a start from the row gives the same context (90,112 tokens), the same
+    memory line and the same 120-token answer as the start that worked it out; with the image encoder's reserve too
+    (8,192 tokens). A row that needs more RAM than is free is worked out again. An older build passes over the row.
+  - Time, single runs: from the "loading" line to the engine's first one 283 -> 100 ms, about 0.2 s a start. It is
+    each model's listing that adds up; that was not timed.
+  - Memory: none. Not run: a discrete card, Linux.
 - **2026-12-18, Inkling 2's prompt attention on XMX by default on the B-series** (`KindAttn::ink_pp_tile` 2 -> 3,
   `zero/gemm/kind_defaults.h`; the form is the 2026-12-17 row below)
   - Linux, driver 26.40.40196.15, release 2026.12.18.01, Inkling-2-Mini-GSQ-RCO-IQ3_S, real text, warm runs, tok/s,
