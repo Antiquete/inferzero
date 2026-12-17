@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Pictures are read faster on Arc B-series cards, with Qwen4, Qwen3.5, Qwen3.6 and Qwen3.8.** Their image encoder now
+  uses the card's XMX units by default (`ARC_VIT_XMX` and `ARC_VIT_ATTN_XMX`, both switches before).
+  - A Pro B60 with Qwen4 and a 1,200 x 900 picture: 727 ms before, 260 ms now (Andr010-lang, #121). The answer's 262
+    tokens were all the same; the numbers behind them differ very little.
+  - Dense models (Qwen3.5, Qwen3.8 27B) gain from the attention only. They are not timed yet.
+  - The first picture checks each form against the old one, which stays if they differ. `ARC_VIT_XMX=0` and
+    `ARC_VIT_ATTN_XMX=0` bring the old forms back.
+  - Flash Next, Gemma 4, the audio encoders and other GPUs stay as they were: nobody has measured them.
+- **An image encoder on XMX that finds no room for its few MB of working memory uses the old form**, with a line, where it
+  would have failed the request.
 - **Inkling 2's prompts are faster on Arc B-series cards.** The prompt attention now runs on XMX by default there
   (`ARC_ATTN_PLAN=tile=3`, a switch in 2026.12.18.01). Measured on Linux with real text (Andr010-lang):
   - a Pro B60 with every expert cached: +25 % at 4,096 tokens, +46 % at 16,384;

@@ -162,6 +162,7 @@ class VisionQwen3VL {
         gemm::VitAttnIn a;
         a.q = q_, a.k = k_, a.v = v_, a.out = o_, a.n = N, a.Mp = Mp, a.nh = n_head, a.hd = hd_;
         a.keys = hd_ == 72 && !e_.hp.hc ? 8 : 4;
+        a.kind_xmx = kind_xmx();
         e_.vit_attention("vit_attn", a);  // (the shared layer, zero/gemm/strategies/vit_attn.h)
       }
       gemm(o_, E, l.out, x_, E, 0, true, Mp, N);
@@ -346,6 +347,9 @@ class VisionQwen3VL {
   }
   cl_kernel kern(const char* name, const std::string& defs) { return e_.kernel("ops", "-DVIT " + defs, name); }
   // C[:, c_off : c_off + w.N] (+)= A[rows][K] * W^T for M (padded, a multiple of 16) rows, n of them stored
+  // the GPU kind's default for the XMX forms holds here, but not with Flash Next, which magnifies the encoder's
+  // rounding (tiles of 8 keys alone: KL 0.015, encode()) and has not been compared with them
+  bool kind_xmx() const { return !e_.hp.hc || e_.hp.qwen4; }
   bool path_said_ = false;  // (E0: the GEMM path's log line written)
   void gemm(cl_mem A, int lda, const FW& w, cl_mem C, int ldc, int c_off, bool acc, int M, int n) {
     if (!path_said_) {  // (E0, 2026-11-21: what this encoder's GEMMs run on, said once)
@@ -353,7 +357,7 @@ class VisionQwen3VL {
       const std::string path =
           w.q8.raw ? std::string("int8 GEMMs, two passes, on the prompt GEMM (") +
                          e_.gemm_path_name(w.q8.gemm_qtype) + ")"
-                   : e_.f16_path_name();
+                   : e_.f16_path_name(kind_xmx());
       zlog::eprintf("inferzero: the vision encoder (Qwen3-VL): %s\n", path.c_str());
     }
     if (w.q8.raw) {  // two int8 passes on the engine's GEMM, rows in equal chunks of at most q2_rows_
@@ -386,7 +390,7 @@ class VisionQwen3VL {
     }
     gemm::F16In a;
     a.A = A, a.lda = lda, a.w = w.w, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
-    a.acc = acc, a.M = M, a.n = n;
+    a.acc = acc, a.M = M, a.n = n, a.kind_xmx = kind_xmx();
     e_.linear_f16("vit_gemm", a);  // (the shared layer's f16 strategy, zero/gemm/strategies/f16.h)
   }
   // LayerNorm of the n valid rows into `out` (f32)

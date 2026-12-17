@@ -169,6 +169,7 @@ struct F16In {
   int ldc = 0, c_off = 0;
   bool acc = false;    // added to C
   int M = 0, n = 0;    // the padded rows (a multiple of 16) and the valid ones
+  bool kind_xmx = false;  // an encoder the GPU kind's default for the XMX form was measured with (KindEntry::vit_xmx)
 };
 struct F16Params {
   int lanes = 0;        // 0 vit_gemm_f16; 16 / 8 vit_gemm_x with sub-groups of that many lanes
@@ -183,6 +184,7 @@ struct VitAttnIn {
   cl_mem out = nullptr;                          // f32
   int n = 0, Mp = 0, nh = 0, hd = 64;            // the valid and the padded rows, the heads and their dims
   int keys = 4;                                  // vit_attn_rows's keys a softmax step: 4 or 8
+  bool kind_xmx = false;                         // as F16In's, for KindEntry::vit_attn_xmx
 };
 struct VitAttnParams {
   int lanes = 0;  // 0 vit_attn_rows; 16 / 8 vit_attn_x with sub-groups of that many lanes
