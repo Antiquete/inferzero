@@ -1,7 +1,7 @@
 # inferzero setup: everything needed on this laptop, in one command. Safe to run again: done steps are skipped.
 #
 #   setup                        check the requirements, build, choose models to download, connect Pi
-#   setup -Models 27b,4b         download these without asking (27b 35b 35b-gsq flash 9b 4b g12 g31 e4b whisper asr, all, none)
+#   setup -Models 27b,4b         download these without asking (27b 35b 35b-gsq qwen4 inkling flash 9b 4b g12 g31 e4b whisper asr, all, none)
 #   setup -Tests                 also build the test tools and run the regression tests (needs the 4B model)
 #   setup -NoPi                  leave Pi alone
 #   setup -Yes                   do not ask (the downloads of the models given with -Models)
@@ -27,7 +27,7 @@ setup: everything inferzero needs on this laptop, in one command. Safe to run ag
 
 USAGE
   setup                          check, build, ask which models to download, connect Pi
-  setup -Models 27b,4b           download these without asking: 27b 35b 35b-gsq flash 9b 4b g12 g31 e4b, whisper asr
+  setup -Models 27b,4b           download these without asking: 27b 35b 35b-gsq qwen4 inkling flash 9b 4b g12 g31 e4b, whisper asr
                                  (speech to text), or all / none
   setup -Tests                   also build the test tools and run the regression tests (needs the 4B model)
   setup -NoPi                    leave Pi alone
@@ -58,6 +58,8 @@ MODELS
   27b  Qwen3.8 27B (ISTA-DASLab GSQ-RCO IQ3_S, MTP)        12.1 GB
   35b  Qwen3.6 35B-A3B (Unsloth UD-IQ4_XS, MTP) + image projector  19.1 GB
   35b-gsq  Qwen3.6 35B-A3B 2-bit GSQ (converted here, no MTP)  12.6 GB download, 11.7 GB converted
+  qwen4    Qwen4 35B-A3B (Unsloth UD-IQ4_XS, MTP; experimental) + image projector  32.9 GB (~51 GB of disk with its expert file)
+  inkling  Inkling 2 Mini (Unsloth UD-IQ4_XS; text only) + its DSpark drafter  16.2 GB (~31 GB of disk with its expert file)
   9b   Qwen3.5 9B (Unsloth UD-Q4_K_XL, MTP)                6.1 GB
   4b   Qwen3.5 4B (Unsloth UD-Q4_K_XL, MTP)                3.0 GB
   g12  Gemma 4 12B (Google QAT Q4_0) + image projector + drafter  7.4 GB
@@ -219,13 +221,13 @@ if ($Models) {
   # (all: every model but Flash Next, 141 GB of disk: by name only)
   if ($Models -contains "all") { $want = @($catalog | Where-Object { $_.key -ne "flash" } | ForEach-Object { $_.key }) }
   elseif ($Models -notcontains "none") {
-    foreach ($k in $Models) { Test-Removed $k; if (-not ($catalog | Where-Object { $_.key -eq $k })) { Bad "unknown model '$k'" "use 27b 35b 35b-gsq flash 9b 4b g12 g31 e4b whisper asr, all or none" } }
+    foreach ($k in $Models) { Test-Removed $k; if (-not ($catalog | Where-Object { $_.key -eq $k })) { Bad "unknown model '$k'" "use 27b 35b 35b-gsq qwen4 inkling flash 9b 4b g12 g31 e4b whisper asr, all or none" } }
     $want = $Models
   }
 } elseif (-not $Yes) {
   $a = Read-Host "  Models to download (e.g. '27b 4b whisper asr'; Enter = none)"
   $want = @(($a -split "[,;\s]+") | Where-Object { $_ } | ForEach-Object { $_.ToLower() })
-  foreach ($k in $want) { Test-Removed $k; if (-not ($catalog | Where-Object { $_.key -eq $k })) { Bad "unknown model '$k'" "use 27b 35b 35b-gsq flash 9b 4b g12 g31 e4b whisper asr" } }
+  foreach ($k in $want) { Test-Removed $k; if (-not ($catalog | Where-Object { $_.key -eq $k })) { Bad "unknown model '$k'" "use 27b 35b 35b-gsq qwen4 inkling flash 9b 4b g12 g31 e4b whisper asr" } }
 }
 $todo = @($catalog | Where-Object { $want -contains $_.key -and -not $_.have })
 if ($todo | Where-Object { $_.key -eq "35b-gsq" }) {  # its tokenizer comes from the 4B GGUF

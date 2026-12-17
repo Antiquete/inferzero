@@ -24,7 +24,7 @@ Download a model by hand: see [docs/install.md, section 6](docs/install.md#6-dow
 `hf download` command). `35b` in `setup.cmd` and `zero-pi 35b` is Qwen3.6 35B-A3B UD-IQ4_XS from Unsloth's MTP
 repository (MTP and images, 19 GB); `35b-gsq` downloads ISTA-DASLab's GSQ 2-bit version instead and converts it once
 with `bin\convert_gsq.exe` (no Python; no MTP; [docs/install.md, section 7](docs/install.md#7-qwen36-35b-a3b-optional-convert-the-gsq-checkpoint)). Qwen3.8
-Flash Next (`flash`) and the DFlash2 drafters are not downloaded by setup.
+Flash Next (`flash`, 141 GB of disk) is downloaded only when named, and the DFlash2 drafters not at all.
 
 ## 2. Using Pi
 
@@ -41,6 +41,8 @@ Flash Next (`flash`) and the DFlash2 drafters are not downloaded by setup.
 | `zero-pi 27b` | Qwen3.8 27B: very smart, slowest |
 | `zero-pi 35b` | Qwen3.6 35B-A3B: smart and fast (mixture of experts, only ~3B active parameters per token) |
 | `zero-pi flash` | Qwen3.8 Flash Next: large mixture of experts, slower (~6-7 tokens/s) |
+| `zero-pi qwen4` | Qwen4 35B-A3B (experimental): newer than the 35B, about as fast on a laptop, reads images |
+| `zero-pi inkling` | Inkling 2 Mini: a mixture of experts for text (no images here), ~13 tokens/s |
 | `zero-pi g12` | Gemma 4 12B: reads images (attach an image in Pi or the web UI) |
 | `zero-pi e4b` | Gemma 4 E4B: small and fast (~32 tokens/s with its drafter); hears audio: the voice model for Talk in the web UI |
 | `zero-pi g26` | Gemma 4 26B-A4B (Google QAT Q4_0): mixture of experts (~4B active), ~25 tokens/s with its drafter, reads images; 90K context with images, 118K with `--vision off` |
@@ -160,7 +162,7 @@ in the inferzero folder, which setup offers to put on your PATH.
 
 ```powershell
 zero-server list                # the models on this PC: id, shortcut, size, auto context, MTP, images
-zero-server pull 4b             # download a model of the catalog (pull alone lists them: 4b 9b 35b 27b g12 g31 e4b asr whisper)
+zero-server pull 4b             # download a model of the catalog (pull alone lists them: 4b 9b 35b 27b qwen4 inkling flash g12 g31 e4b asr whisper)
 zero-server status              # whether the server is running, which model is loaded, size of the conversation cache
 zero-server status -Json        # the same as JSON, for scripts (also list, presets, doctor, version)
 zero-server logs -Follow        # the server's log, new lines as they come (Ctrl+C ends it)
@@ -282,7 +284,7 @@ launchers find it themselves: next to the model, in any snapshot folder of the m
 bartowski's file gets unsloth's drafter). `zero-server start` passes it to the server for an Inkling 2 model the way
 it passes `--mtp` for a model with an MTP block; `-Drafter off` (or `-DSpark off`, `-NoMtp`) starts without it,
 `-DSpark <file>` (or `-Drafter <file>`) gives another file. The launcher window shows it as Drafting: Off / DSpark;
-`./zero-launcher.sh --model <Inkling .gguf>` on Linux finds it the same way (`--dspark off` / `--dspark FILE`).
+`./zero-launcher.sh --model inkling` (or `--model <Inkling .gguf>`) on Linux finds it the same way (`--dspark off` / `--dspark FILE`).
 Other models never get it.
 
 **Gemma 4 runs in its accurate mode** (float attention; the 26B and 12B with two int8 passes per matmul, E4B with
@@ -349,11 +351,12 @@ issue #37). With several cards it runs one model over them:
 .\bin\serverz.exe -m <model.gguf> --gpus 4 --slots 4
 ```
 
-- It supports Qwen dense models, the 35B-A3B, Flash Next and DeepSeek-V4.1-Flash.
+- It supports Qwen dense models, the 35B-A3B, Qwen4, Flash Next and DeepSeek-V4.1-Flash.
 - A model that cannot be split loads on one GPU.
 - Images work on a split Qwen3.5 / 3.6 / 3.8, Qwen4 or Flash Next: the encoder loads on GPU 0 alone, and the automatic
   context keeps its room there. `--mmproj -` leaves it out.
-- DFlash2 and the disk caches are off on a split model for now; MTP works on the tensor split only.
+- DFlash2 and the disk caches are off on a split model for now; MTP works on both splits
+  (`--mtp`; by layers it helps dense models, while Qwen4 and Flash Next lose speed).
 - If a GPU hangs, `/health` answers 503 with `"status": "error"` until a restart. 503 with `"loading"` or
   `"compiling"` is a model switch: wait, no restart.
 

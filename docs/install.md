@@ -9,7 +9,7 @@ If PowerShell refuses to run the scripts ("running scripts is disabled on this s
 
 ## Ready-to-use package (no compiler, no Python, no terminal)
 
-The package (`inferzero-<version>-win64.zip`, 9 MB, **download: https://github.com/rizagp/inferzero/releases/latest**)
+The package (`inferzero-<version>-win64.zip`, 18 MB, **download: https://github.com/rizagp/inferzero/releases/latest**)
 holds the programs already built. On a laptop with an Intel
 Core Ultra (Arc graphics) and Intel's graphics driver, nothing else is needed:
 
@@ -67,7 +67,7 @@ The headless server and a terminal launcher (no window), on Ubuntu 24.04 or newe
    replacement swaps the unit file itself rather than writing through a symlink.
    The user service starts when its user manager starts. To start the manager at boot before you log in and keep it
    running after logout, enable lingering for your account: `sudo loginctl enable-linger "$USER"`.
-6. **In Docker** (run on Unraid with an Arc B580, no `ipc: host` or `privileged` needed: tenken, issue #40; the Kubernetes file is not tested yet): [docker/](../docker) holds a `Dockerfile` (Ubuntu 24.04, Intel's GPU runtime from
+6. **In Docker** (run on Unraid with an Arc B580 and with Arc Pro B50s, no `ipc: host` or `privileged` needed: tenken, issue #40; the Kubernetes file is not tested yet): [docker/](../docker) holds a `Dockerfile` (Ubuntu 24.04, Intel's GPU runtime from
    the PPA, the latest release's Linux package) and a `compose.yaml`. The host needs only the GPU's kernel driver:
    ```
    cd docker
@@ -114,7 +114,7 @@ From the sources: once the graphics driver, Visual Studio Build Tools (C++) and 
 
 ```powershell
 .\setup.cmd                    # checks, builds, asks which models to download, connects Pi
-.\setup.cmd -Models 27b,4b     # download these without asking (27b 35b 35b-gsq flash 9b 4b g12 g31 e4b, whisper asr: speech to text; all, none)
+.\setup.cmd -Models 27b,4b     # download these without asking (27b 35b 35b-gsq qwen4 inkling flash 9b 4b g12 g31 e4b, whisper asr: speech to text; all, none)
 .\setup.cmd -Tests             # also build the test tools and run the regression tests (needs the 4B)
 ```
 
@@ -238,18 +238,20 @@ same cache, if you have it.)
 | `35b` | Qwen3.6 35B-A3B UD-IQ4_XS (Unsloth's MTP repository: MTP block + image projector) | `powershell -File scripts\get-models.ps1 35b` | 18.2 GB + projector |
 | `35b-mtp` | Qwen3.6 35B-A3B UD-Q3_K_M of the same repository | `powershell -File scripts\hf-get.ps1 unsloth/Qwen3.6-35B-A3B-MTP-GGUF Qwen3.6-35B-A3B-UD-Q3_K_M.gguf mmproj-BF16.gguf` | |
 | (`35b`) | Qwen3.6 35B-A3B, 2-bit GSQ, no MTP (what `setup.cmd -Models 35b` downloads) | see step 7 (download 12.6 GB, then convert) | 11.7 GB |
+| `qwen4` | Qwen4 35B-A3B UD-IQ4_XS (experimental; with MTP and its image projector); the first start writes an 18 GB expert file | `powershell -File scripts\get-models.ps1 qwen4` | 32.0 + 0.9 GB |
+| `inkling` | Inkling 2 Mini UD-IQ4_XS (text only) and its DSpark drafter; the first start writes a 15 GB expert file | `powershell -File scripts\get-models.ps1 inkling` | 15.7 + 0.5 GB |
 | `flash` | Qwen3.8 Flash Next (inferzero only); images: an image projector copied into the model's folder (the server looks only next to the model; with a package: next to the package) | `powershell -File scripts\get-models.ps1 flash`; projector `powershell -File scripts\hf-get.ps1 bartowski/Qwen3.8-Flash-Next-GGUF mmproj-Qwen3.8-Flash-Next-f16.gguf` | 54.8 + 28.8 GB + 0.9 GB |
 | | DFlash2 drafters (optional, see `--dflash` below) | `powershell -File scripts\hf-get.ps1 z-lab/Qwen3.8-27B-DFlash2 config.json model.safetensors` / `powershell -File scripts\hf-get.ps1 incoai/Qwen3.6-35B-A3B-DFlash2 config.json model.safetensors` | 3.85 / 1.05 GB |
 | | Speech to text (optional, `zero-server start -Whisper auto`): Whisper large-v3, and Qwen3-ASR 1.7B (the default speech model; its mmproj next to it) | `powershell -File scripts\get-models.ps1 whisper asr` | 2.9 + 2.4 GB |
 
 With their `mmproj` file next to the model, Gemma 4 12B and E4B read images and audio, and Gemma 4 26B, Qwen3.5
-4B / 9B, Qwen3.8 27B and Qwen3.6 35B read images (all encoders run on the GPU).
+4B / 9B, Qwen3.8 27B, Qwen3.6 35B and Qwen4 35B read images (all encoders run on the GPU).
 Transcripts use Qwen3-ASR (the default), Whisper large-v3 (turbo only when large-v3 is not cached) or Gemma 4 E4B
 ([docs/qwen3-asr.md](qwen3-asr.md#using-it)); Gemma 4 12B is refused for transcripts: it has no audio encoder
 (its projector maps raw 40-ms waveform frames straight into the model), and on noisy recordings of mixed Indonesian
 and English it made up sentences or repeated a word where E4B's conformer transcribed them.
 
-Shortcuts (`zero-pi <shortcut>`, `zero-server start -Model <shortcut>`): `27b`, `35b`, `35b-s`, `35b-mtp`, `flash`,
+Shortcuts (`zero-pi <shortcut>`, `zero-server start -Model <shortcut>`): `27b`, `35b`, `35b-s`, `35b-mtp`, `qwen4`, `inkling`, `flash`,
 `9b`, `4b`, `g12`, `e4b`, `g26`. Other GGUFs of these architectures get an id from their file name (`zero-pi --pick`
 lists them). `35b` is the UD-IQ4_XS file above, or UD-Q3_K_M / the GSQ file when that is the one
 downloaded (with several, the first found keeps the shortcut); `35b-s` is Unsloth's UD-Q3_K_S. Variant suffixes:
@@ -282,7 +284,7 @@ speculative decoding. `zero-server` / `zero-pi` find the converted file in `%USE
 ## 8. First run
 
 ```powershell
-.\scripts\zero-server.ps1 start -Model e4b      # or 27b, 35b, flash, 9b, 4b, g12, g26
+.\scripts\zero-server.ps1 start -Model e4b      # or 27b, 35b, qwen4, inkling, flash, 9b, 4b, g12, g26
 ```
 
 This starts inferzero. The first start of each model compiles its GPU

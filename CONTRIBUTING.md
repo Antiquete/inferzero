@@ -269,11 +269,11 @@ or a speech model of its own. The ones here are:
 Their kernels are `ops_vit.cl`, `asr.cl` and `whisper.cl`. A new encoder, or a new model using an existing one, must
 support:
 - **Every GPU kind** of the table above, and every type the projector files come in (F16, BF16, Q8_0, F32).
-- **Several GPUs: not yet, for any model.** Today a split model (`--gpus N`, `--split layer`) runs no encoder:
-  images and audio are off there (USAGE.md, #103), and adding that is planned for the engine as a whole. Until then, a
-  new model does the same as the others: its encoder on one GPU, and a clear refusal of images and audio on a split
-  model. When the engine supports encoders on split models, every model with an encoder must pass the same checks
-  there.
+- **Several GPUs.** On a split model (`--gpus N`, also `--split layer`) the encoder loads on one GPU, the one with the
+  output head, and encodes each picture once; its rows reach the other GPUs through host memory
+  (docs/multi-gpu.md; Qwen3.5 / 3.6 / 3.8, Qwen4 and Flash Next since 2026-12-15). A new model with an encoder does the
+  same, and its answer about a picture is checked on a split against one GPU (`ARC_TP_SIM=1`, both kinds of split). An
+  architecture that cannot be split loads on one GPU.
 - **The input side,** on Windows and Linux alike:
   - images: decoding (Windows' imaging component, `ffmpeg` on Linux: `src/image.h`), the resize to the encoder's
     grid (`resize_bicubic`, which matches Pillow), the token budget per image (`fit_size`'s minimum / maximum

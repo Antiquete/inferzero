@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **The launchers offer Qwen4 35B-A3B and Inkling 2 Mini**: `qwen4` (32.9 GB, with its image projector; experimental)
+  and `inkling` (16.2 GB, text only, with its DSpark drafter), in the Windows launcher's Get models, `setup`,
+  `zero-server pull` and `./zero-launcher.sh`. Both names also start them (`zero-pi qwen4`,
+  `zero-server start -Model inkling`). Their first start writes an expert file of 18 and 15 GB. The Linux menu shows
+  Inkling 2's drafting as Off / DSpark.
+- **Fixed: the Windows launcher's first-run window did not start Flash Next after downloading it.** It looked for the
+  file under the name with its folder.
+- **The launchers' "Multi-GPU by layers" no longer says that images and MTP drafting don't work there**: they do since
+  2026.12.15.01 and 2026.12.16.01.
+- **The README, the guides and the website are brought up to 2026.12.18.02**, with the owners' newest speeds and a first
+  table for Inkling 2.
+
 ## 2026-12-18: released as 2026.12.18.02
 
 - **`pp_kit moe` times a leaner form of the experts' prompt kernel** on cards with 16-lane XMX (the B-series, Xe3), no

@@ -49,8 +49,8 @@
   <h1>Run AI models on your own Intel PC.</h1>
   <p class="lead">inferzero is a free, open-source program that runs large language models (Qwen3.5 to Qwen3.8, Qwen4, Gemma 4, Inkling 2, DeepSeek-V4.1-Flash) on the graphics built into Intel's Core Ultra laptops and mini PCs, and on Arc graphics cards. Chat with them in your browser, connect your own tools to them, and turn speech into text, all on your computer.</p>
   <div class="btns">
-    <a class="btn p" href="https://github.com/rizagp/inferzero/releases/latest">Download for Windows <kbd>14 MB</kbd></a>
-    <a class="btn s" href="https://github.com/rizagp/inferzero/releases/latest">Download for Linux <kbd>11 MB</kbd></a>
+    <a class="btn p" href="https://github.com/rizagp/inferzero/releases/latest">Download for Windows <kbd>18 MB</kbd></a>
+    <a class="btn s" href="https://github.com/rizagp/inferzero/releases/latest">Download for Linux <kbd>14 MB</kbd></a>
     <a class="btn s" href="https://github.com/rizagp/inferzero">Source code on GitHub</a>
   </div>
   <p class="after">The program is small; the models are downloaded separately, most of them 4 to 20 GB.</p>
@@ -89,9 +89,9 @@
       <dt>Intel graphics</dt>
       <dd>A laptop, mini PC or desktop with <b>Core Ultra and Arc graphics</b> (Meteor Lake, Lunar Lake, Arrow Lake H, Panther Lake), or an <b>Arc graphics card</b>: A-series (A770, A750, A580, A380) or B-series (B580, Pro B50, Pro B60, Pro B65, Pro B70); it has also run on Intel's Data Center GPU Max. One model can also be split over <a href="multi-gpu.html">several cards</a>.</dd>
       <dt>Memory</dt>
-      <dd>16 GB of RAM for the small models (Qwen3.5 4B and 9B, Gemma 4 E4B); 32 GB for the 12B to 35B ones (Qwen4 35B-A3B among them) and Qwen3.8 Flash Next; DeepSeek-V4.1-Flash needs a discrete card and a very large RAM. A graphics card's own memory counts too.</dd>
+      <dd>16 GB of RAM for the small models (Qwen3.5 4B and 9B, Gemma 4 E4B); 32 GB for the 12B to 35B ones (Qwen4 35B-A3B among them), Inkling 2 Mini and Qwen3.8 Flash Next; DeepSeek-V4.1-Flash needs a discrete card and a very large RAM. A graphics card's own memory counts too.</dd>
       <dt>Disk</dt>
-      <dd>4 to 20 GB per model (Flash Next about 85 GB; DeepSeek-V4.1-Flash about 231 GB); an SSD for the mixture-of-experts models.</dd>
+      <dd>4 to 20 GB per model. Mixture-of-experts models also write a file of their own at the first start, so count about 51 GB for Qwen4 35B-A3B, 31 GB for Inkling 2 Mini and 141 GB for Flash Next. DeepSeek-V4.1-Flash is about 231 GB. Use an SSD for the mixture-of-experts models.</dd>
       <dt>Driver</dt>
       <dd>Intel's graphics driver on Windows; on Linux, Intel's compute runtime and Level Zero loader.</dd>
     </dl>
@@ -142,7 +142,7 @@
         </tbody>
       </table>
     </div>
-    <p class="note">Prompts of 4,000 tokens (8,000 on the 125H). Rows marked December were measured on releases of 3 to 11 December 2026; the others on November releases. Smaller models are several times faster: the Qwen3.5 4B reads 7,900 tokens a second on an Arc B580. Qwen4 35B-A3B (experimental, December): a 4K prompt at 1,967 tokens a second and answers at 89.1-89.4 on an Arc Pro B70, 900-904 and 36.7-36.9 on an A770, 277-283 and 21.7-23.4 on a Core Ultra 7 258V.</p>
+    <p class="note">Prompts of 4,000 tokens (8,000 on the 125H). Rows marked December were measured on releases of 3 to 11 December 2026; the others on November releases. Smaller models are several times faster: the Qwen3.5 4B reads 7,900 tokens a second on an Arc B580. Qwen4 35B-A3B (experimental, December): a 4K prompt at 2,093-2,125 tokens a second and answers at 89.1-89.4 on an Arc Pro B70, 900-904 and 36.7-36.9 on an A770, 277-283 and 21.7-23.4 on a Core Ultra 7 258V. Inkling 2 Mini (December): 2,527 and 64.3 on an Arc Pro B70, 1,818 and 55.4 on a Pro B60.</p>
     <p class="more"><a href="results.html">Every setup's results, model by model →</a></p>
   </div>
 </section>
@@ -170,7 +170,7 @@
 
 <footer>
   <div class="wrap">
-    <div>inferzero · Apache 2.0 · <span class="mono">release 2026.12.11.02</span><br>An independent project, not made or endorsed by Intel. Intel and Arc are trademarks of Intel Corporation or its subsidiaries.</div>
+    <div>inferzero · Apache 2.0 · <span class="mono">release 2026.12.18.02</span><br>An independent project, not made or endorsed by Intel. Intel and Arc are trademarks of Intel Corporation or its subsidiaries.</div>
     <div><a href="https://github.com/rizagp/inferzero">GitHub</a> · <a href="https://github.com/rizagp/inferzero/releases">Releases</a> · <a href="https://github.com/rizagp/inferzero/blob/main/USAGE.md">Usage guide</a> · <a href="https://github.com/rizagp/inferzero/blob/main/CHANGELOG.md">Changelog</a> · <a href="help.html#sponsor">Sponsor</a></div>
   </div>
 </footer>

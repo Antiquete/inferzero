@@ -31,7 +31,8 @@ runs on a 32 GB laptop; Gemma 4 26B-A4B, Qwen4 35B-A3B (experimental) and Inklin
   automatically). Since 2026-12-04 it holds the experts the GPU's cache does not (`ARC_XTIER_COMP`, `=0` the old
   tier): on an Arc B580 12 GB with Qwen3.6 35B-A3B Q3_K_M, the SSD read over 35 requests fell from 815 to 215 GB and
   generation went from 23.5 to 41.0 tok/s (median). Its automatic size starts from half the free RAM and
-  grows towards those experts where at least 4 GiB stays free (one GPU).
+  grows towards those experts where at least 4 GiB stays free (one GPU). In a layer split, RAM one GPU leaves free
+  goes to the next one's experts (2026-12-18).
 - **The CPU can compute the experts the card misses** (`ARC_XCPU`): on by default for Flash Next on B-series cards
   (a Pro B60 on PCIe 3.0 x8: 22.66 -> 26.33 tok/s, 2026-11-20), off for other models since 2026-12-10, where the
   GPU waited on it (`--opt xcpu` turns it on).
@@ -56,7 +57,11 @@ DFlash2, and the text is identical to plain decoding.
   every step). On the laptop, Qwen3.6 35B-A3B at temperature 1.3: 10.0-11.6 tok/s drafting at every step, 14.8-15.0
   plain, 13.5-14.2 with the guard; greedy answers within 1 % of before.
 - **On a model split over GPUs** with `--gpus N --mtp` since 2026-12-10 (the tensor split): on three Pro B50s the
-  27B's code edit +43.7 %, the same text as without drafting.
+  27B's code edit +43.7 %, the same text as without drafting. Flash Next too since 2026-12-16: on four Pro B50s, code
+  37.2 -> 50.6 tok/s. **On a layer split** since 2026-12-16 (`--split layer --mtp`): on two A770s the 27B goes from
+  22.6 to 40.8 tok/s on code; Qwen4 and Flash Next lose speed there.
+- **Qwen4's DFlash2 drafter** is found in the Hugging Face cache and used on request (`--draft dflash`, the model
+  `<id>-df`).
 
 ## 4. Accuracy measured, and the same output every time
 
@@ -89,6 +94,8 @@ A new message processes only itself:
 - **Session cache**: other conversations are saved to disk and loaded when they come back (8 GB for all models
   together by default, set in the launcher or with `-SessionCacheGb`; other models' oldest go first); **system
   prompts** are kept on disk per project (Pi).
+- **Counting a prompt** without answering it: `POST /v1/chat/completions/input_tokens`, tools, images and audio
+  included (2026-12-17).
 - **Two conversations at once** (`--slots 2`, up to 8): their next tokens run in one engine pass (27B prose 7.3 ->
   10.5 tok/s together, Gemma 4 26B 19.8 -> 26.2). Qwen4 in its precise mode batches too since 2026-12-10 (4 slots on
   the laptop: 1.73-1.80x the total speed of one; not yet with `--mtp`). Inkling 2 runs one slot.
@@ -134,18 +141,23 @@ as tables; `tabel`, `rumus`, `json: tanggal, total`).
 
 While a model writes a tool call, only tokens that keep it valid for the tool's JSON schema are drawn (Qwen and
 Gemma 4 formats): no lost required argument, no argument in the wrong place, enum values only. The rest of the call
-is the model's own choice. The check runs 4-41x faster since 2026-12-02.
+is the model's own choice. The check runs 4-41x faster since 2026-12-02. A Qwen model's
+call counts even when it forgets to close its reasoning first (2026-12-17). DeepSeek-V4.1 chats in its own format
+(2026-12-16).
 
 JSON answers (`response_format` `json_schema`) keep to what llama.cpp enforces (2026-12-08, #144): string lengths and
 patterns, integer bounds, allOf, prefixItems and the `date` / `time` / `date-time` / `uuid` formats; a schema keyword
-that cannot be enforced gets a 400 instead of being ignored. The web UI's tools: web search and page reading, files, a PowerShell terminal in the
-chat's folder (each command allowed by the user), chats search.
+that cannot be enforced gets a 400 instead of being ignored. `/v1/messages` takes them too (`output_config.format`). The
+web UI's tools: web search and page reading, files, a PowerShell terminal in the chat's folder (each command allowed by
+the user), chats search.
 
 ## 9. A web UI that searches, talks and transcribes
 
 - **Web search** and page reading through the server (public addresses only). A search asks Brave Search, Bing,
   DuckDuckGo and Wikipedia at once and merges their results as SearXNG does (2026-11-16): a page several engines
   rank high comes first, and one engine's captcha or rate limit leaves the others' results.
+- **Downloads**: with Web search on, the model can save a file of any type from the web to the chat's files
+  (2026-12-15).
 - **Talk**: the microphone stays open, the answer is spoken sentence by sentence, can be interrupted, and looks
   things up while it talks (Gemma 4 E4B / 12B hear the audio themselves; Qwen3-ASR writes it down for any model).
 - **Transcripts and Meetings**: audio and video files, recordings from the browser (microphone or a tab, mono or
@@ -161,6 +173,17 @@ chat's folder (each command allowed by the user), chats search.
 - **For monitoring**: a log like llama.cpp's and a `GET /metrics` in Prometheus format, as vLLM's (2026-11-12);
   `/health` answers 503 with `"loading"` or `"compiling"` while a model loads or its kernels compile (2026-12-11).
 - **MCP servers' tools** for the model (`mcp.json`, 2026-11-04).
+
+## 9a. Pictures
+
+Qwen3.5 / 3.6 / 3.8, Qwen4, Flash Next and Gemma 4 read pictures with their projector (`mmproj`) next to the model. The
+encoder runs on the GPU, also when the model is split over several.
+
+- **On the B-series the Qwen4 and Qwen3.6 35B encoders run their matrix products on XMX** by default since 2026-12-18:
+  a 1,200 x 900 picture (1,064 tokens) takes 420 ms instead of 727 on a Pro B60, 360 instead of 626 on a B580.
+- **Their attention on XMX** is a switch to measure, `ARC_VIT_ATTN_XMX=1`: 260 ms on that B60 with both.
+- A picture is refused, with both sizes named, when the GPU has no room for the encoder's work.
+- Inkling 2 and DeepSeek-V4.1 read text only here.
 
 ## 9b. Memory and projects (2026-11-02)
 
@@ -181,11 +204,13 @@ chat's folder (each command allowed by the user), chats search.
     card cannot hold: Qwen dense, standard MoE, Flash Next and Qwen4 (`zero/engine_load.h`). Without
     `--tensor-split a,b,...` the shares follow each GPU's free memory (2026-12-10). On two A770s, one in a PCIe 3.0
     x4 slot, Qwen4 generated 42.0 tok/s by layers against 16.9 on the tensor split.
-  - batched slots work over the split; MTP drafting on the tensor split since 2026-12-10 (`--gpus N --mtp`);
+  - batched slots, images (2026-12-15) and MTP drafting (`--mtp`, 2026-12-10 by tensors, 2026-12-16 by layers) work
+    over both splits; DFlash2 and saved conversations do not yet;
+  - the launchers choose the cards by number (`--main-gpu 1`, `--gpus 0,2`);
   - failsafes cover a GPU that hangs; Inkling 2 runs on one GPU only.
 
-  On 4 Arc Pro B60s the 27B generates 53 tok/s, 2.44x one card in the same run of 2026-10-31
-  ([multi-gpu.md](multi-gpu.md)).
+  On two Pro B70s the 27B (Q6_K_L) generates 35 tok/s against 20.3 on one (2026-12-17). On 4 Arc Pro B60s the 27B
+  generates 53 tok/s, 2.44x one card in the same run of 2026-10-31 ([multi-gpu.md](multi-gpu.md)).
 - **Discrete Arc cards** (experimental): the B-series (B580 / B570 / Pro B50 / B60 / B65 / B70), the A-series
   (Alchemist: A770 / A750 / A580 / A380, on the Arc 140T's preset since 2026-11-16) and the Data Center GPU Max
   (its own defaults since 2026-11-21). The engine tells eight GPU kinds apart by their PCI ID, each with defaults of
@@ -193,7 +218,8 @@ chat's folder (each command allowed by the user), chats search.
   setting ([xe2-tuning.md](xe2-tuning.md)). Users measured the 27B's 4K prompt at 2,972 tok/s on a Pro B70
   (2026-11-18), 1,984.6-1,991.8 on a Pro B60 on Linux (2026-11-22), 1,772-1,774 on an A770 on Linux (2026-11-23) and
   2,910 on one stack of a Data Center GPU Max 1550 (2026-11-21); a Pro B60 runs Qwen4 35B-A3B's precise 4K prompt at
-  1,110 tok/s (2026-12-08). README, "Discrete Arc GPUs", has more.
+  1,110 tok/s (2026-12-08). **Inkling 2 Mini** reads a 4K / 16K prompt at 2,527 / 2,567 tok/s on a Pro B70 and 1,818 /
+  1,732 on a Pro B60 since its attention runs on XMX (2026-12-18). README, "Discrete Arc GPUs", has more.
 - Xe2 / Xe3 iGPUs (Lunar Lake, Panther Lake) build the 8-lane kernels with 16 lanes; XMX engines are used after a
   start-up check where the GPU has them. Panther Lake's Arc B390 takes the discrete cards' H8 prompt path by default:
   the 27B's 4K prompt at 634-637 tok/s (issue #1, release 2026.11.18.06). Arrow Lake-H's Arc 140T reached 469.9 tok/s
@@ -204,11 +230,11 @@ chat's folder (each command allowed by the user), chats search.
 
 A ready-to-use package (no compiler, no Python): unpack, double-click `zero-launcher.cmd`, pick a model that suits the
 laptop's RAM, and the web UI opens. The launcher shows each model's memory plan, whether the options set fit, saved
-presets and the running server's state and log, in Windows' light or dark mode with a tray icon (minimized, it waits
-in the tray); `zero-server` does the same from a terminal (`list`, `start -Preset`, `-DryRun`, `logs`, `doctor`,
-`pull`); one command connects the [Pi](https://pi.dev) coding agent. Since 2026-12-03 the launcher's main panel asks
-only for the model; the rest sits under Advanced. The switches worth trying are one list, [options.md](options.md)
-(`zero-server start -Opt <id>`, `./zero-launcher.sh --opt <id>`, `OPTIONS` in Docker), and the default preset is the
-best setup measured for your GPU. On Linux, `./zero-launcher.sh` is a terminal
-menu that downloads a model and starts the headless server, with nothing but bash and curl, and
-[docker/](../docker) holds Docker and Kubernetes files (not tested yet): [install.md](install.md#linux).
+presets and the running server's state and log, in Windows' light or dark mode with a tray icon (minimized, it waits in
+the tray); `zero-server` does the same from a terminal (`list`, `start -Preset`, `-DryRun`, `logs`, `doctor`, `pull`);
+one command connects the [Pi](https://pi.dev) coding agent. Since 2026-12-03 the launcher's main panel asks only for the
+model; the rest sits under Advanced. The switches worth trying are one list, [options.md](options.md) (`zero-server
+start -Opt <id>`, `./zero-launcher.sh --opt <id>`, `OPTIONS` in Docker), and the default preset is the best setup
+measured for your GPU. On Linux, `./zero-launcher.sh` is a terminal menu that downloads a model and starts the headless
+server, with nothing but bash and curl, and [docker/](../docker) holds Docker files (run on Unraid with a B580 and with
+B50s) and a Kubernetes file (not tested yet): [install.md](install.md#linux).

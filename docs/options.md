@@ -131,7 +131,7 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 ## Kernels sent in lists (`ARC_BATCH=64`)
 
 - **What it does:** A token's kernels sent to the GPU in recorded lists instead of one by one.
-- **Default:** 64 on Alchemist (Windows and Linux), off elsewhere.
+- **Default:** 64 on Alchemist (not for MoE models under Linux's xe driver) and on the Arc 140T / 130T, off elsewhere.
 - **Best for:** alchemist.
 - **Cost:** none.
 - **Output:** the same, bit for bit.
@@ -155,8 +155,8 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 - **Best for:** multi-gpu, dense.
 - **Cost:** about one card's speed for one request (a token visits each GPU in turn).
 - **Output:** the same, bit for bit.
-- **Measured:** bit for bit against one GPU (ARC_TP_SIM, the 4B and 27B, 2 and 3 GPUs); two A770s, one in a PCIe 3.0 x4 slot: Qwen4 generation 16.9 tok/s on the tensor split, 42.0 by layers (lact-lab, #151, 2026-12-10).
-- **Note:** needs --gpus 2 or more; Qwen dense, standard MoE, Flash Next and Qwen4 models (not Gemma 4, DeepSeek or Inkling 2); no --mtp, images, saved prompts or sessions yet.
+- **Measured:** bit for bit against one GPU (ARC_TP_SIM, the 4B and 27B, 2 and 3 GPUs); two A770s, one in a PCIe 3.0 x4 slot: Qwen4 generation 16.9 tok/s on the tensor split, 42.0 by layers (lact-lab, #151, 2026-12-10); with --mtp the 27B 22.6 -> 40.8 tok/s on code, 28.3 on a story (#203).
+- **Note:** needs --gpus 2 or more; Qwen dense, standard MoE, Flash Next and Qwen4 models (not Gemma 4, DeepSeek or Inkling 2); no DFlash2, saved prompts or sessions yet.
 - **Works with:** needs `--gpus 2` or more; not with Multi-GPU sums; not with Attention: sparse (on) or full (off); not with Attention by kv-head (3+ GPUs).
 - **More:** [docs/multi-gpu.md](multi-gpu.md), experimental.
 
@@ -208,7 +208,7 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 - **What it does:** A MoE model split by tensors over more GPUs than it has kv-heads (the 35B-A3B over 3): the attention on the first GPUs, one kv-head each; the others skip it.
 - **Default:** off.
 - **Best for:** multi-gpu.
-- **Cost:** none (about 0.57 GiB less on each GPU).
+- **Cost:** none (less memory: 0.57 GiB a GPU over 3, up to 6.6 GiB on the GPUs that skip it, #206).
 - **Output:** slightly different, checked against f32 (KL).
 - **Measured:** 3 Pro B50s, the 35B-A3B: 64K prompt +11 %, 4K prompt -3.5 %; the same top token 97.8 % (catduckgnaf, #112).
 - **Works with:** needs `--gpus 2` or more; not with Multi-GPU by layers.

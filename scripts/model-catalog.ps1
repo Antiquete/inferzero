@@ -16,6 +16,15 @@ $ArcModels = @(
   [pscustomobject]@{ key = "27b"; name = "Qwen3.8 27B (best answers, slowest; MTP, reads images)"; repo = "ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF"; gb = 13.1; ram = 32
     plain = "The most careful answers (code, reasoning), but slow. 32 GB laptops."
     files = @("Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf", "mmproj-Qwen3.8-27B-BF16.gguf") },
+  # (two GGUF parts in the repository's UD-IQ4_XS folder, the projector one level up, where the server finds it too; the
+  #  first start writes an 18 GB expert file, which `disk` counts)
+  [pscustomobject]@{ key = "qwen4"; name = "Qwen4 35B-A3B (experimental; MTP, reads images)"; repo = "unsloth/Qwen4-35B-A3B-GGUF"; gb = 32.9; disk = 51; ram = 32
+    plain = "Newer than Qwen3.6 35B and about the same speed on a laptop; support is still experimental. 32 GB laptops, ~51 GB of disk."
+    files = @("UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf", "mmproj-BF16.gguf") },
+  # (its DSpark drafter from the same repository: scripts\dspark.ps1 finds it; the first start writes a 15 GB expert file)
+  [pscustomobject]@{ key = "inkling"; name = "Inkling 2 Mini (mixture of experts; text only; drafter)"; repo = "unsloth/Inkling-2-Mini-GGUF"; gb = 16.2; disk = 31; ram = 32
+    plain = "A mixture of experts for text (it reads no pictures here). 32 GB laptops, ~31 GB of disk."
+    files = @("Inkling-2-Mini-UD-IQ4_XS.gguf", "dspark-Inkling-2-Mini-Q8_0.gguf") },
   # (two GGUF parts in the repository's IQ3_S folder; the first start writes its 56 GB expert file, so `disk` counts
   #  both; serverz --pack then makes a package and the parts can go to a backup disk. Its image projector: bartowski's
   #  f16, put next to the parts, where the server looks for it)

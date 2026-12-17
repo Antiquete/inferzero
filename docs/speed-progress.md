@@ -20,6 +20,30 @@ The sections from 3 November on are short: each line names the date, the GPU, th
 whether the change is a default or opt-in. Their measurements and checks are in [before-after.md](before-after.md)
 and the [CHANGELOG](../CHANGELOG.md). "tg" is generation, "pp4096" a 4,096-token prompt; tok/s throughout.
 
+## 2026-12-12 to 12-18: Inkling 2's and Qwen4's prompts, pictures, drafting on split models
+
+- **12-13, Pro B60, Qwen4 35B-A3B generation:** one step of the mixers as a launch of its own, precise 63.3 -> 67.2,
+  fast 76.8 -> 82.6. Default.
+- **12-15, Inkling 2, the prompt attention in tiles of 16 keys:** a Pro B60 1,055 -> 1,259 at 4K and 802 -> 1,047 at 16K,
+  an A770 1,096 -> 1,217 and 869 -> 1,055. Default on the B-series, Alchemist and Meteor Lake.
+- **12-15 / 12-16, Qwen4's mixers (`ARC_HC_UPMIX`, `ARC_HC_CNORM`):** in fast mode at 4K a B580 +10.8 %, a Pro B60
+  +9.7 %, an A770 +4.1 %, an Arc 140T +14.6 %, a B390 +25 %. Default.
+- **12-16, Arc B390, Qwen4 precise pp4096:** 514 -> 616, the experts on XMX. Default.
+- **12-16, Qwen4's fast mode on the B-series:** the DeltaNet's products made ahead (`ARC_GDN_AHEAD`), a Pro B60 2,425 ->
+  2,529; then the sparse attention on XMX (`qfx`), the B60 2,567 -> 2,621 at 4K and 2,285 -> 2,428 at 16K, a Pro B70
+  3,850 -> 3,948 and 3,542 -> 3,728. Default.
+- **12-16, Pro B70, Inkling 2 Mini IQ4_NL pp4096:** 1,290 -> 2,057 with the experts' kernels at 128 registers. Default.
+- **12-16, two A770s, MTP drafting by layers (`--split layer --mtp`, new):** the 27B 22.6 -> 40.8 on code, 28.3 on a
+  story. Opt-in.
+- **12-16, four Pro B50s, Flash Next with MTP on the tensor split (new):** code 37.2 -> 50.6, prose 37.2 -> 39.7. Opt-in.
+- **12-17, two Pro B70s against one, tensor split:** generation of the 27B Q6_K_L 20.3 -> 35.1, Qwen3.6 35B 111.5-115.5
+  -> 137.2-138.2, Qwen4 88.0-88.6 -> 89.2-90.0.
+- **12-18, Inkling 2's prompt attention on XMX (`ARC_ATTN_PLAN=tile=3`), 4K / 16K:** a Pro B70 2,073 -> 2,527 / 1,795 ->
+  2,567, a Pro B60 1,459 -> 1,818 / 1,183 -> 1,732, a B580 with 68 % of the experts on the card 1,041 -> 1,128 / 926 ->
+  1,105. Default on the B-series.
+- **12-18, pictures with Qwen4's encoder, 1,200 x 900:** its products on XMX (`ARC_VIT_XMX`), a Pro B60 727 -> 420 ms, a
+  B580 626 -> 360 ms. Default on the B-series for Qwen4 and the Qwen3.6 35B.
+
 ## 2026-12-07 to 12-11: Qwen4 35B-A3B on every kind of GPU
 
 - **12-07, the laptop (125H), Qwen4 35B-A3B, tg128 after a 4K prompt:** the hyper-connection mixers' down rows kept

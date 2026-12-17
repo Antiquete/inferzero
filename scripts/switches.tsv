@@ -20,7 +20,7 @@ ARC_ATTN_FX_PF	attention	yes	kind	catalog + tuner
 ARC_ATTN_FX_PFD	attention	yes	kind	catalog + tuner
 ARC_ATTN_FX_QRE	attention	yes	kind	catalog + tuner
 ARC_ATTN_FX_WG	attention	yes	kind	alias of ARC_ATTN_PLAN's nt= / nh= (a one-line note); retire after a release
-ARC_ATTN_PLAN	attention	yes	sweep,kind	catalog + tuner: the attention plan by hand (route,key=value; zero/gemm/attn_plan.h)
+ARC_ATTN_PLAN	attention	yes	sweep,kind,userdoc	catalog + tuner: the attention plan by hand (route,key=value; zero/gemm/attn_plan.h)
 ARC_ATTN_XEMU	tests	no	kind,test	stays hidden: test / log / profile
 ARC_ATTN_XMX	attention	yes	sweep,kind,test	catalog + tuner
 ARC_AUDIO_EMB	tests	no	userdoc	stays: a documented diagnostic

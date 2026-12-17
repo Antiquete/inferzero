@@ -11,8 +11,8 @@
 #   ./zero-launcher.sh --options          the speed and accuracy options (scripts/options.tsv) and what is chosen
 #   ./zero-launcher.sh --opt copy_draft --no-opt xcpu --opt budget=12 --model 27b   choose some (kept for later starts)
 # Options: --port N (8090), --host H (127.0.0.1), --ctx N (a context of N tokens; default auto, the largest that fits),
-# --gpus N, --mtp (with --model FILE), --dspark auto|off|FILE (with --model FILE, an Inkling 2 .gguf: its DSpark drafter;
-# auto, the default: the dspark-*.gguf next to it or in its Hugging Face repository; --no-dspark = off),
+# --gpus N, --mtp (with --model FILE), --dspark auto|off|FILE (with --model inkling or an Inkling 2 .gguf: its DSpark
+# drafter; auto, the default: the dspark-*.gguf next to it or in its Hugging Face repository; --no-dspark = off),
 # --budget auto|off|N (the decoded weights kept to make prompts faster: auto, the default, as many as fit; off: none,
 # less memory and slower prompts; N GiB), --gpu-order a,b (the card to use, e.g. 1, or a split's, GPU 0 first;
 # default: measured),
@@ -38,13 +38,15 @@ ROOT=$(cd "$(dirname "$SELF")" && pwd)
 SERVERZ="$ROOT/bin/serverz"
 
 # ---- the catalog: key|name|repo|GB|disk GB|RAM GB|mtp|files (space-separated)|drafter repo|drafter file|extra repo|extra file|extra into|words
-# (words: the model's, as serverz --list-models "opts" gives them (dense moe moe_std qsa flashnext mtp h8) and vision, for the
-#  switches; df=NAME: a DFlash2 drafter for it is a cache repository whose name holds NAME and DFlash)
+# (words: the model's, as serverz --list-models "opts" gives them (dense moe moe_std qsa flashnext mtp h8), vision and
+#  dspark (Inkling 2's drafter), for the switches; df=NAME: a DFlash2 drafter for it is a cache repository whose name holds NAME and DFlash)
 CATALOG=(
 "4b|Qwen3.5 4B (fastest; MTP, reads images)|unsloth/Qwen3.5-4B-MTP-GGUF|3.7||16|1|Qwen3.5-4B-UD-Q4_K_XL.gguf mmproj-F16.gguf||||||dense mtp h8 vision"
 "9b|Qwen3.5 9B (MTP, reads images)|unsloth/Qwen3.5-9B-MTP-GGUF|7.1||16|1|Qwen3.5-9B-UD-Q4_K_XL.gguf mmproj-F16.gguf||||||dense mtp h8 vision"
 "35b|Qwen3.6 35B-A3B (fast mixture of experts; MTP, reads images)|unsloth/Qwen3.6-35B-A3B-MTP-GGUF|19.1||32|1|Qwen3.6-35B-A3B-UD-IQ4_XS.gguf mmproj-F16.gguf||||||moe moe_std mtp vision df=Qwen3.6-35B"
 "27b|Qwen3.8 27B (best answers, slowest; MTP, reads images)|ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF|13.1||32|1|Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf mmproj-Qwen3.8-27B-BF16.gguf||||||dense mtp h8 vision df=Qwen3.8-27B"
+"qwen4|Qwen4 35B-A3B (experimental; MTP, reads images)|unsloth/Qwen4-35B-A3B-GGUF|32.9|51|32|1|UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf mmproj-BF16.gguf||||||moe qsa flashnext mtp vision"
+"inkling|Inkling 2 Mini (mixture of experts; text only; drafter)|unsloth/Inkling-2-Mini-GGUF|16.2|31|32|0|Inkling-2-Mini-UD-IQ4_XS.gguf dspark-Inkling-2-Mini-Q8_0.gguf||||||moe dspark"
 "flash|Qwen3.8 Flash Next (512 experts on the SSD; reads images)|ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF|84.5|141|32|0|IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf mmproj-Qwen3.8-Flash-Next-f16.gguf|||bartowski/Qwen3.8-Flash-Next-GGUF|mmproj-Qwen3.8-Flash-Next-f16.gguf|IQ3_S|moe qsa flashnext vision df=Qwen3.8-Flash-Next"
 "g12|Gemma 4 12B (reads images; drafter)|google/gemma-4-12B-it-qat-q4_0-gguf|7.4||32|1|gemma-4-12b-it-qat-q4_0.gguf mmproj-gemma-4-12b-it-qat-q4_0.gguf mtp-gemma-4-12B-it.gguf|unsloth/gemma-4-12B-it-qat-GGUF|mtp-gemma-4-12B-it.gguf||||dense mtp vision"
 "g31|Gemma 4 31B (Google's largest dense Gemma; slow; drafter)|google/gemma-4-31B-it-qat-q4_0-gguf|19.1||32|1|gemma-4-31B_q4_0-it.gguf gemma-4-31B-it-mmproj.gguf mtp-gemma-4-31B-it.gguf|unsloth/gemma-4-31B-it-qat-GGUF|mtp-gemma-4-31B-it.gguf||||dense mtp vision"
@@ -618,7 +620,7 @@ m_dflash() {  # KEY: a DFlash2 drafter's repository for the model in the Hugging
   for d in "$(hub_dir)"/models--*"$pat"*[Dd][Ff]lash*; do [ -d "$d" ] && return 0; done
   return 1
 }
-# Inkling 2's DSpark drafter (serverz --dspark FILE), for a model given with --model FILE (issue #119; not in the catalog).
+# Inkling 2's DSpark drafter (serverz --dspark FILE), for the catalog's inkling and a --model FILE (#119).
 # serverz does not look for it itself; unsloth publishes it as dspark-Inkling-2-Mini-Q8_0.gguf in the model's repository,
 # in another commit than the model, so in the Hugging Face cache in another snapshot folder. The same order as
 # scripts/dspark.ps1 on Windows: next to the model and the folder above; every snapshot of the model's repository; the
@@ -635,7 +637,7 @@ dspark_in() {  # DIR DEPTH: the first dspark-*.gguf in DIR (files or the cache's
   [ -d "$1" ] || return 1
   find "$1" -maxdepth "$2" -iname 'dspark-*.gguf' \( -type f -o -type l \) 2>/dev/null | LC_ALL=C sort | head -n 1 | grep .
 }
-dspark_pick() {  # MODEL: DSPARK_FILE for --model FILE from --dspark (auto, off or a file); MTP off for Inkling 2
+dspark_pick() {  # MODEL FILE: DSPARK_FILE from --dspark (auto, off or a file); MTP off for Inkling 2
   DSPARK_FILE=""
   if is_inkling "$1"; then
     # (Inkling 2 has no MTP block, and its engine refuses --mtp: it drafts with its DSpark drafter)
@@ -700,14 +702,15 @@ tui_cache() {
   TUI_NDISC=$(sw_discrete); [ "${TUI_NDISC:-0}" -ge 0 ] 2>/dev/null || TUI_NDISC=0
 }
 tui_cut_v() { local s=$1 n=$2; if [ ${#s} -le "$n" ]; then printf -v TUI_CUT '%-*s' "$n" "$s"; else TUI_CUT="${s:0:$((n - 1))}~"; fi; }  # (tui_cut into TUI_CUT)
-tui_draft_choices() {  # KEY: off mtp both dflash, the ones this model has (cached for the menu: TUI_DCH)
+tui_draft_choices() {  # KEY: off mtp both dflash dspark, the ones this model has (cached for the menu: TUI_DCH)
   local k=$1
   [ -n "${TUI_DCH[$k]+x}" ] && { printf '%s' "${TUI_DCH[$k]}"; return; }
+  sw_has "$(m_words "$k")" dspark && { printf 'off dspark'; return; }  # (Inkling 2)
   sw_has "$(m_words "$k")" mtp || { printf 'off'; return; }
   if m_dflash "$k"; then printf 'off mtp both dflash'; else printf 'off mtp'; fi
 }
-tui_draft_default() { local c; c=$(tui_draft_choices "$1"); case "$c" in *both*) printf both;; *mtp*) printf mtp;; *) printf off;; esac; }
-tui_draft_label() { case "$1" in off) printf 'Off';; mtp) printf 'MTP';; both) printf 'MTP+DF';; dflash) printf 'DFlash2';; esac; }
+tui_draft_default() { local c; c=$(tui_draft_choices "$1"); case "$c" in *both*) printf both;; *dspark*) printf dspark;; *mtp*) printf mtp;; *) printf off;; esac; }
+tui_draft_label() { case "$1" in off) printf 'Off';; mtp) printf 'MTP';; both) printf 'MTP+DF';; dflash) printf 'DFlash2';; dspark) printf 'DSpark';; esac; }
 tui_state() {  # KEY: SW_* for that model with its Drafting
   local k=$1
   if [ -n "${TUI_WORDS[$k]+x}" ]; then SW_WORDS=${TUI_WORDS[$k]}; else SW_WORDS=$(m_words "$k"); fi; SW_GPUS=$GPUS; [ "$SW_GPUS" -ge 1 ] 2>/dev/null || SW_GPUS=1
@@ -746,7 +749,7 @@ tui_item_line_v() {  # KEY ITEM: tui_item_line's line in TUI_LINE, without a sub
       if [ "$c" = off ]; then TUI_LINE='[-] Drafting  none for this model'
       else
         for w in $c; do
-          case "$w" in off) l=Off;; mtp) l=MTP;; both) l=MTP+DF;; dflash) l=DFlash2;; *) l="";; esac  # (tui_draft_label)
+          case "$w" in off) l=Off;; mtp) l=MTP;; both) l=MTP+DF;; dflash) l=DFlash2;; dspark) l=DSpark;; *) l="";; esac  # (tui_draft_label)
           if [ "$w" = "$d" ]; then out+="($l) "; else out+="$l "; fi
         done
         TUI_LINE="Drafting  $out"
@@ -768,7 +771,7 @@ tui_item_line_v() {  # KEY ITEM: tui_item_line's line in TUI_LINE, without a sub
            esac;;
     s_pick)
       d=${TUI_DRAFT[$k]:-${TUI_DDEF[$k]-$(tui_draft_default "$k")}}
-      case "$d" in off) l='no drafting';; mtp) l='MTP drafting';; both) l='MTP+DF drafting';; dflash) l='DFlash2 drafting';; *) l="";; esac
+      case "$d" in off) l='no drafting';; mtp) l='MTP drafting';; both) l='MTP+DF drafting';; dflash) l='DFlash2 drafting';; dspark) l='DSpark drafting';; *) l="";; esac
       if sw_has "${TUI_WORDS[$k]-$(m_words "$k")}" vision; then [ "${TUI_IMG[$k]:-1}" = 1 ] && l+=', images on' || l+=', images off'; fi
       TUI_LINE="Picked: $l";;
     adv) [ "${TUI_ADV:-0}" = 1 ] && TUI_LINE='[x] Advanced (Space closes it)' || TUI_LINE='[ ] Advanced: every other option';;
@@ -786,7 +789,7 @@ tui_item_line_v() {  # KEY ITEM: tui_item_line's line in TUI_LINE, without a sub
 }
 tui_tip() {  # KEY ITEM: the focused item's tip, for the lines under the lists
   case "$2" in
-    draft) printf 'Drafting: fast guesses of the next tokens, each checked by the model, so the text stays the same and comes faster. MTP: the model'"'"'s own draft block; DFlash2: a separate drafter found in the cache; MTP+DF: both.';;
+    draft) printf 'Drafting: fast guesses of the next tokens, each checked by the model, so the text stays the same and comes faster. MTP: the model'"'"'s own draft block; DFlash2: a separate drafter found in the cache; MTP+DF: both; DSpark: Inkling 2'"'"'s own drafter, for answers at temperature 0.';;
     img) printf 'Images: the image encoder is loaded (it takes GPU memory from the context). Off: --no-mmproj, a longer context.';;
     attn) printf '%s %s' "${CT_tip[qsa]}" "$(sw_tipline qsa)";;
     na) printf 'Options that do not apply to this model or this PC, each with the reason.';;
@@ -894,9 +897,13 @@ tui_draw() {
     fixed=$((8 + keyl)); local left=$((H - fixed - 2))
     if [ $((nk + 3)) -gt "$left" ]; then mrows=$((left - 3)); [ $mrows -lt 2 ] && mrows=2; fi
     [ $mrows -gt "$nk" ] && mrows=$nk
-    ms=$((TUI_SEL - mrows / 2)); [ $((ms + mrows)) -gt "$nk" ] && ms=$((nk - mrows)); [ $ms -lt 0 ] && ms=0
     avail=$((left - mrows)); [ $avail -lt 1 ] && avail=1
-  else fixed=$((7 + 3 + keyl)); avail=$((H - fixed)); [ $avail -lt $nk ] && avail=$nk; fi
+  else
+    # (side by side: both lists get the same rows; short of them, the models are a window here too)
+    fixed=$((7 + 3 + keyl)); avail=$((H - fixed)); [ $avail -lt 2 ] && avail=2
+    [ $mrows -gt $avail ] && mrows=$avail
+  fi
+  ms=$((TUI_SEL - mrows / 2)); [ $((ms + mrows)) -gt "$nk" ] && ms=$((nk - mrows)); [ $ms -lt 0 ] && ms=0
   local off=${TUI_OFF:-0}
   [ "$TUI_FOC" -lt "$off" ] && off=$TUI_FOC
   [ "$TUI_FOC" -ge $((off + avail)) ] && off=$((TUI_FOC - avail + 1))
@@ -905,13 +912,14 @@ tui_draw() {
   TUI_OFF=$off
   local orows=$ni; [ "$orows" -gt "$avail" ] && orows=$avail
   local more=""; [ "$ni" -gt "$orows" ] && more="  ($((off + 1))-$((off + orows)) of $ni)"
+  local mmore=""; [ "$mrows" -lt "$nk" ] && mmore="  ($((ms + 1))-$((ms + mrows)) of $nk)"
   # (a model's row; an option's row: the focus mark, the * of a changed option, the item; into TUI_ROW)
   model_row() {
     local mk=${TUI_KEYS[$1]} mark=" " cur=" "
     [ "${TUI_HAVE[$mk]:-0}" = 1 ] && mark="*"
     [ "$1" -eq "$TUI_SEL" ] && cur=">"
-    tui_cut_v "${TUI_NAME[$mk]}" $(($2 - 6))
-    printf -v TUI_ROW '%s%d %s %s' "$cur" $(($1 + 1)) "$mark" "$TUI_CUT"
+    tui_cut_v "${TUI_NAME[$mk]}" $(($2 - 5 - ${#nk}))
+    printf -v TUI_ROW '%s%*d %s %s' "$cur" ${#nk} $(($1 + 1)) "$mark" "$TUI_CUT"
   }
   opt_row() {
     local it=${TUI_ITEMS[$1]} f=" " c=" "
@@ -921,7 +929,6 @@ tui_draw() {
     TUI_ROW="$f$c$TUI_CUT"
   }
   if [ $stack = 1 ]; then
-    local mmore=""; [ "$mrows" -lt "$nk" ] && mmore="  ($((ms + 1))-$((ms + mrows)) of $nk)"
     tui_cut_v "Models  (* downloaded)$mmore" $((W - 4)); lines+=("   $TUI_CUT")
     for ((i = ms; i < ms + mrows; i++)); do model_row $i $((W - 2)); lines+=(" $TUI_ROW"); done
     lines+=("$sep")
@@ -930,12 +937,12 @@ tui_draw() {
   else
     local LW=$((W / 3)); [ $LW -lt 32 ] && LW=32; [ $LW -gt 44 ] && LW=44
     local RW=$((W - LW - 3))
-    rows=$nk; [ "$orows" -gt "$rows" ] && rows=$orows
+    rows=$mrows; [ "$orows" -gt "$rows" ] && rows=$orows
     local rh='Options for the selected model'; [ "${TUI_ADV:-0}" = 1 ] || rh='What Enter starts'
-    tui_cut_v "Models" $((LW - 2)); lines+=("   ${TUI_CUT}$rh$more")
+    tui_cut_v "Models$mmore" $((LW - 2)); lines+=("   ${TUI_CUT}$rh$more")
     for ((i = 0; i < rows; i++)); do
       left=""; right=""
-      [ $i -lt "$nk" ] && { model_row $i "$LW"; left=$TUI_ROW; }
+      [ $i -lt "$mrows" ] && { model_row $((i + ms)) "$LW"; left=$TUI_ROW; }
       [ $i -lt "$orows" ] && { opt_row $((i + off)) "$RW"; right=$TUI_ROW; }
       tui_cut_v "$left" "$LW"; lines+=(" $TUI_CUT $right")
     done
@@ -1077,7 +1084,7 @@ tui_mem_load() {
   [ -f "$f" ] || return 0
   while read -r key d im; do
     [ -n "$key" ] || continue
-    case "$d" in off|mtp|both|dflash) TUI_DRAFT[$key]=$d;; esac
+    case "$d" in off|mtp|both|dflash|dspark) TUI_DRAFT[$key]=$d;; esac
     case "$im" in 0|1) TUI_IMG[$key]=$im;; esac
   done < "$f"
 }
@@ -1116,7 +1123,7 @@ extra_has() {  # NAME...: one of these options is among the arguments after -- (
   return 1
 }
 
-server_cmd() {  # PATH MTP: fills CMD (the menu's Drafting and Images: SEL_DRAFT off / mtp / both / dflash, SEL_IMG 0 / 1)
+server_cmd() {  # PATH MTP: fills CMD (the menu's Drafting and Images: SEL_DRAFT off / mtp / both / dflash / dspark, SEL_IMG 0 / 1)
   # (the launcher's own --ctx auto / --think-budget / --session-cache-gb only where the arguments after -- give none:
   #  the user's then stand alone in the command, #39; serverz takes the last --ctx in any case)
   CMD=("$SERVERZ" -m "$1" --port "$PORT")
@@ -1126,13 +1133,13 @@ server_cmd() {  # PATH MTP: fills CMD (the menu's Drafting and Images: SEL_DRAFT
   [ -n "${CHUNK:-}" ] && CMD+=(--chunk "$CHUNK")
   [ -n "${LOG_DIR:-}" ] && CMD+=(--log-dir "$LOG_DIR")  # (the logs folder: also in a unit made by --install-service)
   case "${SEL_DRAFT:-}" in
-    off) ;;
+    off|dspark) ;;
     mtp) CMD+=(--mtp --draft mtp);;
     dflash) CMD+=(--mtp --draft dflash);;
     both) CMD+=(--mtp);;
     *) [ "$2" = 1 ] && CMD+=(--mtp);;
   esac
-  # (Inkling 2's DSpark drafter, main's --dspark for a --model FILE: DSPARK_FILE; one after -- wins)
+  # (Inkling 2's DSpark drafter, dspark_pick's DSPARK_FILE; one after -- wins)
   [ -n "${DSPARK_FILE:-}" ] && ! extra_has --dspark && CMD+=(--dspark "$DSPARK_FILE")
   [ "${SEL_IMG:-1}" = 0 ] && CMD+=(--no-mmproj)
   [ -n "$HOST" ] && CMD+=(--host "$HOST")
@@ -1329,6 +1336,8 @@ start_key() {  # KEY: download if needed, then the server or the unit
   fi
   path=$(model_path "$key") || { download "$key" "$YES" || return 1; path=$(model_path "$key") || return 1; }
   best_auto "$key"  # (scripts/best-setups.tsv; --no-auto: none)
+  [ "${SEL_DRAFT:-}" = off ] && DSPARK=off
+  dspark_pick "$path" || return 1
   # (the switches' state for this model: options that do not apply to it are not passed, opt_effect)
   SW_WORDS=$(m_words "$key"); SW_GPUS=${GPUS:-1}; [ "$SW_GPUS" -ge 1 ] 2>/dev/null || SW_GPUS=1
   case "${SEL_DRAFT:-}" in off) SW_DRAFTING=0;; '') SW_DRAFTING=$(m_field "$key" 6);; *) SW_DRAFTING=1;; esac
@@ -1557,7 +1566,7 @@ main() {
   fi
   if [ -n "$arg_model" ]; then
     if m_known "$arg_model"; then
-      case "$DSPARK" in auto|off) ;; *) err "zero-launcher: --dspark: the DSpark drafter is Inkling 2's; $arg_model is not Inkling 2"; return 2;; esac
+      case "$DSPARK" in auto|off) ;; *) sw_has "$(m_words "$arg_model")" dspark || { err "zero-launcher: --dspark: the DSpark drafter is Inkling 2's; $arg_model is not Inkling 2"; return 2; };; esac
       start_key "$arg_model"; return $?
     fi
     [ -f "$arg_model" ] || { err "zero-launcher: --model: no catalog model or file \"$arg_model\" (--list shows the keys)"; return 2; }

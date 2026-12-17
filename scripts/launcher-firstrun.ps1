@@ -274,7 +274,7 @@ function After-List {
     $row = $null
     foreach ($r in $grid.Rows) {
       $m = $r.Tag
-      if ($m.supported -and $m.path -and $m.path -like "*$dirKey*" -and (Split-Path $m.path -Leaf) -eq $w.files[0]) { $row = $r; break }
+      if ($m.supported -and $m.path -and $m.path -like "*$dirKey*" -and (Split-Path $m.path -Leaf) -eq (Split-Path $w.files[0] -Leaf)) { $row = $r; break }
     }
     if ($row) {
       $grid.ClearSelection(); $row.Selected = $true

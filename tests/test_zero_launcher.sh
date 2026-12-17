@@ -103,12 +103,13 @@ for ((s = 0; s < ${#TUI_KEYS[@]}; s++)); do
   for TUI_ADV in 0 1; do  # (the summary with Advanced closed, every option with it open)
   for na in 0 1; do
     for h in 20 24; do  # (and within the terminal's height, the focus on the last option: the list scrolls)
-      TUI_SEL=$s TUI_FOC=99 TUI_PANE=opts TUI_SHOWNA=$na TUI_H=$h TUI_OFF=0; n=0
+      TUI_SEL=$s TUI_FOC=99 TUI_PANE=opts TUI_SHOWNA=$na TUI_H=$h TUI_OFF=0; n=0 sel=0
       while IFS= read -r l; do
         l=${l//$'\033[K'/}; l=${l//$'\033[H'/}; l=${l//$'\033[J'/}
-        n=$((n + 1))
+        n=$((n + 1)); [[ "$l" =~ ^\ \>\ *$((s + 1))\  ]] && sel=$((sel + 1))
         [ ${#l} -le 80 ] || { bad=1; echo "  ${TUI_KEYS[$s]}: a line of ${#l} columns: $l"; }
       done < <(tui_draw)
+      [ "$sel" = 1 ] || { bad=1; echo "  ${TUI_KEYS[$s]}: $sel selected rows on a $h-row terminal"; }
       [ $n -le $h ] || { bad=1; echo "  ${TUI_KEYS[$s]}: $n lines for a $h-row terminal (all shown: $na, advanced $TUI_ADV)"; }
     done
   done
@@ -221,6 +222,15 @@ OUT=$(bash "$root/zero-launcher.sh" --dspark nope --check 2>&1); rc=$?
   [[ "$c" == *"--dspark $own"* ]] && [[ "$e" != *"--dspark $drf"* ]] && [[ "$e" == *"--dspark /x/dspark-y.gguf"* ]] &&
   [[ "$d" == *--mtp* ]] && [[ "$d" != *--dspark* ]] && [ $r = 1 ] && [ $rc = 2 ] && [[ "$OUT" == *"--dspark: auto, off"* ]]
 ok $? "--dspark in the command (auto: $a | off: $b | file: $c | after --: $e | other model: $d, file refused $r, bad value $rc)"
+# (the catalog's inkling by its key: the menu offers Off / DSpark; its drafter passed, left out with Off, no --mtp;
+#  Qwen4 by its key: --mtp and no --dspark)
+mk() { CMD=(); OUT=$( model_path() { printf '%s' "$MP"; }; run_server() { printf '%s' "${CMD[*]}"; }; best_auto() { :; }
+  INSTALL_SERVICE=0; EXTRA=(); DSPARK=auto; MTP=0; SEL_DRAFT=$2; start_key "$1" 2>&1 ); }
+MP=$ink; c=$(tui_draft_choices inkling); dd=$(tui_draft_default inkling)
+mk inkling dspark; a=$OUT; mk inkling off; b=$OUT; mk inkling ""; d=$OUT; MP=$T/q/Qwen4.gguf; mk qwen4 mtp; e=$OUT
+[ "$c" = "off dspark" ] && [ "$dd" = dspark ] && [[ "$a" == *"--dspark $drf"* ]] && [[ "$a" != *--mtp* ]] && [[ "$b" != *"--dspark $drf"* ]] &&
+  [[ "$d" == *"--dspark $drf"* ]] && [[ "$e" == *--mtp* ]] && [[ "$e" != *"--dspark "* ]]
+ok $? "catalog inkling and its drafter (choices $c, default $dd | dspark: $a | off: $b | none: $d | qwen4: $e)"
 MTP=0; DSPARK=auto; DSPARK_FILE=""; unset HF_HUB_CACHE; rm -rf "$T"
 
 echo "test_zero_launcher: $pass passed, $fail failed"

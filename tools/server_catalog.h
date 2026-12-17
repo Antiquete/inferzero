@@ -415,7 +415,10 @@ static std::vector<ModelInfo> scan_models() {
       {"gemma-4-26B_q4_0-it.gguf", {"gemma4-26b", "g26"}},
       {"gemma-4-31B_q4_0-it.gguf", {"gemma4-31b", "g31"}},
       // (Unsloth's Inkling 2 Mini, the mainline file; supported since its KL, docs/inkling2.md)
-      {"Inkling-2-Mini-UD-Q8_K_XL.gguf", {"inkling-2-mini", "inkling"}}};
+      {"Inkling-2-Mini-UD-Q8_K_XL.gguf", {"inkling-2-mini", "inkling"}},
+      // (the launchers' downloads (scripts/model-catalog.ps1): the ids these files had, with a shortcut)
+      {"Inkling-2-Mini-UD-IQ4_XS.gguf", {"inkling-2-mini-ud-iq4_xs", "inkling"}},
+      {"Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", {"qwen4-35b-a3b", "qwen4"}}};
   std::vector<ModelInfo> out;
   for (size_t i = 0; i < cands.size(); ++i) {
     const Cand& c = cands[i];

@@ -50,20 +50,20 @@ The whole tour, with how to use each feature: **[docs/features.md](docs/features
 You need:
 - Windows 11 (64-bit) and Intel's graphics driver;
 - an Intel Core Ultra with Arc integrated graphics;
-- 16 GB of RAM for the 4B / E4B models, 32 GB for the 12B-35B ones.
+- 16 GB of RAM for the 4B / E4B models, 32 GB for the 12B-35B ones and Inkling 2 Mini.
 
 Discrete Arc cards work too, experimentally: the B-series (Xe2: B580, B570, Pro B50 / B60 / B65 / B70), the
 A-series (Alchemist: A770, A750, A580, A380) and the Data Center GPU Max. A user runs 1-4 Arc Pro B60s, another two A770s, and one model can be split over
 several cards (`--gpus N`). See [Discrete GPUs](#discrete-arc-gpus-experimental).
 
-**Linux** (Ubuntu 24.04 or newer): download `inferzero-<version>-linux-x64.tar.gz` from the same release, unpack it,
-and run `./zero-launcher.sh` (a terminal menu that downloads a model and starts the headless server). It needs Intel's
-GPU runtime and nothing else (bash, curl): [docs/install.md](docs/install.md#linux). A `Dockerfile`, a
-`compose.yaml` (run on Unraid with an Arc B580) and a Kubernetes file (not tested yet) are in [docker/](docker).
+**Linux** (Ubuntu 24.04 or newer): download `inferzero-<version>-linux-x64.tar.gz` from the same release, unpack it, and
+run `./zero-launcher.sh` (a terminal menu that downloads a model and starts the headless server). It needs Intel's GPU
+runtime and nothing else (bash, curl): [docs/install.md](docs/install.md#linux). A `Dockerfile`, a `compose.yaml` (run
+on Unraid with an Arc B580 and with Arc Pro B50s) and a Kubernetes file (not tested yet) are in [docker/](docker).
 
 On Windows:
 
-1. Download `inferzero-<version>-win64.zip` (9 MB) from the
+1. Download `inferzero-<version>-win64.zip` (18 MB) from the
    **[latest release](https://github.com/rizagp/inferzero/releases/latest)** and unpack it anywhere.
 2. Double-click `zero-launcher.cmd` (Windows may ask once: "More info", "Run anyway").
    Packages released before the rename (up to 2026.11.10.3) are named `arcinferzero-<version>-win64.zip` and start
@@ -84,12 +84,12 @@ One setup per block: open the one you want. Speeds are in tokens a second. Every
 <details open>
 <summary><b>Core Ultra 5 125H laptop</b>: every model (2026-12-13, release 2026.12.13.02)</summary>
 
-32 GB LPDDR5x-6400 shared by the CPU and the iGPU, Windows 11. Prompt (pp) with the wait for the first token in
-brackets; generation (tg) over 256 tokens, plain and with the model's drafters; KL against an f32 reference on 480
-tokens (0 = identical; every model is held under 0.015). Every number marked * is from 2026-11-09, not measured again.
-The others are the lowest and highest of 2 or more runs on 2026-12-13, with 2026.12.13.01 or .02; the precise Qwen4
-prompts are from .02's code. This laptop has a fast and a slow state 10-20 % apart with the same program; the cause is
-not known.
+32 GB LPDDR5x-6400 shared by the CPU and the iGPU, Windows 11. Not timed again on the releases since. Prompt (pp) with
+the wait for the first token in brackets; generation (tg) over 256 tokens, plain and with the model's drafters; KL
+against an f32 reference on 480 tokens (0 = identical; every model is held under 0.015). Every number marked * is from
+2026-11-09, not measured again. The others are the lowest and highest of 2 or more runs on 2026-12-13, with
+2026.12.13.01 or .02; the precise Qwen4 prompts are from .02's code. This laptop has a fast and a slow state 10-20 %
+apart with the same program; the cause is not known.
 
 | Model | pp 8K (wait) | pp 32K (wait) | pp 131K (wait)* | tg | tg with drafting | KL vs f32* |
 |---|---|---|---|---|---|---|
@@ -147,17 +147,38 @@ Precise mode (the default) / fast mode (`--fast`). Generation after a 512-token 
 
 | Card, file | Prompt 4K | Generation | Release |
 |---|---|---|---|
-| Arc Pro B70, Windows, UD-Q4_K_XL | 1,967 / – | 89.1-89.4 / 92.3 | 2026.12.11.01 |
+| Arc Pro B70, Windows, UD-Q4_K_XL | 2,093-2,125 / 3,914-3,928 | 89.1-89.4 / 94.4 | prompts 2026.12.16.05 / .04 |
 | Arc Pro B70, Windows, UD-IQ4_XS | – | 93.6 / 99.7-99.8 | 2026.12.11.01 |
+| Arc Pro B70, Linux, UD-IQ4_XS | 1,870 / – | 88.6 / – | 2026.12.17.01 |
 | Arc Pro B60, Linux, UD-IQ4_XS | 1,153-1,156 / – | – | main, 12-08 |
-| Arc Pro B60, Linux, GSQ-RCO IQ3_S | – | 58.9-59.0 / 67.6 | 2026.12.10.05 |
+| Arc Pro B60, Linux, GSQ-RCO Q2_K_XL | 1,042 / 2,621 | 67.2 / 82.6 | prompts main, 12-15 / 12-16; generation 2026.12.13.02 |
+| Arc B580 12 GB, Windows, GSQ-RCO IQ3_S | 1,386 / 2,506 | – | 2026.12.16.06 / 2026.12.15.01 |
 | Arc B580 12 GB, Linux, GSQ-RCO IQ3_S | – | 57.6 / – | main, 12-11 |
 | Arc Pro B50 16 GB, Linux, UD-IQ4_XS | 742 / 1,226 | 40.9-43.0 / 43.3-43.6 | main, 12-09 |
 | Arc A770 16 GB, Windows, UD-IQ4_XS | 900-904 / – | 36.7-36.9 / – | 2026.12.11.02 |
 | Arc B390 (Core Ultra X7 358H), Windows, UD-IQ3_XXS | 462-470 / – | 21.4 / – | 2026.12.05.02 |
+| Arc B390, Windows, UD-IQ4_XS | 616 / – | – | 2026.12.16.02's defaults |
 | Arc 140V (Core Ultra 7 258V), Windows, UD-IQ4_XS | 277-283 / 559-583 | 21.7-23.4 / 24.9-26.1 | 2026.12.09.08 |
 | Arc 140T (Core Ultra 9 285H), Linux, UD-Q4_K_XL | 291-296 / 562-567 | 16.3-16.7 / 18.4 | 2026.12.09.08 / 12-11 |
 | Core Ultra 5 125H, Windows, UD-IQ4_XS | 228-291 / 508-518 | 16.8-17.7 / 16.9-19.4 | 2026.12.13.02 |
+
+</details>
+
+<details>
+<summary><b>Inkling 2 Mini on Arc cards</b> (December 2026)</summary>
+
+Plain generation, no drafting; the B-series rows read a real text.
+
+| Card, file | Prompt 4K / 16K | Generation | Release |
+|---|---|---|---|
+| Arc Pro B70, Linux, UD-Q4_K_XL | 2,527 / 2,567 | 64.3 | 2026.12.18.01 |
+| Arc Pro B60, Linux, GSQ-RCO IQ3_S | 1,818 / 1,732 | 55.4 | 2026.12.18.01; generation main, 12-15 |
+| Arc B580 12 GB, Windows, GSQ-RCO IQ3_S (66 % of the experts on the card) | 1,456 / 1,429 | 40.6-42.3 | 2026.12.18.01 |
+| Arc B580 12 GB, Linux, GSQ-RCO IQ3_S (68 % on the card) | 1,128 / 1,105 | – | 2026.12.18.01 |
+| Arc A770 16 GB, Linux, GSQ-RCO IQ3_S | 1,336 / – | 46.2 | 2026.12.17.01; generation main, 12-15 |
+
+The B-series rows ran the XMX attention (`ARC_ATTN_PLAN=tile=3`), a switch in 2026.12.18.01 and the default since
+2026.12.18.02.
 
 </details>
 
@@ -169,9 +190,13 @@ Precise mode (the default) / fast mode (`--fast`). Generation after a 512-token 
 | 4 × Arc Pro B60, Windows, Qwen4 UD-IQ4_XS | 471 / 45.5 | 2 cards 702 / 48.7-49.1; 4 cards 872 / 51.4-51.5 | 2026.12.05.01 |
 | 2 × Arc A770, Linux, a 35B-A3B Q4_K_M | 2,096 / 69.7 | by tensors 3,122 / 64.9; by layers 2,864-2,872 / 71.3-71.6 | 2026.12.09.09 |
 | 2 × Arc A770, Linux, Qwen4 UD-Q4_K_M | 704 / 38.6 | by tensors 1,219 / 41.8 | 2026.12.09.09 |
+| 2 × Arc Pro B70, Linux, Qwen3.8 27B Q6_K_L | 2,770 / 20.3 | by tensors 3,329 / 35.0-35.1 | 2026.12.16.06 |
+| 2 × Arc Pro B70, Linux, Qwen3.6 35B-A3B UD-Q6_K | 2,001 / 111.5-115.5 | by tensors 4,630 / 137.2-138.2 | 2026.12.16.06 |
+| 2 × Arc Pro B70, Linux, Qwen4 UD-IQ4_XS | 1,992 / 88.0-88.6 | by tensors 2,591 / 89.2-90.0 | 2026.12.16.06 |
 
 On a slow link, split by layers (`--split layer`): two A770s, one in a PCIe 3.0 x4 slot, generate Qwen4 at 42.0 tok/s
-by layers against 16.9 by tensors. MTP drafting runs on a model split by tensors since 2026-12-10.
+by layers against 16.9 by tensors. MTP drafting runs on both kinds of split (`--mtp`): by layers on two
+A770s the 27B goes from 22.6 to 40.8 tok/s on code and 28.3 on a story. Images work on both too.
 
 </details>
 
@@ -182,7 +207,7 @@ How each number was measured, and every change with its before and after: **[doc
 | Family | Models | Input | Drafts tokens with |
 |---|---|---|---|
 | Qwen3.5 / 3.6 / 3.8 | 0.8B-27B dense, 35B-A3B MoE, Flash Next (512 experts) | text, images (`mmproj`) | MTP block, DFlash2 |
-| Qwen4 (experimental) | 35B-A3B MoE (unsloth's UD-IQ4_XS), on Flash Next's path: precise mode by default, `--fast` opt-in | text, images (`mmproj-BF16`) | MTP block |
+| Qwen4 (experimental) | 35B-A3B MoE (unsloth's UD-IQ4_XS), on Flash Next's path: precise mode by default, `--fast` opt-in | text, images (`mmproj-BF16`) | MTP block, DFlash2 on request |
 | DeepSeek-V4.1 | Flash (384 experts: ISTA's GSQ-RCO IQ2_XS, Unsloth's UD-Q8_K_XL), one GPU or several | text | |
 | Gemma 4 | E4B, 12B, 26B-A4B MoE, 31B (Google's QAT Q4_0) | text, images, audio | Gemma 4 assistant drafters |
 | Inkling 2 | Mini (26B looped MoE, 128 experts; every quant type, NVFP4 UD files included) | text | DSpark drafter (both file layouts) |
@@ -216,7 +241,8 @@ One model can be split over several GPUs (`runz` / `serverz --gpus N`):
 - by layers (`--split layer`): each GPU holds a range of layers, for slow links or cards of different kinds.
 
 A GPU that hangs makes the request fail and `/health` answer 503 with `"status": "error"`; the server itself stays
-up. A model that cannot be split loads on one GPU. DFlash2 drafting is off on a split model.
+up. A model that cannot be split (Gemma 4, Inkling 2) loads on one GPU. Images and MTP drafting work on a split model;
+DFlash2 drafting is off there.
 
 How to measure on such a card, and every switch: [docs/xe2-tuning.md](docs/xe2-tuning.md). The split model and
 its failsafes: [docs/multi-gpu.md](docs/multi-gpu.md).

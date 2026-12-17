@@ -142,7 +142,7 @@ between two GPUs per chunk or token.
   split, 42.0 with the layer split (the contributor's numbers).
 - **Not yet:**
   - saved prompts and sessions in the server (as with the tensor split);
-  - MTP drafting, Gemma and DeepSeek;
+  - DFlash2 drafting; Gemma, Inkling 2 and DeepSeek;
   - a `--ctx` above the largest that fits, with host RAM as the second tier (the experts first, then dense weights);
     CPU experts per stage by its cache share or link (QUEUE, the layer split's memory plan);
   - the hand-off GPU to GPU (it goes through host memory now, ~20 KB a token for the 27B);

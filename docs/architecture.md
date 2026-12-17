@@ -146,7 +146,7 @@ scripts/    zero-server.ps1 (server in the background), zero-launcher.ps1 (launc
             remote-tunnel.ps1, zero-pi.ps1 (Pi launcher), install-pi.ps1 (commands and Pi's model
             list), pi-models.ps1 (writes that list), make-package.ps1 / make-package-linux.sh (release packages)
 docker/     Dockerfile (Ubuntu 24.04, Intel's GPU runtime, a release's Linux package), compose.yaml, kubernetes.yaml
-            (Intel's GPU device plugin), entrypoint.sh (not tested yet: docs/install.md)
+            (Intel's GPU device plugin), entrypoint.sh (run on Unraid; Kubernetes not tested yet: docs/install.md)
 tests/      run_tests.ps1, fail_inject.ps1, the unit tests (test_*.cpp) and their reference data
 webui/      index.html (chat, files and documents, terminal, web search tools, Talk voice mode)
 docs/       before-after.md (every change, before / after, accuracy), review.md (results), speed-progress.md

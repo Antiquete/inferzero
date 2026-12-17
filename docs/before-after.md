@@ -16,7 +16,8 @@ character. "Bit-identical" below means exactly that, not "close". Changes that a
 
 ## Where it stands
 
-(Updated 2026-10-25; each row's date and measurement are in the rows below.)
+(Updated 2026-10-25; each row's date and measurement are in the rows below. December's speeds, on the laptop and on Arc
+cards: the [README's results](../README.md#results-at-a-glance).)
 
 | Model | Prompt | Generation | Accuracy |
 |---|---|---|---|

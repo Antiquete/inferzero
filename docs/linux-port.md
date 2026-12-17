@@ -5,7 +5,7 @@ since then `runz` and `serverz` build and run on Linux (see Progress), and users
 (issues #17, #19). This is the scope, what was Windows-only when it was written, and the order. The goal of the first step is `serverz` running headless on Ubuntu
 with the same kernels and results; the launcher (a WinForms window) stays Windows-only. Since 2026-11-14 Linux has a
 release package and a terminal launcher of its own (step 4, Progress; how to use it: [install.md](install.md#linux)),
-and since 2026-11-18 Docker and Kubernetes files (`docker/`, not tested yet).
+and since 2026-11-18 Docker and Kubernetes files (`docker/`; Docker has run on Unraid, Kubernetes is not tested yet).
 
 ## What carries over as it is
 
@@ -39,7 +39,7 @@ and since 2026-11-18 Docker and Kubernetes files (`docker/`, not tested yet).
 ## Progress
 
 - **2026-11-18: Docker and Kubernetes** (`docker/`: `Dockerfile`, `compose.yaml`, `kubernetes.yaml`, `entrypoint.sh`;
-  not tested yet, please report): an Ubuntu 24.04 image with Intel's GPU runtime (the `kobuk-team/intel-graphics` PPA
+  `compose.yaml` has run on Unraid with a B580 (#40) and B50s (#124), Kubernetes is not tested yet): an Ubuntu 24.04 image with Intel's GPU runtime (the `kobuk-team/intel-graphics` PPA
   added by hand: `add-apt-repository` brought Python into the image) and a release's Linux package; the container
   starts the launcher with `MODEL`, `GPUS`, `SERVER_ARGS` and `OPTIONS` (the options of docs/options.md, as `--no-saved-options --opt ...`) and downloads the model at its first start. Compose
   passes `/dev/dri`, keeps the models and compiled kernels on the host and runs a small init (a stop during the

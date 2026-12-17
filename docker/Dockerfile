@@ -1,5 +1,5 @@
-# inferzero's headless server in a container (Linux hosts with an Intel Arc GPU). Not tested yet in this form: the
-# steps are docs/install.md's Linux ones. Build and run with docker/compose.yaml (docker compose up), or:
+# inferzero's headless server in a container (Linux hosts with an Intel Arc GPU). It has run on Unraid
+# with a B580 and with Pro B50s; the steps are docs/install.md's Linux ones. Build and run with docker/compose.yaml (docker compose up), or:
 #   docker build -t inferzero docker
 #   docker run --device /dev/dri -p 127.0.0.1:8090:8090 -v ~/.cache/huggingface:/root/.cache/huggingface \
 #     -v ~/.inferzero:/root/.inferzero -e MODEL=4b inferzero
