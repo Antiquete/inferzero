@@ -58,6 +58,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
     if (F % kChunk) t += chunk_tokens(F % kChunk);
     return t;
   }
+  size_t token_count(size_t samples) const override { return tokens(samples); }
   static int chunk_tokens(int L) {
     for (int i = 0; i < 3; ++i) L = (L - 1) / 2 + 1;
     return L;
@@ -81,6 +82,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
 
   // 16 kHz samples -> n_tok x n_out embeddings.
   std::vector<float> encode(const std::vector<float>& s0, int& n_tok) override {
+    if (!loaded_) e_.encoder_room(gpu_bytes(f_), "audio", true);
     load();
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<float> s = s0;

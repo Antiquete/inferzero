@@ -137,6 +137,16 @@
   a JSON format together with `tools` gets a 400, unless `tool_choice` is `none` (until 2026-12-16 the tools were
   dropped without a word); `tool_choice` `none` / `auto` / `required` / a named function (the answer starts with a
   call).
+- `POST /v1/chat/completions/input_tokens` accepts the same JSON body as Chat Completions. It returns
+  `{"input_tokens": N}` for the loaded model's rendered prompt, including message history, tool declarations,
+  template options and native image or audio positions. Clients can count prompts longer than the context window.
+  Counting does not generate a reply, claim a conversation slot or update the prompt cache. A template error,
+  a prompt that needs a speech transcript, or an OCR workflow without a single page that fits returns HTTP 400.
+  Both this endpoint and POST /v1/messages/count_tokens look up the requested model in the current catalog
+  without rescanning or switching models. With a custom `--alias`, the catalog ID for the same file and variant
+  also works. A different model or a different variant of the same file (encoders, drafting or a catalog option)
+  returns HTTP 409. An unknown name uses the loaded model. This includes a model downloaded after the catalog
+  was built, until the server refreshes the catalog.
 - Other API formats, on the same models and features (`tools/api_compat.h`):
   - OpenAI `POST /v1/completions` (a raw prompt, no chat template: code completion) and `POST /v1/responses`
     (Responses API: input items, function calls and their outputs, reasoning, streamed events).
@@ -325,12 +335,18 @@ effort the Qwen3.8 template thinks at `xhigh`, which can take very long on a lap
 
 ```powershell
 .\bin\runz.exe model.gguf --bench-pp 2048 --n 64                       # prompt-processing and generation speed
+.\bin\runz.exe model.gguf --bench-pp 4096 --n 64 --text-file zero\kernels\decode.cl   # the same on a real text
 .\bin\runz.exe model.gguf --tokens-file ids.txt --n 64 --show --prof   # time to first token + kernel profile
 .\bin\runz.exe model.gguf --text-file prompt.txt --n 128 --prof-gen    # generation speed + per-kernel profile
 .\bin\runz.exe model.gguf --perplexity corpus.txt --ppl-chunks 40      # perplexity (llama-perplexity method)
 .\bin\runz.exe model.gguf --tokens-file ids.txt --kl-ref ref.bin       # KL vs an f32 reference (tools\ref_forward)
 .\bin\runz.exe model.gguf --tokens-file ids.txt --kl-ref ref.bin --kl-decode   # the same, token by token
 ```
+
+`--bench-pp` alone feeds made-up tokens, which a mixture-of-experts model sends to few of its experts. Settings of its
+expert cache are measured on a text: any file with at least N tokens, the first N are used. `zero\kernels\decode.cl`
+comes with every package and has over 16K. The first run fills the expert cache, the next ones repeat the same text.
+To compare two versions, give both the same copy of the file: it changes with the kernels.
 
 `--mtp` turns on speculative decoding, `--ctx N` sets the context; with `ARC_PROF_LAYERS=8` the profile is split
 into groups of 8 layers.

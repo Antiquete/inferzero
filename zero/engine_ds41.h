@@ -238,9 +238,11 @@
         for (int g = 0; g < d.G; ++g) {
           const uint8_t* src = t.data + (size_t)g * d.OL * rb;
           if (t.type == GGML_F32 || t.type == GGML_F16 || t.type == GGML_BF16) {
-            std::vector<float> v((size_t)d.OL * GK);
-            dequant_row(t.type, src, (int)v.size(), v.data());
-            auto q8 = quantize_rows_q8_0(v.data(), d.OL, GK);
+            const HostRows q8 = host_rows(matrix_bytes(GGML_Q8_0, d.OL, GK), [&] {
+              std::vector<float> v((size_t)d.OL * GK);
+              dequant_row(t.type, src, (int)v.size(), v.data());
+              return quantize_rows_q8_0(v.data(), d.OL, GK);
+            });
             S.out_a.push_back(make_weight(GGML_Q8_0, q8.data(), q8.size(), d.OL, GK));
           } else {
             S.out_a.push_back(make_weight(t.type, src, (size_t)d.OL * rb, d.OL, GK));

@@ -67,20 +67,27 @@ class VisionGemma4V : public GemmaImageEncoder {
 
   // GPU memory the encoder takes for images of up to max_tokens (weights + the buffers of reserve()).
   static size_t gpu_bytes(const GgufFile& g, int max_tokens) {
-    const size_t E = g.get_int("clip.vision.embedding_length", 0), F = g.get_int("clip.vision.feed_forward_length", 0);
-    const size_t P = g.get_int("clip.vision.patch_size", 16), pool = g.get_int("clip.vision.projector.scale_factor", 3);
-    const size_t out = g.get_int("clip.vision.projection_dim", 0), K0 = 3 * P * P;
+    const size_t E = g.get_int("clip.vision.embedding_length", 0);
+    const size_t pool = g.get_int("clip.vision.projector.scale_factor", 3);
     // (a shape the encoder refuses: nothing to keep free)
     const int64_t nh = g.get_int("clip.vision.attention.head_count", 12);
     if (nh <= 0 || E % nh || !head_ok((int)(E / nh))) return 0;
-    const size_t R = ((size_t)max_tokens * pool * pool + 127) / 128 * 128;
-    const size_t per = K0 * 4 + E * 4 + 8 + E * 4 + E * 4 + std::max(3 * E, 2 * F) * 4 + F * 4 + E * 4 +
-                       std::max(E, out) * 4 + 3 * E * 2;
-    return enc_weight_bytes(g, {"v.", "mm.input"}, {"v.position_embd.weight"}) + R * per;
+    return weight_bytes(g) + ((size_t)max_tokens * pool * pool + 127) / 128 * 128 * row_bytes(g);
+  }
+  static size_t weight_bytes(const GgufFile& g) {
+    return enc_weight_bytes(g, {"v.", "mm.input"}, {"v.position_embd.weight"});
+  }
+  // (the buffers of reserve() for one patch row)
+  static size_t row_bytes(const GgufFile& g) {
+    const size_t E = g.get_int("clip.vision.embedding_length", 0), F = g.get_int("clip.vision.feed_forward_length", 0);
+    const size_t P = g.get_int("clip.vision.patch_size", 16), out = g.get_int("clip.vision.projection_dim", 0);
+    const size_t K0 = 3 * P * P;
+    return K0 * 4 + E * 4 + 8 + E * 4 + E * 4 + std::max(3 * E, 2 * F) * 4 + F * 4 + E * 4 +
+           std::max(E, out) * 4 + 3 * E * 2;
   }
 
   // Tokens an image of this size becomes, and the resized size (multiples of 48 pixels).
-  int plan(int w, int h, int& W, int& H) const {
+  int plan(int w, int h, int& W, int& H) const override {
     const int unit = patch * pool;
     const int64_t px = (int64_t)unit * unit;
     img::fit_size(w, h, unit, (int64_t)min_tokens * px, (int64_t)max_tokens * px, W, H);
@@ -92,9 +99,10 @@ class VisionGemma4V : public GemmaImageEncoder {
   }
 
   std::vector<float> encode(const ImageRGB& im, int& n_tok) override {
-    load();
     int W, H;
     n_tok = plan(im.w, im.h, W, H);
+    e_.encoder_room(bytes_to_add((W / patch * (H / patch) + 127) / 128 * 128), "image", !loaded_);
+    load();
     const ImageRGB r = img::resize_bicubic(im, W, H);
     const int px = W / patch, py = H / patch, N = px * py, E = n_embd, K0 = 3 * patch * patch;
     if (px > pos_size || py > pos_size) throw std::runtime_error("image too large for the position table");
@@ -278,9 +286,17 @@ class VisionGemma4V : public GemmaImageEncoder {
     c.out_hi = scalar(p + ".output_max", FLT_MAX);
     return c;
   }
+  // what encode() still has to put on the GPU for Mp patch rows
+  size_t bytes_to_add(int Mp) const {
+    const int have = std::max(cap_, cap_tok_);
+    size_t b = Mp > have ? (size_t)(Mp - have) * row_bytes(f_) : 0;
+    if (!loaded_) b += weight_bytes(f_) - (int8() ? enc_q8_saved(f_, {"v.blk.", "mm."}) : 0);
+    return b;
+  }
+  bool int8() const { return e_.q2mm_ && !(getenv("ARC_VIT_F32") && atoi(getenv("ARC_VIT_F32")) != 0); }
   void load() {
     if (loaded_) return;
-    i8_ = e_.q2mm_ && !(getenv("ARC_VIT_F32") && atoi(getenv("ARC_VIT_F32")) != 0);
+    i8_ = int8();
     {  // conv weight [E][3][16][16] = rows of (channel, row, column)
       const GgufTensor& t = f_.get("v.patch_embd.weight");
       patch_w_ = f16(host("v.patch_embd.weight"), (int)t.dims[3], 3 * patch * patch);

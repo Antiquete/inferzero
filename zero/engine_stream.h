@@ -11,8 +11,11 @@
   // manoreken2's 4 Pro B60s, DeepSeek-V4.1-Flash Q8_K_XL: staging 2,295 MiB a GPU; budget 818 / 4 = 204.5, less 10.2
   // (the sums at 8,192 rows) and a margin of 10.2 (5 %): 184.1 in all, 46.0 a GPU, under the 47 that ran (48 failed); the old "in use, read on
   // GPU 0" was 0.0 there and gave 49.1
+  bool pp_shared_ctx() const { return opt.pp_size > 1 && !zrt::D().zctx; }
   uint64_t xram_known_mapped() const {
     const uint64_t chunk = (uint64_t)std::max(opt.chunk > 0 ? opt.chunk : 8192, opt.min_chunk);
+    if (pp_shared_ctx() && !tp_on())
+      return (uint64_t)opt.pp_size * ((xc_ ? xc_->stage_bytes : 0) + (64ull << 20));
     return xram::known_mapped(opt.tp_size, tp_on(), xc_ ? xc_->stage_bytes : 0, chunk, (uint64_t)hp.n_embd);
   }
   void open_experts() {
@@ -76,12 +79,12 @@
       //  automatic size keeps its own margins. A split model: that over its GPUs. A layer split's stage share is the
       //  engine's own (expert_ram_auto), sized from its budget)
       if (!opt.expert_ram_auto) {
-        const int N = tp_on() ? std::max(1, opt.tp_size) : 1;
+        const int N = tp_on() ? std::max(1, opt.tp_size) : std::max(1, opt.pp_size);
         // (less the prompt checkpoints' RAM, every GPU's part: opt.ckpt_gb)
         const uint64_t avail = plat::ram_available(), floor = (2ull << 30) + ckpt_rsv * (uint64_t)N;
         const uint64_t cap = (avail > floor ? avail - floor : 0) / N;
         if (avail > 0 && ram > cap) {
-          if (!tp_on() || opt.tp_rank == 0)
+          if ((!tp_on() || opt.tp_rank == 0) && (opt.pp_size <= 1 || opt.pp_begin <= 0))
             zlog::eprintf("inferzero: --expert-ram-gb / ARC_XRAM_GB %.1f GiB%s asked, %.1f GiB used: the RAM free at "
                           "load (%.1f GiB) less 2 GiB for the system; close programs to free RAM for the asked size "
                           "(#133)\n",
@@ -162,13 +165,18 @@
     //  memory, #100), so a hand-set size past it warns at the size that failed there, 48 GiB a GPU; one GPU: once)
     if (!zrt::integrated() && ram > 0 && !tp_sized) {
       uint64_t nb = 0, nu = 0;
+      const bool pp_shared = pp_shared_ctx();
+      const bool shared_split = tp_on() || pp_shared;
+      const int N_split = tp_on() ? std::max(1, opt.tp_size) : (pp_shared ? opt.pp_size : 1);
       // (a budget read as 0: not known, no cap from it)
-      const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 says the hand-set cap for all)
+      // (a split model: GPU 0 says the hand-set cap for all)
+      const bool say = (!tp_on() || opt.tp_rank == 0) && (opt.pp_size <= 1 || opt.pp_begin <= 0);
       const double asked = ram_gb > 0 ? ram_gb : ram / 1073741824.0;  // (the size given, before the file's size clipped it)
       if (zrt::video_budget(nb, nu, true) && nb > 0) {
         // (one GPU: the budget less what is mapped and the margin; a split: budget / N less what the split maps and the
         //  margin, / N; zero/xram_plan.h room, as the automatic size above)
-        const uint64_t room = xram::room(nb, nu, xram_known_mapped(), opt.tp_size, tp_on()).per_gpu;
+        const xram::Room rm = xram::room(nb, nu, xram_known_mapped(), N_split, shared_split);
+        const uint64_t room = pp_shared && opt.expert_ram_auto ? rm.total : rm.per_gpu;
         char b[200];
         // (an automatic size: the engine's own, or a layer split's stage share (opt.expert_ram_auto); a size the user
         //  set is capped in the branch after this one, with its own line. A stage's share was taken for a hand-set one: no cap, and a warning naming
@@ -190,12 +198,11 @@
                           nb / 1073741824.0, nu / 1073741824.0);
           ram = room;
         }
-      } else if (tp_on() && ram_gb > 0 && !opt.expert_ram_auto) {
+      } else if (shared_split && ram_gb > 0 && !opt.expert_ram_auto) {
         // (Linux, a split model: no budget is known, so a hand-set size keeps the automatic size's caps, 32 GiB a GPU
         //  and 128 in all, until a Linux run measures the limit; the only measured big-tier failure, on Windows, hung
         //  the machine)
-        const int N = std::max(1, opt.tp_size);
-        const uint64_t cap = std::min<uint64_t>(32ull << 30, (128ull << 30) / N);
+        const uint64_t cap = std::min<uint64_t>(32ull << 30, (128ull << 30) / (uint64_t)N_split);
         if (ram > cap) {
           if (say)
             zlog::eprintf("inferzero: --expert-ram-gb / ARC_XRAM_GB %.1f GiB a GPU asked, %.1f GiB used: the cap while the "
@@ -211,9 +218,10 @@
       // refused and the tier stays the size it reached, one line saying so. The tier fills during the run, so a size
       // set too big (by the estimate above, or by hand) costs speed, not a crash: manoreken2's 4 B60s ran out of memory
       // or hung at 204.5-205.5 GiB mapped with the tier at 49.1 GiB a GPU. Linux: no budget known, no guard
-      const int Ng = tp_on() ? std::max(1, opt.tp_size) : 1;
+      const int Ng = tp_on() ? std::max(1, opt.tp_size) : (pp_shared_ctx() ? opt.pp_size : 1);
       auto pinned = std::make_shared<std::atomic<uint64_t>>(0);
-      const int rank = tp_on() ? opt.tp_rank : -1;  // (a split: each GPU's tier stops on its own, its line names it)
+      // (a split: each GPU's tier stops on its own, its line names it)
+      const int rank = tp_on() ? opt.tp_rank : (opt.pp_size > 1 ? zrt::D().index : -1);
       // (the decision itself: zero/xram_plan.h may_take, tested on the host, tests/test_xram_plan.cpp)
       xc_->st.ram_alloc = [zc = xc_->zc, Ng, rank, pinned, said = std::make_shared<std::atomic<bool>>(false)](size_t n) -> char* {
         // (the check and the allocation one step for the whole process: a split's GPUs fill their tiers on threads of
@@ -367,6 +375,13 @@
     xroom_ = room;
     return share;
   }
+  // the expert staging takes the GPU's own memory: an iGPU, whose host USM is its memory; a discrete card's is system
+  // RAM (expert_cache_want). ARC_XSTAGE_VRAM=1 counts it on a discrete card too, as before 2026-12-15 (#131)
+  static bool xstage_vram_env() {
+    static const bool on = getenv("ARC_XSTAGE_VRAM") && atoi(getenv("ARC_XSTAGE_VRAM")) != 0;
+    return on;
+  }
+  bool stage_on_card() const { return zrt::integrated() || xstage_vram_env(); }
   // the expert cache's bytes with what is allocated now (say: its lines on stderr)
   uint64_t expert_cache_want(bool say) {
     const double GiB = 1073741824.0;
@@ -401,9 +416,16 @@
       //  their room: DeepSeek-V4.1 over 4 B60s, 262K, the cache planned to 0.01 GiB of the limit, the engine's memory
       //  then 20.48 -> 20.53 GiB on the first prompt and a launch out of device memory, issue #4, 2026-11-14)
       const uint64_t tp_sums = tp_on() ? (uint64_t)max_chunk * (uint64_t)hp.n_embd * 10 : 0;
-      const uint64_t used = gpu_bytes + xc_->stage_bytes + (uint64_t)(0.1 * GiB) + snapshot_bytes() * std::max(opt.slots, 1) + opt.stream_reserve + tp_sums;
+      // (the expert staging is host USM (xcache.h init: zrt::host_alloc, zeMemAllocHost): the GPU's own memory only
+      //  on an iGPU. On a discrete card it is system RAM, which the RAM tier's plan counts (xram_known_mapped) and
+      //  the card's room does not: until 2026-12-15 it was taken from the cache here too, from October's iGPU-only
+      //  engine. The 122B IQ2_XXS over 4 B50s: 1,224 MiB of staging a card, 4.8 GiB of expert cache in all
+      //  (catduckgnaf, #131). ARC_XSTAGE_VRAM=1: counted on the card as before)
+      const uint64_t stage_dev = stage_on_card() ? xc_->stage_bytes : 0;
+      const uint64_t used = gpu_bytes + stage_dev + (uint64_t)(0.1 * GiB) + snapshot_bytes() * std::max(opt.slots, 1) +
+                            opt.stream_reserve + tp_sums;
       want = limit > used ? limit - used : 0;
-      xroom_ = xc_->stage_bytes + (uint64_t)(0.1 * GiB);  // (the room left beside the cache: the server's memory line)
+      xroom_ = stage_dev + (uint64_t)(0.1 * GiB);  // (the room left beside the cache: the server's memory line)
       // (a discrete card on Windows, 2026-12-07, #125: the cache at most what the WDDM budget leaves now, after what this
       //  process keeps on the card (the model's buffers, the driver's own; the engine's count if larger: a buffer not
       //  yet written may not be resident yet), what is still to come beside the cache, and the driver's slack. Read here,
@@ -454,9 +476,14 @@
       zlog::eprintf("inferzero: cache filled from the SSD: %.2f GB in %.1f s\n", xc_->warm_bytes / 1e9, xc_->warm_ms / 1000);
     }
     zrt::print_memory();
-    zlog::eprintf("inferzero: expert cache %.2f GiB (%.0f %% of %.2f GiB experts, %d slots), staging %.0f MiB, file %s\n",
+    // (where the staging counts: a discrete card's in host memory, beside the cache; ARC_XSTAGE_VRAM=1 on the card's)
+    const char* stage_at = zrt::integrated()  ? ""
+                           : xstage_vram_env() ? " counted on the GPU (ARC_XSTAGE_VRAM=1)"
+                                               : " in host memory";
+    zlog::eprintf("inferzero: expert cache %.2f GiB (%.0f %% of %.2f GiB experts, %d slots), staging %.0f MiB%s, "
+                  "file %s\n",
             xc_->cache_bytes / GiB, 100.0 * xc_->cache_bytes / all, all / GiB, xc_->slots(), xc_->stage_bytes / 1048576.0,
-            xc_->st.path.c_str());
+            stage_at, xc_->st.path.c_str());
     note_load_memory();
     xcache_placement_check();
   }
@@ -1102,15 +1129,16 @@
 
   void load_moe(Layer& L, const std::string& p) {
     const int E = hp.n_embd, NR = hp.router_rows();
-    std::vector<float> v((size_t)NR * E, 0.0f);
+    const size_t nv = (size_t)NR * E;
+    std::vector<float> v(opt.dry ? 0 : nv, 0.0f);
     const GgufTensor& r = f_.get(p + "ffn_gate_inp.weight");
     // (DeepSeek-V4.1: no shared-expert gate, its row stays zero; moe.cl ROUTE_DS sets the gate to 1)
     const GgufTensor* sg = hp.ds41 ? f_.find(p + "ffn_gate_inp_shexp.weight") : &f_.get(p + "ffn_gate_inp_shexp.weight");
     if (r.nelements() != (uint64_t)hp.n_expert * E || (sg && sg->nelements() != (uint64_t)E))
       throw std::runtime_error("unexpected MoE router shape");
-    dequant_row(r.type, r.data, hp.n_expert * E, v.data());
-    if (sg) dequant_row(sg->type, sg->data, E, v.data() + (size_t)hp.n_expert * E);
-    auto q8 = quantize_rows_q8_0(v.data(), NR, E);
+    if (!opt.dry) dequant_row(r.type, r.data, hp.n_expert * E, v.data());
+    if (sg && !opt.dry) dequant_row(sg->type, sg->data, E, v.data() + (size_t)hp.n_expert * E);
+    const HostRows q8 = host_rows(matrix_bytes(GGML_Q8_0, NR, E), [&] { return quantize_rows_q8_0(v.data(), NR, E); });
     // (Flash Next's precise mode: the router and shared-expert gate rows as BF16, as the file has them (exact, half
     //  the bytes of f32), read with f32 inputs: near-tie expert choices stay as the f32 reference makes them)
     // (DeepSeek-V4.1 always: its router is BF16 in the file and computed in f32 by the reference)
@@ -1120,7 +1148,7 @@
     // (Qwen4-35B-A3B: an F32 router (and shared gate) in the file, kept as f32 rows: cut to BF16 they would no longer
     //  be the file's values, and the reference's near-tie expert choices come from those)
     if (hp.hc && (fn_precise() || rt32) && r.type == GGML_F32) {
-      L.router_bf16 = buf(v.size() * sizeof(float), v.data());
+      L.router_bf16 = buf(nv * sizeof(float), v.data());
       L.router_w32 = true;
     } else if ((hp.hc && (fn_precise() || rt32)) || hp.ds41) {  // (BF16 as in the file: v holds exactly those values)
       std::vector<uint16_t> bf(v.size());
@@ -1129,7 +1157,7 @@
         memcpy(&u, &v[i], 4);
         bf[i] = (uint16_t)(u >> 16);
       }
-      L.router_bf16 = buf(bf.size() * 2, bf.data());
+      L.router_bf16 = buf(nv * 2, bf.data());
     }
     const int Fs = hp.n_ff_shexp, NRP = rgu_rows();
     if (tp_sh_split_ && Fs == 0) {
@@ -1142,10 +1170,13 @@
         // router + shared-expert gate + up rows in one Q8_0 buffer: single tokens run one GEMV over all of them
         // (Layer::rgu); the three matrices are sub-buffers of it (stored once; their offsets are 512-byte aligned)
         const size_t rowb = (size_t)E / 32 * 34, sbr = (size_t)E / 256 * raw_padded_sb_bytes(GGML_Q8_0);
-        std::vector<uint8_t> cat((size_t)(NRP + 2 * Fs) * rowb, 0);
-        memcpy(cat.data(), q8.data(), q8.size());
-        memcpy(cat.data() + (size_t)NRP * rowb, tg.data, tg.nbytes);
-        memcpy(cat.data() + (size_t)(NRP + Fs) * rowb, tu.data, tu.nbytes);
+        const HostRows cat = host_rows((size_t)(NRP + 2 * Fs) * rowb, [&] {
+          std::vector<uint8_t> c((size_t)(NRP + 2 * Fs) * rowb, 0);
+          memcpy(c.data(), q8.data(), q8.size());
+          memcpy(c.data() + (size_t)NRP * rowb, tg.data, tg.nbytes);
+          memcpy(c.data() + (size_t)(NRP + Fs) * rowb, tu.data, tu.nbytes);
+          return c;
+        });
         L.rgu.type = GGML_Q8_0;
         L.rgu.N = NRP + 2 * Fs;
         L.rgu.K = E;

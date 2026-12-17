@@ -55,6 +55,7 @@
   //  size_expert_cache. The server's memory line said "left 0.78" for it on Inkling 2 Mini, read as an over-plan of
   //  0.70 GiB; item 3 C, 2026-12-02. 0 without streamed experts or with a cache size asked)
   size_t expert_room_bytes() const { return xroom_; }
+  bool expert_stage_on_card() const { return stage_on_card(); }  // (... whether the staging is part of it)
   // (the resident decoded W8 copy of a dense model's layer matrices, bytes (0: decoded just in time, or a MoE model):
   //  the server's start line says it, the user's rule of 2026-12-02 ("user must be aware of this"), item 3 C)
   double w8_resident_bytes() const { return w8_resident && !hp.moe ? w8_plan_bytes_ : 0.0; }
@@ -100,6 +101,34 @@
     n += qsa_tail_bytes();
     return 2 * (n + (has_mtp ? (size_t)hp.n_embd * 4 : 0));
   }
+  void init_sysman_cap() {
+    if (opt.sysman_cap_override != 0) {
+      sysman_cap_ = opt.sysman_cap_override;
+      sysman_read_ = true;
+      return;
+    }
+    if (opt.pp_size > 1) return;
+#ifndef _WIN32
+    if (zrt::integrated() || tp_on() || !sysman_vram::enabled()) return;
+    std::vector<sysman_vram::Sample> xs(1);
+    xs[0].gpu = 0;
+    xs[0].pci = plan_dev_ ? plan_dev_->pci : "";
+    xs[0].self_bytes = (uint64_t)dev_bytes0_;
+    const ze_device_handle_t zd = plan_dev_ ? plan_dev_->dev : zrt::D().dev;
+    xs[0].ok = ze_sysman_mem(zd, xs[0].free_bytes, xs[0].total_bytes);
+    const sysman_vram::PlanCap c = sysman_vram::pick(xs);
+    sysman_read_ = true;
+    sysman_cap_ = c.available ? c.cap_bytes : UINT64_MAX;
+    uint64_t v = plan_dev_ ? plan_dev_->global_mem : zrt::D().global_mem;
+    static const double cap = getenv("ARC_GPU_MEM_GB") ? atof(getenv("ARC_GPU_MEM_GB")) : 0;
+    if (cap > 0) v = std::min<uint64_t>(v, (uint64_t)(cap * 1073741824.0));
+    static std::atomic<int> dry_said{0};
+    const bool say = !opt.dry || dry_said.exchange(1) == 0;
+    if (!say) return;
+    log_sysman_vram_cap(c, v, false);
+#endif
+  }
+#include "mgpu/tp_sysman.h"  // (a one-time Sysman VRAM ceiling for tensor-split plans)
   uint64_t device_mem() const {
     cl_ulong v = 0;
     clGetDeviceInfo(cl_.device, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof(v), &v, nullptr);
@@ -119,6 +148,9 @@
       }
       return std::min<uint64_t>(v, sysman_cap_);
     }
+#ifndef _WIN32
+    if (sysman_read_ && sysman_cap_ < UINT64_MAX) return std::min<uint64_t>(v, sysman_cap_);
+#endif
     // (a discrete card on Windows: at most what WDDM lets this process keep on it, read once a load; see wddm_room)
     if (wddm_cap_ == 0) {
       uint64_t b = 0, u = 0;
@@ -144,6 +176,44 @@
   static bool wddm_budget(uint64_t& budget, uint64_t& usage, std::string& name) {
     static const bool on = !getenv("ARC_WDDM_BUDGET") || atoi(getenv("ARC_WDDM_BUDGET")) != 0;
     return on && !zrt::integrated() && zrt::video_budget_this(budget, usage, name) && budget > 0;
+  }
+  // The GPU memory free now for this thread's discrete card, as the system tells it: Windows' budget for this process
+  // less what it uses, Sysman's figure on Linux (0 there is taken as not told); false: not told
+  static bool free_now(uint64_t& have) {
+    // (ARC_GPU_FAULT_TEST=noroom, a test: a full card, on any GPU)
+    static const bool full = getenv("ARC_GPU_FAULT_TEST") && std::string(getenv("ARC_GPU_FAULT_TEST")) == "noroom";
+    have = 0;
+    if (full) return true;
+    if (zrt::integrated()) return false;
+    uint64_t all = 0;
+#ifdef _WIN32
+    std::string name;
+    uint64_t use = 0;
+    if (!wddm_budget(all, use, name)) return false;
+    have = all > use ? all - use : 0;
+    return true;
+#else
+    return ze_sysman_mem(zrt::D().dev, have, all) && have > 0;
+#endif
+  }
+  // Before an encoder puts `need` more bytes on this thread's GPU (first: its weights too). Short of room, the expert
+  // cache gives up slots, as it does for a launch out of memory; only if that is not enough it throws, and the server
+  // answers with the message
+  static void encoder_room(size_t need, const char* what, bool first) {
+    if (!need) return;
+    uint64_t have = 0;
+    const bool told = free_now(have);
+    if (first && told)
+      LOG_INF("inferzero: the %s encoder takes %.2f GiB of GPU memory, %.2f GiB are free\n", what, need / 1073741824.0,
+              have / 1073741824.0);
+    else if (first && !zrt::integrated())
+      LOG_INF("inferzero: the %s encoder takes %.2f GiB of GPU memory (the system does not tell how much is free)\n",
+              what, need / 1073741824.0);
+    if (!told) return;
+    for (int i = 0; have < need && i < 8 && zrt::oom_hook && zrt::oom_hook(); ++i)
+      if (!free_now(have)) return;
+    const std::string e = encoder_room_error(need, have, what);
+    if (!e.empty()) throw std::runtime_error(e);
   }
   // (device_mem's WDDM budget, read at its first call: once a load, as an Engine is one load (the server makes a new
   //  one for each model, server_load.h); 0 not read yet, UINT64_MAX none. wddm_name_: the adapter it was read from)
