@@ -282,21 +282,18 @@
     ExpertStore& st = xc_->st;
     if (!st.ram_cap()) return;
     const double GiB = 1073741824.0;
-    const uint64_t all = xc_->all_bytes(), cached = xc_->cache_real_bytes();
     const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 speaks for all, its own figures)
-    // (a layer split's stage, its automatic tier (#219): where its GPU's cache holds every expert of its layers, the
-    //  tier is lowered to none and its offer stays free for the stages after it, engine_pp.h's carry-forward; the
-    //  bytes alone can miss a pool's slots, so they are counted when the bytes say no)
+    // (a layer split's stage, its automatic tier (#219): where every pool has slots for all of its layers' experts,
+    //  the tier is lowered to none so its offer stays free for the stages after it, engine_pp.h's carry-forward. If
+    //  the cache shrinks later for an encoder or on OOM, dropped experts read from the SSD instead of a 1 GiB tier;
+    //  giving the RAM to the next stage is still the better trade)
     if (opt.pp_size > 1 && tier_auto_) {
-      bool all_fit = all <= cached;
-      if (!all_fit) {
-        all_fit = true;
-        for (size_t p = 0; p < xc_->pools.size(); ++p) {
-          int64_t want = 0;
-          for (size_t l = 0; l < xc_->lrec.size() && l < xc_->pool_of.size(); ++l)
-            if (xc_->pool_of[l] == (int)p && xc_->lrec[l]) want += xc_->nloc();
-          if (xc_->pools[p].n < want) { all_fit = false; break; }
-        }
+      bool all_fit = true;
+      for (size_t p = 0; p < xc_->pools.size(); ++p) {
+        int64_t want = 0;
+        for (size_t l = 0; l < xc_->lrec.size() && l < xc_->pool_of.size(); ++l)
+          if (xc_->pool_of[l] == (int)p && xc_->lrec[l]) want += xc_->nloc();
+        if (xc_->pools[p].n < want) { all_fit = false; break; }
       }
       if (all_fit) {
         if (say)
@@ -307,6 +304,7 @@
       }
     }
     if (!st.complement()) return;
+    const uint64_t all = xc_->all_bytes(), cached = xc_->cache_real_bytes();
     uint64_t comp = all > cached ? all - cached : 0;
     if (st.slot()) {  // (the experts left out, at the mean record, each in a slot)
       uint64_t n = 0;
