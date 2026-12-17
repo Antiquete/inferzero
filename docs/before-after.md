@@ -195,6 +195,10 @@ That property is what every speed change is held to:
 
     Qwen4's answer (262 tokens) against f32: KL 0.00014, max 0.015, same top token 262 / 262; on two GPUs, simulated on
     one, KL 0.00042, max 0.082, 262 / 262.
+  - The products on XMX, emulated (`ARC_VIT_XMX=2`), Qwen4 on that page at 266 image tokens: the encoder's rows 0.41 %
+    from today's. The answer (262 tokens) against the f32 model on today's rows: KL 0.00347 off, 0.00319 on, max 0.570
+    and 0.161, same top token 260 / 262 both. The attention form has no such test yet: `vision_testz --compare` runs
+    it on a card.
   - `vision_testz` gave E2B / E4B a picture with attention both ways; they read pictures in order, as `serverz` always
     fed them. It read 56 of the 180 words that way. Answers quoted from it for E4B pictures in older rows (such as
     10-24's) may have this fault; the encoder errors do not.
