@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-18: released as 2026.12.18.01
 
 - **`ARC_XHOST=1` is ignored where the RAM tier cannot hold every expert**, with a line that names the settings it needs.
   Without `ARC_XTIER_COMP=0` it could overwrite an expert kept in RAM and use wrong weights, with model files whose
