@@ -284,6 +284,7 @@ inline bool grf128_asked(const std::string& name, const std::string& o) {
                     gemv_mt = is128("ARC_GEMV_MT_GRF"), h8 = is128("ARC_H8_GRF"), xw = is128("ARC_GEMM_XW_GRF"),
                     x16 = is128("ARC_X16_GRF"), fx = is128("ARC_ATTN_FX_GRF"), dec = is128("ARC_ATTN_DEC_GRF"),
                     rg = is128("ARC_MOE_RG_GRF");
+  if (opt_has(o, "-DKEEP_GRF128")) return true;  // (asked for this one product: ARC_HC_DOWN_GRF=128)
   if (name == "gemm" || name == "gemm_x8") return opt_has(o, "-DMOE_TILES") ? moe : gemm;
   if (name == "gemv" || name == "gemv_v") return gemv;
   if (name == "gemv_mt" || name == "gemv_mt_v") return gemv_mt;
@@ -295,7 +296,7 @@ inline bool grf128_asked(const std::string& name, const std::string& o) {
   return h8 && opt_prefix(o, "-DHB=");  // (h8_grf's kernels: h8.cl's, the rotated decode and norms)
 }
 // The forms measured faster at 128 registers though they spill there: built at 128, they stay (the MoE expert tiles of
-// layouts 8 and 100 on XMX, which only gemm::moe_tiles_spill_ok's cards build at 128, zero/gemm/kind_defaults.h)
+// layouts 8 and 100 on XMX: gemm::moe_tiles_spill_ok's cards, zero/gemm/kind_defaults.h, and any asked for at 128)
 inline bool grf128_measured(const std::string& name, const std::string& o) {
   return name == "gemm" && opt_has(o, "-DMOE_TILES") && opt_has(o, "-DXMX") &&
          (opt_has(o, "-DQTYPE=8") || opt_has(o, "-DQTYPE=100"));

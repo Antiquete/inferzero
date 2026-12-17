@@ -846,7 +846,10 @@ struct XCache {
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     zlog::eprintf("inferzero: RAM tier filled from the SSD: %.2f GB in %.1f s, %zu of the %zu experts the GPU's cache "
                   "does not hold%s (ARC_XTIER_FILL=1)\n", F.bytes / 1e9, s, got.size(), keys.size(),
-                  F.no_room ? "; stopped to leave the system's RAM free" : F.full ? "; the tier is full" : "");
+                  F.no_room   ? "; stopped to leave the system's RAM free"
+                  : F.refused ? "; stopped because no more pinned memory could be allocated"
+                  : F.full    ? "; the tier is full"
+                              : "");
   }
 
   // ---- background fills (ARC_XCPU, zero/cpu/engine_xcpu.h): one token's misses computed by the CPU still enter the

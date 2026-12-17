@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The mixers' down product with 128 registers, a switch to measure on an Arc 140T: `ARC_HC_DOWN_GRF=128`** (off by
+  default; #127). For Qwen4 and Flash Next prompts. An owner's 140T ran this one product 18 % faster that way, about 2 %
+  of a prompt, but the setting they had changed every product and made the whole prompt slower. The answers stay the same.
 - **Faster prompts for mixture-of-experts files with Q8_0, Q4_0, IQ4_NL or Q5_0 experts, a switch to measure:
   `ARC_MOE_GEMM_Q8=1`** (off by default; #122). One layer with such experts sends the whole model's long prompts through
   the slow per-tile kernels today. With the switch each layer takes a fast path.

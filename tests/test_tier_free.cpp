@@ -361,7 +361,7 @@ int main() {
         bytes += st.layers[keys[i] / 8].rec;
         for (size_t j = 0; j < i; ++j) CHECK(got[i].second + B <= got[j].second || got[j].second + B <= got[i].second);
       }
-      if (!threw) CHECK(F.bytes == bytes);
+      if (!threw) CHECK(F.bytes == bytes && !F.refused);
       // (what the records taken leave of the tier is free: a failed batch's came back)
       size_t left = 0;
       while (st.comp_new(B)) ++left;
@@ -370,6 +370,21 @@ int main() {
       CHECK(threw || F.no_room == (batches < 3 && !F.full));
       return got.size();
     };
+    {  // (the second piece refused: full, and said to be refused)
+      ExpertStore st;
+      st.n_expert = 8;
+      st.layers.resize(1);
+      st.layers[0].rec = 400ull << 20;
+      int pieces = 0;
+      st.ram_alloc = [&](size_t) { return pieces++ ? nullptr : fake(0); };
+      st.ram_free = [](char*) {};
+      st.set_ram(8ull << 30);
+      st.set_complement(true);
+      std::vector<std::pair<int, char*>> got;
+      const auto F = st.comp_fill({0, 1, 2, 3}, 4, [](std::vector<ExpertStore::Req>&) {},
+                                  [](uint64_t) { return true; }, got);
+      CHECK(got.size() == 2 && F.full && F.refused && !F.no_room);
+    }
     CHECK(run(20 * B, 99, -1) == 8);
     CHECK(run(5 * B, 99, -1) == 5);
     CHECK(run(20 * B, 1, -1) == 3);

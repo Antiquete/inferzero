@@ -618,7 +618,8 @@ struct ExpertStore {
   // room(bytes) says no before a batch; bytes: the pinned memory the batch may allocate, 0 where the tier's pieces hold
   // it already. got: the experts read, in keys' order, not yet published. A read that throws: its batch's records free
   // again, got keeps the batches before
-  struct TierFill { uint64_t bytes = 0; bool full = false, no_room = false; };
+  // (refused: full because the driver, or Windows' limit, gave no more pinned memory)
+  struct TierFill { uint64_t bytes = 0; bool full = false, no_room = false, refused = false; };
   template <class Read, class Room>
   TierFill comp_fill(const std::vector<int>& keys, size_t batch, Read read_to, Room room,
                      std::vector<std::pair<int, char*>>& got) {
@@ -650,6 +651,8 @@ struct ExpertStore {
       }
       for (const Req& r : reqs) F.bytes += layers[r.layer].rec;
     }
+    std::lock_guard<std::mutex> g(ram_mu_);
+    F.refused = F.full && ram_refused_;
     return F;
   }
   // (what `bytes` more of records may allocate: 0 where the pieces made so far hold them, else a new piece's size)
@@ -738,7 +741,10 @@ struct ExpertStore {
     if (ram_left_ < rec) {  // (pieces of 1 GiB)
       const size_t piece = std::max<size_t>(rec, 1ull << 30);
       char* p = ram_alloc ? ram_alloc(piece) : nullptr;
-      if (!p) { ram_cap_ = ram_used_; return nullptr; }  // (no more pinned memory: the tier stays as it is)
+      if (!p) {  // (no more pinned memory: the tier stays as it is)
+        ram_cap_ = ram_used_, ram_refused_ = true;
+        return nullptr;
+      }
       // (complement mode: the last piece's end too short for this record is free space for a smaller one)
       if (comp_ && ram_left_) comp_free_.put(ram_next_, ram_left_), ram_used_ += ram_left_;
       ram_pieces_.push_back(p);
@@ -758,6 +764,7 @@ struct ExpertStore {
   std::vector<char*> ram_resv_;
   size_t ram_n_ = 0;
   uint64_t ram_cap_ = 0, ram_used_ = 0, ram_left_ = 0;
+  bool ram_refused_ = false;  // (a piece of pinned memory was refused: the tier ends short of its size)
   char* ram_next_ = nullptr;
   std::vector<char*> ram_pieces_;
   mutable std::mutex ram_mu_;
