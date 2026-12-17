@@ -158,7 +158,11 @@
   // shapes): 86-142 TOPS on an A770 and 28-32 on a 140T, where a profile showed these products at 20-38 and ~10.
   // Other logits (H8's rounding): KL against f32. Not the precise mode (two int8 passes), not with ARC_H8 set, a split
   // model or resident weights. xw_init checks the tile bit for bit against gemm.cl on DP4a; a failure turns this off.
-  // ARC_H8_DENSE=2: also on an 8-lane GPU without XMX, the DPAS emulated (tests)
+  // (2026-12-18, C5: on 16-lane XMX too (the B-series, Lunar Lake, Panther Lake), on gemm_xw, the tile of their dense
+  //  models' H8. There these products are on gemm.cl's 16-lane XMX today, 19-22 % of a Pro B60's XMX peak in Inkling
+  //  2's prompt (#121). The same sums and rounding as on 8 lanes, so the same KL)
+  // ARC_H8_DENSE=2: also on an 8-lane GPU without XMX, the DPAS emulated (tests; with ARC_GEMM_XW_LANES=16 the 16-lane
+  //  tile)
   bool h8p_ = false;
   static int h8p_env() {
     static const int e = getenv("ARC_H8_DENSE") ? atoi(getenv("ARC_H8_DENSE")) : 0;
@@ -166,15 +170,16 @@
   }
   // (what plan_weights asks, before the rest is set up: this model and GPU take the switch, so the dense weights are
   //  planned just in time, without their W8 copies)
+  bool h8p_xmx() const { return cl_.xmx || (cl_.sg8 && h8p_env() == 2); }
   bool h8p_gpu() const {
-    return h8p_env() > 0 && (hp.inkling || (hp.hc && !fn_precise())) && cl_.sg8 && (cl_.xmx || h8p_env() == 2) &&
+    return h8p_env() > 0 && (hp.inkling || (hp.hc && !fn_precise())) && h8p_xmx() &&
            opt.tp_size <= 1 && !getenv("ARC_H8") && h8_row();
   }
   bool h8p_wanted() const {
     const int e = h8p_env();
     if (e <= 0) return false;
     const char* no = !hp.hc && !hp.inkling                  ? "for Qwen4 / Flash Next and Inkling 2 only"
-                     : !cl_.sg8 || !(cl_.xmx || e == 2)     ? "for GPUs with 8-lane XMX only (Alchemist, the Arc 140T)"
+                     : !h8p_xmx()                           ? "for GPUs with XMX only"
                      : q2mm_                                ? "not for the precise mode (two int8 passes)"
                      : getenv("ARC_H8") || !h8_row()        ? "not with ARC_H8 or ARC_H8_SB set"
                      : opt.tp_size > 1                      ? "not for a split model"

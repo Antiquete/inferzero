@@ -13,6 +13,11 @@
   2026.12.15.01 and 2026.12.16.01.
 - **The README, the guides and the website are brought up to 2026.12.18.02**, with the owners' newest speeds and a first
   table for Inkling 2.
+- **`ARC_H8_DENSE=1` works on Arc B-series cards, Lunar Lake and Panther Lake too**, a switch to measure, off by default.
+  It runs the larger dense products of Inkling 2's and Qwen4's fast-mode prompts on the XMX tile that the 27B uses there.
+  - It changes the output a little, by the same amount as on Alchemist and the Arc 140T. Inkling 2 stays inside our
+    accuracy limits. Qwen4's fast mode gets slightly less accurate.
+  - No card has timed it with these models yet. Qwen4's default mode, the precise one, does not take it.
 
 ## 2026-12-18: released as 2026.12.18.02
 

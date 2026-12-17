@@ -1220,11 +1220,13 @@
   // ARC_H8_DENSE after xw_init: on where the tile passed its check, else H8 off again (nothing else asked for it)
   void h8p_init() {
     if (!h8p_) return;
-    if (!xw_) h8p_ = h8_ = false;
+    // (16 lanes: not where the GPU's own XMX check failed, or the tile would run with its DPAS emulated)
+    if (!xw_ || (xw_emu_ && h8p_env() != 2)) h8p_ = h8_ = xw_ = false;
     if (!first_for_device("h8p")) return;
     if (xw_)
-      LOG_INF("inferzero: the larger dense prompt GEMMs in H8 on 8-lane XMX%s, chunks of %d+ tokens (ARC_H8_DENSE)\n",
-              xw_emu_ ? " (DPAS emulated: tests)" : "", p140_min(false));
+      LOG_INF("inferzero: the larger dense prompt GEMMs in H8 on %d-lane XMX%s, chunks of %d+ tokens "
+              "(ARC_H8_DENSE)\n",
+              xw_lanes(), xw_emu_ ? " (DPAS emulated: tests)" : "", p140_min(false));
     else
       LOG_WRN("inferzero: ARC_H8_DENSE: the XMX tile is not used on this GPU (above): the prompt GEMMs as before\n");
   }
