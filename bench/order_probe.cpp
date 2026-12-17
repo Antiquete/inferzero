@@ -49,7 +49,8 @@ int main(int argc, char** argv) {
   if (N < 1 || W < 1) {  // (--help, or a word where a number goes)
     const bool help = argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"));
     fprintf(help ? stdout : stderr, "usage: order_probe [launches=2000] [work-groups a launch=1]\n"
-            "Tests whether small launches may run side by side on the GPU, and whether that is faster. No model needed.\n"
+            "Tests whether small launches may run side by side on the GPU, and whether that is faster.\n"
+            "No model needed.\n"
             "It takes the first Intel GPU; ZE_AFFINITY_MASK=N takes another.\n");
     return help ? 0 : 1;
   }
