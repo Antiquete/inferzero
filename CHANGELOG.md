@@ -18,6 +18,7 @@
   - It changes the output a little, by the same amount as on Alchemist and the Arc 140T. Inkling 2 stays inside our
     accuracy limits. Qwen4's fast mode gets slightly less accurate.
   - No card has timed it with these models yet. Qwen4's default mode, the precise one, does not take it.
+- **`order_probe --help` shows how to run it.** It took any word as 0 launches and stopped with a Level Zero error.
 
 ## 2026-12-18: released as 2026.12.18.02
 
