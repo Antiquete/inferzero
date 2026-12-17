@@ -613,6 +613,50 @@ struct ExpertStore {
     give_back(layers[l].rec, p);
     return false;
   }
+  // Complement mode's fill at load (ARC_XTIER_FILL, #133): the experts `keys` (layer * n_expert + expert, the ones
+  // worth most first) read into records of their own, `batch` at a time, until one gets no record (the tier is full) or
+  // room(bytes) says no before a batch; bytes: the pinned memory the batch may allocate, 0 where the tier's pieces hold
+  // it already. got: the experts read, in keys' order, not yet published. A read that throws: its batch's records free
+  // again, got keeps the batches before
+  struct TierFill { uint64_t bytes = 0; bool full = false, no_room = false; };
+  template <class Read, class Room>
+  TierFill comp_fill(const std::vector<int>& keys, size_t batch, Read read_to, Room room,
+                     std::vector<std::pair<int, char*>>& got) {
+    TierFill F;
+    for (size_t b0 = 0; b0 < keys.size() && !F.full && !F.no_room; b0 += batch) {
+      const size_t b1 = std::min(keys.size(), b0 + batch);
+      uint64_t need = 0;
+      for (size_t i = b0; i < b1; ++i) need += tier_bytes(layers[keys[i] / n_expert].rec);
+      if (!room(comp_piece_for(need))) { F.no_room = true; break; }
+      std::vector<Req> reqs;
+      for (size_t i = b0; i < b1 && !F.full; ++i) {
+        const int l = keys[i] / n_expert, e = keys[i] % n_expert;
+        if (char* p = comp_new(layers[l].rec)) reqs.push_back({l, e, p});
+        else F.full = true;
+      }
+      if (reqs.empty()) break;
+      const size_t g0 = got.size();
+      for (const Req& r : reqs) got.push_back({r.layer * n_expert + r.expert, (char*)r.dst});
+      // (in file order: the SSD reads neighbours together)
+      std::sort(reqs.begin(), reqs.end(), [](const Req& a, const Req& b) {
+        return a.layer != b.layer ? a.layer < b.layer : a.expert < b.expert;
+      });
+      try {
+        read_to(reqs);
+      } catch (...) {
+        for (size_t i = g0; i < got.size(); ++i) give_back(layers[got[i].first / n_expert].rec, got[i].second);
+        got.resize(g0);
+        throw;
+      }
+      for (const Req& r : reqs) F.bytes += layers[r.layer].rec;
+    }
+    return F;
+  }
+  // (what `bytes` more of records may allocate: 0 where the pieces made so far hold them, else a new piece's size)
+  uint64_t comp_piece_for(uint64_t bytes) const {
+    std::lock_guard<std::mutex> g(ram_mu_);
+    return bytes <= ram_left_ ? 0 : std::max<uint64_t>(bytes, 1ull << 30);
+  }
   std::atomic<uint64_t> comp_demoted{0}, comp_lost{0}, comp_reused{0}, comp_evicted{0}, comp_scan{0};
   // (issue #133: the most tier bytes at once in records copied into but not yet published, or freed but not yet
   //  given back (ensure's chain until its copies ran, a deep prefetch's demotions until join): room not in the tier)

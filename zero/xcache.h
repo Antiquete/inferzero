@@ -797,6 +797,56 @@ struct XCache {
     }
     loadp::step(what, fill, fill);
     warm_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (tier_fill_on() && comp() && st.ram_capacity() > 0) warm_tier(want);
+  }
+  // ARC_XTIER_FILL=1 (2026-12-18, #133; off until an owner measures it): complement mode's tier filled at load with the
+  // experts no slot took. Without it the tier starts empty and gets only what the cache drops, so the first requests
+  // read those experts from the SSD, one miss at a time.
+  // want: the saved state's lists (the last run's cached experts, the most recent first): its experts without a slot
+  // now come first, then the first of every layer. Published with the first of them last, so tier_evict takes it last.
+  // tier_floor: the RAM left free, read again before each batch that needs a new piece of pinned memory
+  static bool tier_fill_on() {
+    static const bool on = getenv("ARC_XTIER_FILL") && atoi(getenv("ARC_XTIER_FILL")) != 0;
+    return on;
+  }
+  uint64_t tier_floor = 4ull << 30;
+  void warm_tier(const std::vector<std::vector<int>>& want) {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<uint8_t> have((size_t)NL * NE, 0);
+    std::vector<int> keys;
+    auto add = [&](int k) {
+      if (k < 0 || k >= NL * NE || have[k] || !mine(k % NE) || pool_of[k / NE] < 0) return;
+      if (where[k] >= 0 || st.ram_src(k / NE, k % NE)) return;
+      keys.push_back(k), have[k] = 1;
+    };
+    for (size_t i = 0, more = 1; more; ++i) {  // (the lists side by side: each is a pool's own order)
+      more = 0;
+      for (const auto& w : want)
+        if (i < w.size()) add(w[i]), more = 1;
+    }
+    for (int e = lo_; e < hi_; ++e)
+      for (int l = 0; l < NL; ++l) add(l * NE + e);
+    if (keys.empty()) return;
+    const char* what = "filling the RAM tier from the SSD";
+    double all = 0, done = 0;
+    for (int k : keys) all += (double)st.layers[k / NE].rec;
+    all = std::min(all, (double)st.ram_capacity());
+    loadp::step(what, 0, all);
+    std::vector<std::pair<int, char*>> got;
+    const ExpertStore::TierFill F = st.comp_fill(
+        keys, (size_t)S,
+        [&](std::vector<ExpertStore::Req>& reqs) {
+          st.read(reqs, 0, false, false);
+          for (const auto& r : reqs) done += (double)st.layers[r.layer].rec;
+          loadp::step(what, std::min(done, all), all);
+        },
+        [&](uint64_t piece) { return piece == 0 || plat::ram_available() >= tier_floor + piece; }, got);
+    for (size_t i = got.size(); i-- > 0;) tier_publish(got[i].first / NE, got[i].first % NE, got[i].second);
+    loadp::step(what, all, all);
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    zlog::eprintf("inferzero: RAM tier filled from the SSD: %.2f GB in %.1f s, %zu of the %zu experts the GPU's cache "
+                  "does not hold%s (ARC_XTIER_FILL=1)\n", F.bytes / 1e9, s, got.size(), keys.size(),
+                  F.no_room ? "; stopped to leave the system's RAM free" : F.full ? "; the tier is full" : "");
   }
 
   // ---- background fills (ARC_XCPU, zero/cpu/engine_xcpu.h): one token's misses computed by the CPU still enter the

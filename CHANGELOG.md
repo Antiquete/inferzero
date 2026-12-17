@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The RAM tier filled while the model loads, a switch to measure: `ARC_XTIER_FILL=1`** (off by default; #133). On a
+  discrete card that cannot hold every expert, the RAM set aside for the rest starts empty today, so the first requests
+  read those experts from the SSD. With the switch the load reads them into RAM, and a line says how much and how long.
+  It stops where less than 4 GiB of RAM would stay free. The load takes longer by that read. Not run on a card yet.
+
 ## 2026-12-18: released as 2026.12.18.01
 
 - **`ARC_XHOST=1` is ignored where the RAM tier cannot hold every expert**, with a line that names the settings it needs.
