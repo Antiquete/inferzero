@@ -223,6 +223,7 @@ Unit "the RAM tier's room and its runtime guard (PR #100's numbers)" .\bin\test_
 Unit "the hang marker's probe decision (#114: Linux discrete cards only)" .\bin\test_hang_probe.exe @() "ALL OK"
 Unit "a split's GPU order from the host links: ranking and cache (#113)" .\bin\test_gpu_order.exe @() "ALL OK"
 Unit "an iGPU's share: the total and available RAM caps (#127)" .\bin\test_igpu_share.exe @() "ALL OK"
+Unit "the steps of a token that wait for each other" .\bin\test_dep_steps.exe @() "ALL OK"
 Unit "the memory check before an image or audio encoder is loaded" .\bin\test_encoder_room.exe @() "ALL OK"
 $env:ARC_GPU_WAIT_S = "0"
 Unit "ARC_GPU_WAIT_S=0 switches the driver watcher off" .\bin\test_encoder_room.exe @("0") "ALL OK"

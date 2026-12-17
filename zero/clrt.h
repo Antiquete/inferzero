@@ -8,6 +8,7 @@
 #include "../src/kcache.h"
 #include "../src/gpu_order.h"
 #include "ze_min.h"
+#include "../src/dep_steps.h"  // (ARC_LAUNCH_STATS=2: the steps that wait for each other)
 #include "io_beat.h"  // (g_kernel_builds: a program build counted as a split model's sign of life, ClRt::build)
 #include "../src/load_progress.h"  // (kernel_compiled: the warm-up's count)
 #include "gemm/kind.h"  // (gemm::kind_of: ARC_GRF=256 ignored on Xe-LP, zrt::grf_xe_lp)
@@ -88,6 +89,8 @@ struct ZKernel {
   // (the rebuild on spill, zrt::spill_rebuild_on: k is the kernel built again at 256 registers because its 128 build
   //  spilled with this driver, alt that 128 build; the same failsafe as ARC_GRF's (grf_ovr 256, grf_max), said as such)
   bool spill_rb = false;
+  dep::Args dep;                    // (ARC_LAUNCH_STATS=2: its buffers and the ones it writes,
+  std::vector<uint64_t> dep_bytes;  //  and the bytes of the buffer each argument has now)
 };
 // indirect: built with -DXCACHE (see kernel()); bin_bytes: the native binary's size (bench/xw_peak --all: the code a
 // variant compiles to, a measure of its instructions). src / grf_alt: ARC_GRF's per-kernel list only (the source kept to
@@ -107,6 +110,7 @@ struct ZProg {
   // (the rebuild on spill: the source of a program built at 128, kept to build it again at 256 if one of its kernels
   //  spills; one copy per distinct source, shared by its programs, ClRt::src_keep)
   std::shared_ptr<const std::string> src_keep;
+  std::map<std::string, dep::Args> dep;  // (ARC_LAUNCH_STATS=2: its kernels' buffers, from the binary)
   ZProg* narrow = nullptr;  // (its narrower form's build, zrt::narrow_form, made by ClRt::spill_rebuild)
 };
 typedef ZMem* cl_mem;
@@ -692,6 +696,8 @@ inline WhyRow& why_row(const char* w) {
   return why_rows[why_max - 1];
 }
 // the immediate list is cut here: the kernels since the last cut end a segment
+inline bool dep_on();
+inline thread_local dep::Steps dep_steps;  // (this thread's launches, ARC_LAUNCH_STATS=2)
 inline void cut_note(Dev& d) {
   if (!launch_stats_on() || !d.ls_k.exchange(0, std::memory_order_relaxed)) return;
   why_row(why_cur).cuts.fetch_add(1, std::memory_order_relaxed);
@@ -779,8 +785,14 @@ struct LaunchGroup {
   LaunchGroup(const LaunchGroup&) = delete;
   LaunchGroup& operator=(const LaunchGroup&) = delete;
 };
-// d's immediate list, for a command that is not a kernel: what was recorded goes first
-inline ze_command_list_handle_t imm(Dev& d) { cut_note(d); flush(d); order_barrier(d, false); return d.cl; }
+// d's immediate list, for a command that is not a kernel: what was recorded goes first (waits: only to wait on it)
+inline ze_command_list_handle_t imm(Dev& d, bool waits = false) {
+  if (dep_on()) waits ? dep_steps.wait() : dep_steps.command();
+  cut_note(d);
+  flush(d);
+  order_barrier(d, false);
+  return d.cl;
+}
 // (the same for a kernel: no cut)
 inline ze_command_list_handle_t imm_k(Dev& d) { flush(d); order_barrier(d, true); return d.cl; }
 inline ze_command_list_handle_t imm() { return imm(D()); }
@@ -940,6 +952,7 @@ inline void marks_for(Dev& d, std::function<void(int64_t)> fn) {
 inline void sync() {
   Dev& d = D();
   if (launch_stats_on()) ++sync_n;
+  if (dep_on()) dep_steps.wait();
   cut_note(d);
   if (d.rec) {
     flush(d);
@@ -1896,7 +1909,7 @@ inline cl_int clReleaseMemObject(cl_mem m, const std::source_location at = std::
     // (its result ignored as before: a split model frees its shards after a fault, engine_tp.h. With ARC_GPU_WAIT_S
     //  set, a free that waits past it is a hang too: audit 2026-11-23)
     const uint64_t lim = zrt::wait_limit_ns();
-    if (zeCommandListHostSynchronize(zrt::imm(d), lim) == ZE_RESULT_NOT_READY && lim != UINT64_MAX)
+    if (zeCommandListHostSynchronize(zrt::imm(d, true), lim) == ZE_RESULT_NOT_READY && lim != UINT64_MAX)
       gpufail::gpu_fatal(gpufail::Hang, "GPU " + std::to_string(d.index) + ": the work before a buffer's free did not finish within " +
                                             std::to_string(lim / 1000000000ull) + " s (ARC_GPU_WAIT_S)");
     zrt::mem_free_n(zrt::ctx_of(d), m->ptr, at, m->size);  // (named by clReleaseMemObject's caller)
@@ -1911,6 +1924,22 @@ inline cl_int clReleaseMemObject(cl_mem m, const std::source_location at = std::
 namespace zrt {
 inline const bool launch_stats = (getenv("ARC_LAUNCH_STATS") && atoi(getenv("ARC_LAUNCH_STATS")) != 0);
 inline bool launch_stats_on() { return launch_stats; }
+// (=2: the dependent steps counted too, src/dep_steps.h. Apart, as it costs host time, which =1 measures)
+inline const bool dep_stats = launch_stats && std::atoi(getenv("ARC_LAUNCH_STATS")) >= 2;
+inline bool dep_on() { return dep_stats; }
+inline void dep_launch(const ZKernel* k) {
+  static thread_local std::vector<dep::Use> uses;
+  uses.clear();
+  for (size_t i = 0; i < k->args.size() && i < 64; ++i) {
+    if (!(k->dep.global >> i & 1) || !k->args[i].set || k->args[i].sz != sizeof(uint64_t)) continue;
+    uint64_t p = 0;
+    memcpy(&p, k->args[i].v, sizeof p);
+    const uint64_t n = i < k->dep_bytes.size() ? std::max<uint64_t>(k->dep_bytes[i], 1) : 1;
+    if (p) uses.push_back({p, n, (k->dep.written >> i & 1) != 0});
+  }
+  if (uses.empty()) dep_steps.command();  // (nothing known of its buffers: a step of its own)
+  else dep_steps.launch(uses);
+}
 inline std::atomic<uint64_t> launch_n{0}, launch_ns{0}, setarg_ns{0};
 struct LaunchTimer {
   std::atomic<uint64_t>& acc;
@@ -2072,6 +2101,10 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
                                  "load without the model's matrices, EngineOptions::no_weights)");
       p = m->ptr;
       v = &p;
+      if (zrt::dep_stats) {  // (before the cache below: a buffer and a part at its start have one address)
+        if (k->dep_bytes.size() <= i) k->dep_bytes.resize(i + 1);
+        k->dep_bytes[i] = m->size;
+      }
     }
   }
   // (ARC_ARG_CACHE=0: every argument set at every launch, as before. Not the cause of 2026-11-04's lost devices: the
@@ -2081,7 +2114,8 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
   const uint32_t gen = zrt::mem_gen.load(std::memory_order_relaxed);  // (read before the set: a free meanwhile counts)
   // (the values are kept with the cache on, and with ARC_ZE_WATCH for its launch ring, where they are only recorded)
   // (local memory, v null: set each time)
-  if ((cache || zrt::watch_ms > 0 || zrt::group_check()) && v && sz <= sizeof(ZKernel::Arg::v) && i < 64) {
+  const bool keep = cache || zrt::watch_ms > 0 || zrt::group_check() || zrt::dep_stats;
+  if (keep && v && sz <= sizeof(ZKernel::Arg::v) && i < 64) {
     if (k->args.size() <= i) k->args.resize(i + 1);
     a = &k->args[i];
     if (cache && a->set && a->sz == sz && a->gen == gen && memcmp(a->v, v, sz) == 0) return CL_SUCCESS;
@@ -2198,6 +2232,7 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
   if (zrt::launch_dry.load(std::memory_order_relaxed)) return CL_SUCCESS;  // (runz --spill-dry: made, not run)
   if (zrt::launch_stats) zrt::D().ls_k.fetch_add(1, std::memory_order_relaxed);  // (a segment has a kernel: the next cut ends it)
   zrt::last_k = k;
+  if (zrt::dep_stats) zrt::dep_launch(k);
   gpufail::last_kernel.store(k->name.c_str(), std::memory_order_relaxed);  // (the failsafe's messages)
   for (int d = 0; d < 3; ++d) zrt::last_gs[d] = gs[d], zrt::last_ls[d] = ls[d];
   if (zrt::grp_chk && zrt::grouping()) zrt::group_launch(k);  // (ARC_ZE_GROUP_CHECK)
@@ -2979,6 +3014,7 @@ struct ClRt {
                         big_grf ? "-ze-opt-large-register-file" : "", nullptr};
     ZProg* p = new ZProg{};
     p->bin_bytes = bin.size();
+    if (zrt::dep_stats) p->dep = dep::read_args({(const char*)bin.data(), bin.size()});
     p->indirect = opts.find("-DXCACHE") != std::string::npos;
     p->opts = opts;
     if (!grf.by_name.empty()) p->src = src;  // (ARC_GRF's per-kernel list: built again at the other register file)
@@ -3146,6 +3182,7 @@ struct ClRt {
     ZKernel* k = new ZKernel{};
     k->name = name;
     k->opts = prog->opts;
+    if (const auto it = prog->dep.find(name); it != prog->dep.end()) k->dep = it->second;
     ze_kernel_desc_t kd{ZE_STYPE_KERNEL_DESC, nullptr, 0, name};
     const ze_result_t r = zeKernelCreate(prog->m, &kd, &k->k);
     if (r != ZE_RESULT_SUCCESS) {
