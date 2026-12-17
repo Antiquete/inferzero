@@ -127,10 +127,21 @@ That property is what every speed change is held to:
     | code, chunks of 256, the last of 251 rows | 251 | 0.00624 | 0.00583 | 0.063 | 0.117 | 97.9 % -> 97.9 % |
 
     The last row scores positions 1,280-1,530, past the 1,024-key window, where the windowed layers' ring of 1,280 keys
-    has wrapped. Its 97.9 % is 235 of 240 in both forms. The same run after another prompt of 1,500 tokens in the same process gives the same numbers: old keys in the slots do not reach the result.
+    has wrapped. Its 97.9 % is 235 of 240 in both forms. The same run after another prompt
+    of 1,500 tokens in the same process gives the same numbers: old keys in the slots do not reach the result.
   - The start check runs for each kind of layer (a window, every key): 1.8e-4 to 2.5e-4 of the output range, limit 5e-2.
   - Switch off: the logits bit for bit those of the build before.
   - Memory: 34 KB a layer for the bias, only with the switch. Speed: no card has timed it in the engine yet.
+  - The kernels alone, `pp_kit iattn` on 2026.12.17.01 (#121, #122, #123), GPU ms a layer of 4,096 rows, the engine's
+    `ink_attn_pt` at 128 registers against the XMX forms at 256. The engine's switch takes the 2D reads. Every check ok:
+
+    | Card | Window of 1,024: today | 2D reads | packed | Every key at 16K: today | 2D reads | packed |
+    |---|---:|---:|---:|---:|---:|---:|
+    | B580, Linux | 12.9 | 2.04 | 2.03 | 148 | 29.1 | 23.0 |
+    | B580, Windows | 12.65 | - | 2.01 | 148.8 | - | 23.1 |
+    | Pro B60 | 15.3 | 2.36 | 2.30 | 171 | 32.6 | 26.7 |
+    | Pro B70, Windows | 8.19 | 1.37 | 1.34 | 96.1 | 17.4 | 14.3 |
+    | Pro B70, Linux (two cards) | 8.46 / 8.42 | 1.42 / 1.39 | 1.46 / 1.44 | 109.3 / 109.5 | 18.9 / 18.9 | 16.0 / 16.1 |
 - **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
   #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
   Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:
