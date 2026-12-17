@@ -153,7 +153,7 @@ __kernel void ink_attn_x8(__global const float* q, __global const float* r, __gl
     }
     ra = vload8(0, x), sk = vload8(0, s);
   }
-  float8 o[IA8_VG], mx = (float8)(0.0f), z0 = (float8)(1.0f), l = (float8)(0.0f);  // (the zero sink logit: m 0, z 1)
+  float8 o[IA8_VG], mx = (float8)(0.0f), z0 = (float8)(1.0f);  // (the zero sink logit: m 0, z 1)
 #pragma unroll
   for (int g = 0; g < IA8_VG; ++g) o[g] = (float8)(0.0f);
   float8 bp = (float8)(0.0f);  // (the bias scores of the 8 distances before the span's)
@@ -203,39 +203,38 @@ __kernel void ink_attn_x8(__global const float* q, __global const float* r, __gl
       for (int p = 0; p < 8; ++p) w[p] = intel_sub_group_block_read(bt + p * ldb + x0 - 8);
       bp = tile_f16_sg8(ra, as_int8(vload8(0, w)), (float8)(0.0f));
     }
-    float8 s0 = -sk, s1 = -sk;
+    // (one half's scores, bias and mask, then the other's: fewer values live at once)
+    const bool part = ub + 15 > pos || ub < pos + 8 - win;  // (a span some row sees a part of)
+    float8 sc[2];
 #pragma unroll
-    for (int g = 0; g < IA8_KG; ++g) {
-      s0 = tile_f16_sg8(qa[g], IA8_B(b + 128 * g), s0);
-      s1 = tile_f16_sg8(qa[g], IA8_B(b + 128 * g + 64), s1);
-    }
-    if (x0 > 0) {  // (else every distance is past the bias's, and bp is zero)
-      uint w0[8], w1[8];
+    for (int e = 0; e < 2; ++e) {
+      float8 x = -sk;
 #pragma unroll
-      for (int p = 0; p < 8; ++p) {
-        const uint2 w = intel_sub_group_block_read2(bt + p * ldb + x0);
-        w0[p] = w.s0, w1[p] = w.s1;
+      for (int g = 0; g < IA8_KG; ++g) x = tile_f16_sg8(qa[g], IA8_B(b + 128 * g + 64 * e), x);
+      if (x0 > 0) {  // (else every distance is past the bias's, and bp is zero)
+        uint w[8];
+#pragma unroll
+        for (int p = 0; p < 8; ++p) w[p] = intel_sub_group_block_read(bt + p * ldb + x0 + 8 * e);
+        const float8 c = tile_f16_sg8(ra, as_int8(vload8(0, w)), (float8)(0.0f));
+        x += ia8_shift(bp, c);
+        bp = c;
       }
-      const float8 c0 = tile_f16_sg8(ra, as_int8(vload8(0, w0)), (float8)(0.0f));
-      const float8 c1 = tile_f16_sg8(ra, as_int8(vload8(0, w1)), (float8)(0.0f));
-      s0 += ia8_shift(bp, c0), s1 += ia8_shift(c0, c1);
-      bp = c1;
-    }
-    if (ub + 15 > pos || ub < pos + 8 - win) {  // (a span some row sees a part of)
-      const int8 d0 = (int8)(pos - ub - lane) + (int8)(0, 1, 2, 3, 4, 5, 6, 7), d1 = d0 - 8;
-      s0 = select((float8)(-INFINITY), s0, d0 >= 0 && d0 < win);
-      s1 = select((float8)(-INFINITY), s1, d1 >= 0 && d1 < win);
+      if (part) {
+        const int8 d = (int8)(pos - ub - 8 * e - lane) + (int8)(0, 1, 2, 3, 4, 5, 6, 7);
+        x = select((float8)(-INFINITY), x, d >= 0 && d < win);
+      }
+      sc[e] = x;
     }
     // the softmax's step; what the running maximum grew by is folded into the sums, only where some row's grew
-    const float8 mn = fmax(mx, ia8_max8(fmax(s0, s1)));
+    const float8 mn = fmax(mx, ia8_max8(fmax(sc[0], sc[1])));
     if (sub_group_any(any(mn > mx))) {
       const float8 corr = native_exp(mx - mn);
-      mx = mn, z0 *= corr, l *= corr;
+      mx = mn, z0 *= corr;
 #pragma unroll
       for (int g = 0; g < IA8_VG; ++g) o[g] *= corr;
     }
-    const float8 p0 = native_exp(s0 - mx), p1 = native_exp(s1 - mx);
-    l += p0 + p1;
+    const float8 p0 = native_exp(sc[0] - mx), p1 = native_exp(sc[1] - mx);
+    z0 += ia8_sum8(p0 + p1);
     const int8 pa = as_int8(convert_uint8(as_ushort8(convert_half8_rte(p0))) |
                             convert_uint8(as_ushort8(convert_half8_rte(p1))) << 16);
 #pragma unroll
@@ -250,7 +249,7 @@ __kernel void ink_attn_x8(__global const float* q, __global const float* r, __gl
   }
   if (!works) return;  // (no barrier below)
 #endif
-  const float8 iz = 1.0f / (z0 + ia8_sum8(l));
+  const float8 iz = 1.0f / z0;
 #pragma unroll
   for (int g = 0; g < IA8_VG; ++g) {
     float x[8];
