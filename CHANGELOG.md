@@ -5,6 +5,17 @@
 - **`pp_kit iattn` runs on Alchemist (A770, A750, A580) and the Arc 140T too.** It times a new form of Inkling 2's
   prompt attention for GPUs whose XMX takes 8 lanes, `ink_attn_x8`, against the engine's. A work-group loads each span of keys
   once into local memory, and all its rows read it there. The engine does not use it yet: the owners' timings decide.
+- **`pp_kit vit` times the encoders' product in other work-groups** (32 x 4, 64 x 2), with its weights by 2D block reads
+  (16-lane XMX), and with rows that fit the L1 cache, to find what holds it back. Nothing in the engine changes.
+- **The encoders' XMX switches take the forms that measured fastest** (both still off by default):
+  - `ARC_VIT_ATTN_XMX=1` on the B-series: 256 registers for Qwen's image encoders (heads of 72), 128 as before for heads
+    of 64, but 256 on the Pro B50. On the Arc 140T and the A770 this switch is slower than leaving it off.
+  - `ARC_VIT_XMX=1`: the weights stay in their plain order on every card.
+- **`vision_testz --compare` measures the encoder's XMX forms in one run**: each form's time a picture, how far its
+  output is from today's, and the KL and the top token of the model's answer. `bench/small-text.png` is a page to try.
+  - `--ask "words"` sets the request and `--steps N` the length of the answer.
+- **`vision_testz` shows Gemma 4 E2B / E4B a picture as the server does.** It fed these two models pictures with the
+  wrong attention, so its answers were worse than the server's. The server was right.
 
 ## 2026-12-17: released as 2026.12.17.01
 

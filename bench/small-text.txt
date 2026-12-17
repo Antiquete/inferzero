@@ -1,0 +1,6 @@
+Harbour pump station 7, service notes
+The second pump was opened on 14 March. Its outer seal had worn down to 3.6 mm, and the shaft showed a thin groove near the lower bearing. Both parts were replaced the same morning, and the housing was cleaned with warm water before it was closed again.
+Pressure at the inlet rose from 2.15 bar to 2.48 bar after the repair. The flow meter on line B still reads about four per cent low; a new sensor, part KX-4471, is on order and should arrive in week 19.
+Spare parts in the green cabinet: eleven gaskets of 80 mm, six of 125 mm, two drive belts, one fuse box cover, and a tin of grey paint. The cabinet key hangs behind the notice board, next to the torch.
+Night shift: read gauge C every two hours and write the value in the blue book. If it falls under 1.90 bar, close valve 12 first, then valve 9, wait five minutes, and call the duty engineer on extension 3068.
+Next inspection: 27 August, 08:45

@@ -16,7 +16,6 @@
 #include "../src/igpu_share.h"  // (an integrated GPU's share of the RAM, the arithmetic: Engine::igpu_share)
 #include "../src/sysman_vram.h"  // (cross-process free VRAM ceiling on Linux discrete cards)
 #include "cpu/cpu_experts.h"  // (CPU dot products for expert rows in their GGUF blocks, ARC_XCPU: zero/cpu/engine_xcpu.h)
-#include "gemm/pack_f16.h"
 #include "gemm/catalog.h"  // (the shared GEMM layer's types and per-GPU-kind catalogs, zero/gemm/: Phase 1)
 #include "hc_rows.h"  // (the HC mixer rows' form on the GPU: engine_load.h hc_mixer_weight)
 #include "xram_plan.h"  // (the RAM tier's room and its runtime guard, pure functions: engine_stream.h, tests/test_xram_plan.cpp)
@@ -224,6 +223,14 @@ class Engine {
   // the rotary position by max(gw, gh) instead of gw * gh); kept by the caller with the conversation
   int rope_shift = 0;
   bool profile = false, w8_resident = false, has_mtp = false;
+  // the encoders' XMX forms set by a caller between runs (vision_testz --compare), over ARC_VIT_XMX (bit 0) and
+  // ARC_VIT_ATTN_XMX (bit 1); -1: as the switches say. vit_forms_here: the ones this GPU can run
+  int vit_forms = -1;
+  int vit_forms_here() {
+    const int was = std::exchange(vit_forms, 3), can = (vit_xmx_mode() ? 1 : 0) | (vit_attn_xmx_mode() ? 2 : 0);
+    vit_forms = was;
+    return can;
+  }
   // w8_jit_chunked: ARC_W8_RESIDENT=0 on a streamed MoE model (zero/engine_setup.h plan_weights): the dense
   // matrices' W8 copies are decoded just in time and the expert cache takes their room, but the prompt runs as with
   // resident weights: in chunks of max_chunk with its checkpoints (tools/server_chat.h feed_tokens and the checkpoint

@@ -161,6 +161,59 @@ That property is what every speed change is held to:
   `ARC_INK_ATTN_QB` (query blocks)** (`zero/kernels/ops_inkling.cl`, `zero/engine_inkling.h`). Both were slower than the
   default on the laptop and missed the 98 % same-token limit at one length each (2026-12-01, below). Nothing else
   changes.
+- **2026-12-16, the encoders' XMX forms chosen from owners' timings** (`zero/gemm/strategies/vit_attn.h`,
+  `zero/gemm/strategies/f16.h`, `zero/kernels/vit_x.cl`; `ARC_VIT_XMX=1`, `ARC_VIT_ATTN_XMX=1`, both opt-in):
+  - Measured on 2026.12.16.06, before this change: a B580 (#123), a 140T (#127), a Pro B60 (#121), an A770 (#125). The
+    image encoder, ms a picture (the B580 and the 140T with Qwen4):
+
+    | Card, picture | today | products on XMX | attention on XMX | both |
+    |---|---:|---:|---:|---:|
+    | B580, 1,457 tokens | 998.6 / 997.8 | 646.5 | 846.5 | 501.3 |
+    | B60, 1,980 tokens | 1,710 | 1,150 | 1,310 | 753 |
+    | A770, 1,980 tokens | 1,427-1,451 | 1,219 | 1,709 | 1,770 |
+    | 140T, 2,016 tokens | 5,359.7 / 5,358.0 | 3,900.5 | 6,098.5 | 4,501.1 |
+
+    On the B580 and the 140T all runs print the same 32 tokens. On the other two, three runs (B60 products, B60 both,
+    A770 attention) differ from about token 20 on. No KL yet, so no default changes.
+  - `pp_kit vit`, the products at 128 registers, TFLOPS, weights plain / packed for the DPAS: B580 32.0 / 33.2, B60
+    43.1 / 33.7, A770 19.1 / 17.0, 140T 7.5 / 5.9.
+  - `pp_kit vit`, the attention at 4,096 / 8,192 patches, TFLOPS:
+
+    | Card, heads | not on XMX | packed, 128 registers | packed, 256 registers |
+    |---|---:|---:|---:|
+    | B580, 64 dims | 9.3 / 10.2 | 43.9 / 48.7 | 32.1 / 33.5 |
+    | B580, 72 dims | 9.1 / 10.0 | 15.3 / 19.5 | 25.5 / 26.6 |
+    | B60, 64 dims | - | 36.8 / 42.9 | 28.9 / 29.4 |
+    | B60, 72 dims | - | 13.8 / 17.3 | 22.6 / 22.8 |
+    | B50, 64 dims (#124) | 5.7 / 5.0 | 11.4 / 10.5 | 12.4 / 15.2 |
+
+    The B50 at 72 dims: 9.4 / 9.2 at 128, 9.9 / 12.5 at 256. At 8 lanes and 72 dims the kernel without XMX is faster
+    from 4,096 patches on, on both the 140T and the A770.
+  - Before: 128 registers at 16 lanes for both head sizes; the products' weights packed at upload.
+  - After: 256 registers for heads of 72 at 16 lanes, and for heads of 64 on B-series cards below 1,152 hardware
+    threads (the B50). A B570 has not run this test and stays at 128. The weights stay plain everywhere and the packing is
+    gone. A B70's `pp_kit vit` (#122) agrees: heads of 64 fastest packed at 128 registers (0.926 / 4.519 ms at 4,096 /
+    8,192 patches), heads of 72 at 256 (2.421 / 11.403 ms).
+  - Checked on the laptop (no XMX) with the switches off: the encoder's rows bit for bit those of the build before, for
+    Qwen4 and Gemma 4 E4B on a 1,064-token picture. No card has timed the engine with it. Memory: none.
+  - Reading small text (`bench/small-text.png`, 1,200 x 900, 180 words at 10-12 px; "write down all the text"),
+    words read, switches off:
+
+    | Model | 1,064 image tokens | 266 image tokens |
+    |---|---:|---:|
+    | Qwen4 | 178 | 176 |
+    | Gemma 4 E4B | 166 | 82 |
+    | Gemma 4 E4B in llama.cpp b12973, CPU | 161 | 94 |
+
+    Qwen4's answer (262 tokens) against f32: KL 0.00014, max 0.015, same top token 262 / 262; on two GPUs, simulated on
+    one, KL 0.00042, max 0.082, 262 / 262.
+  - The products on XMX, emulated (`ARC_VIT_XMX=2`), Qwen4 on that page at 266 image tokens: the encoder's rows 0.41 %
+    from today's. The answer (262 tokens) against the f32 model on today's rows: KL 0.00347 off, 0.00319 on, max 0.570
+    and 0.161, same top token 260 / 262 both. The attention form has no such test yet: `vision_testz --compare` runs
+    it on a card.
+  - `vision_testz` gave E2B / E4B a picture with attention both ways; they read pictures in order, as `serverz` always
+    fed them. It read 56 of the 180 words that way. Answers quoted from it for E4B pictures in older rows (such as
+    10-24's) may have this fault; the encoder errors do not.
 - **2026-12-16, the encoders' f16 products on the shared GEMM layer, with an XMX form (`ARC_VIT_XMX=1`, opt-in)**
   (`zero/gemm/strategies/f16.h`, `zero/kernels/vit_x.cl`, `zero/vision_qwen3vl.h`, `zero/vision_gemma4v.h`,
   `zero/audio_gemma4a.h`, `zero/audio_qwen3a.h`):
