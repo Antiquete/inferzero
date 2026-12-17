@@ -3,9 +3,9 @@
 // two-size workload where the free lists per size (before) left records idle while a demotion of the other size
 // found no room. Since 2026-12-08 also: the no-sliver rule (two record sizes or more), one record size giving the
 // same records as before call for call, and the owner's two record sizes in a model of the engine's complement
-// (case 8), against the other layouts considered.
+// (case 8), against the other layouts considered. Since 2026-12-18 a record taken at its own size (case 9).
 // Build: .\build.ps1 tests\test_tier_free.cpp   Run: .\bin\test_tier_free.exe   (prints ALL OK)
-#include "../zero/tier_free.h"
+#include "../zero/expert_store.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -293,6 +293,38 @@ int main() {
         if (!drift) CHECK(idle[1] < idle[0]);
         CHECK(idle[1] <= idle[0] + idle[0] / 10);
       }
+  }
+  // 9. a record taken at its own size and given back at the slot's (2026-12-18, ARC_XHOST=1 in complement mode: the
+  //    load read experts into the tier through ram_take): the free range covers the start of the next record, which
+  //    the next demotion then gets. So no record comes from ram_take in complement mode: reserve() takes none
+  {
+    const uint64_t A = 337 * KB4, B = 369 * KB4;
+    Tier own(64 * B, 64 * B, 1);
+    char* first = own.take(A);
+    char* second = own.take(A);
+    own.f.put(first, B);  // (the fault: freed at the slot's size)
+    char* demoted = own.take(B);
+    CHECK(demoted == first && demoted + B > second);  // (it would be written over the second record)
+
+    for (const bool comp : {false, true}) {
+      ExpertStore st;
+      st.n_expert = 4;
+      st.layers.resize(2);
+      st.layers[0].rec = A, st.layers[1].rec = B;
+      int pieces = 0;
+      st.ram_alloc = [&](size_t n) { return fake((uint64_t)pieces++ * n * 2); };
+      st.ram_free = [](char*) {};
+      st.set_ram(8 * B);
+      st.set_complement(comp);
+      st.reserve(0, {0, 1});
+      CHECK(st.ram_bytes() == (comp ? 0 : 2 * A));
+      if (!comp) continue;
+      char* p = st.comp_new(A);
+      char* q = st.comp_new(A);
+      CHECK(p && q && (p + B <= q || q + B <= p));  // (a slot each)
+      st.give_back(A, p);
+      CHECK(st.comp_new(B) == p);
+    }
   }
   printf("%d cases, %d failed\n", cases, fails);
   if (fails == 0) printf("ALL OK\n");

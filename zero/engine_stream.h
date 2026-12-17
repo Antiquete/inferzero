@@ -258,6 +258,9 @@
       const uint64_t share = hp.n_expert > 0 ? (uint64_t)((double)xc_->st.file_bytes * xc_->nloc() / hp.n_expert)
                                              : xc_->st.file_bytes;
       xc_->st.set_complement(comp_env && ram < share);
+      if (XCache::xhost_env() && xc_->st.complement())
+        zlog::eprintf("inferzero: warning: ARC_XHOST=1 ignored: it needs a RAM tier that holds every expert, "
+                      "ARC_XRAM_GB=%d or more here, with ARC_XTIER_COMP=0 ARC_XRAM_FILL=1\n", (int)(share >> 30) + 1);
       zlog::eprintf("inferzero: experts read from the SSD are also kept in RAM, up to %.1f GiB%s%s\n", ram / 1073741824.0,
                     ram_note.c_str(),
                     xc_->st.complement() ? " (the experts the GPU's cache does not hold; ARC_XTIER_COMP=0: the ones read first)"

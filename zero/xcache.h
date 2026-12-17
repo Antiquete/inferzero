@@ -327,10 +327,14 @@ struct XCache {
   // takes slots away (a launch that ran out of memory), so the engine checks it at each layer, not only at the token's
   // start. The layers that skip ensure() leave the LRU order as it was; with every expert cached it is never used.
   bool all_in_ok = false;
-  static bool xhost() {
+  static bool xhost_env() {
     static const bool v = getenv("ARC_XHOST") && atoi(getenv("ARC_XHOST")) != 0;
     return v;
   }
+  // (never in complement mode, 2026-12-18: the tier is then smaller than the experts, its records come and go with the
+  //  cache, and one the load read in at its own size was given back at the slot's (ExpertStore::tier_bytes), over its
+  //  neighbour. The load says so, zero/engine_stream.h)
+  bool xhost() const { return xhost_env() && !comp(); }
   // (ARC_XHOST: layer l's experts ids[0..n) used by the token before, its routing read without a wait: the cached
   //  ones to the LRU front, the others copied into slots in the background (fill: from the tier, every expert there))
   void xhost_note(int l, const int* ids, size_t n) {

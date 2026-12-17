@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`ARC_XHOST=1` is ignored where the RAM tier cannot hold every expert**, with a line that names the settings it needs.
+  Without `ARC_XTIER_COMP=0` it could overwrite an expert kept in RAM and use wrong weights, with model files whose
+  experts differ a little in size. Found by reading the code; nobody has reported it. The switch was never on by default.
 - **Faster drafting with `--mtp` on Qwen models, a switch to measure: `ARC_GDN_SPEC_FUSE=1`** (off by default; lact-lab,
   #223, #224). Checking the drafted tokens takes fewer kernel launches and no copies.
   - On A770s generation is 15 to 31 % faster, and 6 to 10 % faster with `ARC_BATCH=0`. The output is bit for bit the same.

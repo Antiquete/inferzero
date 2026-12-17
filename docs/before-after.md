@@ -80,6 +80,15 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, `ARC_XHOST=1` ignored in complement mode** (`zero/xcache.h` xhost, `zero/expert_store.h` read and reserve,
+  `zero/engine_stream.h`; found by reading the code)
+  - Before: the load read the experts without a slot into the tier at their own size, outside its LRU list. Such a record
+    was never evicted, and it was given back at the common slot size. In a file with two near sizes that free range
+    covered the next record, so a later demotion could overwrite an expert in use.
+  - After: the switch does nothing in that mode, and the load names the settings it needs. In that mode no read takes a
+    record any more.
+  - Not reproduced with a model: an iGPU has no RAM tier. `tests/test_tier_free.cpp` case 9 shows the overlap and checks
+    the guard. Without the switch, and with `ARC_XTIER_COMP=0`, nothing changes.
 - **2026-12-18, a drafted pass's DeltaNet layers with fewer launches and no copies, opt-in: `ARC_GDN_SPEC_FUSE=1`**
   (lact-lab, #223, #224; `zero/engine_qwen.h` layer_gdn, `zero/engine_drafters.h` verify_done, `zero/kernels/ops.cl`
   conv_state_update -DCONV_SAVE / -DCONV_SRC)
@@ -105,7 +114,10 @@ That property is what every speed change is held to:
 
   - Logits bit for bit the same in its ten runs, with up to 47 of 72 passes holding a rejected draft, and the same text
     in two server slots at once.
-  - Memory: none. Not measured: Linux, the iGPUs, the B-series, DFlash2 drafters.
+  - Our 125H (Xe-LPG, `ARC_BATCH` off), `--mtp`, 128 tokens, tok/s off -> on, the first run of each set left out: Qwen3.5
+    9B code 20.4 -> 20.4, story 15.8 -> 15.8; Qwen4 precise 22.9 -> 22.9, 15.2 -> 15.3; Qwen4 fast 31.5 -> 31.6,
+    19.4 -> 19.5. The logits of the story runs bit for bit the same, with 52, 93 and 96 drafts rejected.
+  - Memory: none. Not measured: Linux, other iGPUs, the B-series, DFlash2 drafters.
 - **2026-12-17, a layer split's unused RAM tier goes to the later GPUs** (lact-lab, #219, #221; `zero/mgpu/engine_pp.h`,
   `zero/xram_plan.h` pp_stage_offer and pp_stage_remaining, `zero/engine_stream.h` fit_tier_to_complement)
   - Before: the tier's budget was divided by layers once. A GPU whose cache held all of its experts kept 1 GiB and the

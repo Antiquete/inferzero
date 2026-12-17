@@ -516,8 +516,9 @@ struct ExpertStore {
   // next (read() with keep = false then fills these and takes no others). Which records enter the tier then depends
   // only on the order of the calls, not on two threads' timing near the cap: ARC_XCPU, whose choice of experts
   // follows the tier, gives the same results run to run (2026-11-21). A record not read leaves its slot pending.
+  // (nothing in complement mode: its records come from comp_new alone, at tier_bytes, the size give_back frees)
   void reserve(int l, const std::vector<int>& es) {
-    if (!ram_rec_ || l < 0 || (size_t)l >= layers.size()) return;
+    if (!ram_rec_ || comp_ || l < 0 || (size_t)l >= layers.size()) return;
     for (int e : es) {
       if (e < 0 || e >= n_expert) continue;
       const size_t key = (size_t)l * n_expert + e;
@@ -623,7 +624,8 @@ struct ExpertStore {
   // src (out): where the record is now, for the GPU copy: dst, or its place in the RAM tier (to_dst: always dst)
   struct Req { int layer, expert; void* dst; const void* src = nullptr; };
   // keep: records read from the SSD may enter the tier (false: the expert cache's fill at load, ARC_XRAM_FILL=0, so
-  // the tier holds what the GPU's cache does not; tier hits are still taken)
+  // the tier holds what the GPU's cache does not; tier hits are still taken). In complement mode never,
+  // whatever keep says
   void read(std::vector<Req>& reqs, int set = 0, bool to_dst = false, bool keep = true) {
     Slot* slots = slots_ + (set ? kQD : 0);
     if (!ram_rec_) {
@@ -650,7 +652,7 @@ struct ExpertStore {
       // (a record reserve() set aside for this read: read into it and published below)
       char* home = nullptr;
       if (m == kPending && ram_resv_[key]) home = ram_resv_[key], ram_resv_[key] = nullptr;
-      else if (!m && keep) home = ram_take(slot, layers[r.layer].rec);
+      else if (!m && keep && !comp_) home = ram_take(slot, layers[r.layer].rec);
       todo.push_back({r.layer, r.expert, home ? home : r.dst});
       at.push_back(i);
     }
