@@ -228,6 +228,7 @@ $env:ARC_GPU_WAIT_S = "0"
 Unit "ARC_GPU_WAIT_S=0 switches the driver watcher off" .\bin\test_encoder_room.exe @("0") "ALL OK"
 Remove-Item Env:ARC_GPU_WAIT_S
 Unit "when a remembered --ctx auto row is used again" .\bin\test_ctx_row.exe @() "ALL OK"
+Unit "the expert types decode + GEMM takes, two-pass models unchanged (#122)" .\bin\test_expert_types.exe @() "ALL OK"
 Unit "the shared GEMM layer's GPU kinds by device ID (DG1, the 140T, Lunar Lake)" .\bin\test_gemm_kind.exe @() "ALL OK"
 Unit "the shared GEMM layer's per-kind defaults against the trait rules they replaced" .\bin\test_gemm_params.exe @() "ALL OK"
 Unit "the attention plan against the rules it replaced, and ARC_ATTN_PLAN's keys against their aliases" .\bin\test_attn_plan.exe @() "ALL OK"

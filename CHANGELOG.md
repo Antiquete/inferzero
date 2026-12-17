@@ -8,6 +8,7 @@
   - On our Core Ultra 5 125H, with two test files of four layers cut from Qwen3.6 35B, a 4,096-token prompt is 55 to
     60 % faster, with the same accuracy. No whole model and no other GPU is measured yet.
   - It needs about 78 MB more GPU memory with such a 35B file. `ARC_MOE_GEMM_Q8=2` is a second form, for XMX cards to compare.
+  - The start-up log now names the expert types when they keep a model's long prompts on the slow path.
 
 ## 2026-12-18: released as 2026.12.18.01
 

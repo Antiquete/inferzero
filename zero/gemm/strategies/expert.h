@@ -193,7 +193,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   //  another type to check it on (the Researcher's review, 2026-12-08))
   static const int q2gm_env = getenv("ARC_MOE_Q2_GEMM") ? (atoi(getenv("ARC_MOE_Q2_GEMM")) != 0 ? 1 : 0) : -1;
   const bool q2gemm = q2g && gemm_ok && !rgx && tm == 16 && T >= gemm_min && hp.moe_std && !hp.inkling && !hp.gemma &&
-                      !w8_requant(L.ex_type[0]) && !w8_requant(L.ex_type[1]) &&
+                      gemm::moe_q2_gemm_types(L.ex_type[0], L.ex_type[1]) &&
                       (q2gm_env >= 0 ? q2gm_env == 1 : gd.moe_q2_gemm);
   x.q2gemm = q2gemm;
   // (ARC_MOE_Q2_DOWN=1 / 0, else the kind's gemm::GpuDefaults::moe_q2_down, 2026-12-09: such a chunk's down projection
@@ -242,7 +242,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                   ink_moe_gemm_env() == 1 ? "ARC_INK_MOE_GEMM=1" : (std::string(ink_kind()) + "; ARC_INK_MOE_GEMM=0 off").c_str(),
                   moe_group_);
   // (ARC_MOE_GEMM_Q8=1: a layer with Q8_0 gate / up at every chunk size, above moe_gemm_part_ok)
-  const bool q8_rg = gemm_ok && moe_gemm_q8() == 1 && (L.ex_type[0] == GGML_Q8_0 || L.ex_type[1] == GGML_Q8_0);
+  const bool q8_rg = gemm_ok && gemm::moe_q8_rg(L.ex_type[0], L.ex_type[1], moe_gemm_q8());
   const bool use_rg = !ink_g && rg_ok && (rgx || (q2g && !q2gemm) || (gemm_ok && T < rg_max) || q8_rg ||
                                           (g4 && !gemm_ok && g4_rg_gu) || (tp_moe() && tp_rg_gu));
   // (ARC_INK_DOWN_TILE, 2026-11-29: Inkling 2's down projection of prompt chunks per tile (moe_down_q) instead of
@@ -626,13 +626,8 @@ static int moe_gemm_q8() {
   static const int v = getenv("ARC_MOE_GEMM_Q8") ? atoi(getenv("ARC_MOE_GEMM_Q8")) : 0;
   return v;
 }
-static bool moe_gemm_q8_type(uint32_t t) {
-  return moe_gemm_q8() != 0 && (t == GGML_Q8_0 || t == GGML_Q4_0 || t == GGML_IQ4_NL || t == GGML_Q5_0);
-}
-static bool moe_gemm_part_ok(const Layer& L, int i) {
-  // (the per-tile GEMM has no min term)
-  return is_w8_type(L.ex_type[i]) && (w8_variant(L.ex_type[i]) < 2 || moe_gemm_q8_type(L.ex_type[i]));
-}
+// (the types: zero/gemm/expert_types.h)
+static bool moe_gemm_part_ok(const Layer& L, int i) { return gemm::moe_gemm_type(L.ex_type[i], moe_gemm_q8()); }
 static bool moe_gemm_layer_ok(const Layer& L) {
   return moe_gemm_part_ok(L, 0) && moe_gemm_part_ok(L, 1) && moe_gemm_part_ok(L, 2);
 }
@@ -670,6 +665,30 @@ bool moe_gemm_ok() const {
   for (const Layer& L : layers_)
     if (!moe_gemm_gu_layer_ok(L)) return false;
   return true;
+}
+// The line at load for a one-pass model whose long prompt chunks run per tile because of its expert types: the types,
+// and the switch where it would take them all. Empty: nothing to say (the model takes decode + GEMM, or another path
+// by its own rules: Inkling, Gemma 4, DeepSeek, padded experts, two passes, a tensor split)
+std::string moe_per_tile_line() const {
+  if (!hp.moe_std || hp.inkling || hp.gemma || hp.ds41 || q2_ || tp_moe() || hp.n_ff_exp_pad != hp.n_ff_exp) return "";
+  std::set<std::string> types;
+  int n = 0;
+  bool q8_takes = true;
+  for (const Layer& L : layers_) {
+    if (moe_gemm_layer_ok(L)) continue;
+    ++n;
+    for (int i = 0; i < 3; ++i)
+      if (!moe_gemm_part_ok(L, i)) {
+        types.insert(ggml_type_name(L.ex_type[i]));
+        q8_takes = q8_takes && gemm::moe_q8_type(L.ex_type[i], 1);
+      }
+  }
+  if (!n) return "";
+  std::string t;
+  for (const std::string& s : types) t += (t.empty() ? "" : ", ") + s;
+  return "inferzero: long prompts take the slower expert kernels in every layer: " + std::to_string(n) + " of " +
+         std::to_string(layers_.size()) + " layers have " + t + " experts, which the faster path does not take" +
+         (q8_takes ? " (ARC_MOE_GEMM_Q8=1 lets it take them, to try)\n" : "\n");
 }
 // ARC_INK_MOE_GEMM=1 (opt-in, 2026-11-24): Inkling 2's prompt experts through decode + the int8 GEMM, per layer, for
 // chunks of more than ARC_INK_MOE_GEMM_MIN rows (default 256). The laptop's 125H: the prompt >55 % moe_gateup +

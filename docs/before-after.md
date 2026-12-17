@@ -100,7 +100,12 @@ That property is what every speed change is held to:
     0.00100, 0.00100 -> 0.00104; max 0.0253. The same top token without near-ties 98.4-99.1 -> 98.0-98.9 %. `moe_rg` and
     decode + GEMM give the same logits bit for bit on both files.
   - Memory: the W8 area of 64 experts, ~78 MB with a 35B, as files of the other types have.
-  - Not measured: a whole model, XMX cards, two-pass models (Qwen4's precise mode), several GPUs (they keep their paths).
+  - Two-pass models (Qwen4's precise mode): a layer whose gate or up has one of these types stays on `moe_rg` whole, as
+    before. The other layers of such a file may now take the GEMM where the kind's `ARC_MOE_Q2_GEMM` is on.
+    `tests/test_expert_types.cpp` checks the type rules, with the switch off as they were. Tensor splits keep their paths.
+  - Not measured: a whole model, XMX cards, Qwen4 with such a file. A 4-layer model is a weak judge of the top token: a
+    default needs the KL of a whole one.
+  - The load now says when a file's expert types keep its long prompts on the per-tile kernels, and names them.
 - **2026-12-18, `ARC_XHOST=1` ignored in complement mode** (`zero/xcache.h` xhost, `zero/expert_store.h` read and reserve,
   `zero/engine_stream.h`; found by reading the code)
   - Before: the load read the experts without a slot into the tier at their own size, outside its LRU list. Such a record
