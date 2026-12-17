@@ -19,8 +19,9 @@
 # A model not in the Hugging Face cache, or with no row for this card, is said and skipped (its spilling forms printed).
 # A run that checked no model is NOTHING CHECKED and fails, but with -AllowNone. Inside another gpu_guard (the whole
 # suite run through it) its own guarded runs would all be refused: it says so and checks nothing, the same way.
-# The expert path is pinned (ARC_XSPLIT=0) and the shell's ARC_*, INFERZERO_* and ZE_* variables are cleared for the runs (but ARC_DATA_DIR and
-# ZE_AFFINITY_MASK) and put back after, as tests\test_launch_budget.ps1 does. Windows PowerShell 5.1 and 7.
+# The expert path is pinned (ARC_XSPLIT=0) and the shell's ARC_*, INFERZERO_* and ZE_* variables are cleared for the
+# runs (but ARC_DATA_DIR and ZE_AFFINITY_MASK) and put back after, as tests\test_launch_budget.ps1 does. Windows
+# PowerShell 5.1 and 7.
 param(
   [string[]]$Models = @(),
   [string]$Budget = "",
