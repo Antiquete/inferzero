@@ -89,7 +89,7 @@ class VisionQwen3VL : public ImageGridEncoder {
   }
 
   // Merged tokens an image of this size becomes, and the resized size (multiples of 32 pixels).
-  int plan(int w, int h, int& W, int& H) const {
+  int plan(int w, int h, int& W, int& H) const override {
     const int unit = patch * merge;
     img::fit_size(w, h, unit, (int64_t)min_tokens * unit * unit, (int64_t)max_tokens * unit * unit, W, H);
     return (W / unit) * (H / unit);

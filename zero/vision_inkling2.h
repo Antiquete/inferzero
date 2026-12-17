@@ -56,12 +56,18 @@ class VisionInkling2 : public ImageGridEncoder {
 
   // GPU memory the encoder takes for pictures of up to max_tokens (weights + the buffers of reserve())
   static size_t gpu_bytes(const GgufFile& g, int max_tokens) {
+    return weight_bytes(g) + ((size_t)max_tokens * kMerge * kMerge + 1 + 127) / 128 * 128 * row_bytes(g);
+  }
+  // (the position table and the class token stay on the host)
+  static size_t weight_bytes(const GgufFile& g) {
+    return enc_weight_bytes(g, {"v.", "mm."}, {"v.position_embd.weight"});
+  }
+  // (the buffers of reserve() for one patch row)
+  static size_t row_bytes(const GgufFile& g) {
     const size_t E = g.get_int("clip.vision.embedding_length", 0), F = g.get_int("clip.vision.feed_forward_length", 0);
     const size_t P = g.get_int("clip.vision.patch_size", 0), mm1 = g.get("mm.1.weight").dims.back();
     const size_t out = g.get("mm.2.weight").dims.back(), K0 = 3 * P * P;
-    const size_t Mp = ((size_t)max_tokens * kMerge * kMerge + 1 + 127) / 128 * 128;
-    const size_t per = K0 * 4 + 8 + 3 * E * 4 + std::max({3 * E, F, mm1}) * 4 + std::max(E, out) * 4 + 3 * E * 2;
-    return enc_weight_bytes(g, {"v.", "mm."}, {"v.position_embd.weight"}) + Mp * per;
+    return K0 * 4 + 8 + 3 * E * 4 + std::max({3 * E, F, mm1}) * 4 + std::max(E, out) * 4 + 3 * E * 2;
   }
 
   // the size a picture is drawn at (its own, or smaller where it would pass max_tokens) and its tokens' grid
@@ -76,14 +82,21 @@ class VisionInkling2 : public ImageGridEncoder {
     return gw * gh;
   }
 
+  int plan(int w, int h, int& W, int& H) const override {
+    int gw, gh;
+    return plan(w, h, W, H, gw, gh);
+  }
+
   // Image -> n_tok x n_out embeddings (row-major), the tokens row by row over a gw x gh grid
   std::vector<float> encode(const ImageRGB& im, int& n_tok, int& gw, int& gh) override {
-    load();
     int W, H;
     n_tok = plan(im.w, im.h, W, H, gw, gh);
-    const ImageRGB r = W == im.w && H == im.h ? im : img::resize_bicubic(im, W, H);
     const int px = gw * kMerge, py = gh * kMerge, n4 = kMerge * kMerge, N = px * py + 1, E = n_embd;
     const int K0 = 3 * patch * patch, Mp = (N + 127) / 128 * 128;
+    e_.encoder_room((Mp > cap_ ? (size_t)(Mp - cap_) * row_bytes(f_) : 0) + (loaded_ ? 0 : weight_bytes(f_)), "image",
+                    !loaded_);
+    load();
+    const ImageRGB r = W == im.w && H == im.h ? im : img::resize_bicubic(im, W, H);
     reserve(Mp);
     // patches in the projector's order (2x2 groups side by side), each as (channel, row, column), and the class token
     // as the last row: its patch is zero, its embedding in the added rows
@@ -127,6 +140,9 @@ class VisionInkling2 : public ImageGridEncoder {
   }
 
  private:
+  // the GPU kind's default for the XMX forms (products and attention) holds here as for Qwen's encoders: the same
+  // kernels, heads of 64 (vision_testz --compare measures it against today's forms on a card with XMX)
+  bool kind_xmx() const override { return true; }
   bool loaded_ = false;
   float mean_[3] = {0.5f, 0.5f, 0.5f}, std_[3] = {0.5f, 0.5f, 0.5f};
   FW patch_w_, mm1_, mm2_;

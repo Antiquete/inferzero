@@ -394,6 +394,8 @@ class ImageGridEncoder : public Encoder {
   double encode_ms = 0;                   // last image, GPU part
   // the picture -> n_tok x n_out embeddings
   virtual std::vector<float> encode(const ImageRGB& im, int& n_tok, int& gw, int& gh) = 0;
+  // the tokens a w x h picture becomes, and the size it is drawn at
+  virtual int plan(int w, int h, int& W, int& H) const = 0;
 
  protected:
   using Encoder::Encoder;

@@ -601,7 +601,8 @@ int main(int argc, char** argv) {
     Engine& eng = tp ? tp->shard(0) : pp ? pp->last() : *one;
     if (audio) return audio_main(eng, argv[2], argv[3]);
     const ImageRGB im = read_image(argv[3]);
-    if (VisionQwen3VL::usable(GgufFile(argv[2]))) return qwen_main(eng, argv[2], im, argv[3], in_text, no_image, img_max);
+    if (VisionQwen3VL::usable(GgufFile(argv[2])))
+      return qwen_main(eng, argv[2], im, argv[3], in_text, no_image, img_max);
     if (VisionInkling2::usable(GgufFile(argv[2]))) return inkling_main(eng, argv[2], im, argv[3], img_max, in_text);
     VisionGemma4V vis(argv[2], eng);
     if (img_max > 0) vis.min_tokens = vis.max_tokens = img_max;
