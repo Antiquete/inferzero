@@ -26,7 +26,7 @@
 #   zero-server list | logs | doctor | version [-Check] | pull <keys> | presets | save-preset | options   (help: zero-server help)
 #
 # Exit codes: 0 ok, 1 a wrong option or value (the message says which), 2 the server stopped while loading,
-# 3 not ready within 10 minutes, 4 the port is used by another program.
+# 3 not ready (no progress for 10 minutes, or an hour in all), 4 the port is used by another program.
 #
 # The server keeps running after Pi exits, so the next session skips the model load and reuses the prompt cache.
 # Log: %USERPROFILE%\.inferzero\logs\server.log (written anew at each start; the previous ones next to it as
@@ -697,15 +697,15 @@ WHEN IT FAILS (the message, then what to do)
                                 the server's own message, e.g. "-m: no file ...", "--whisper needs a value",
                                 "unknown option --wisper (did you mean --whisper ...?)", "... has a quote in it"
                                 (a path ending in a backslash), or the GPU memory: a smaller -Ctx, or -Vision off
-  The server did not become ready within 10 minutes   (exit code 3)
+  The server stopped making progress for 10 minutes, or was not ready after an hour   (exit code 3)
                                 the log (zero-server logs, or $log) says how far it got; the first start of a MoE
                                 model writes its expert file (35B ~2.5 min, Flash Next ~9.5 min)
   Port N is used by <program>   (exit code 4) another program listens there: stop it, or -Port <another>
   anything else                 zero-server doctor checks the exes, the driver, the GPU, the port and other GPU
                                 programs; paste its report into a GitHub issue
 
-EXIT CODES (for scripts): 0 ok, 1 a wrong option or value, 2 the server stopped while loading, 3 not ready within
-  10 minutes, 4 the port is used by another program.
+EXIT CODES (for scripts): 0 ok, 1 a wrong option or value, 2 the server stopped while loading, 3 no progress for
+  10 minutes or not ready after an hour, 4 the port is used by another program.
 
 
 A window for all of this: zero-launcher.cmd in the project folder (models with their memory and automatic
@@ -1694,11 +1694,15 @@ $t0 = Get-Date
 # the server's "progress: P % <step>" lines (src/load_progress.h) as a progress bar while it loads
 $barActivity = "Loading $($m.alias)"
 $script:lastProgress = $null  # (kept: more than 40 other lines after it would hide it from the tail)
+# (the ready limit counts from the last new progress line: a first start that compiles kernels for longer than 10
+#  minutes keeps going while it reports, #226; an hour is the outer limit)
+$script:tMoved = $t0
 $showBar = -not [Console]::IsOutputRedirected  # (the launcher runs this hidden, its output in a file: its own bar)
 function Show-LoadProgress {
-  if (-not $showBar) { return }
   $line = Get-Content -Encoding UTF8 $log -Tail 40 -ErrorAction SilentlyContinue | Where-Object { $_ -match '^progress: ' } | Select-Object -Last 1
+  if ($line -and $line -ne $script:lastProgress) { $script:tMoved = Get-Date }
   if ($line) { $script:lastProgress = $line } else { $line = $script:lastProgress }
+  if (-not $showBar) { return }
   $secs = [int]((Get-Date) - $t0).TotalSeconds
   if ($line -match '^progress: (-?\d+) % (.*)$') {
     $pct = [int]$Matches[1]
@@ -1733,9 +1737,12 @@ while ($true) {
     exit 2
   }
   try { if ((Invoke-RestMethod "$base/health" -TimeoutSec 2).status -eq "ok") { break } } catch {}
-  if (((Get-Date) - $t0).TotalSeconds -gt 600) {
+  $now = Get-Date
+  if (($now - $script:tMoved).TotalSeconds -gt 600 -or ($now - $t0).TotalSeconds -gt 3600) {
     Write-Progress -Activity $barActivity -Completed
-    Write-Host "The server did not become ready within 10 minutes; see $log" -ForegroundColor Red
+    $why = "made no progress for 10 minutes"
+    if (($now - $t0).TotalSeconds -gt 3600) { $why = "was not ready after an hour" }
+    Write-Host "The server $why; see $log" -ForegroundColor Red
     exit 3
   }
 }

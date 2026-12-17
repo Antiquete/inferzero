@@ -2302,7 +2302,7 @@ function Show-ActionFailed([int]$code) {
   $what = switch ($code) {
     2 { $(if ($gpuFault) { "The GPU hung or was lost: restart the computer (Restart, not Shut down) before starting the server again (the log tab says which kernel)." }
           else { "The server stopped while loading (often: not enough GPU memory; a smaller context, Images off, or close other GPU programs)." }) }
-    3 { "The server did not become ready within 10 minutes (the log tab says how far it got)." }
+    3 { "The server made no progress for 10 minutes, or wasn't ready after an hour (the log tab says how far it got)." }
     4 { $(if ($out.Count) { $out[-1] } else { "The port is used by another program: pick another port (advanced options)." }) }
     default { $(if ($first) { "$first".Trim() } else { "Failed (exit code $code)." }) }
   }

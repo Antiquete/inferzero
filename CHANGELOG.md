@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed: a first start that compiles kernels for longer than 10 minutes is no longer stopped** (#226, an A770 with
+  Qwen4). `zero-server` and the Windows launcher gave up 10 minutes after the start. Now they give up only after 10
+  minutes without any progress from the server, or after an hour in all. Compiled kernels are kept in
+  `%USERPROFILE%\.inferzero\kernels`, so later starts don't compile them again.
 - **The launchers offer Qwen4 35B-A3B and Inkling 2 Mini**: `qwen4` (32.9 GB, with its image projector; experimental)
   and `inkling` (16.2 GB, text only, with its DSpark drafter), in the Windows launcher's Get models, `setup`,
   `zero-server pull` and `./zero-launcher.sh`. Both names also start them (`zero-pi qwen4`,
