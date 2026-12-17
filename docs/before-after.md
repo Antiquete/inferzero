@@ -80,6 +80,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, the XMX expert tile with fewer instructions, timed alone** (`pp_kit moe`, no engine route;
+  `zero/kernels/gemm.cl` `-DTILE_RD64` / `-DTILE_2D` / `-DTILE_FSC`, `bench/pp_kit_moe.h`)
+  - Why: on a Pro B60 the experts are 57 % of Inkling 2's 4K prompt, at 12-16 % of the XMX peak and 20-27 % of the
+    memory speed (#121). Tiles of 32 / 64 slots, which read the weights less often, took 2x / 4x the time there without
+    a spill (2026-12-15); their rows are out of the kit.
+  - The forms: (a) a slot's 64 bytes in one read, not two; (b) the weight scale multiplied in f32, not int32; (c) 8
+    slots in one 2D read, which the down's rows allow as they lie and the gate's and up's after a copy into slot order.
+  - Instructions of the main loop for 256 weights x 16 slots (ocloc 26.40, bmg-g21; DPAS / all), and scratch messages
+    of the kernel at 128 registers (none at 256):
+
+    | Layout | today | a + b | b + c | scratch at 128: today / a + b / b + c |
+    |---|---:|---:|---:|---:|
+    | 101, a scale per 32 | 16 / 1,236 | 16 / 888 | 16 / 629 | 0 / 0 / 0 |
+    | 100, a scale per 16 | 32 / 1,778 | 32 / 1,312 | 32 / 1,030 | 36 / 29 / 0 |
+
+  - The results: every form bit for bit the DP4a tile's, on the laptop with DPAS and the 2D read emulated. (b) differs
+    only where 16 products' sum times its scale passes 2^24 in layout 100. Made-up data of 64 to 127 with scales to 127
+    get there; of the files' types only Q2_K's requantized values could.
+  - Memory: none in the engine. The copy for (c) would take the chunk's rows of one group of experts once more (about
+    39 MiB for Qwen4 at 8,192 tokens). Not run yet: any card, so no time, and the real 2D read.
 - **2026-12-17, `--ctx auto` remembers a plan with weights in RAM** (`src/ctx_row.h`, `tools/server_catalog.h`; issue
   #217)
   - Before: the context of a dense model that nearly fills the GPU was worked out anew at every start and in every model
