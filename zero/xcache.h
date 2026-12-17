@@ -166,6 +166,16 @@ struct SegmentOrder {
   }
 };
 
+// Whether the background fills in flight (XCache::fill) are committed before a layer takes its slots (issue #214).
+// Their slots are out of the LRU list until then, and only one-token steps commit them: a pool of one layer's experts
+// then had no slot left for a prompt that used nearly all of them, and no retry could free one. A prompt always commits
+// them, so their experts count as cached too. Fewer rows only where the rest of the pool cannot hold their experts:
+// otherwise the commit by token and layer (fill_commit_at) keeps the CPU's share the same run to run.
+// pending: batches in flight; held: this pool's slots in them; wanted: the call's experts, at most
+inline bool commit_fills_first(bool prompt, size_t pending, int held, int slots, size_t wanted) {
+  return pending > 0 && (prompt || (held > 0 && (size_t)(slots - held) < wanted));
+}
+
 #ifndef XCACHE_POOLS_ONLY
 #include "expert_store.h"
 #include <system_error>
@@ -317,10 +327,14 @@ struct XCache {
   // takes slots away (a launch that ran out of memory), so the engine checks it at each layer, not only at the token's
   // start. The layers that skip ensure() leave the LRU order as it was; with every expert cached it is never used.
   bool all_in_ok = false;
-  static bool xhost() {
+  static bool xhost_env() {
     static const bool v = getenv("ARC_XHOST") && atoi(getenv("ARC_XHOST")) != 0;
     return v;
   }
+  // (never in complement mode, 2026-12-18: the tier is then smaller than the experts, its records come and go with the
+  //  cache, and one the load read in at its own size was given back at the slot's (ExpertStore::tier_bytes), over its
+  //  neighbour. The load says so, zero/engine_stream.h)
+  bool xhost() const { return xhost_env() && !comp(); }
   // (ARC_XHOST: layer l's experts ids[0..n) used by the token before, its routing read without a wait: the cached
   //  ones to the LRU front, the others copied into slots in the background (fill: from the tier, every expert there))
   void xhost_note(int l, const int* ids, size_t n) {
@@ -783,6 +797,56 @@ struct XCache {
     }
     loadp::step(what, fill, fill);
     warm_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (tier_fill_on() && comp() && st.ram_capacity() > 0) warm_tier(want);
+  }
+  // ARC_XTIER_FILL=1 (2026-12-18, #133; off until an owner measures it): complement mode's tier filled at load with the
+  // experts no slot took. Without it the tier starts empty and gets only what the cache drops, so the first requests
+  // read those experts from the SSD, one miss at a time.
+  // want: the saved state's lists (the last run's cached experts, the most recent first): its experts without a slot
+  // now come first, then the first of every layer. Published with the first of them last, so tier_evict takes it last.
+  // tier_floor: the RAM left free, read again before each batch that needs a new piece of pinned memory
+  static bool tier_fill_on() {
+    static const bool on = getenv("ARC_XTIER_FILL") && atoi(getenv("ARC_XTIER_FILL")) != 0;
+    return on;
+  }
+  uint64_t tier_floor = 4ull << 30;
+  void warm_tier(const std::vector<std::vector<int>>& want) {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<uint8_t> have((size_t)NL * NE, 0);
+    std::vector<int> keys;
+    auto add = [&](int k) {
+      if (k < 0 || k >= NL * NE || have[k] || !mine(k % NE) || pool_of[k / NE] < 0) return;
+      if (where[k] >= 0 || st.ram_src(k / NE, k % NE)) return;
+      keys.push_back(k), have[k] = 1;
+    };
+    for (size_t i = 0, more = 1; more; ++i) {  // (the lists side by side: each is a pool's own order)
+      more = 0;
+      for (const auto& w : want)
+        if (i < w.size()) add(w[i]), more = 1;
+    }
+    for (int e = lo_; e < hi_; ++e)
+      for (int l = 0; l < NL; ++l) add(l * NE + e);
+    if (keys.empty()) return;
+    const char* what = "filling the RAM tier from the SSD";
+    double all = 0, done = 0;
+    for (int k : keys) all += (double)st.layers[k / NE].rec;
+    all = std::min(all, (double)st.ram_capacity());
+    loadp::step(what, 0, all);
+    std::vector<std::pair<int, char*>> got;
+    const ExpertStore::TierFill F = st.comp_fill(
+        keys, (size_t)S,
+        [&](std::vector<ExpertStore::Req>& reqs) {
+          st.read(reqs, 0, false, false);
+          for (const auto& r : reqs) done += (double)st.layers[r.layer].rec;
+          loadp::step(what, std::min(done, all), all);
+        },
+        [&](uint64_t piece) { return piece == 0 || plat::ram_available() >= tier_floor + piece; }, got);
+    for (size_t i = got.size(); i-- > 0;) tier_publish(got[i].first / NE, got[i].first % NE, got[i].second);
+    loadp::step(what, all, all);
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    zlog::eprintf("inferzero: RAM tier filled from the SSD: %.2f GB in %.1f s, %zu of the %zu experts the GPU's cache "
+                  "does not hold%s (ARC_XTIER_FILL=1)\n", F.bytes / 1e9, s, got.size(), keys.size(),
+                  F.no_room ? "; stopped to leave the system's RAM free" : F.full ? "; the tier is full" : "");
   }
 
   // ---- background fills (ARC_XCPU, zero/cpu/engine_xcpu.h): one token's misses computed by the CPU still enter the
@@ -901,6 +965,13 @@ struct XCache {
     const zrt::WhyDefault why_("expert cache: fill");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
     for (const Fill& F : fills_) zrt::event_wait(F.done);  // (guarded, as fill_commit_at)
     fill_commit();
+  }
+  // the pool's slots that batches in flight hold
+  int fill_held(const Pool& P) const {
+    int held = 0;
+    for (const Fill& F : fills_)
+      if (&pools[pool_of[F.layer]] == &P) held += (int)F.ent.size();
+    return held;
   }
   // the finished batches' experts entered as cached (most recent), the compute list waiting on their events first
   void fill_commit() {
@@ -1195,6 +1266,7 @@ struct XCache {
     // (complement mode: the earlier ensure()'s demotions into the tier first, so the thread's reads below find the same
     //  records every run: else one of X's experts evicted there entered the tier, or not, by the time the thread read)
     settle_imm();
+    fill_drain();  // (a prompt's, as in ensure(): X's pending experts are cached, their slots back in the list)
     Pool& P = pools[pool_of[X]];
     const int cur = last_l;
     // (with the current layer in the same pool, X keeps to P.n - NE slots: the current layer's next chunks need up
@@ -1513,6 +1585,8 @@ struct XCache {
       pf_wait_[l % 2] = -1;
     }
     Pool& P = pools[pool_of[l]];
+    // (before the experts are looked up: one committed later would be read into a second slot)
+    if (commit_fills_first(prompt, fills_.size(), fill_held(P), P.n, std::min(n, (size_t)nloc()))) fill_drain();
     uint64_t* xa = xaddr + (size_t)l * NE;
     const int h = l % 2;
     static thread_local std::vector<uint8_t> seen;

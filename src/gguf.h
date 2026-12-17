@@ -513,3 +513,19 @@ inline size_t enc_weight_bytes(const GgufFile& g, std::initializer_list<const ch
   }
   return b;
 }
+// (what of them an encoder saves that uploads its blocks' and projector's matrices as Q8_0: 34 bytes for 32 values,
+//  the rows padded to 256)
+inline size_t enc_q8_saved(const GgufFile& g, std::initializer_list<const char*> prefixes) {
+  size_t b = 0;
+  for (const auto& t : g.tensors) {
+    bool in = t.dims.size() == 2;
+    if (in) {
+      in = false;
+      for (const char* p : prefixes) in = in || t.name.rfind(p, 0) == 0;
+    }
+    if (!in) continue;
+    const size_t f16 = t.nelements() * 2, q8 = (t.dims[0] + 255) / 256 * 256 * t.dims[1] / 32 * 34;
+    if (f16 > q8) b += f16 - q8;
+  }
+  return b;
+}

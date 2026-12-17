@@ -12,6 +12,7 @@
 // GPU (tests; ARC_VIT_XMX_LANES=8 its 8-lane form)
 int vit_attn_xmx_mode() const {
   static const int env = getenv("ARC_VIT_ATTN_XMX") ? atoi(getenv("ARC_VIT_ATTN_XMX")) : -1;
+  if (vit_forms >= 0) return !(vit_forms & 2) ? 0 : env == 2 ? 2 : cl_.xmx ? 1 : 0;
   if (env == 2) return 2;
   return (env < 0 ? gemm_defaults().vit_attn_xmx : env != 0) && cl_.xmx ? 1 : 0;
 }
@@ -20,8 +21,17 @@ gemm::Plan plan_vit_attn(const gemm::VitAttnIn& a) {
   p.route = gemm::Route::VitAttn;
   p.shape = gemm::shape_of(a.n);
   p.why = "vit_attn_rows";
-  if (vit_attn_xmx_mode() && vit_attn_x_ok(a.hd)) p.why = "vit_attn_x", p.vit_attn.lanes = f16x_lanes();
+  if (vit_attn_xmx_mode() && vit_attn_x_ok(a.hd)) p.why = "vit_attn_x", p.vit_attn = vit_attn_x_params(a.hd);
   return p;
+}
+// (128 registers hold it at 16 lanes without a spill, ocloc 26.40. Heads of 64 are 1.3-1.5x faster there than at 256 on
+//  a B580 and a B60, not on a B50 (gemm::GpuDefaults::vit_attn_grf128); heads of 72 are faster at 256 on all three:
+//  pp_kit vit, #121, #123, #124, 2026-12-16)
+gemm::VitAttnParams vit_attn_x_params(int hd) const {
+  gemm::VitAttnParams f;
+  f.lanes = f16x_lanes();
+  f.grf = f.lanes == 16 && hd == 64 && vit_attn_xmx_mode() != 2 && gemm_defaults().vit_attn_grf128 ? 128 : 256;
+  return f;
 }
 void vit_attention(const char* name, const gemm::VitAttnIn& a) {
   const gemm::Plan p = plan_vit_attn(a);
@@ -34,9 +44,8 @@ void run_vit_attn(const char* name, const gemm::VitAttnIn& a, const gemm::VitAtt
   const std::string hd = " -DHD=" + std::to_string(a.hd);
   cl_kernel k;
   if (f.lanes) {
-    // (128 registers hold it at 16 lanes, 256 at 8: no spills with ocloc 26.40)
     const bool emu = vit_attn_xmx_mode() == 2;
-    const std::string o = std::string(f.lanes == 8 || emu ? "-cl-intel-256-GRF-per-thread" : "") +
+    const std::string o = std::string(f.grf == 256 ? "-cl-intel-256-GRF-per-thread" : "") +
                           (emu ? " -DTILE_EMU" : "") + " -DVX_PACKED -DVX_LANES=" + std::to_string(f.lanes) + hd;
     if (n >= 16) {  // (whole spans of 16 keys; the kernel reads the rows after them plain)
       cl_kernel kp = kernel("vitx", o, "vit_attn_pack");
@@ -91,7 +100,7 @@ bool vit_attn_x_check(int hd) {
     if (!a.q) a.q = mk(q.data(), q.size() * 2), a.k = mk(k.data(), k.size() * 2), a.v = mk(v.data(), v.size() * 2);
     a.out = o;
     gemm::VitAttnParams f;
-    if (x) f.lanes = f16x_lanes();
+    if (x) f = vit_attn_x_params(hd);
     run_vit_attn("vit_attn_check", a, f);
   });
 }

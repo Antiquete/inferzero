@@ -30,7 +30,8 @@ runs on a 32 GB laptop; Gemma 4 26B-A4B, Qwen4 35B-A3B (experimental) and Inklin
 - **On discrete cards, a RAM tier** keeps experts read from the SSD in RAM too (`--expert-ram-gb N`, sized
   automatically). Since 2026-12-04 it holds the experts the GPU's cache does not (`ARC_XTIER_COMP`, `=0` the old
   tier): on an Arc B580 12 GB with Qwen3.6 35B-A3B Q3_K_M, the SSD read over 35 requests fell from 815 to 215 GB and
-  generation went from 23.5 to 41.0 tok/s (median).
+  generation went from 23.5 to 41.0 tok/s (median). Its automatic size starts from half the free RAM and
+  grows towards those experts where at least 4 GiB stays free (one GPU).
 - **The CPU can compute the experts the card misses** (`ARC_XCPU`): on by default for Flash Next on B-series cards
   (a Pro B60 on PCIe 3.0 x8: 22.66 -> 26.33 tok/s, 2026-11-20), off for other models since 2026-12-10, where the
   GPU waited on it (`--opt xcpu` turns it on).

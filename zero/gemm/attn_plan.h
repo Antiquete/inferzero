@@ -19,7 +19,8 @@
 // 8 / 16, bit-identical); fcomb (attn_fa's decode split combined by its last split, 0 / 1, no attn_combine launch);
 // fgate (attn_fa's output gated and quantized in attn_fa, 0 / 1, no attn_gate_quant launch); on Inkling 2 gq, rows
 // and grf are its prompt attention's (ink_attn_pp's q heads and rows a sub-group, bit-identical, and its registers);
-// tile there: 16 keys a tile (ink_attn_pt, 0 off / 1 / 2 with V fetched ahead; KL, not bit-identical);
+// tile there: 16 keys a tile (ink_attn_pt, 0 off / 1 / 2 with V fetched ahead / 3 on 16-lane XMX, ink_attn_x; KL, not
+// bit-identical);
 // dsg, dsmax, dgrf, kw8 (the decode split's target
 // sub-groups, keys a split at most, register file 128 / 256, 8-word K reads); qsl (QSA's decode split: 0 the earlier one,
 // 1 over the seen tiles, 2 that with a check), qsh (a tensor shard's own target for that split, 0 off); ds, dslen, dsfrom (attn_dsplit: -1 the
@@ -116,6 +117,7 @@ inline AttnEnv attn_env_read() {
 struct AttnIn {
   Kind kind = Kind::XeLPG;
   bool dpas = false;        // the driver offers DPAS (ClRt::xmx)
+  bool xmx16 = false;       // ... with 16-lane sub-groups, or emulated for tests (Inkling's tile=3)
   bool integrated = false;  // an iGPU
   int hpg = 1;              // q heads a kv head
   int hd = 256;             // the head's dims (attn_ps: 256 only)
@@ -178,7 +180,8 @@ struct AttnPlan {
   int ink_gq = 1, ink_rows = 1, ink_kb = 2;  // (ink_kb: the keys loaded together, IAP_KB)
   bool ink_grf256 = false;
   // (16 keys a tile, ink_attn_pt, the kind's ink_pp_tile: 0 off, 1 on, 2 with the tile's V rows fetched into L1 beside
-  //  its K rows, only on the kinds with 64-byte registers, whose compiler has the block prefetch; one row a sub-group)
+  //  its K rows, only on the kinds with 64-byte registers, whose compiler has the block prefetch; one row a sub-group;
+  //  3 on 16-lane XMX, ink_attn_x: by hand only, no kind's default)
   int ink_tile = 0;
   // up to 8 rows (attn_decode_rows): the key split's target sub-groups and longest split, the register file, 8-word K
   // reads; attn_dsplit: ds (-1 the rules, 0 never, 1 every Qwen model in the 2-head form), from ds_hpg q heads a kv
@@ -406,9 +409,13 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
     if (rows.set && p.ink_rows != rows.v)
       note("rows=" + std::to_string(rows.v) + " taken as " + std::to_string(p.ink_rows) + ": from 1 to 4");
     // (rows by hand: the form that has them)
-    p.ink_tile = tile.set ? std::clamp(tile.v, 0, 2) : p.ink_rows > 1 ? 0 : k.ink_pp_tile;
+    p.ink_tile = tile.set ? std::clamp(tile.v, 0, 3) : p.ink_rows > 1 ? 0 : k.ink_pp_tile;
     if (tile.set && p.ink_tile != tile.v)
-      note("tile=" + std::to_string(tile.v) + " taken as " + std::to_string(p.ink_tile) + ": from 0 to 2");
+      note("tile=" + std::to_string(tile.v) + " taken as " + std::to_string(p.ink_tile) + ": from 0 to 3");
+    if (p.ink_tile == 3 && !in.xmx16) {
+      note("tile=3 taken as 2: no 16-lane XMX on this GPU");
+      p.ink_tile = 2;
+    }
     // (3 heads on 32-byte registers: 217 / 300 scratch messages at 128 on dg2 / mtl, 0 at 256; on Xe2's 64-byte ones 0
     //  at 128, and with 2 rows too 248 at 128, 0 at 256: ocloc 26.40, 2026-12-14 / 15)
     const bool reg64 = in.kind == Kind::Xe2LPG || in.kind == Kind::Xe3LPG || in.kind == Kind::Xe2HPG ||

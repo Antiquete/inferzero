@@ -206,7 +206,9 @@ Optional tools (tests and benchmarks):
 
 `zero\vision_testz` times an image through a model's encoder (Gemma 4 or Qwen3-VL `mmproj`, `ARC_PROF=1` per kernel)
 and with `ARC_VIS_LM=file` writes the model's log-probabilities for 32 tokens after the image, to compare two encoder
-builds or against `tools\gemma4v_ref` (the Gemma 4 encoder in f32 on the CPU); an audio clip with E4B's `mmproj`
+builds or against `tools\gemma4v_ref` (the Gemma 4 encoder in f32 on the CPU). On a GPU with XMX,
+`bin\vision_testz MODEL MMPROJ bench\small-text.png --compare --steps 128` times the encoder's XMX forms against today's
+and prints their effect on the answer. An audio clip with E4B's `mmproj`
 the same against `tools\gemma4a_ref` (its audio conformer in f32; `ARC_AUDIO_EMB` runs the model on those rows). `runz --bench-batch N --prof-gen`
 shows each kernel's GPU time of a decoding step alone and batched; `ARC_KLIST=1` prints the cache file and build
 options of every kernel, to read the driver's own assembly with Intel's `ocloc disasm`

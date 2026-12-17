@@ -185,15 +185,17 @@
     if (t.shape.size() != 2 || t.shape[0] > INT_MAX || t.shape[1] > INT_MAX || k0 < 0 || (Kc ? (int64_t)k0 + Kc : 0) > t.shape[1])
       throw std::runtime_error("DFlash: " + n + " is not a matrix of the expected width");
     const int N = (int)t.shape[0], Kf = (int)t.shape[1], K = Kc ? Kc : Kf;
-    std::vector<float> v((size_t)N * K);
-    const uint16_t* b = (const uint16_t*)t.data;
-#pragma omp parallel for
-    for (int r = 0; r < N; ++r)
-      for (int c = 0; c < K; ++c) v[(size_t)r * K + c] = bf16_to_f32(b[(size_t)r * Kf + k0 + c]);
     // Q4_0: the drafter's weights are read for every draft block; at half the bytes of Q8_0 its layers take ~45 %
     // less time (27B code: 539 -> 296 ms per answer, 16.9 -> 17.2 tok/s; 35B 160 -> 105 ms), the drafts are taken
     // as often (27B code 84.5 vs 85.4 %, 35B equal) and the drafter needs 0.84 GiB less (27B; Q8_0 before 17 Oct)
-    auto q = quantize_rows_q4_0(v.data(), N, K);
+    const HostRows q = host_rows(matrix_bytes(GGML_Q4_0, N, K), [&] {
+      std::vector<float> v((size_t)N * K);
+      const uint16_t* b = (const uint16_t*)t.data;
+#pragma omp parallel for
+      for (int r = 0; r < N; ++r)
+        for (int c = 0; c < K; ++c) v[(size_t)r * K + c] = bf16_to_f32(b[(size_t)r * Kf + k0 + c]);
+      return quantize_rows_q4_0(v.data(), N, K);
+    });
     return make_weight(GGML_Q4_0, q.data(), q.size(), N, K);
   }
   void load_dflash(std::string path) {
@@ -737,8 +739,11 @@
     for (int id = 0; id < V && (int)ids.size() < N; ++id) take(id);  // (past the list: the lowest ids, BPE's first merges)
     std::sort(ids.begin(), ids.end());  // (so the first of equal logits is the lowest id, as in the full head)
     const size_t rb = nbytes / (size_t)V;
-    std::vector<uint8_t> sub((size_t)N * rb);
-    for (int i = 0; i < N; ++i) memcpy(sub.data() + (size_t)i * rb, data + (size_t)ids[i] * rb, rb);
+    const HostRows sub = host_rows((size_t)N * rb, [&] {
+      std::vector<uint8_t> s((size_t)N * rb);
+      for (int i = 0; i < N; ++i) memcpy(s.data() + (size_t)i * rb, data + (size_t)ids[i] * rb, rb);
+      return s;
+    });
     draft_head_.N = N;
     draft_head_.K = lm_head_.K;
     draft_head_.type = type;
@@ -969,13 +974,27 @@
           // the states after token `accepted`: the same recurrence over the pass's first accepted + 1 tokens, from the
           // states before it (same kernel, same inputs: the values the pass computed there)
           const int C = hp.conv_dim(), nk = hp.ssm_nk, nv = hp.ssm_nv, rows = accepted + 1;
-          set_args(k_gdn_recur_, 0, L.xin, C, L.abin, nk, nv, L.S, rows, o_, L.S_next);
+          // (ARC_GDN_SPEC_FUSE=1: the pass left the raw [alpha | beta] rows in L.abin and the history before it in
+          //  L.conv_pre, so the replay makes the gates itself (-DFUSE_GATES) and the rebuild reads that history
+          //  (-DCONV_SRC) instead of the copy back)
+          const bool sf = gdn_spec_fuse_on();
+          cl_kernel kr = sf && gdn_fuse_ ? k_gdn_recur_g_ : k_gdn_recur_;
+          set_args(kr, 0, L.xin, C, L.abin, nk, nv, L.S, rows, o_, L.S_next);
+          if (sf && gdn_fuse_) set_args(kr, 9, L.dt_bias, L.ssm_a);
           size_t g1 = (size_t)nv * 128, l1 = 64;
-          run("gdn_recur", k_gdn_recur_, 1, &g1, &l1);
-          CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_pre, L.conv_state, 0, 0, (size_t)3 * C * 4, 0, nullptr, nullptr));
-          size_t g2 = ((size_t)C + 255) / 256 * 256, l2 = 256;
-          set_args(k_conv_upd_, 0, L.qkvin, L.conv_state, C, rows);
-          run("conv_state_update", k_conv_upd_, 1, &g2, &l2);
+          run("gdn_recur", kr, 1, &g1, &l1);
+          if (sf) {
+            if (!k_conv_upd_src_) k_conv_upd_src_ = kernel("ops", "-DCONV_SRC", "conv_state_update");
+            size_t g2 = ((size_t)C + 255) / 256 * 256, l2 = 256;
+            set_args(k_conv_upd_src_, 0, L.qkvin, L.conv_state, C, rows, L.conv_pre);
+            run("conv_state_update", k_conv_upd_src_, 1, &g2, &l2);
+          } else {
+            CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_pre, L.conv_state, 0, 0, (size_t)3 * C * 4, 0, nullptr,
+                                         nullptr));
+            size_t g2 = ((size_t)C + 255) / 256 * 256, l2 = 256;
+            set_args(k_conv_upd_, 0, L.qkvin, L.conv_state, C, rows);
+            run("conv_state_update", k_conv_upd_, 1, &g2, &l2);
+          }
         }
         std::swap(L.S, L.S_next);
       }

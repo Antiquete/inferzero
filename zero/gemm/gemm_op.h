@@ -163,8 +163,7 @@ struct F32Params {
 struct F16In {
   cl_mem A = nullptr;  // the f32 input rows and their stride
   int lda = 0;
-  cl_mem w = nullptr;  // the f16 rows [N][K], or laid out for vit_gemm_x (Engine::f16_weight says which)
-  bool packed = false;
+  cl_mem w = nullptr;  // the f16 rows [N][K]
   int K = 0, N = 0;
   cl_mem C = nullptr;  // the output, its row stride and the first column written
   int ldc = 0, c_off = 0;
@@ -187,6 +186,7 @@ struct VitAttnIn {
 };
 struct VitAttnParams {
   int lanes = 0;  // 0 vit_attn_rows; 16 / 8 vit_attn_x with sub-groups of that many lanes
+  int grf = 256;  // its registers
 };
 
 // A MoE layer's experts over one chunk (design-qwen4 item 3, ExpertTiles; zero/gemm/strategies/expert.h): the

@@ -58,6 +58,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
     if (F % kChunk) t += chunk_tokens(F % kChunk);
     return t;
   }
+  size_t token_count(size_t samples) const override { return tokens(samples); }
   static int chunk_tokens(int L) {
     for (int i = 0; i < 3; ++i) L = (L - 1) / 2 + 1;
     return L;
@@ -81,6 +82,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
 
   // 16 kHz samples -> n_tok x n_out embeddings.
   std::vector<float> encode(const std::vector<float>& s0, int& n_tok) override {
+    if (!loaded_) e_.encoder_room(gpu_bytes(f_), "audio", true);
     load();
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<float> s = s0;
@@ -106,7 +108,6 @@ class AudioQwen3A : public GemmaAudioEncoder {
   Engine& e_;
   struct FW {  // an f16 weight [N][K] on the GPU, or (i8_) Q8_0 rows with K padded to whole superblocks
     cl_mem w = nullptr;
-    bool packed = false;  // (f16 laid out for XMX: Engine::f16_weight)
     int N = 0, K = 0;
     GpuWeight q8;
   };
@@ -158,7 +159,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
       return w;
     }
     FW w;
-    w.w = e_.f16_weight(v, N, K, w.packed);
+    w.w = e_.f16_weight(v);
     w.N = N;
     w.K = K;
     return w;
@@ -446,7 +447,7 @@ class AudioQwen3A : public GemmaAudioEncoder {
       return;
     }
     gemm::F16In a;
-    a.A = A, a.lda = lda, a.w = w.w, a.packed = w.packed, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
+    a.A = A, a.lda = lda, a.w = w.w, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
     a.acc = acc, a.M = M, a.n = n;
     e_.linear_f16("q3a_gemm", a);  // (the shared layer's f16 strategy, zero/gemm/strategies/f16.h)
   }

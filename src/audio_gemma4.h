@@ -15,6 +15,7 @@ class GemmaAudioEncoder {
  public:
   virtual ~GemmaAudioEncoder() = default;
   virtual int out_dim() const = 0;
+  virtual size_t token_count(size_t samples) const = 0;
   virtual std::vector<float> encode(const std::vector<float>& s, int& n_tok) = 0;
 };
 
@@ -34,12 +35,12 @@ class AudioGemma4 : public GemmaAudioEncoder {
   }
 
   // Tokens of a clip of n 16 kHz samples.
-  int tokens(size_t n) const { return (int)((n + frame - 1) / frame); }
+  size_t token_count(size_t n) const override { return (n + frame - 1) / frame; }
 
   // 16 kHz samples -> n_tok x n_out embeddings (row-major).
   int out_dim() const override { return n_out; }
   std::vector<float> encode(const std::vector<float>& s, int& n_tok) override {
-    n_tok = tokens(s.size());
+    n_tok = (int)token_count(s.size());
     std::vector<float> out((size_t)n_tok * n_out);
 #pragma omp parallel for
     for (int t = 0; t < n_tok; ++t) {

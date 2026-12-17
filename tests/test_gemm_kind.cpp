@@ -69,6 +69,10 @@ int main() {
       d(K::Xe2HPG, 1280).gdn_ahead == 2048 && d(K::Xe2HPG, 2048).gdn_ahead == 2048 && !d(K::Xe3LPG, 0).gdn_ahead &&
           !d(K::Xe2LPG, 0).gdn_ahead && !d(K::XeHPG, 4096).gdn_ahead && !d(K::XeLPG, 896).gdn_ahead &&
           !d(K::XeLPGPlus, 1024).gdn_ahead && !d(K::XeLP, 0).gdn_ahead && !d(K::XeHPC, 0).gdn_ahead);
+  def("the encoders' XMX attention, heads of 64: 256 registers on a B50 only",
+      !d(K::Xe2HPG, 1024).vit_attn_grf128 && d(K::Xe2HPG, 1152).vit_attn_grf128 &&
+          d(K::Xe2HPG, 1280).vit_attn_grf128 && d(K::Xe2HPG, 2048).vit_attn_grf128 &&
+          d(K::Xe2HPG, 0).vit_attn_grf128 && d(K::Xe3LPG, 0).vit_attn_grf128);
   def("2 rows on Alchemist only", d(K::XeHPG, 4096).gemv_v_rows == 2 && d(K::Xe2HPG, 1280).gemv_v_rows == 0 &&
                                       d(K::XeLPG, 896).gemv_v_rows == 0);
   const auto sp = gemm::moe_tiles_spill_ok;

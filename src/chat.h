@@ -603,6 +603,48 @@ inline std::vector<PartialToolCall> partial_tool_calls(const std::string& text, 
   return calls;
 }
 
+inline bool offers_tool(const Json& tools, const std::string& fn) {
+  if (!tools.is_array()) return false;
+  for (const Json& t : tools.items())
+    if ((t.has("function") ? t["function"] : t)["name"].str() == fn) return true;
+  return false;
+}
+
+// Where the calls at the end of a reasoning that never closed start (npos: none): complete <tool_call> blocks of
+// offered tools, nothing but blanks between and after them. Qwen models sometimes end their answer with a call and no
+// </think> before it (#215). A block the reasoning goes on after is reasoning. Unless `final` the text may still
+// grow: the start of a run that can still become such calls, so that streaming holds it back.
+inline size_t calls_at_end(const std::string& text, const Json& tools, bool final) {
+  static const std::string open = "<tool_call>", close = "</tool_call>", func = "<function=", think = "</think>";
+  if (!tools.is_array() || tools.size() == 0) return std::string::npos;
+  const auto blanks = [&](size_t p) {
+    while (p < text.size() && (text[p] == '\n' || text[p] == ' ' || text[p] == '\r' || text[p] == '\t')) ++p;
+    return p;
+  };
+  const auto may_become = [&](size_t p, const std::string& tag) {  // (the text ends inside `tag`)
+    return !final && text.size() - p < tag.size() && tag.compare(0, text.size() - p, text, p) == 0;
+  };
+  const auto run = [&](size_t p) {
+    for (;;) {
+      p = blanks(p + open.size());
+      if (may_become(p, func)) return true;
+      if (text.compare(p, func.size(), func) != 0) return false;
+      const size_t name = p + func.size(), ne = text.find('>', name);
+      if (ne == std::string::npos) return !final;
+      if (!offers_tool(tools, trim(text.substr(name, ne - name)))) return false;
+      const size_t end = text.find(close, ne);
+      if (end == std::string::npos) return !final;
+      p = blanks(end + close.size());
+      if (p == text.size() || may_become(p, open) || may_become(p, think)) return true;
+      if (text.compare(p, open.size(), open) != 0) return false;
+    }
+  };
+  for (size_t p = 0; (p = text.find(open, p)) != std::string::npos; p += open.size())
+    if (run(p)) return p;
+  const size_t h = final ? text.size() : hold_tags(text, 0, text.size(), {"<tool_call>"});
+  return h < text.size() ? h : std::string::npos;
+}
+
 // Interface of the per-model-family output parsers (Qwen here, Gemma 4 in chat_gemma4.h).
 class OutputParserBase {
  public:
@@ -628,7 +670,12 @@ class OutputParser : public OutputParserBase {
     if (in_reasoning_) {
       const size_t e = text.find("</think>");
       if (e == std::string::npos) {
-        const size_t safe = final ? text.size() : hold_back(text, text.size(), "</think>");
+        const size_t calls = calls_at_end(text, tools_, final);
+        size_t safe = final ? text.size() : hold_back(text, text.size(), "</think>");
+        if (calls < safe) {
+          safe = calls;
+          while (safe > reason_end_ && (text[safe - 1] == '\n' || text[safe - 1] == ' ')) --safe;
+        }
         emit(text, reason_end_, std::max(reason_end_, safe), d_reason);
         return;
       }
@@ -662,7 +709,8 @@ class OutputParser : public OutputParserBase {
 
   std::string reasoning_text(const std::string& text) const override {
     const size_t e = text.find("</think>");
-    return in_reasoning_start_ ? trim(text.substr(0, e)) : "";
+    if (!in_reasoning_start_) return "";
+    return trim(text.substr(0, e != std::string::npos ? e : calls_at_end(text, tools_, true)));
   }
   std::string content_text(const std::string& text) const override {
     size_t s = 0;
@@ -677,12 +725,12 @@ class OutputParser : public OutputParserBase {
     return trim(c);
   }
   std::vector<ToolCall> tool_calls(const std::string& text) const override {
-    const size_t e = in_reasoning_start_ ? text.find("</think>") : 0;
+    const size_t e = calls_from(text, true);
     if (e == std::string::npos) return {};
     return parse_tool_calls(text.substr(e), tools_);
   }
   std::vector<PartialToolCall> partial_tool_calls(const std::string& text, bool final) const override {
-    const size_t e = in_reasoning_start_ ? text.find("</think>") : 0;
+    const size_t e = calls_from(text, final);
     if (e == std::string::npos) return {};
     return chat::partial_tool_calls(text.substr(e), tools_, final);
   }
@@ -693,6 +741,12 @@ class OutputParser : public OutputParserBase {
   size_t reason_end_ = 0, content_start_ = std::string::npos, content_end_ = 0;
   bool tool_started_ = false;
 
+  // Where calls count from: after the reasoning, or the calls that end one never closed (only known at the end)
+  size_t calls_from(const std::string& text, bool final) const {
+    if (!in_reasoning_start_) return 0;
+    const size_t e = text.find("</think>");
+    return e != std::string::npos || !final ? e : calls_at_end(text, tools_, true);
+  }
   // largest prefix end of text[.., end) that cannot be the beginning of `tag`
   static size_t hold_back(const std::string& text, size_t end, const std::string& tag) {
     for (size_t k = std::min(tag.size() - 1, end); k > 0; --k)
