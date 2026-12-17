@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Faster expert step for Inkling 2 and Qwen4's fast mode on Arc B-series cards, a switch to measure:
+  `ARC_MOE_LEAN=1`** (off by default). The experts' prompt kernel does the same work with fewer instructions around its
+  XMX ones, and gives the same output bit for bit.
+  - On a B580, `pp_kit moe` timed it 1.13 to 1.54 times as fast on each kind of expert matrix (CNBFTSDE, #123).
+  - The engine checks it against today's kernel at start and keeps today's if they differ.
+  - No card has timed it on a whole prompt yet.
+
 - **The launchers offer Qwen4 35B-A3B and Inkling 2 Mini**: `qwen4` (32.9 GB, with its image projector; experimental)
   and `inkling` (16.2 GB, text only, with its DSpark drafter), in the Windows launcher's Get models, `setup`,
   `zero-server pull` and `./zero-launcher.sh`. Both names also start them (`zero-pi qwen4`,
