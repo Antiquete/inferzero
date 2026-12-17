@@ -108,14 +108,14 @@
     <p class="note">Plain generation, without the model's DSpark drafter. The B-series prompts are a real text, with the attention on XMX (<code>ARC_ATTN_PLAN=tile=3</code>): a switch in 2026.12.18.01, the default since 2026.12.18.02. Before it the same B60 read 1,459 / 1,183 tok/s and the B70 2,073 / 1,795.</p>
     <h3 class="sub">Pictures: Qwen4's image encoder</h3>
     <div class="tbl"><table>
-      <thead><tr><th>Card, system</th><th class="n">Before</th><th class="n">Default now</th><th class="n">With <code>ARC_VIT_ATTN_XMX=1</code></th><th>Who</th></tr></thead>
+      <thead><tr><th>Card, system</th><th class="n">Before</th><th class="n">Default now</th><th class="n">With the attention on XMX too</th><th>Who</th></tr></thead>
       <tbody>
         <tr><td>Arc Pro B60, Linux</td><td class="n">727 ms</td><td class="n">420 ms</td><td class="n">260 ms</td><td>Andr010-lang, <a href="https://github.com/rizagp/inferzero/issues/121">#121</a></td></tr>
         <tr><td>Arc B580 12 GB, Windows</td><td class="n">640 ms</td><td class="n">375 ms</td><td class="n">226 ms</td><td>CNBFTSDE, <a href="https://github.com/rizagp/inferzero/issues/123#issuecomment-7820584132">#123</a></td></tr>
         <tr><td>Arc B580 12 GB, Linux</td><td class="n">626 ms</td><td class="n">360 ms</td><td class="n">–</td><td>Andr010-lang, <a href="https://github.com/rizagp/inferzero/issues/123">#123</a></td></tr>
       </tbody>
     </table></div>
-    <p class="note">Milliseconds to read one 1,200 x 900 picture (1,064 tokens); lower is faster. The default since 2026.12.18.02 runs the encoder's matrix products on XMX.</p>
+    <p class="note">Milliseconds to read one 1,200 x 900 picture (1,064 tokens); lower is faster. Since 2026.12.18.02 the encoder's matrix products run on XMX; its attention runs there too on main since 2026-12-18 (<code>ARC_VIT_ATTN_XMX</code>), in the next release.</p>
     <h3 class="sub">One model over several cards</h3>
     <div class="tbl"><table>
       <thead><tr><th>Setup, model</th><th class="n">1 card: prompt 4K / generation</th><th class="n">Split: prompt 4K / generation</th><th>Release, who</th></tr></thead>

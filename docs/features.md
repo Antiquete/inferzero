@@ -181,7 +181,8 @@ encoder runs on the GPU, also when the model is split over several.
 
 - **On the B-series the Qwen4 and Qwen3.6 35B encoders run their matrix products on XMX** by default since 2026-12-18:
   a 1,200 x 900 picture (1,064 tokens) takes 420 ms instead of 727 on a Pro B60, 360 instead of 626 on a B580.
-- **Their attention on XMX** is a switch to measure, `ARC_VIT_ATTN_XMX=1`: 260 ms on that B60 with both.
+- **Their attention runs on XMX too** (`ARC_VIT_ATTN_XMX`), the default on the B-series for the Qwen models on
+  main since 2026-12-18: 260 ms on that B60 with both.
 - A picture is refused, with both sizes named, when the GPU has no room for the encoder's work.
 - Inkling 2 and DeepSeek-V4.1 read text only here.
 
