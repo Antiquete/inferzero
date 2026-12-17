@@ -296,11 +296,12 @@
       // (1 byte: Windows has no room left; 0 would be "not known")
       const uint64_t room = win ? std::max<uint64_t>(1, xram::room(nb, nu, xram_known_mapped(), 1, false).per_gpu) : 0;
       const uint64_t was = st.ram_cap();
-      const uint64_t to = xram::grow(was, need, plat::ram_available(), (2ull << 30) + ckpt_reserve(), room);
+      // (4 GiB left free, as the other automatic sizes: the server keeps a prompt in RAM only above 2 GiB free)
+      const uint64_t to = xram::grow(was, need, plat::ram_available(), (4ull << 30) + ckpt_reserve(), room);
       if (to > was) {
         st.set_ram(to);
         zlog::eprintf("inferzero: the RAM tier raised from %.1f to %.1f GiB, towards the experts the GPU's cache does "
-                      "not hold (%.1f GiB), leaving the system at least 2 GiB\n", was / GiB, to / GiB, comp / GiB);
+                      "not hold (%.1f GiB), leaving the system at least 4 GiB\n", was / GiB, to / GiB, comp / GiB);
       }
     }
     if (tier_auto_ && st.ram_cap() > need) {

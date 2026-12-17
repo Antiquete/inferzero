@@ -86,7 +86,7 @@ That property is what every speed change is held to:
     with 8.0 GiB set by hand, 0.22 GB.
   - After: 7.3 GiB on that card, calculated with the same rule (`test_xram_plan`). Not measured: the laptop's iGPU has
     no tier.
-  - Memory: more RAM, up to what is missing, at least 2 GiB left free. One discrete GPU; hand-set sizes and splits as
+  - Memory: more RAM, up to what is missing, at least 4 GiB left free. One discrete GPU; hand-set sizes and splits as
     before. Which copy of an expert is read changes, not its bytes.
 - **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
   #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
