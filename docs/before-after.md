@@ -80,6 +80,17 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, `ARC_H8_DENSE=1` on 16-lane XMX too, opt-in** (the B-series, Lunar Lake, Panther Lake;
+  `zero/xe2/engine_xe2.h` h8p_xmx). Before, it was for Alchemist and the Arc 140T only. Qwen4's fast mode and Inkling 2,
+  chunks of 512 tokens and more, on `gemm_xw`, the tile of the 27B's prompt.
+  - Why: a Pro B60's Inkling prompt spends 263 of 2,238 ms in these products, at 19-22 % of its XMX peak (#121).
+  - The laptop, the DPAS emulated, 1,536 tokens of code, Qwen4 UD-IQ4_XS fast and Inkling 2 Mini UD-IQ4_XS: the 16-lane
+    tile at 32 x 64 and at the B60's 64 x 32 gives the logits of the 8-lane tile bit for bit. So the KL is that of the
+    2026-12-17 entry below: Qwen4 fast 0.0148 -> 0.0182 over all positions, Inkling 2 at most 0.0065.
+  - Switch off: the logits of the build before bit for bit, both models. Qwen4 precise too with the switch set, which it
+    refuses with a line.
+  - Memory: the dense weights are decoded a chunk and not kept in VRAM, as on 8 lanes.
+  - Speed: not measured on any card.
 - **2026-12-18, Qwen4's fast mode against f32 as it is, the baseline for an f16 form of the experts' sums and the
   DeltaNet** (no change; the f16 pair exists in the CPU reference only)
   - Qwen4-35B-A3B UD-IQ4_XS, the laptop (Core Ultra 5 125H), `ARC_FN_PRECISE=0`, the prompt path, 480 positions a text,
