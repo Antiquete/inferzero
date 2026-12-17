@@ -584,5 +584,6 @@ This rests on one text of each kind a model, no prose for Qwen4, and a replay. N
 - **Tile sizes hold.** On real text tiles of 16 compute 1-3 % more slots than on the made-up tokens, tiles of 64
   3-10 % more.
 - **Work done once an expert grows.** Decode + GEMM decodes 1.4-1.7 times as many experts' weights a chunk, so the chunk
-  size from which it beats `moe_rg` (`ARC_MOE_GEMM_MIN`, 1,152) is to be measured again on a text.
+  size from which it beats `moe_rg` is larger than the made-up tokens said: 2,048 rows on the laptop, not 1,280
+  (2026-12-17, docs/before-after.md). Other GPU kinds are not measured on a text yet.
 - Dense models have no routes, so this does not touch their figures.

@@ -131,6 +131,25 @@ That property is what every speed change is held to:
   - The start check runs for each kind of layer (a window, every key): 1.8e-4 to 2.5e-4 of the output range, limit 5e-2.
   - Switch off: the logits bit for bit those of the build before.
   - Memory: 34 KB a layer for the bias, only with the switch. Speed: no card has timed it in the engine yet.
+- **2026-12-17, the expert method's switch point on Xe-LPG measured on real text: `moe_rg` up to 2,047 rows, not 1,279**
+  (`GpuDefaults::moe_rg_max`, `ARC_MOE_RG_MAX`). The laptop's 125H, UD-IQ4_XS, one chunk, `--bench-pp N --text-file`,
+  tok/s, each pair run in turns (A B B A).
+  - The two methods forced, on code:
+
+    | Rows | Qwen3.6 35B `moe_rg` | decode + GEMM | Qwen4 fast `moe_rg` | decode + GEMM |
+    |---:|---:|---:|---:|---:|
+    | 1,024 | 592 | 464 | 433 | 328 |
+    | 1,536 | 613 | 560 | 451 | 388 |
+    | 2,048 | 630 | 631 | 457 | 438 |
+    | 4,096 | 705 | 873 | 479 | 516 |
+
+  - The default, before -> after: 1,536 rows of prose, Qwen3.6 563 -> 632, Qwen4 fast 403 -> 457; 1,900 rows of code,
+    Qwen3.6 610 -> 631 (the two runs of the old build 598 and 622).
+  - The logits at 1,536 rows bit for bit the same with Qwen3.6 and Qwen4's precise mode. Not with Qwen4's fast mode: its
+    Q4_K down weights were requantized for the GEMM, and `moe_rg` reads them as they are. Against f32, 4,096 tokens in
+    chunks of 2,560 + 1,536, the last 512 positions: code KL 0.01380 -> 0.01391, top token without near-ties 480 -> 476
+    of 494; prose 0.01671 -> 0.01490, 465 -> 464 of 483.
+  - Memory: none. Other GPU kinds keep 1,280: not measured on a text there.
 - **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
   #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
   Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:

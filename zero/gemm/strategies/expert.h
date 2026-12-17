@@ -153,9 +153,11 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   // GEMM, bit for bit, so a prompt's logits no longer depend on its chunk size there, without the decode pass).
   // Qwen3.6 35B: 384 / 512 / 768 / 1024 / 1152 tokens 412 -> 424, 440 -> 459, 449 -> 511, 486 -> 520, 529 -> 548
   // tok/s; 256 tokens: 369 vs 359 with the per-tile kernels, 1536: 595 vs 565 with decode + GEMM (each expert's rows
-  // are decoded once per 16-token tile here, once per chunk there).
+  // are decoded once per 16-token tile here, once per chunk there). Those were made-up tokens; on a real text the
+  // balance tips later, GpuDefaults::moe_rg_max.
   static const int rg_min = getenv("ARC_MOE_RG_MIN") ? atoi(getenv("ARC_MOE_RG_MIN")) : 320,
-                   rg_max = getenv("ARC_MOE_RG_MAX") ? atoi(getenv("ARC_MOE_RG_MAX")) : 1280;
+                   rg_max_e = getenv("ARC_MOE_RG_MAX") ? atoi(getenv("ARC_MOE_RG_MAX")) : -1;
+  const int rg_max = rg_max_e >= 0 ? rg_max_e : gd.moe_rg_max;
   // Without decode + GEMM (Flash Next: F padded) only the down projection takes moe_rg, at every chunk size from
   // rg_min: Flash Next, 8K prompt in 2048-token chunks: down 13.8 -> 6.2 s GPU time, 145 -> 165 tok/s, and KL to the
   // CPU reference 0.0221 -> 0.0191 (337 tokens; max 0.96 -> 0.27); its gate / up stay per tile (15.4 vs 13.7 s, KL

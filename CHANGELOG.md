@@ -28,6 +28,10 @@
   - The output is not bit for bit the same; its accuracy against f32 is as good as today's form.
   - The first chunk is computed both ways and compared. Where they differ, the engine keeps today's form and says so.
   - Its speed in the engine is not measured on any card yet.
+- **Mixture-of-experts prompts are faster on Core Ultra 100 iGPUs (Xe-LPG) in chunks of 1,280 to 2,047 tokens**: 9-17 %
+  at 1,536 tokens with Qwen3.6 35B and Qwen4's fast mode. Such chunks are whole prompts of that length and the last part
+  of longer ones. Full chunks of 4,096 tokens are as before.
+  - `ARC_MOE_RG_MAX=1280` brings the old switch point back.
 
 ## 2026-12-17: released as 2026.12.17.01
 
