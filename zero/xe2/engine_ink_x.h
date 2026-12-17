@@ -2,11 +2,12 @@
 // tile=3 (zero/gemm/attn_plan.h), in place of ink_attn_pt for prompt chunks of more than 8 rows. A part of class Engine
 // (zero/engine.h), included inside the class body like zero/xe2/engine_xe2.h: not a header of its own.
 //
-// Opt-in until a card has timed it in the engine: ARC_ATTN_PLAN=tile=3. K and V are read from the cache's plain rows by
-// 2D block reads; the only extra memory is each layer's relative bias as the products take it (34 KB a layer). q, r,
-// the bias and P are rounded to f16: KL-checked, not bit for bit. ARC_ATTN_XEMU=1: the DPAS emulated, on any GPU
-// (tests). For each kind of layer (a window of keys, every key) the first chunk's first rows are computed by both
-// forms; where they differ, or the kernel does not build, that kind keeps ink_attn_pt, with a line.
+// The B-series' default since 2026-12-18 (a Pro B60 and a B580 timed it, zero/gemm/kind_defaults.h); tile=2 is the form
+// before, and other GPUs with 16-lane XMX take it by hand, ARC_ATTN_PLAN=tile=3. K and V are read from the cache's
+// plain rows by 2D block reads; the only extra memory is each layer's relative bias as the products take it (34 KB a
+// layer). q, r, the bias and P are rounded to f16: KL-checked, not bit for bit. ARC_ATTN_XEMU=1: the DPAS emulated,
+// on any GPU (tests). For each kind of layer (a window of keys, every key) the first chunk's first rows are computed
+// by both forms; where they differ, or the kernel does not build, that kind keeps ink_attn_pt, with a line.
 
   static constexpr int kInkXGroups = 4;  // (groups of 8 rows a work-group, the kernel's IAX_NT)
   int ink_x_state_[2] = {0, 0};          // (layers with a window, with every key: 0 not checked, 1 passed, -1 off)

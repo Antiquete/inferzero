@@ -181,7 +181,7 @@ struct AttnPlan {
   bool ink_grf256 = false;
   // (16 keys a tile, ink_attn_pt, the kind's ink_pp_tile: 0 off, 1 on, 2 with the tile's V rows fetched into L1 beside
   //  its K rows, only on the kinds with 64-byte registers, whose compiler has the block prefetch; one row a sub-group;
-  //  3 on 16-lane XMX, ink_attn_x: by hand only, no kind's default)
+  //  3 on 16-lane XMX, ink_attn_x, the B-series' default since 2026-12-18; ARC_ATTN_PLAN=tile=2 the form before)
   int ink_tile = 0;
   // up to 8 rows (attn_decode_rows): the key split's target sub-groups and longest split, the register file, 8-word K
   // reads; attn_dsplit: ds (-1 the rules, 0 never, 1 every Qwen model in the 2-head form), from ds_hpg q heads a kv
@@ -413,9 +413,10 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
     if (tile.set && p.ink_tile != tile.v)
       note("tile=" + std::to_string(tile.v) + " taken as " + std::to_string(p.ink_tile) + ": from 0 to 3");
     if (p.ink_tile == 3 && !in.xmx16) {
-      note("tile=3 taken as 2: no 16-lane XMX on this GPU");
+      if (tile.set) note("tile=3 taken as 2: no 16-lane XMX on this GPU");
       p.ink_tile = 2;
     }
+    if (p.ink_tile == 3 && !tile.set && env.xmx == 0) p.ink_tile = 2;  // (ARC_ATTN_XMX=0: no attention on XMX)
     // (3 heads on 32-byte registers: 217 / 300 scratch messages at 128 on dg2 / mtl, 0 at 256; on Xe2's 64-byte ones 0
     //  at 128, and with 2 rows too 248 at 128, 0 at 256: ocloc 26.40, 2026-12-14 / 15)
     const bool reg64 = in.kind == Kind::Xe2LPG || in.kind == Kind::Xe3LPG || in.kind == Kind::Xe2HPG ||
