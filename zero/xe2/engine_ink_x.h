@@ -5,11 +5,11 @@
 // Opt-in until a card has timed it in the engine: ARC_ATTN_PLAN=tile=3. K and V are read from the cache's plain rows by
 // 2D block reads; the only extra memory is each layer's relative bias as the products take it (34 KB a layer). q, r,
 // the bias and P are rounded to f16: KL-checked, not bit for bit. ARC_ATTN_XEMU=1: the DPAS emulated, on any GPU
-// (tests). The first chunk's first rows are computed by both forms; where they differ, or the kernel does not build,
-// the engine keeps ink_attn_pt, with a line.
+// (tests). For each kind of layer (a window of keys, every key) the first chunk's first rows are computed by both
+// forms; where they differ, or the kernel does not build, that kind keeps ink_attn_pt, with a line.
 
   static constexpr int kInkXGroups = 4;  // (groups of 8 rows a work-group, the kernel's IAX_NT)
-  int ink_x_state_ = 0;                  // (0 not checked yet, 1 passed, -1 off)
+  int ink_x_state_[2] = {0, 0};          // (layers with a window, with every key: 0 not checked, 1 passed, -1 off)
 
   bool ink_x_planned() const {
     return attn_plan().ink_tile == 3 && hp.head_dim == 128 && ink_.nrel == 16 &&
@@ -43,11 +43,14 @@
     ink_rung(name, k, (size_t)HKV * ((T + rows - 1) / rows), (size_t)16 * (H / HKV) * kInkXGroups);
   }
   // Whether this chunk takes the form. old(name, rows) launches the plan's other form on the chunk's first rows: the
-  // engine's first chunk compares the two, and the chunk's own launch then writes every row again
+  // engine's first chunk compares the two in each kind's first layer, and the chunk's own launch then
+  // writes every row again
   template <class Old>
   bool ink_x_takes(const InkLayer& L, const InkSlot& S, int T, int p0, int win, int cap, const Old& old) {
-    if (!L.bias_x || ink_x_state_ < 0 || cap % 16) return false;
-    if (ink_x_state_ > 0 || zrt::launch_dry.load(std::memory_order_relaxed)) return true;  // (dry: nothing to compare)
+    int& state = ink_x_state_[win > 0 ? 0 : 1];
+    const char* kind = win > 0 ? "the layers with a window" : "the layers that see every key";
+    if (!L.bias_x || state < 0 || cap % 16) return false;
+    if (state > 0 || zrt::launch_dry.load(std::memory_order_relaxed)) return true;  // (dry: nothing to compare)
     struct Soft { bool& f; bool was; ~Soft() { f = was; } } soft{cl_.soft_fail, cl_.soft_fail};
     cl_.soft_fail = true;
     const int n = std::min(T, 64);
@@ -68,19 +71,19 @@
         worst = std::isfinite(d) ? std::max(worst, d) : 1e30;
       }
       const double rel = top > 0 ? worst / top : 1e30;
-      ink_x_state_ = rel <= tol ? 1 : -1;
-      if (ink_x_state_ > 0)
-        zlog::eprintf("inferzero: Inkling 2: the prompt attention on XMX%s (ink_attn_x, %d x 8 rows a work-group; "
-                      "against ink_attn_pt: max difference %.1e of the output range)\n",
-                      attn_xemu() ? " (DPAS emulated: tests)" : "", kInkXGroups, rel);
+      state = rel <= tol ? 1 : -1;
+      if (state > 0)
+        zlog::eprintf("inferzero: Inkling 2: the prompt attention of %s on XMX%s (ink_attn_x, %d x 8 rows a "
+                      "work-group; against ink_attn_pt: max difference %.1e of the output range)\n",
+                      kind, attn_xemu() ? " (DPAS emulated: tests)" : "", kInkXGroups, rel);
       else
-        zlog::eprintf("inferzero: ink_attn_x differs from ink_attn_pt by %.2e of the output range (more than %.0e): "
-                      "ink_attn_pt (please report)\n", rel, tol);
+        zlog::eprintf("inferzero: ink_attn_x differs from ink_attn_pt by %.2e of the output range (more than %.0e) in "
+                      "%s: ink_attn_pt there (please report)\n", rel, tol, kind);
     } catch (const zrt::GpuWaitError&) {
       throw;
     } catch (const std::exception& e) {
-      zlog::eprintf("inferzero: ink_attn_x does not run here (%s): ink_attn_pt\n", e.what());
-      ink_x_state_ = -1;
+      zlog::eprintf("inferzero: ink_attn_x does not run in %s here (%s): ink_attn_pt\n", kind, e.what());
+      state = -1;
     }
-    return ink_x_state_ > 0;
+    return state > 0;
   }
