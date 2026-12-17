@@ -80,6 +80,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, the attention of Qwen's image encoders on XMX by default on the B-series too** (`KindEntry::vit_attn_xmx`)
+  - A B580, Windows, driver 32.0.101.9261, release 2026.12.18.01, Qwen4-35B-A3B GSQ-RCO IQ3_S with its BF16 projector,
+    `bench/small-text.png`, 1,064 image tokens, `vision_testz --compare`, 262 tokens of the answer (CNBFTSDE, #123):
+
+    | Encoder | ms | KL mean | KL max | same top token |
+    |---|---:|---:|---:|---:|
+    | without XMX (again at the end) | 640 (639) | | | |
+    | products on XMX, the default before | 375 | 0.00032 | 0.066 | 261 / 262 |
+    | attention on XMX | 490 | 0.00012 | 0.017 | 262 / 262 |
+    | both, now the default | 226 | 0.00071 | 0.164 | 261 / 262 |
+
+  - The Pro B60's table is in the row on the products below: 727 -> 260 ms with both.
+  - Another B580's log (Linux) ended in this form without an error line; why is asked on #123.
+  - Dense Qwen models take it too: not timed, no KL. Not run: a B50, a B70, the default itself on any card.
+  - Memory: none. Way back: `ARC_VIT_ATTN_XMX=0`.
 - **2026-12-18, Qwen4's fast mode against f32 as it is, the baseline for an f16 form of the experts' sums and the
   DeltaNet** (no change; the f16 pair exists in the CPU reference only)
   - Qwen4-35B-A3B UD-IQ4_XS, the laptop (Core Ultra 5 125H), `ARC_FN_PRECISE=0`, the prompt path, 480 positions a text,
@@ -113,8 +128,8 @@ That property is what every speed change is held to:
   - Memory: none in the engine. The copy for (c) would take the chunk's rows of one group of experts once more (about
     39 MiB for Qwen4 at 8,192 tokens). Not run yet: any card, so no time, and the real 2D read.
 - **2026-12-18, the products of Qwen's image encoders on XMX by default on the B-series** (`KindEntry::vit_xmx`,
-  `zero/gemm/kind_defaults.h`; the forms are the 2026-12-16 rows below). The attention stays a switch, `ARC_VIT_ATTN_XMX=1`,
-  until a B580 has run it to the end
+  `zero/gemm/kind_defaults.h`; the forms are the 2026-12-16 rows below). The attention stayed a switch
+  in this step (the row above)
   - A Pro B60, Linux, driver 26.40.40196.15, release 2026.12.18.01, Qwen4-35B-A3B GSQ-RCO IQ3_S with its BF16 projector,
     `bench/small-text.png` (1,200 x 900, 1,064 image tokens), `vision_testz --compare`, the answer's 262 tokens against
     the old form (Andr010-lang, #121):
@@ -165,10 +180,13 @@ That property is what every speed change is held to:
     | | 16K | 1,183 | 1,733 | 1,732 | 1,182 | +46 % |
     | B580, 68 % cached, chunks of 2,048 | 4K | 1,045 | 1,129 | 1,127 | 1,037 | +8 % |
     | | 16K | 926 | 1,106 | 1,105 | 927 | +19 % |
+    | B580, Windows, 66 % cached (CNBFTSDE, #123; the mean of each side) | 4K | 1,278 | 1,456 | | | +14 % |
+    | | 16K | 1,087 | 1,429 | | | +31 % |
     | Pro B70, UD-Q4_K_XL, all cached (Chief-Parrott, #122) | 4K | 2,076 | 2,528 | 2,525 | 2,070 | +22 % |
     | | 16K | 1,801 | 2,571 | 2,563 | 1,789 | +43 % |
 
-  - Generation equal on both. The first chunk's check there: at most 1.5e-4 of the output range in the layers with a
+  - Generation equal on the Pro cards and the first B580; the B580 under Windows 42.3 -> 40.6 tok/s at 4K (64 tokens),
+    equal at 16K: a longer run is asked on #123. The first chunk's check there: at most 1.5e-4 of the output range in the layers with a
     window, 3.7e-4 in those that see every key (limit 5e-2).
   - KL against f32: the 2026-12-17 row (0.00450 -> 0.00434 prose, 0.00444 -> 0.00372 code, 0.00624 -> 0.00583 past the
     ring).

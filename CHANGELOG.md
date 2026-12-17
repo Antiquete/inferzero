@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Pictures are read faster again on Arc B-series cards with Qwen models:** the image encoder's attention runs on XMX by
+  default too (`ARC_VIT_ATTN_XMX`, a switch before). For Qwen4, Qwen3.5, Qwen3.6 and Qwen3.8; not Flash Next.
+  - A 1,200 x 900 picture with Qwen4, both forms on: 727 -> 260 ms on a Pro B60 (Andr010-lang, #121), 640 -> 226 on a
+    B580 under Windows (CNBFTSDE, #123). At least 261 of the answer's 262 tokens stayed the most likely ones.
+  - Dense models (Qwen3.5, Qwen3.8 27B) take it as well; they are not measured yet.
+  - The first picture checks it against the old form, which stays if they differ. `ARC_VIT_ATTN_XMX=0` brings that back.
+
 ## 2026-12-18: released as 2026.12.18.02
 
 - **`pp_kit moe` times a leaner form of the experts' prompt kernel** on cards with 16-lane XMX (the B-series, Xe3), no
@@ -27,8 +34,8 @@
   (`ARC_ATTN_PLAN=tile=3`, a switch in 2026.12.18.01). Measured on Linux with real text (Andr010-lang):
   - a Pro B60 with every expert cached: +25 % at 4,096 tokens, +46 % at 16,384;
   - a Pro B70 with every expert cached: +22 % and +43 % (Chief-Parrott);
-  - a B580 with 68 % of them cached: +8 % and +19 %.
-  - Generation is as before. The output is not bit for bit the same; its accuracy against f32 is as good as before.
+  - a B580 with 68 % of them cached: +8 % and +19 %; another, under Windows with 66 %: +14 % and +31 % (CNBFTSDE).
+  - Generation is as before, but about 4 % lower at 4K on the B580 under Windows (one run, not explained yet). The output is not bit for bit the same; its accuracy against f32 is as good as before.
   - The first chunk is still computed both ways and compared. `ARC_ATTN_PLAN=tile=2` brings the old form back.
 - **`vision_testz` refuses a model and projector it has no test for before it loads the model**, and says which it takes.
 - **More RAM for experts in a layer split under Windows, a switch to measure: `ARC_PP_XRAM=1`** (off by default;
