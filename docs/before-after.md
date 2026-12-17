@@ -92,6 +92,28 @@ That property is what every speed change is held to:
   - ocloc 26.40, dg2-g10 and arl-h: 672 bytes of spill a thread at 256 registers, about 16 of one register a span in the
     loop (packed: 544); 5,696 at 128, so the kit builds it at 256 only.
   - Speed: not measured on XMX. Extra memory in the engine: none, it has no route there.
+- **2026-12-17, the larger dense prompt products in H8 on 8-lane XMX for Qwen4's fast mode and Inkling 2, opt-in:
+  `ARC_H8_DENSE=1`** (`zero/xe2/engine_xe2.h`; Alchemist, the Arc 140T), chunks of 512 tokens and more. The laptop,
+  UD-IQ4_XS, the DPAS emulated (`ARC_H8_DENSE=2`); KL against f32, the top token without near-ties:
+
+  | Model, text | Positions | KL off | KL on | Same top token off | on |
+  |---|---:|---:|---:|---:|---:|
+  | Qwen4 fast, prose, 480 tokens | 480 | 0.01844 | 0.02156 | 95.7 % | 95.1 % |
+  | Qwen4 fast, code, 480 tokens | 480 | 0.01790 | 0.02424 | 96.0 % | 95.1 % |
+  | Qwen4 fast, prose, 4K | 512 | 0.01651 | 0.01780 | 95.2 % | 96.3 % |
+  | Qwen4 fast, code, 4K | 512 | 0.01542 | 0.01740 | 97.2 % | 94.5 % |
+  | Qwen4 fast, a document, 4K | 2,048 | 0.01869 | 0.02356 | 96.0 % | 95.0 % |
+  | Qwen4 fast, a web page, 4K | 2,048 | 0.00888 | 0.01099 | 98.2 % | 97.7 % |
+  | Inkling 2 Mini, prose | 800 | 0.00450 | 0.00650 | 98.4 % | 98.1 % |
+  | Inkling 2 Mini, code | 1,024 | 0.00444 | 0.00452 | 98.7 % | 98.8 % |
+
+  - Qwen4 over all positions: KL 0.0148 -> 0.0182 (+23 %), the top token down 0.8 points. To be its default it would need a
+    clear gain on an A770. Inkling 2 stays under 0.015 and above 98 %.
+  - The rotation's cost, GPU time on the laptop's 125H (no XMX): Qwen4, 4,096 tokens of code, 232 ms of 8,344 (2.8 %:
+    activations 64, weights 111, their scales 57); Inkling 2, 1,536 tokens of code, 119 ms of 6,353 (1.9 %). The DP4a
+    products it replaces took 1,064 ms of Qwen4's 7,683 there. The emulated products' own times say nothing of a card.
+  - `ARC_H8_DENSE` leaves the dense weights out of VRAM as W8 and decodes them a chunk, as `ARC_W8_RESIDENT=0`. Switch
+    off: the logits bit for bit those of the build before. No card has timed it yet.
 - **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
   #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
   Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:
