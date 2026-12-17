@@ -80,6 +80,14 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-17, the automatic RAM tier grows towards the experts the GPU's cache does not hold** (#133;
+  `zero/xram_plan.h` grow and pack_room, `zero/engine_stream.h` fit_tier_to_complement).
+  - Before: StealthDrifter's B580 with 12.5 GB of RAM free took a 6.1 GiB tier and read 7.05 GB from the SSD a request;
+    with 8.0 GiB set by hand, 0.22 GB.
+  - After: 7.3 GiB on that card, calculated with the same rule (`test_xram_plan`). Not measured: the laptop's iGPU has
+    no tier.
+  - Memory: more RAM, up to what is missing, at least 2 GiB left free. One discrete GPU; hand-set sizes and splits as
+    before. Which copy of an expert is read changes, not its bytes.
 - **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
   #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
   Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **The automatic RAM tier for a MoE model's experts grows to what it is for** (#133). It started from half the free RAM
+  and could only shrink. Once the GPU's expert cache is sized, it now grows towards the experts that cache does not
+  hold. At least 2 GiB of RAM stays free, and it stays within what Windows lets the card map.
+  - One discrete GPU only. A size set with `--expert-ram-gb` and the split models keep their sizes.
+  - The room added for packing is smaller too (a sixteenth, at least 0.5 GiB; it was an eighth, at least 1 GiB), so the
+    "short of the experts" line no longer overstates what is missing.
+  - Not measured on a card yet.
+
 ## 2026-12-17: released as 2026.12.17.01
 
 - **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N

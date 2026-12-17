@@ -151,6 +151,18 @@ int main() {
     CHECK(may_take(b, gib(27.0), 3, true, gib(1)));
     CHECK(!may_take(b, gib(28.0), 3, true, gib(1)));
   }
+  // StealthDrifter's B580 (#133): 12.5 GB free, 6.1 GiB taken at first, 6.85 GiB of experts outside the GPU's cache
+  {
+    const uint64_t comp = gib(6.85), need = comp + pack_room(comp), avail = (uint64_t)12.5e9;
+    CHECK(need > gib(7.3) && need < gib(7.4));                              // (0.39 GB of it was used: room for it)
+    CHECK(grow(gib(6.1), need, avail, gib(2), gib(11)) == need);            // (all of it: 11.6 GiB free less 2)
+    CHECK(grow(gib(6.1), need, gib(9), gib(2), gib(11)) == gib(7));         // (the 2 GiB floor)
+    CHECK(grow(gib(6.1), need, avail, gib(2), gib(6.5)) == gib(6.5));       // (Windows' room)
+    CHECK(grow(gib(6.1), need, avail, gib(2), 1) == gib(6.1));              // (no room left there: as it was)
+    CHECK(grow(gib(6.1), need, avail, gib(2), 0) == need);                  // (no such budget: Linux)
+    CHECK(grow(gib(6.1), need, gib(1), gib(2), 0) == gib(6.1));             // (RAM taken since: never smaller)
+    CHECK(pack_room(gib(1)) == gib(0.5) && pack_room(gib(64)) == gib(4));
+  }
   if (fails) { printf("%d FAILED\n", fails); return 1; }
   printf("ALL OK\n");
   return 0;
