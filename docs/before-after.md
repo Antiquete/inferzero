@@ -80,6 +80,27 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, long prompts with Q8_0 / Q4_0 / IQ4_NL / Q5_0 experts, opt-in: `ARC_MOE_GEMM_Q8=1`** (#122;
+  `zero/gemm/strategies/expert.h` moe_gemm_part_ok, plan_experts)
+  - Why: a B70 read a prompt at 2,090 tok/s with a 35B file whose experts are Q8_0, 4,301 with a Q6_K one. `moe_gemm_ok`
+    asks every layer, so one layer of these types kept the whole model on the per-tile kernels.
+  - After: these types count as taken. A layer with Q8_0 gate / up runs `moe_rg` at every chunk size; the others take
+    `moe_rg` or decode + GEMM by the chunk's size, as the K-quants do. `=2`: decode + GEMM for Q8_0 as well.
+  - Files: 4 layers of Qwen3.6 35B, requantized. A: every expert Q8_0. B: a layer each of Q8_0, Q5_0, IQ4_NL, IQ4_XS.
+  - The 125H (Xe-LPG), code, `--chunk 4096`, tok/s at 0 / 1 / 2 / 2 / 1 / 0, the middle of three runs each:
+
+    | File | Tokens | off | `=1` | `=2` |
+    |---|---:|---:|---:|---:|
+    | A | 4,096 | 5,354 / 5,453 | 8,405 / 8,381 | 5,181 / 5,172 |
+    | B | 4,096 | 5,195 / 5,217 | 8,359 / 8,273 | 7,235 / 7,225 |
+
+  - Why `=2` is slower for Q8_0: `decode_w8` took 409 ms, the products 135 ms. A 16-row tile of Q8_0 is 36,864 bytes, over
+    the 32,768 of `decode_w8_sl`, so it runs `decode_w8_sb`. Loads of 32 bytes there instead of 8 changed nothing (dropped).
+  - Against f32, two texts of 512 tokens, mean KL off -> on: A 0.00109 -> 0.00107, 0.00108 -> 0.00106; B 0.00104 ->
+    0.00100, 0.00100 -> 0.00104; max 0.0253. The same top token without near-ties 98.4-99.1 -> 98.0-98.9 %. `moe_rg` and
+    decode + GEMM give the same logits bit for bit on both files.
+  - Memory: the W8 area of 64 experts, ~78 MB with a 35B, as files of the other types have.
+  - Not measured: a whole model, XMX cards, two-pass models (Qwen4's precise mode), several GPUs (they keep their paths).
 - **2026-12-18, `ARC_XHOST=1` ignored in complement mode** (`zero/xcache.h` xhost, `zero/expert_store.h` read and reserve,
   `zero/engine_stream.h`; found by reading the code)
   - Before: the load read the experts without a slot into the tier at their own size, outside its LRU list. Such a record

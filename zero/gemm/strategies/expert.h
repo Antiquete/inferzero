@@ -241,8 +241,10 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                   ink_gemm_min,
                   ink_moe_gemm_env() == 1 ? "ARC_INK_MOE_GEMM=1" : (std::string(ink_kind()) + "; ARC_INK_MOE_GEMM=0 off").c_str(),
                   moe_group_);
-  const bool use_rg = !ink_g && rg_ok && (rgx || (q2g && !q2gemm) || (gemm_ok && T < rg_max) || (g4 && !gemm_ok && g4_rg_gu) ||
-                                          (tp_moe() && tp_rg_gu));
+  // (ARC_MOE_GEMM_Q8=1: a layer with Q8_0 gate / up at every chunk size, above moe_gemm_part_ok)
+  const bool q8_rg = gemm_ok && moe_gemm_q8() == 1 && (L.ex_type[0] == GGML_Q8_0 || L.ex_type[1] == GGML_Q8_0);
+  const bool use_rg = !ink_g && rg_ok && (rgx || (q2g && !q2gemm) || (gemm_ok && T < rg_max) || q8_rg ||
+                                          (g4 && !gemm_ok && g4_rg_gu) || (tp_moe() && tp_rg_gu));
   // (ARC_INK_DOWN_TILE, 2026-11-29: Inkling 2's down projection of prompt chunks per tile (moe_down_q) instead of
   //  moe_rg. NVFP4 experts are then read exactly per 16 in the down projection too (moe_rg folds per 32): another
   //  rounding. The laptop's 125H, UD-IQ4_XS (NVFP4 experts in layers 0-19), 2026-12-01: pp512 67.5 -> 96.4 (+43 %),
@@ -281,7 +283,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                   moe_rg_tm_want());
   const bool ink_dn = ink_g && !ink_rgd && ink_gemm_part_ok(L, 2) && Fp % 256 == 0;
   const bool rg_down = ink_rgd || (!ink_dn && !down_tile && rg_ok && !q2dn &&
-                                   (rgx || q2g || T < rg_max || !gemm_ok));
+                                   (rgx || q2g || T < rg_max || !gemm_ok || q8_rg));
   const bool use_gemm = !use_rg && gemm_ok && tm == 16 && T >= gemm_min;
   // (ARC_MOE_GEMM_PAD: gate / up alone through decode + GEMM, padded experts; their down stays on moe_rg, rg_down)
   const bool use_gemm_gu = use_gemm || ink_g ||
@@ -612,9 +614,24 @@ void mm_expert_tile_dn(const Layer& L, const gemm::ExpertParams& x, const std::s
 }
 
 // ---- the routes' type rules and moe_rg / moe_gemm, moved from zero/engine_moe.h; moe_gemm_kernel from zero/engine_setup.h
+// ARC_MOE_GEMM_Q8=1 (2026-12-18, opt-in until a card measures it): decode + GEMM for experts of these types too, in
+// the GEMM's native Q8_0 form (QTYPE 8), which decode_w8 writes exactly for them. One layer with such experts kept
+// the whole model off decode + GEMM (moe_gemm_ok asks every layer): a B70's 35B with Q8_0 experts read a prompt at
+// half the speed of a Q6_K file (#122). Not NVFP4 (folded per 32 there) nor the types with mins (Q4_1, Q5_1). Inkling
+// has its own rule (ink_gemm_part_ok), on by default.
+// =1: a layer with Q8_0 gate / up through moe_rg at every chunk size: its rows are int8 already, so the decode pass
+// only copies them (the laptop's 125H, 4 layers of Q8_0 experts, pp4096: decode_w8 409 ms for 135 ms of products;
+// moe_rg 236 in all). =2: decode + GEMM for those too, for XMX cards to compare
+static int moe_gemm_q8() {
+  static const int v = getenv("ARC_MOE_GEMM_Q8") ? atoi(getenv("ARC_MOE_GEMM_Q8")) : 0;
+  return v;
+}
+static bool moe_gemm_q8_type(uint32_t t) {
+  return moe_gemm_q8() != 0 && (t == GGML_Q8_0 || t == GGML_Q4_0 || t == GGML_IQ4_NL || t == GGML_Q5_0);
+}
 static bool moe_gemm_part_ok(const Layer& L, int i) {
-  // (the per-tile GEMM has no min term and no native Q8_0 form)
-  return is_w8_type(L.ex_type[i]) && L.ex_type[i] != GGML_Q8_0 && L.ex_type[i] != GGML_Q4_0 && w8_variant(L.ex_type[i]) < 2;
+  // (the per-tile GEMM has no min term)
+  return is_w8_type(L.ex_type[i]) && (w8_variant(L.ex_type[i]) < 2 || moe_gemm_q8_type(L.ex_type[i]));
 }
 static bool moe_gemm_layer_ok(const Layer& L) {
   return moe_gemm_part_ok(L, 0) && moe_gemm_part_ok(L, 1) && moe_gemm_part_ok(L, 2);
@@ -868,8 +885,9 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
       }
     }
     const bool ink_up = hp.inkling && i == 1;  // (Inkling: the up pass with situ and the gate-up scales)
-    // (per-32 types: the Q8_0 form, ARC_INK_MOE_GEMM only; NVFP4 there exact per 16, the Q8_16 form (gemm.cl QTYPE
-    //  9, decode.cl -DW8_NV16), as the per-tile kernels read it, from the expert cache; ARC_NVFP4_FOLD=1 folded per 32)
+    // (per-32 types: the Q8_0 form, with ARC_INK_MOE_GEMM or ARC_MOE_GEMM_Q8; Inkling's NVFP4 exact per 16, the Q8_16
+    //  form (gemm.cl QTYPE 9, decode.cl -DW8_NV16), as the per-tile kernels read it, from the expert cache;
+    //  ARC_NVFP4_FOLD=1 folded per 32)
     const bool nv16g = xc_ && hp.inkling && L.ex_type[i] == GGML_NVFP4 && !x.nv_fold;
     // (x.q2dn: a two-pass model's Q4_K / Q5_K down with its mins, layout 103, on DP4a tiles)
     const bool dmin = x.q2dn && i == 2;
@@ -884,7 +902,8 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     const bool xmx_would = cl_.sg8 ? xmx_ && moe_x8_ok_ && moe_x8_env() : xmx_ && (gqt == 9 || q8_dp4a);
     static std::atomic<bool> dp4a_said{false};  // (once a process, the Researcher's review)
     if (native && xmx_would && !dp4a_said.exchange(true))
-      LOG_INF("inferzero: Inkling's %s expert tiles: DP4a on this GPU (%s)\n", cl_.sg8 ? "Q8_0 / Q8_16" : gqt == 9 ? "Q8_16" : "Q8_0",
+      LOG_INF("inferzero: the %s expert tiles: DP4a on this GPU (%s)\n",
+              cl_.sg8 ? "Q8_0 / Q8_16" : gqt == 9 ? "Q8_16" : "Q8_0",
               cl_.sg8 ? "8-lane XMX has no native-type tile"
               : gqt == 9 ? "Q8_16 has no XMX tile"
                          : "the XMX start check did not pass the Q8_0 tile");

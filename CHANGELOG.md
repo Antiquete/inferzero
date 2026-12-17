@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Faster prompts for mixture-of-experts files with Q8_0, Q4_0, IQ4_NL or Q5_0 experts, a switch to measure:
+  `ARC_MOE_GEMM_Q8=1`** (off by default; #122). One layer with such experts sends the whole model's long prompts through
+  the slow per-tile kernels today. With the switch each layer takes a fast path.
+  - On our Core Ultra 5 125H, with two test files of four layers cut from Qwen3.6 35B, a 4,096-token prompt is 55 to
+    60 % faster, with the same accuracy. No whole model and no other GPU is measured yet.
+  - It needs about 78 MB more GPU memory with such a 35B file. `ARC_MOE_GEMM_Q8=2` is a second form, for XMX cards to compare.
+
 ## 2026-12-18: released as 2026.12.18.01
 
 - **`ARC_XHOST=1` is ignored where the RAM tier cannot hold every expert**, with a line that names the settings it needs.
