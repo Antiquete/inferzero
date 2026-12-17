@@ -105,4 +105,14 @@ inline uint64_t pp_stage_offer(uint64_t rem, int stage_layers, int rem_layers, u
 // Budget remaining after a layer-split stage kept `used` bytes (its RAM tier plus any prompt-checkpoint reserve).
 inline uint64_t pp_stage_remaining(uint64_t rem, uint64_t used) { return rem > used ? rem - used : 0; }
 
+// Physical RAM ceiling for one shared host budget (all stages of an isolated-context layer split, matching one GPU's
+// rule): the free RAM beyond 16 GiB (+ extra_keep for staging / host weights), or half the free RAM leaving 4 GiB +
+// extra_keep on smaller machines (#219).
+inline uint64_t avail_tier_cap(uint64_t avail, uint64_t extra_keep = 0) {
+  const uint64_t keep = 16 * kGiB + extra_keep, low = 4 * kGiB + extra_keep;
+  const uint64_t r_big = avail > keep ? avail - keep : 0;
+  const uint64_t r_half = avail > low ? std::min(avail / 2, avail - low) : 0;
+  return std::max(r_big, r_half);
+}
+
 }  // namespace xram

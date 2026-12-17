@@ -225,6 +225,7 @@ struct Dev {
   //  that driver's context, which its memory, modules, lists and events are made in; null: the shared ctx)
   ze_context_handle_t zctx = nullptr;
   ze_driver_handle_t zdrv = nullptr;  // (that driver; null: zrt::driver's, as GPU 0)
+  bool zctx_iso = false;  // (1-device context via zeContextCreateEx for --split layer: 1x WDDM non-local mapping)
   // (batch_append_for's answer for this GPU, looked up once: batching() asks it at every launch)
   mutable std::atomic<void*> batch_app{nullptr};
   mutable std::atomic<int> batch_app_known{0};
@@ -1359,6 +1360,43 @@ inline bool video_budget(uint64_t& budget, uint64_t& usage, bool non_local = fal
   return ok;
 #endif
 }
+// The non-local (shared-segment) WDDM budget over every Intel card, and what they have in use: min_budget the
+// smallest budget a card has (an isolated 1-GPU context's layer split works under it, every card's own on alike
+// cards) and sum_usage what they all map together (each card's staging and tier; #219 Part A, engine_stream.h).
+// Windows only; false on Linux. cards_out, when not null, gets the cards that answered with a budget.
+inline bool video_budget_nonlocal_sum(uint64_t& min_budget, uint64_t& sum_usage, int* cards_out = nullptr) {
+  min_budget = 0;
+  sum_usage = 0;
+#ifndef _WIN32
+  (void)cards_out;
+  return false;  // (no WDDM budget on Linux)
+#else
+  IDXGIFactory4* f = nullptr;
+  if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), (void**)&f))) return false;
+  int cards = 0;
+  for (UINT i = 0;; ++i) {
+    IDXGIAdapter1* a1 = nullptr;
+    if (f->EnumAdapters1(i, &a1) != S_OK || !a1) break;
+    DXGI_ADAPTER_DESC1 d{};
+    IDXGIAdapter3* a3 = nullptr;
+    if (SUCCEEDED(a1->GetDesc1(&d)) && d.VendorId == 0x8086 && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+        (uint64_t)d.DedicatedVideoMemory >= (1ull << 30) &&
+        SUCCEEDED(a1->QueryInterface(__uuidof(IDXGIAdapter3), (void**)&a3))) {
+      DXGI_QUERY_VIDEO_MEMORY_INFO m{};
+      if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &m)) && m.Budget > 0) {
+        min_budget = cards == 0 ? m.Budget : std::min(min_budget, m.Budget);
+        sum_usage += m.CurrentUsage;
+        ++cards;
+      }
+      a3->Release();
+    }
+    a1->Release();
+  }
+  f->Release();
+  if (cards_out) *cards_out = cards;
+  return cards > 0 && min_budget > 0;
+#endif
+}
 // The WDDM budget and use (the card's own memory) of this thread's GPU for certain, and the adapter's name: the adapter
 // whose LUID is the device's (Level Zero's ZE_extension_device_luid, DXGI_ADAPTER_DESC1::AdapterLuid), so a machine with
 // two cards reads the one the engine runs on (#125: hansong80 and lact-lab run two A770s, one per run). Without the
@@ -1430,7 +1468,18 @@ inline void print_memory(int lvl = zlog::INF) {
     zlog::log(lvl, "  GPU memory: Windows budget %.2f GiB, in use %.2f GiB (allocated by the engine %.2f GiB); RAM free %.2f GiB\n",
             b / 1073741824.0, u / 1073741824.0, D().device_bytes / 1073741824.0, avail / 1073741824.0);
   uint64_t nb = 0, nu = 0;  // (the shared segment: RAM the GPU maps, pinned host memory included; issue #82)
-  if (!integrated() && video_budget(nb, nu, true))  // (an iGPU's memory is all local: 0 there)
+  // (#219 Part A: this GPU's context is its own, so the line says its budget and use and, when the cards answer,
+  //  what they all map together; without the sum it is the one line as before)
+  std::string nl_name;  // (video_budget_this's adapter name, not printed here)
+  uint64_t sb = 0, su = 0;  // (every card's budget and use, video_budget_nonlocal_sum)
+  if (!integrated() && D().zctx_iso && video_budget_this(nb, nu, nl_name, true)) {
+    if (video_budget_nonlocal_sum(sb, su))
+      zlog::log(lvl, "  RAM the GPU maps: Windows budget %.2f GiB, in use %.2f GiB (all GPUs %.2f GiB)\n",
+                nb / 1073741824.0, nu / 1073741824.0, su / 1073741824.0);
+    else
+      zlog::log(lvl, "  RAM the GPU maps: Windows budget %.2f GiB, in use %.2f GiB\n", nb / 1073741824.0,
+                nu / 1073741824.0);
+  } else if (!integrated() && video_budget(nb, nu, true))  // (an iGPU's memory is all local: 0 there)
     zlog::log(lvl, "  RAM the GPU maps: Windows budget %.2f GiB, in use %.2f GiB\n", nb / 1073741824.0, nu / 1073741824.0);
 #ifndef _WIN32
   else
@@ -2789,8 +2838,9 @@ struct ClRt {
       // (its own ARC_BATCH default, P0; a simulated shard is GPU 0 again: GPU 0's)
       d->batch_def = sim ? std::max(0, zrt::dev0.batch_def) : zrt::batch_default_for(d->dev);
       // (a GPU of another driver: ARC_BATCH's list append only where the loader exports it, as batch_fns otherwise
-      //  takes its address from GPU 0's driver, which another driver's lists must not be given)
-      if (d->zctx) {
+      //  takes its address from GPU 0's driver, which another driver's lists must not be given. Not on zctx alone:
+      //  an isolated 1-GPU context (#219 Part A) is this driver's own, the append of GPU 0's driver is right there)
+      if (d->zdrv && d->zdrv != zrt::driver) {
         void* zl = plat::dl_loaded("ze_loader.dll", "libze_loader.so.1");
         if (!zl || !plat::dl_sym(zl, "zeCommandListImmediateAppendCommandListsExp")) d->batch_def = 0;
       }
@@ -2802,6 +2852,49 @@ struct ClRt {
       zrt::devs.push_back(d);
     }
     return n;
+  }
+
+  // (ARC_PP_XRAM=1, issue #219 Part A: one 1-device context a GPU, zeContextCreateEx, so the host memory a stage's
+  //  engine pins counts against Windows' non-local budget once, not once a GPU of the one shared context (PR #100's
+  //  / N). Two phases, so a GPU that cannot be isolated leaves every Dev as it was: first the contexts are made into
+  //  ctxs, and a Dev with anything but its command list on it (a GPU of another driver with its own context, buffers,
+  //  events) fails them all; then each Dev takes its context and its list is remade in it. Call once, after
+  //  open_devices, before any engine is built on the GPUs; a Dev isolated already is left alone)
+  static bool isolate_devices(int n) {
+    if (!zrt::driver || !zeContextCreateEx || (int)zrt::devs.size() < n) return false;
+    std::vector<ze_context_handle_t> ctxs((size_t)n, nullptr);
+    auto drop_all = [&ctxs] {
+      for (ze_context_handle_t c : ctxs)
+        if (c) zeContextDestroy(c);
+    };
+    for (int i = 0; i < n; ++i) {
+      zrt::Dev* const d = zrt::devs[i];
+      if (d->zctx_iso) continue;  // (isolated already: a second call keeps it)
+      if (d->zctx || !d->mems.empty() || !d->rec_pool.empty() || d->cl_copy || d->cl_tp || d->stage || d->copy_ev[0] ||
+          d->tp_ev[0] || !d->ev_free.empty()) {
+        drop_all();
+        return false;
+      }
+      ze_context_desc_t cd{ZE_STYPE_CONTEXT_DESC, nullptr, 0};
+      ze_driver_handle_t const drv = d->zdrv ? d->zdrv : zrt::driver;
+      ze_device_handle_t dev = d->dev;
+      if (zeContextCreateEx(drv, &cd, 1, &dev, &ctxs[i]) != ZE_RESULT_SUCCESS || !ctxs[i]) {
+        drop_all();
+        return false;
+      }
+    }
+    for (int i = 0; i < n; ++i) {
+      if (!ctxs[i]) continue;
+      zrt::Dev* const d = zrt::devs[i];
+      if (d->cl) zeCommandListDestroy(d->cl);
+      d->cl = nullptr;
+      d->zctx = ctxs[i];
+      d->zctx_iso = true;
+      ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, (uint32_t)d->q_ord, (uint32_t)d->q_idx,
+                                 zrt::unordered() ? 0u : 2u /* in order */, 2 /* asynchronous */, 0};
+      ZE_CHECK(zeCommandListCreateImmediate(zrt::ctx_of(*d), d->dev, &qd, &d->cl));
+    }
+    return true;
   }
 
   // The native binary for (source, options): from the shared kernel cache, else compiled by OpenCL and saved there.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Layer splits with `ARC_PP_XRAM=1` use 1-GPU contexts for 1x WDDM mapping and full RAM tier budgets** (#219).
 - **`ARC_XHOST=1` is ignored where the RAM tier cannot hold every expert**, with a line that names the settings it needs.
   Without `ARC_XTIER_COMP=0` it could overwrite an expert kept in RAM and use wrong weights, with model files whose
   experts differ a little in size. Found by reading the code; nobody has reported it. The switch was never on by default.
