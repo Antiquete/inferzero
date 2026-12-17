@@ -123,7 +123,7 @@ __kernel void ink_attn_x8(__global const float* q, __global const float* r, __gl
   const bool works = m0 < T;
 #else
   const bool loads = sg >= G * IA8_NT, works = !loads && m0 < T;
-  __local uint slm[2][IA8_SPANS][IA8_SPAN_W];
+  __local uint slm[2][IA8_SPANS][IA8_SPAN_W] __attribute__((aligned(64)));  // (the block reads need 16 bytes)
 #endif
   const int win = window > 0 ? window : INT_MAX;
   const int pos = pos0 + m0, last = pos0 + min(m0 + 8, T) - 1;          // (this sub-group's rows)

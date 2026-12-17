@@ -131,6 +131,21 @@ static bool iattn_part(ClRt& cl, bool emu, bool sg8) {
     both("  without fetching ahead", Packed, false);
     both("XMX, always in L1", Ceiling, false);
   }
+  // (the local forms need local block reads, and local memory for their two buffers of keys, 1 KB a key: the driver
+  //  that lacks one gets the other forms, with a line)
+  char ext[16384] = {};
+  clGetDeviceInfo(cl.device, CL_DEVICE_EXTENSIONS, sizeof(ext) - 1, ext, nullptr);
+  const bool blocks = strstr(ext, "cl_intel_subgroup_local_block_io") != nullptr;
+  cl_ulong slm = 0;
+  clGetDeviceInfo(cl.device, 0x1023 /* CL_DEVICE_LOCAL_MEM_SIZE */, sizeof slm, &slm, nullptr);
+  forms.erase(std::remove_if(forms.begin(), forms.end(), [&](const Form& f) {
+    const size_t need = f.kind == Local ? (size_t)f.keys * 1024 : 0;
+    if (!need || (blocks && need <= slm)) return false;
+    if (!blocks) printf("%s: skipped, the driver has no cl_intel_subgroup_local_block_io\n", f.name);
+    else printf("%s: skipped, it takes %zu KB of local memory, this GPU has %zu\n", f.name, need / 1024,
+                (size_t)(slm / 1024));
+    return true;
+  }), forms.end());
   for (Form& f : forms) build(f);
   const std::string po = std::string("-cl-std=CL3.0 -cl-mad-enable") + (emu ? " -DTILE_EMU" : "");
   cl_kernel pack = sg8 ? cl.kernel(cl.build(xs, po + " -DIA8_PACK"), "ink_attn_pack8")
