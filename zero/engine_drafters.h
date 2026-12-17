@@ -185,15 +185,17 @@
     if (t.shape.size() != 2 || t.shape[0] > INT_MAX || t.shape[1] > INT_MAX || k0 < 0 || (Kc ? (int64_t)k0 + Kc : 0) > t.shape[1])
       throw std::runtime_error("DFlash: " + n + " is not a matrix of the expected width");
     const int N = (int)t.shape[0], Kf = (int)t.shape[1], K = Kc ? Kc : Kf;
-    std::vector<float> v((size_t)N * K);
-    const uint16_t* b = (const uint16_t*)t.data;
-#pragma omp parallel for
-    for (int r = 0; r < N; ++r)
-      for (int c = 0; c < K; ++c) v[(size_t)r * K + c] = bf16_to_f32(b[(size_t)r * Kf + k0 + c]);
     // Q4_0: the drafter's weights are read for every draft block; at half the bytes of Q8_0 its layers take ~45 %
     // less time (27B code: 539 -> 296 ms per answer, 16.9 -> 17.2 tok/s; 35B 160 -> 105 ms), the drafts are taken
     // as often (27B code 84.5 vs 85.4 %, 35B equal) and the drafter needs 0.84 GiB less (27B; Q8_0 before 17 Oct)
-    auto q = quantize_rows_q4_0(v.data(), N, K);
+    const HostRows q = host_rows(matrix_bytes(GGML_Q4_0, N, K), [&] {
+      std::vector<float> v((size_t)N * K);
+      const uint16_t* b = (const uint16_t*)t.data;
+#pragma omp parallel for
+      for (int r = 0; r < N; ++r)
+        for (int c = 0; c < K; ++c) v[(size_t)r * K + c] = bf16_to_f32(b[(size_t)r * Kf + k0 + c]);
+      return quantize_rows_q4_0(v.data(), N, K);
+    });
     return make_weight(GGML_Q4_0, q.data(), q.size(), N, K);
   }
   void load_dflash(std::string path) {
@@ -737,8 +739,11 @@
     for (int id = 0; id < V && (int)ids.size() < N; ++id) take(id);  // (past the list: the lowest ids, BPE's first merges)
     std::sort(ids.begin(), ids.end());  // (so the first of equal logits is the lowest id, as in the full head)
     const size_t rb = nbytes / (size_t)V;
-    std::vector<uint8_t> sub((size_t)N * rb);
-    for (int i = 0; i < N; ++i) memcpy(sub.data() + (size_t)i * rb, data + (size_t)ids[i] * rb, rb);
+    const HostRows sub = host_rows((size_t)N * rb, [&] {
+      std::vector<uint8_t> s((size_t)N * rb);
+      for (int i = 0; i < N; ++i) memcpy(s.data() + (size_t)i * rb, data + (size_t)ids[i] * rb, rb);
+      return s;
+    });
     draft_head_.N = N;
     draft_head_.K = lm_head_.K;
     draft_head_.type = type;

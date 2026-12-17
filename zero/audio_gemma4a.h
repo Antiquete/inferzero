@@ -40,6 +40,17 @@ class AudioGemma4A : public GemmaAudioEncoder {
     build_mel_filters();
   }
 
+  static constexpr size_t clip_samples = 30 * 16000;
+  static constexpr int mel_window = 320, mel_hop = 160;
+  static int mel_frames(size_t samples) {
+    return std::max(1, (int)(((int64_t)samples + mel_window / 2 - (mel_window + 1)) / mel_hop + 1));
+  }
+  static int subsampled(int length) { return (length - 1) / 2 + 1; }
+  size_t token_count(size_t samples) const override {
+    auto rows = [](size_t n) { return subsampled(subsampled(mel_frames(n))); };
+    return samples / clip_samples * rows(clip_samples) +
+           (samples % clip_samples ? rows(samples % clip_samples) : 0);
+  }
   int out_dim() const override { return n_out; }
 
   // GPU memory of the encoder (weights, the relative-position projections, buffers for a 30-second clip).
@@ -52,11 +63,12 @@ class AudioGemma4A : public GemmaAudioEncoder {
 
   // 16 kHz samples -> n_tok x n_out embeddings: 30-second clips encoded one after the other, tokens concatenated.
   std::vector<float> encode(const std::vector<float>& s, int& n_tok) override {
+    if (!loaded_) e_.encoder_room(gpu_bytes(f_), "audio", true);
     load();
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<float> out;
     n_tok = 0;
-    const size_t clip = 30 * 16000;
+    const size_t clip = clip_samples;
     for (size_t off = 0; off < s.size(); off += clip) {
       int n = 0;
       const std::vector<float> e = encode_clip(s.data() + off, std::min(clip, s.size() - off), n);
@@ -147,10 +159,8 @@ class AudioGemma4A : public GemmaAudioEncoder {
 
   // log-mel frames [T][128] of one clip (llama.cpp's semicausal padding and frame count)
   std::vector<float> mel(const float* x, size_t n, int& T) const {
-    const int win = 320, fft = 512, hop = 160, nb = 257, pad_left = win / 2;
-    const int64_t n_left = (int64_t)n + pad_left;
-    T = (int)((n_left - (win + 1)) / hop + 1);
-    if (T < 1) T = 1;
+    const int win = mel_window, fft = 512, hop = mel_hop, nb = 257, pad_left = win / 2;
+    T = mel_frames(n);
     const int64_t need = (int64_t)(T - 1) * hop + fft;
     const int64_t total = std::max<int64_t>(need - (int64_t)n, pad_left) + (int64_t)n;
     std::vector<float> p((size_t)std::max<int64_t>(total, need), 0.0f);
@@ -196,8 +206,8 @@ class AudioGemma4A : public GemmaAudioEncoder {
   // in [Ci][T][F] -> out [Co][T'][F']; w [Co][Ci][3 (time)][3 (freq)]
   static std::vector<float> conv_ln_relu(const std::vector<float>& in, int Ci, int T, int F, const std::vector<float>& w,
                                          const std::vector<float>& nw, int Co, int& To, int& Fo) {
-    To = (T - 1) / 2 + 1;
-    Fo = (F - 1) / 2 + 1;
+    To = subsampled(T);
+    Fo = subsampled(F);
     std::vector<float> out((size_t)Co * To * Fo);
 #pragma omp parallel for
     for (int t = 0; t < To; ++t) {

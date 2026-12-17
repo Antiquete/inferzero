@@ -74,14 +74,19 @@ class VisionQwen3VL {
 
   // GPU memory the encoder takes for images of up to max_tokens (weights + the buffers of reserve()).
   static size_t gpu_bytes(const GgufFile& g, int max_tokens) {
+    return weight_bytes(g) + ((size_t)max_tokens * 4 + 127) / 128 * 128 * row_bytes(g);
+  }
+  // (the patch kernel's two temporal halves are summed into one; the position table stays on the host)
+  static size_t weight_bytes(const GgufFile& g) {
+    return enc_weight_bytes(g, {"v.", "mm."}, {"v.patch_embd.weight.1", "v.position_embd.weight"});
+  }
+  // (the buffers of reserve() for one patch row)
+  static size_t row_bytes(const GgufFile& g) {
     const size_t E = g.get_int("clip.vision.embedding_length", 0), F = g.get_int("clip.vision.feed_forward_length", 0);
     const size_t P = g.get_int("clip.vision.patch_size", 16), nh = g.get_int("clip.vision.attention.head_count", 16);
     const size_t out = g.get_int("clip.vision.projection_dim", 0), mm0 = 4 * E, K0 = 3 * P * P;
-    const size_t Mp = ((size_t)max_tokens * 4 + 127) / 128 * 128;
-    const size_t per = K0 * 4 + E * 4 + 8 + E * 4 + E * 4 + std::max(std::max(3 * E, F), mm0) * 4 +
-                       std::max(E, out) * 4 + 3 * E * 2 + 3 * nh * 4;
-    // (the patch kernel's two temporal halves are summed into one; the position table stays on the host)
-    return enc_weight_bytes(g, {"v.", "mm."}, {"v.patch_embd.weight.1", "v.position_embd.weight"}) + Mp * per;
+    return K0 * 4 + E * 4 + 8 + E * 4 + E * 4 + std::max(std::max(3 * E, F), mm0) * 4 +
+           std::max(E, out) * 4 + 3 * E * 2 + 3 * nh * 4;
   }
 
   // Merged tokens an image of this size becomes, and the resized size (multiples of 32 pixels).
@@ -93,9 +98,10 @@ class VisionQwen3VL {
 
   // Image -> n_tok x n_out embeddings (row-major), merged tokens in row-major order over a gw x gh grid.
   std::vector<float> encode(const ImageRGB& im, int& n_tok, int& gw, int& gh) {
-    load();
     int W, H;
     n_tok = plan(im.w, im.h, W, H);
+    e_.encoder_room(bytes_to_add((W / patch * (H / patch) + 127) / 128 * 128), "image", !loaded_);
+    load();
     const ImageRGB r = img::resize_bicubic(im, W, H);
     const int px = W / patch, py = H / patch, N = px * py, E = n_embd, K0 = 3 * patch * patch;
     gw = px / 2;
@@ -247,15 +253,29 @@ class VisionQwen3VL {
     const GgufTensor& t = f_.get(name);
     return f16(host(name), (int)t.dims[1], (int)t.dims[0]);
   }
+  // what encode() still has to put on the GPU for Mp patch rows
+  size_t bytes_to_add(int Mp) const {
+    size_t b = Mp > cap_ ? (size_t)(Mp - cap_) * row_bytes(f_) : 0;
+    if (loaded_) return b;
+    b += weight_bytes(f_);
+    if (int8()) {  // (Q8_0 matrices, and the two passes' activations and scales: 2.5 bytes a value)
+      const size_t rows = (e_.max_chunk + 127) / 128 * 128, K = std::max(4 * n_embd, n_ff);
+      b = b - enc_q8_saved(f_, {"v.blk.", "mm."}) + rows * ((K + 255) / 256 * 256) * 5 / 2;
+    }
+    return b;
+  }
+  bool int8() const {
+    if (e_.q2mm_) return false;  // (two int8 passes of the engine's own: see load)
+    return getenv("ARC_VIT_Q2") ? atoi(getenv("ARC_VIT_Q2")) != 0 : !e_.hp.moe && !e_.hp.hc;
+  }
   void load() {
     if (loaded_) return;
-    i8_ = getenv("ARC_VIT_Q2") ? atoi(getenv("ARC_VIT_Q2")) != 0 : !e_.hp.moe && !e_.hp.hc;
+    i8_ = int8();
     // (not where the engine runs two int8 passes of its own (q2mm_): its -DQ2_AQ comes after this encoder's in every
     //  ops build, so vit_quant_pad wrote the residual at the engine's offset, past vaq_, and the GEMM ran a third
     //  pass; audio_qwen3a.h takes the engine's layout instead. Audit 2026-11-18: Flash Next --precise with
     //  ARC_VIT_Q2=1, and every model with hp.qwen3 (the qwen3 and qwen3vl architectures, so every dense Qwen3-VL
     //  model) unless ARC_Q3_Q2=0; not the Qwen3.5 / 3.6 / 3.8 models)
-    if (e_.q2mm_) i8_ = false;
     // the two temporal patch kernels see the same frame: their sum is the 2-D patch embedding
     {
       std::vector<float> w = host("v.patch_embd.weight"), w1 = host("v.patch_embd.weight.1");

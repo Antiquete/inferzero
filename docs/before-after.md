@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
+  #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
+  Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:
+  - expert cache a card 3.65 -> 4.77 GiB (39 -> 51 % of the experts), the 1,224 MiB of staging in host memory;
+  - the least VRAM left on the desktop's card 1,497 -> 436 MiB, and the 600 MiB held there stayed on it;
+  - logits bit for bit the same, on this model and on a 35B over the four cards.
+  - Speed: not compared the same way with both changes in. Not run yet: Windows, one GPU, a layer split.
+- **2026-12-16, a load on paper no longer converts the weights it only counts** (`zero/hc_rows.h`, `host_rows` in
+  `zero/engine_load.h`; issue #217; the CPU of a Core Ultra 5 125H, busy with other work in both runs)
+  - Before: the model list and `--ctx auto` load each model on paper up to 7 times to count its bytes, and each time the
+    loaders requantized, stacked and padded the matrices, then dropped the rows. A mixer matrix's stored form was found
+    by converting all of it to each form in turn.
+  - After: a load on paper takes the rows' size from their type and shape. The mixers' form, which the values decide, is
+    judged 8 rows at a time, stopping at the first value a form does not hold. A real load judges them the same way.
+  - Choosing the form of the 168 mixer matrices of Qwen4 UD-IQ4_XS: 7.2-12.6 s before, 0.77-0.87 s after. All 168 get the
+    same form as before (82 Q8_0, 80 Q8S, 6 f32).
+  - Not measured yet: the whole model list's time, and each model's byte count and logits before and after.
+  - Memory: the same on the GPU; less RAM during a load on paper.
+
 - **2026-12-16, the encoders' attention on the shared layer, with an XMX form (`ARC_VIT_ATTN_XMX=1`, opt-in), and packed
   operands for both XMX forms** (`zero/gemm/strategies/vit_attn.h`, `zero/kernels/vit_x.cl`; Core Ultra 5 125H, the DPAS
   emulated: no speed here)

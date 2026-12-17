@@ -7,6 +7,45 @@
   attention's and the DeltaNet's projections move; the experts stay as they are.
   - It takes prompt chunks of 512 tokens and more. The output is not bit for bit the same.
   - Its speed in a model and its accuracy are not measured yet.
+
+## 2026-12-17: released as 2026.12.17.01
+
+- **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N
+  tokens, and generation goes on from the text. Its lines end in `(text)`. A text with fewer than N tokens is an error.
+  Without a text it uses the same made-up tokens as before, so older figures still compare.
+- **A graphics driver that stands still no longer hangs the program silently.** When a call into the driver does not
+  return for 180 s, the program ends with an error that names the last kernel (exit code 3), where it waited for good.
+  `ARC_GPU_WAIT_S` sets another limit, `0` none.
+- **A picture or an audio clip is refused when the GPU has no room for its encoder**, with a message that names both
+  figures, where the upload went past the card's memory. It is refused only when
+  the expert cache cannot give up enough of its own room. On discrete cards, in the server and in `vision_testz`;
+  the log says both figures at the first picture or clip.
+- **On Linux, the memory plan counts what is free on a discrete card, not the whole card.** Another program's memory
+  (a desktop, a second server) was not seen before, so a model could be planned past the card's room. One GPU and
+  tensor splits, where the fullest card decides. `ARC_SYSMAN_VRAM=0` turns it off (catduckgnaf, #213).
+- **A Qwen model's tool call is no longer lost when it forgets to close its reasoning** (issue #215). Complete calls of
+  the request's tools at the very end of an answer count without the missing `</think>` before them, streamed or not.
+  A call the reasoning goes on after, and one cut off, stay reasoning.
+  - When such a model ends its answer inside its reasoning without a call, the server closes the reasoning once and the
+    model goes on with its answer, as at the end of a thinking budget. Before, the answer came back empty.
+- **`POST /v1/chat/completions/input_tokens` counts a chat's prompt without answering it**, tools, images and audio
+  included, with the preparation the answer itself uses (gplume, #136, for #108). `/v1/messages/count_tokens` counts
+  the same way now: before, a picture or a clip counted as one token.
+  - Both answer 409 when the request names another model than the loaded one, where the second counted on it.
+- **More experts on a discrete card, for models that don't fit in it.** The automatic expert cache left room on the card
+  for a buffer that is in the computer's RAM. A 122B model over four B50s now keeps 51 % of its experts on the cards,
+  39 % before. Integrated GPUs are as before. `ARC_XSTAGE_VRAM=1` is the old size (catduckgnaf, #212).
+- **Fixed: a prompt failed with "expert cache: no free slot", and so did every retry** (issue #214). It hit mixture of
+  experts models whose GPU cache has room for only about one layer of experts of some size. Experts being copied in the
+  background while the CPU computes them (`ARC_XCPU`) kept their slots until the next single token. A prompt now takes
+  them over first.
+- **The model list and `--ctx auto` no longer convert a model's weights only to count their bytes** (issue #217). Each
+  model is loaded on paper several times there, and every time its float matrices were requantized, others stacked or
+  padded, and the result dropped. Qwen4's mixer matrices, whose values decide how they are stored, are now judged without
+  converting them whole, in a real load too. The sizes and the weights on the GPU are the same.
+- **A RAM size for experts set by hand (`--expert-ram-gb`, `ARC_XRAM_GB`) is held to what Windows allows in a layer
+  split too.** With `--split layer` every GPU maps the whole size, but it was checked as for one GPU, so a load could run
+  out of memory. Two A770s with 64 GB of RAM asked for 18 GiB each and now get 7.5 (lact-lab, #218).
 - **`--ctx auto` remembers its answer on discrete cards under Windows.** The saved context was never used again when
   Windows' memory budget was below the card's memory, so every load worked it out anew.
 - **`pp_kit iattn` times a new form of Inkling 2's prompt attention** on cards with 16-lane XMX (the B-series, Xe3),

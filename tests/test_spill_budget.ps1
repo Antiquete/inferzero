@@ -17,9 +17,11 @@
 # model that spills nothing has that row alone, so it is checked, not skipped.
 # -Write prints the rows of this run's spilling forms, in the file's format, for a new card or after a fix (no compare).
 # A model not in the Hugging Face cache, or with no row for this card, is said and skipped (its spilling forms printed).
-# A run that checked no model is NOTHING CHECKED and fails, but with -AllowNone. The expert path is pinned
-# (ARC_XSPLIT=0) and the shell's ARC_*, INFERZERO_* and ZE_* variables are cleared for the runs (but ARC_DATA_DIR and
-# ZE_AFFINITY_MASK) and put back after, as tests\test_launch_budget.ps1 does. Windows PowerShell 5.1 and 7.
+# A run that checked no model is NOTHING CHECKED and fails, but with -AllowNone. Inside another gpu_guard (the whole
+# suite run through it) its own guarded runs would all be refused: it says so and checks nothing, the same way.
+# The expert path is pinned (ARC_XSPLIT=0) and the shell's ARC_*, INFERZERO_* and ZE_* variables are cleared for the
+# runs (but ARC_DATA_DIR and ZE_AFFINITY_MASK) and put back after, as tests\test_launch_budget.ps1 does. Windows
+# PowerShell 5.1 and 7.
 param(
   [string[]]$Models = @(),
   [string]$Budget = "",
@@ -34,6 +36,19 @@ $guard = Join-Path $root "bench\gpu_guard.ps1"
 if (-not $Budget) { $Budget = Join-Path $PSScriptRoot "spill_budget.txt" }
 if (-not (Test-Path $runz)) { throw "no bin\runz.exe: build it first (.\build.ps1 zero\runz.cpp zero\serverz.cpp)" }
 $Models = @($Models | ForEach-Object { $_ -split "," } | Where-Object { $_ })
+
+# (gpu_guard's lock file, as it finds it itself: one guard at a time)
+$dataDir = if ($env:ARC_DATA_DIR) { $env:ARC_DATA_DIR } else { Join-Path $env:USERPROFILE ".inferzero" }
+$lock = Join-Path $dataDir "gpu_guard.lock"
+if (Test-Path -LiteralPath $lock) {
+  $holder = 0
+  [void][int]::TryParse(([IO.File]::ReadAllText($lock)).Trim(), [ref]$holder)
+  if ($holder -and (Get-Process -Id $holder -ErrorAction SilentlyContinue)) {
+    Write-Host ("spill_budget: skipped: already under gpu_guard (process $holder); " +
+      "run tests\test_spill_budget.ps1 by itself")
+    if ($AllowNone) { exit 0 } else { exit 1 }
+  }
+}
 
 # the budget's rows: model file, card, kernel, build options, spill bytes, why (free text)
 $rows = @()

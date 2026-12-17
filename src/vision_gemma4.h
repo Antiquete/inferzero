@@ -21,6 +21,7 @@ class GemmaImageEncoder {
   int min_tokens = 0, max_tokens = 0;  // tokens per image (smaller images are scaled up, larger ones down)
   virtual ~GemmaImageEncoder() = default;
   virtual int out_dim() const = 0;
+  virtual int plan(int w, int h, int& W, int& H) const = 0;
   virtual std::vector<float> encode(const ImageRGB& im, int& n_tok) = 0;
 };
 
@@ -56,7 +57,7 @@ class VisionGemma4 : public GemmaImageEncoder {
   }
 
   // Tokens an image of this size becomes, and the resized size.
-  int plan(int w, int h, int& W, int& H) const {
+  int plan(int w, int h, int& W, int& H) const override {
     const int64_t px = (int64_t)patch * patch;
     img::fit_size(w, h, patch, (int64_t)min_tokens * px, (int64_t)max_tokens * px, W, H);
     // scaling up rounds each side up, which can pass max_tokens (when min is close to max): round down again
