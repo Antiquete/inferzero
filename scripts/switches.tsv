@@ -400,7 +400,7 @@ ARC_VIS_LM	tests	no	userdoc	stays: a documented diagnostic
 ARC_VIS_LM_FORCE	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_STATE	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_TEXT	tests	no	none	stays hidden: test / log / profile
-ARC_VIT_ATTN_XMX	the encoders (vision, audio, speech)	yes	kind	opt-in: a B580 to finish a run (#123), then a default (KindEntry::vit_attn_xmx)
+ARC_VIT_ATTN_XMX	the encoders (vision, audio, speech)	yes	kind	B-series on (Qwen images, 2026-12-18); others to measure (KindEntry::vit_attn_xmx)
 ARC_VIT_F32	the encoders (vision, audio, speech)	yes	docs	registry row
 ARC_VIT_Q2	the encoders (vision, audio, speech)	yes	kind	registry row
 ARC_VIT_XMX	the encoders (vision, audio, speech)	yes	kind	B-series on (Qwen images, 2026-12-18); others to measure (KindEntry::vit_xmx)
