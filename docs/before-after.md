@@ -80,6 +80,18 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, Qwen4's fast mode against f32 as it is, the baseline for an f16 form of the experts' sums and the
+  DeltaNet** (no change; the f16 pair exists in the CPU reference only)
+  - Qwen4-35B-A3B UD-IQ4_XS, the laptop (Core Ultra 5 125H), `ARC_FN_PRECISE=0`, the prompt path, 480 positions a text,
+    `runz --kl-ref` against `tools/ref_forward`:
+
+    | Text | KL mean | KL max | same top token | without near-ties |
+    |---|---:|---:|---:|---:|
+    | code | 0.0179 | 0.195 | 447 / 480 | 433 / 451 (96.0 %) |
+    | prose | 0.0184 | 0.874 | 450 / 480 | 445 / 465 (95.7 %) |
+
+  - The mean is well under the mode's ~0.05. The top token is under the 98 % asked of the other modes without the pair,
+    so that limit cannot judge the pair; what may is the user's decision.
 - **2026-12-18, the XMX expert tile with fewer instructions, timed alone** (`pp_kit moe`, no engine route;
   `zero/kernels/gemm.cl` `-DTILE_RD64` / `-DTILE_2D` / `-DTILE_FSC`, `bench/pp_kit_moe.h`)
   - Why: on a Pro B60 the experts are 57 % of Inkling 2's 4K prompt, at 12-16 % of the XMX peak and 20-27 % of the
