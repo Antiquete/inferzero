@@ -91,6 +91,8 @@ That property is what every speed change is held to:
     | | 16K | 1,183 | 1,733 | 1,732 | 1,182 | +46 % |
     | B580, 68 % cached, chunks of 2,048 | 4K | 1,045 | 1,129 | 1,127 | 1,037 | +8 % |
     | | 16K | 926 | 1,106 | 1,105 | 927 | +19 % |
+    | Pro B70, UD-Q4_K_XL, all cached (Chief-Parrott, #122) | 4K | 2,076 | 2,528 | 2,525 | 2,070 | +22 % |
+    | | 16K | 1,801 | 2,571 | 2,563 | 1,789 | +43 % |
 
   - Generation equal on both. The first chunk's check there: at most 1.5e-4 of the output range in the layers with a
     window, 3.7e-4 in those that see every key (limit 5e-2).
@@ -98,7 +100,7 @@ That property is what every speed change is held to:
     ring).
   - Memory: 34 KB a layer for the bias, now on these cards by default.
   - Other GPUs with 16-lane XMX (the B390, Lunar Lake) keep their form until one is measured. Way back:
-    `ARC_ATTN_PLAN=tile=2`, or `ARC_ATTN_XMX=0` for every attention. No Pro B70, Pro B50 or Windows run yet.
+    `ARC_ATTN_PLAN=tile=2`, or `ARC_ATTN_XMX=0` for every attention. No Pro B50 or Windows run yet.
 - **2026-12-18, a context for each GPU of a layer split, opt-in: `ARC_PP_XRAM=1`** (lact-lab, #219, #225; `zero/clrt.h`
   isolate_devices and video_budget_nonlocal_sum, `zero/mgpu/engine_pp.h`, `zero/engine_stream.h`, `zero/xram_plan.h`
   avail_tier_cap)

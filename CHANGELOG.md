@@ -5,6 +5,7 @@
 - **Inkling 2's prompts are faster on Arc B-series cards.** The prompt attention now runs on XMX by default there
   (`ARC_ATTN_PLAN=tile=3`, a switch in 2026.12.18.01). Measured on Linux with real text (Andr010-lang):
   - a Pro B60 with every expert cached: +25 % at 4,096 tokens, +46 % at 16,384;
+  - a Pro B70 with every expert cached: +22 % and +43 % (Chief-Parrott);
   - a B580 with 68 % of them cached: +8 % and +19 %.
   - Generation is as before. The output is not bit for bit the same; its accuracy against f32 is as good as before.
   - The first chunk is still computed both ways and compared. `ARC_ATTN_PLAN=tile=2` brings the old form back.
