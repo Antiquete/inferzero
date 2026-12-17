@@ -23,6 +23,11 @@
   - Accuracy: Inkling 2 stays inside our limits. Qwen4's fast mode loses a little (its KL against f32 grows from 0.015 to
     0.018, the top token changes in under 1 % more places), so it stays a switch there unless a card gains clearly.
   - Its speed in a model is not measured on these cards yet.
+- **Inkling 2's prompt attention can run on XMX on Arc B-series cards and the B390, a switch to measure:
+  `ARC_ATTN_PLAN=tile=3`** (off by default). It takes prompt chunks of more than 8 tokens.
+  - The output is not bit for bit the same; its accuracy against f32 is as good as today's form.
+  - The first chunk is computed both ways and compared. Where they differ, the engine keeps today's form and says so.
+  - Its speed in the engine is not measured on any card yet.
 
 ## 2026-12-17: released as 2026.12.17.01
 

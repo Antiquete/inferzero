@@ -114,6 +114,23 @@ That property is what every speed change is held to:
     products it replaces took 1,064 ms of Qwen4's 7,683 there. The emulated products' own times say nothing of a card.
   - `ARC_H8_DENSE` leaves the dense weights out of VRAM as W8 and decodes them a chunk, as `ARC_W8_RESIDENT=0`. Switch
     off: the logits bit for bit those of the build before. No card has timed it yet.
+- **2026-12-17, Inkling 2's prompt attention on 16-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3`**
+  (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x.cl`), in place of `ink_attn_pt` for chunks of more than 8 rows.
+  Not bit for bit: q, r, the bias and the weights are rounded to f16.
+  - KL against f32 on the laptop, the DPAS emulated (`ARC_ATTN_XEMU=1`), Inkling 2 Mini UD-IQ4_XS; the top token without
+    near-ties:
+
+    | Text | Positions | KL before | KL after | Max before | Max after | Same top token |
+    |---|---:|---:|---:|---:|---:|---:|
+    | prose | 800 | 0.00450 | 0.00434 | 0.138 | 0.066 | 98.4 % -> 98.5 % |
+    | code | 1,024 | 0.00444 | 0.00372 | 0.160 | 0.093 | 98.7 % -> 98.7 % |
+    | code, chunks of 256, the last of 251 rows | 251 | 0.00624 | 0.00583 | 0.063 | 0.117 | 97.9 % -> 97.9 % |
+
+    The last row scores positions 1,280-1,530, past the 1,024-key window, where the windowed layers' ring of 1,280 keys
+    has wrapped. Its 97.9 % is 235 of 240 in both forms. The same run after another prompt of 1,500 tokens in the same process gives the same numbers: old keys in the slots do not reach the result.
+  - The start check runs for each kind of layer (a window, every key): 1.8e-4 to 2.5e-4 of the output range, limit 5e-2.
+  - Switch off: the logits bit for bit those of the build before.
+  - Memory: 34 KB a layer for the bias, only with the switch. Speed: no card has timed it in the engine yet.
 - **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
   #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
   Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:

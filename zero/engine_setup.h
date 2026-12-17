@@ -595,6 +595,11 @@
       if (attnfx16_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_fx16.cl");
       attnfx16_src_ = tile_src() + attnfx16_src_;
     }
+    if (which == "inkx" && inkx_src_.empty()) {  // (Inkling 2's prompt attention on XMX, xe2/engine_ink_x.h)
+      inkx_src_ = read_file(opt.kernel_dir + "/ink_attn_x.cl");
+      if (inkx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/ink_attn_x.cl");
+      inkx_src_ = tile_src() + inkx_src_;
+    }
     if (which == "attnx" && attnx_src_.empty()) {  // (attn_q8 on XMX: attn_x.cl in front of the ops parts, engine_xe2.h)
       const std::string ax = read_file(opt.kernel_dir + "/attn_x.cl");
       if (ax.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_x.cl");
@@ -605,6 +610,7 @@
                              : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
                              : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_
                              : which == "attnfx16" ? attnfx16_src_ : which == "vitx" ? vitx_src_
+                             : which == "inkx" ? inkx_src_
                              : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
                              : which == "mxw8" ? mxw8_src_ : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
                              : ops_.for_kernel(name);

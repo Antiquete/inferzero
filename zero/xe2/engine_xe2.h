@@ -497,7 +497,7 @@
   // (attn_x8, the same flash attention on 8-lane XMX (ARC_ATTN_X8, _WG, _PSH, _LAZY; zero/kernels/attn_x8.cl), was
   //  removed on 2026-11-23: slower on both 8-lane GPUs, the A770 1.4-1.6x, PascalSoftwares' 140T 395 -> 382 tok/s at
   //  4K (#5). 8-lane GPUs keep attn_q8)
-  std::string attnfx_src_, attnfxq_src_, attnfx16_src_, vitx_src_;
+  std::string attnfx_src_, attnfxq_src_, attnfx16_src_, vitx_src_, inkx_src_;
   cl_kernel k_attn_fx_ = nullptr;
   int fx_nt_ = 0, fx_nh_ = 0;
   bool attnfx_wanted() const {
