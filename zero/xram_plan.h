@@ -55,6 +55,19 @@ inline bool may_take(uint64_t budget, uint64_t in_use, int n_gpus, bool split, u
   return in_use + piece + guard_margin(top) <= top;
 }
 
+// The tier in complement mode, sized again once the GPU's cache is (engine_stream.h fit_tier_to_complement).
+// The room to pack the experts the cache does not hold: gaps between records of several sizes, and records on their way
+// in or out. 0.39 GB was used on a 6.85 GiB complement (#133), so a sixteenth, at least half a GiB.
+inline uint64_t pack_room(uint64_t comp) { return std::max<uint64_t>(kGiB / 2, comp / 16); }
+// An automatic size below what it is for (need) grows to it: up to the RAM free now less `floor` (the 4 GiB every
+// automatic size leaves free, and the prompt checkpoints' RAM) and to Windows' room (0: not known). Nothing of the tier
+// is pinned yet. Never below the size it had.
+inline uint64_t grow(uint64_t size, uint64_t need, uint64_t avail, uint64_t floor, uint64_t win_room) {
+  uint64_t top = std::min(need, avail > floor ? avail - floor : 0);
+  if (win_room) top = std::min(top, win_room);
+  return std::max(size, top);
+}
+
 // The guard's check and the allocation as one step for the whole process: a split's GPUs fill their tiers on threads
 // of their own, and N pieces passing the same check together are N GiB, the guard's whole margin on 4 GPUs (the
 // Researcher's review of c85d0d9). read(budget, in_use) -> false when the budget is unknown (no stop then);

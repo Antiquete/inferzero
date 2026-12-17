@@ -268,8 +268,9 @@
   // the cache does not hold, in the bytes they take in the tier (a slot each where the sizes share one,
   // ExpertStore::tier_bytes: their own bytes would leave it ~4-5 % short on a mixed file), and room to pack them
   // (gaps between records of several sizes; records copied in but not yet published, or freed but not yet given back:
-  // StealthDrifter's B580 showed ~0.4 GB waiting on a 6.85 GiB complement), here max(1 GiB, an eighth). An automatic
-  // size above that is lowered to it: RAM the tier would never use stays the system's. A size the user set is kept.
+  // StealthDrifter's B580 showed ~0.4 GB waiting on a 6.85 GiB complement), xram::pack_room. An automatic size above
+  // that is lowered to it: RAM the tier would never use stays the system's; one below it grows towards it
+  // (xram::grow). A size the user set is kept.
   // Where the tier is short of it, one line says by how much: those experts are read from the SSD. A tier that holds
   // every expert (not complement mode: the cache's fill at load puts them all in) is left as it is
   bool tier_auto_ = false;  // (the tier's size is the engine's own, not --expert-ram-gb / ARC_XRAM_GB)
@@ -284,8 +285,25 @@
       for (uint64_t r : xc_->lrec) n += r ? (uint64_t)xc_->nloc() : 0;
       if (n && all) comp = (uint64_t)((double)comp / ((double)all / n) * st.slot());
     }
-    const uint64_t need = comp + std::max<uint64_t>(1ull << 30, comp / 8);
+    const uint64_t need = comp + xram::pack_room(comp);
     const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 speaks for all, its own figures)
+    // (an automatic size short of that grows towards it, 2026-12-17: it starts from half the free RAM before the
+    //  cache's size is known. StealthDrifter's B580 (#133), 12.5 GB free: 6.1 GiB, 7.05 GB read from the SSD a
+    //  request; 8.0 set by hand: 0.22 GB. One GPU: a split's GPUs share the RAM, their sizes come from its own plan)
+    if (tier_auto_ && !tp_on() && opt.pp_size <= 1 && st.ram_cap() < need) {
+      uint64_t nb = 0, nu = 0;
+      const bool win = zrt::video_budget(nb, nu, true) && nb > 0;
+      // (1 byte: Windows has no room left; 0 would be "not known")
+      const uint64_t room = win ? std::max<uint64_t>(1, xram::room(nb, nu, xram_known_mapped(), 1, false).per_gpu) : 0;
+      const uint64_t was = st.ram_cap();
+      // (4 GiB left free, as the other automatic sizes: the server keeps a prompt in RAM only above 2 GiB free)
+      const uint64_t to = xram::grow(was, need, plat::ram_available(), (4ull << 30) + ckpt_reserve(), room);
+      if (to > was) {
+        st.set_ram(to);
+        zlog::eprintf("inferzero: the RAM tier raised from %.1f to %.1f GiB, towards the experts the GPU's cache does "
+                      "not hold (%.1f GiB), leaving the system at least 4 GiB\n", was / GiB, to / GiB, comp / GiB);
+      }
+    }
     if (tier_auto_ && st.ram_cap() > need) {
       if (say)
         zlog::eprintf("inferzero: the RAM tier lowered from %.1f to %.1f GiB%s: the experts the GPU's cache does not hold "
