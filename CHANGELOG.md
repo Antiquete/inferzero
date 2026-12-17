@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Faster MTP verification on DeltaNet models (`ARC_GDN_SPEC_FUSE=1`, opt-in, off by default)**: keeps
+  `-DFUSE_GATES` in verification and `verify_done()`, writes unbatched `qkv` / `conv_out` / `ab` directly to rollback
+  buffers, and saves/replays `conv_state` history in `conv_state_update`. On 1–2× A770 (Windows), `+15.1%` to `+31.2%`
+  tok/s (`ARC_BATCH=64`) and `+6.4%` to `+10.2%` (`ARC_BATCH=0`), bit-identical across all tested configs (lact-lab,
+  #223).
+
 ## 2026-12-17: released as 2026.12.17.01
 
 - **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N

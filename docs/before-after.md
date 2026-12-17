@@ -80,6 +80,37 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, GDN verification gate fusion and rollback-copy elimination (`ARC_GDN_SPEC_FUSE=1`, opt-in)**
+  (`zero/kernels/ops.cl`, `zero/engine_qwen.h`, `zero/engine_drafters.h`, `zero/mgpu/engine_tp_shard.h`,
+  lact-lab, #223):
+  - Before: every DeltaNet layer in a verification pass (`--mtp`, `spec_`) dropped `-DFUSE_GATES`, launched a separate
+    `gdn_gates` kernel, issued 4 `clEnqueueCopyBuffer()` calls in `seq()` (plus 1 in `verify_done()` on rollback),
+    and flushed `ARC_BATCH=64` recorded command lists (`13.66` `copy` cuts/tok and `14.8` segments/tok on `Qwen3.5-9B`).
+  - After: keeps `-DFUSE_GATES` in verification and `verify_done()`, writes unbatched `qkv` / `conv_out` / `ab` directly
+    to `L.qkvin` / `L.xin` / `L.abin` (`T > 1`), and saves/replays `conv_state` history in `conv_state_update`
+    (`-DCONV_SAVE` / `-DCONV_SRC`). `Qwen3.5-9B` (`ARC_LAUNCH_STATS=1`): `228 -> 219` launches/tok,
+    `13.66 -> 0.16` `copy` cuts/tok, `14.8 -> 1.3` segments/tok.
+  - 2× A770 (GPU 1 PCIe 4.0 x16 / GPU 0 PCIe 3.0 x4, driver `32.0.101.9175`, Windows 11, `tg128` A/B/B/A after warmup):
+
+| Model | Prompt | `ARC_BATCH=64` (`0 -> 1`) | `ARC_BATCH=0` (`0 -> 1`) |
+|---|---|---:|---:|
+| Qwen4-35B Precise (`2×A770`) | `code` | `47.73 -> 57.35` (`+20.2%`) | `20.80 -> 22.13` (`+6.4%`) |
+| Qwen4-35B Precise (`2×A770`) | `story` | `39.76 -> 48.38` (`+21.7%`) | `16.48 -> 17.68` (`+7.3%`) |
+| Qwen4-35B Fast (`ARC_FN_PRECISE=0`) | `code` | `64.78 -> 80.25` (`+23.9%`) | `26.40 -> 28.43` (`+7.7%`) |
+| Qwen4-35B Fast (`ARC_FN_PRECISE=0`) | `story` | `49.48 -> 63.71` (`+28.8%`) | `19.66 -> 21.16` (`+7.6%`) |
+| Tiel-Coder-35B (`2×A770`) | `code` | `80.04 -> 100.73` (`+25.9%`) | `34.40 -> 36.75` (`+6.8%`) |
+| Tiel-Coder-35B (`2×A770`) | `story` | `57.19 -> 75.01` (`+31.2%`) | `22.94 -> 25.28` (`+10.2%`) |
+| Qwen3.8-27B (`1×A770`) | `code` | `42.06 -> 48.42` (`+15.1%`) | — |
+| Qwen3.8-27B (`1×A770`) | `story` | `29.06 -> 34.80` (`+19.8%`) | — |
+| Qwen3.5-9B (`1×A770`) | `code` | `77.25 -> 91.71` (`+18.7%`) | `49.96 -> 54.39` (`+8.9%`) |
+| Qwen3.5-9B (`1×A770`) | `story` | `55.45 -> 68.52` (`+23.6%`) | `35.96 -> 39.45` (`+9.7%`) |
+
+  - Bit-identical (`--dump-logits` SHA-256, `0 == 1`): 8/8 `code --n 16` configs plus long `story` runs (`Qwen3.5-9B`
+    `--n 128`, 53 of 109 drafts rejected; `Qwen4-35B` Precise `--n 64`, 40 of 71 drafts rejected). `serverz --slots 2
+    --ctx auto --mtp` (`temperature: 0`, 256 tokens): exact character-for-character match on both concurrent slots
+    (721/721 and 1014/1014 chars). `--spill-scan`: `conv_state_update -DCONV_SAVE` `spill 0` (`-DCONV_SRC` unreached by
+    `--spill-scan` synthetic passes). Untested: Linux, iGPU, B-series, 3+ GPUs, DFlash2.
+
 - **2026-12-16, the expert staging no longer counted against a discrete card** (`zero/engine_stream.h`; catduckgnaf,
   #212). It is host memory, but the automatic expert cache left its size free on the card. Four Arc Pro B50s, Linux,
   Ornith 1.5 122B IQ2_XXS, 262K, 4 slots, with #213's cap and 600 MiB held on the card with the desktop:
