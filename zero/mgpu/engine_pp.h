@@ -99,12 +99,19 @@ class PpEngine {
     return so;
   }
   static bool sim() { return getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0; }
+  // (ARC_PP_XRAM=1, issue #219 Part A, read once: every stage's GPU a context of its own, so Windows counts the RAM
+  //  its experts pin once, not once a GPU of the one shared context; opt-in, off by default)
+  static bool xram_iso_on() {
+    static const bool on = getenv("ARC_PP_XRAM") && atoi(getenv("ARC_PP_XRAM")) != 0;
+    return on;
+  }
   // the GPUs opened (the runtime started first): before stage engines or their memory probes
   static void open(int n) {
     ClRt rt;
     if (!rt.init()) throw std::runtime_error("cannot start Level Zero");
     std::string err;
     if (ClRt::open_devices(n, sim(), err, true) != n) throw std::runtime_error("--gpus " + std::to_string(n) + ": " + err);
+    if (!sim() && !zrt::integrated() && xram_iso_on()) ClRt::isolate_devices(n);
   }
 
   // host_gb: stage r's weights in host memory (EngineOptions::host_weights_gb; the server's --ctx auto probes; empty or
@@ -134,6 +141,20 @@ class PpEngine {
     //  --expert-ram still give each stage that much; a dense model has no tier)
     std::vector<double> ram_gb(n, -1.0);
     const bool auto_xram = o.expert_ram_gb < 0 && !getenv("ARC_XRAM_GB") && !zrt::integrated();
+    // (#219 Part A: open() above gave every GPU a context of its own when ARC_PP_XRAM=1 asked for it; a GPU it could
+    //  not (no zeContextCreateEx in the loader, a GPU of another driver, anything already made on one) keeps the
+    //  shared context, said here, and the tier the / N rule below)
+    bool use_xram_iso = !sim() && !zrt::integrated() && xram_iso_on();
+    if (use_xram_iso)
+      for (int r = 0; r < n; ++r)
+        if (!zrt::devs[gpu_of(r, n)]->zctx_iso) use_xram_iso = false;
+    if (xram_iso_on() && !use_xram_iso) {
+      zlog::eprintf("inferzero: ARC_PP_XRAM=1 ignored: %s\n",
+                    sim() ? "ARC_TP_SIM=1" : zrt::integrated() ? "integrated GPU" : "cannot isolate 1-GPU contexts");
+    } else if (use_xram_iso) {
+      zlog::eprintf("inferzero: ARC_PP_XRAM=1: isolated 1-GPU contexts%s\n",
+                    auto_xram ? "" : " (using --expert-ram-gb / ARC_XRAM_GB)");
+    }
     uint64_t xram_total_b = 0, xram_rem_b = 0, xram_stage_cap = 0;
     if (auto_xram) {
       const double GiB = 1073741824.0;
@@ -147,7 +168,28 @@ class PpEngine {
       //  caps there: zero/xram_plan.h room, budget / n less what is in use and a margin of max(8 GiB, 5 %). Linux, no
       //  budget known: the caps below, 32 GiB a stage and 128 in all, until a Linux run measures the limit)
       uint64_t nb = 0, nu = 0;
-      if (zrt::video_budget(nb, nu, true) && nb > 0) {
+      if (use_xram_iso) {
+        // (#219 Part A: the stages' engines pin host memory in their GPU's own context, so Windows counts it once
+        //  against that GPU's non-local budget, not once a GPU of the shared context: the smallest budget a card
+        //  has, with the sum of what every GPU maps against it (video_budget_nonlocal_sum), is the whole tier
+        //  budget, no / n. Beside it the physical ceiling: the free RAM less 512 MiB a GPU of staging and the
+        //  stages' host weights (extra_keep; the checkpoints stay open_experts' ckpt_cap, once, not here). Linux, no
+        //  budget known: the old caps, 32 GiB a stage and 128 in all)
+        uint64_t extra_keep = (uint64_t)n * (512ull << 20);  // (every GPU's staging and its pinned buffers)
+        for (int r = 0; r < n; ++r) {
+          const double hg = (r < (int)host_gb.size() && host_gb[r] >= 0) ? host_gb[r] : o.host_weights_gb;
+          if (hg > 0) extra_keep += (uint64_t)(hg * GiB);  // (this stage's weights in host memory)
+        }
+        const uint64_t avail_cap = xram::avail_tier_cap(avail, extra_keep);
+        if (zrt::video_budget_nonlocal_sum(nb, nu) && nb > 0) {
+          const uint64_t room = xram::room(nb, nu, (uint64_t)n * (512ull << 20), 1, false).total;
+          xram_total_b = std::min(avail_cap, room);
+          xram_stage_cap = 0;
+        } else {
+          xram_total_b = std::min<uint64_t>(avail_cap, 128ull << 30);
+          xram_stage_cap = 32ull << 30;
+        }
+      } else if (zrt::video_budget(nb, nu, true) && nb > 0) {
         const uint64_t room = xram::room(nb, nu, 0, n, true).total;
         xram_total_b = std::min(avail_half, room);
         xram_stage_cap = 0;

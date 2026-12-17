@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **More RAM for experts in a layer split under Windows, a switch to measure: `ARC_PP_XRAM=1`** (off by default;
+  lact-lab, #219, #225). Windows counts RAM that several GPUs can reach once for each of them. With the switch each GPU
+  gets a context of its own, so it counts once and the RAM tier can be about twice as large on two GPUs.
+  - Two A770s with 64 GB of RAM, Flash Next split 0.80 / 0.20: 88 % less read from the SSD after the first turn,
+    generation 3 to 7 % faster, the output bit for bit the same.
+  - Not for tensor splits. Not run under Linux or with more than two GPUs yet.
 - **Faster prompts for mixture-of-experts files with Q8_0, Q4_0, IQ4_NL or Q5_0 experts, a switch to measure:
   `ARC_MOE_GEMM_Q8=1`** (off by default; #122). One layer with such experts sends the whole model's long prompts through
   the slow per-tile kernels today. With the switch each layer takes a fast path.

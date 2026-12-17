@@ -222,6 +222,37 @@ int main() {
   CHECK(pp_stage_offer(gib(15.6), 0, 36, 0) == 0);
   CHECK(pp_stage_offer(gib(15.6), 12, 0, 0) == 0);
   CHECK(pp_stage_remaining(gib(2), gib(5)) == 0);
+  // (#219 Part A) the physical RAM ceiling of the one host budget an isolated-context layer split shares
+  // (xram::avail_tier_cap, engine_pp.h): the free RAM beyond 16 GiB and the extra kept out of it (every GPU's
+  // staging, the stages' host weights), or half the free RAM leaving 4 GiB and that on smaller machines
+  CHECK(avail_tier_cap(gib(50), gib(1)) == gib(33));  // (64 GB: 50 free, the 16 GiB rule)
+  CHECK(avail_tier_cap(gib(24), gib(1)) == gib(12));  // (32 GB: half of 24 free beats 24 less 17)
+  CHECK(avail_tier_cap(gib(10), gib(1)) == gib(5));   // (16 GB: half of 10 free, leaving 4 and the 1)
+  CHECK(avail_tier_cap(gib(4), gib(1)) == 0);         // (low RAM: the floor and the keep leave nothing)
+  // the isolated 1x WDDM room (2x A770 on 64 GB RAM, every GPU its own context): one GPU's budget undivided, both
+  // stages' staging (0.8 GiB) counted against it, and one GPU's margin (4 GiB, not the split's 8)
+  {
+    const Room ri = room(gib(47.18), 0, gib(0.8), 1, false);
+    CHECK(ri.total >= gib(42.3) && ri.total <= gib(42.45));  // (47.18 - 0.8 - 4)
+    CHECK(ri.margin == gib(4));
+    CHECK(ri.per_gpu == ri.total);  // (no second division)
+  }
+  // a driver that counts a piece against every GPU's budget (the shared context's 2x on 2 GPUs) needs no startup
+  // probe, as agreed in #219: the runtime guard reads the live non-local sum and stops the tier below the budget
+  // whatever the driver counts (2x a piece here, pieces of 1 GiB against the 47.18 GiB budget)
+  {
+    const uint64_t b = gib(47.18), piece = gib(1);
+    uint64_t used = 0;
+    int taken = 0;
+    auto read = [&](uint64_t& bb, uint64_t& u) { bb = b, u = used; return true; };
+    auto alloc = [&](uint64_t m) -> void* { used += 2 * m; ++taken; return (void*)1; };  // (counted 2x)
+    bool st = false;
+    for (int i = 0; i < 100; ++i)
+      if (!guarded_alloc(read, alloc, 1, false, piece, &st)) break;
+    CHECK(st);                                       // (the guard refused the next piece)
+    CHECK(taken == 22);                              // (2x a piece: 22 pieces map 44 of the 47.18)
+    CHECK(used == gib(44) && used < b);               // (stopped before the sum reached the budget)
+  }
   if (fails) { printf("%d FAILED\n", fails); return 1; }
   printf("ALL OK\n");
   return 0;

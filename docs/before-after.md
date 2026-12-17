@@ -80,6 +80,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, a context for each GPU of a layer split, opt-in: `ARC_PP_XRAM=1`** (lact-lab, #219, #225; `zero/clrt.h`
+  isolate_devices and video_budget_nonlocal_sum, `zero/mgpu/engine_pp.h`, `zero/engine_stream.h`, `zero/xram_plan.h`
+  avail_tier_cap)
+  - Before: pinned RAM in the one shared context counts against Windows' budget once for each GPU, so the stages' tiers
+    share the budget / N.
+  - After: the tiers share one GPU's whole budget, with what all GPUs map counted against it, and one GPU's rule for the
+    free RAM (what is above 16 GiB, or half). The check before each 1 GiB piece reads the same sum, so it holds even if
+    a driver counts a piece twice. If a context cannot be made, the split stays as it was and a line says so.
+  - lact-lab's two A770s (Windows, driver 32.0.101.9175, 64 GB of RAM), Flash Next IQ3_S, `--tensor-split 0.80,0.20`,
+    `--ctx 8192 --chunk 4096`, `serverz`, off -> on: the second stage's tier 12.1 -> 32.0 GiB; the SSD in turns 2 to 4
+    48.43 -> 5.75 GB; generation 11.80 / 12.01 / 12.70 / 11.61 -> 12.66 / 12.71 / 13.19 / 12.00 tok/s.
+  - Logits bit for bit the same off and on, and with release 2026.12.18.01, on eight model and split settings.
+  - Memory: up to 20 GiB more RAM pinned there; 14.3 to 16.7 GiB stayed free. No more GPU memory.
+  - Not run: Linux, three GPUs or more, the B-series.
 - **2026-12-18, long prompts with Q8_0 / Q4_0 / IQ4_NL / Q5_0 experts, opt-in: `ARC_MOE_GEMM_Q8=1`** (#122;
   `zero/gemm/strategies/expert.h` moe_gemm_part_ok, plan_experts)
   - Why: a B70 read a prompt at 2,090 tok/s with a 35B file whose experts are Q8_0, 4,301 with a Q6_K one. `moe_gemm_ok`
