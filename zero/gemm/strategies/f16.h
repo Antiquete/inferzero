@@ -19,17 +19,16 @@ void run_f16(const char* name, const gemm::F16In& a) {
   const GemmRouteScope rs(*this, gemm::Route::VitF16);
   mm_f16(name, a, p.f16);
 }
-// ARC_VIT_XMX: the encoders' f16 products on XMX. 1 on, 0 off, unset the GPU kind's default (GpuDefaults::vit_xmx);
-// 2 the same kernel with its DPAS emulated, on any GPU (tests; ARC_VIT_XMX_LANES=8 its 8-lane form)
-int vit_xmx_mode() const {
+// ARC_VIT_XMX: the encoders' f16 products on XMX. 1 on, 0 off, unset the GPU kind's default (GpuDefaults::vit_xmx)
+// for the encoders it was measured with (enc); 2 the same kernel with its DPAS emulated, on any GPU (tests;
+// ARC_VIT_XMX_LANES=8 its 8-lane form)
+int vit_xmx_mode(bool enc = false) const {
   static const int env = getenv("ARC_VIT_XMX") ? atoi(getenv("ARC_VIT_XMX")) : -1;
-  if (vit_forms >= 0) return !(vit_forms & 1) ? 0 : env == 2 ? 2 : cl_.xmx ? 1 : 0;
-  if (env == 2) return 2;
-  return (env < 0 ? gemm_defaults().vit_xmx : env != 0) && cl_.xmx ? 1 : 0;
+  return gemm::encoder_xmx_mode(env, vit_forms < 0 ? -1 : vit_forms & 1, gemm_defaults().vit_xmx, enc, cl_.xmx);
 }
 // the form for this encoder's line in the log (E0)
-std::string f16_path_name() {
-  return f16x_ok() ? "f16 GEMMs on XMX" + std::string(vit_xmx_mode() == 2 ? " (DPAS emulated: tests)" : "")
+std::string f16_path_name(bool enc = false) {
+  return f16x_ok(enc) ? "f16 GEMMs on XMX" + std::string(vit_xmx_mode() == 2 ? " (DPAS emulated: tests)" : "")
                    : "f16 GEMMs (vit_gemm_f16, no XMX)";
 }
 gemm::Plan plan_f16(const gemm::F16In& a) {
@@ -37,7 +36,7 @@ gemm::Plan plan_f16(const gemm::F16In& a) {
   p.route = gemm::Route::VitF16;
   p.shape = gemm::shape_of(a.n);
   gemm::F16Params& f = p.f16;
-  if (a.K % 16 == 0 && a.N % 16 == 0 && f16x_ok()) {  // (any count of rows)
+  if (a.K % 16 == 0 && a.N % 16 == 0 && !f16x_no_room_ && f16x_ok(a.kind_xmx)) {  // (any count of rows)
     f.lanes = f16x_lanes();
     f.rows = 64;
     p.why = "vit_gemm_x";
@@ -61,13 +60,13 @@ void mm_f16(const char* name, const gemm::F16In& a, const gemm::F16Params& f) {
     launch_flops((uint64_t)a.N * K * 2 + (uint64_t)rows * (K * (x ? 2 : 4) + a.N * 4 * (1 + ac)),
                  2ull * rows * a.N * K, x);
   };
-  if (!f.lanes) {
+  if (!f.lanes || f16x_no_room_) {
     // (the sub-groups of a work-group, f.wgy row tiles, share the weight columns through L1)
     // (256 registers: at 128 it spills, 2.2x slower. 16 rows a sub-group: 8 was 36 % slower on the Qwen3 audio encoder)
     cl_kernel k = kernel("ops", "-DVIT -cl-intel-256-GRF-per-thread", "vit_gemm_f16");
     int mv = a.n;
     set_args(k, 0, a.A, ld, a.w, K, a.C, lc, co, ac, mv);
-    const int tiles = a.M / f.rows;
+    const int tiles = a.M / 16;
     int wgy = f.wgy;
     while (tiles % wgy) wgy /= 2;
     size_t g[2] = {(size_t)a.N, (size_t)tiles}, lw[2] = {16, (size_t)wgy};
@@ -83,8 +82,18 @@ void mm_f16(const char* name, const gemm::F16In& a, const gemm::F16Params& f) {
     if (f16x_p_) {
       clFinish(cl_.queue);  // (its last launch may still read it)
       free_buf(f16x_p_);
+      f16x_cap_ = 0;
     }
-    f16x_p_ = buf(need);
+    try {
+      f16x_p_ = buf(need);
+    } catch (const zrt::GpuWaitError&) {
+      throw;
+    } catch (const std::exception& e) {  // (a full card: the form that needs no copy, for this and the later products)
+      f16x_no_room_ = true;
+      LOG_WRN("inferzero: no room for the XMX products' %.1f MiB (%s): the encoder runs vit_gemm_f16\n",
+              need / 1048576.0, e.what());
+      return mm_f16(name, a, gemm::F16Params());  // (its own tiles of 16 rows)
+    }
     f16x_cap_ = need;
   }
   cl_kernel kp = f16x_kernel("vit_pack_x", f), kx = f16x_kernel("vit_gemm_x", f);
@@ -104,6 +113,7 @@ void mm_f16(const char* name, const gemm::F16In& a, const gemm::F16Params& f) {
 }
 cl_mem f16x_p_ = nullptr, f16x_rs_ = nullptr;  // (vit_pack_x's rows in f16 and their scales)
 size_t f16x_cap_ = 0;
+bool f16x_no_room_ = false;  // (f16x_p_ could not be allocated)
 int f16x_lanes() const {
   static const int env = getenv("ARC_VIT_XMX_LANES") ? atoi(getenv("ARC_VIT_XMX_LANES")) : 0;
   const bool emu = vit_xmx_mode() == 2 || vit_attn_xmx_mode() == 2;
@@ -118,14 +128,18 @@ cl_kernel f16x_kernel(const char* name, const gemm::F16Params& f) {
 // vit_gemm_x may run here: wanted, and its first-use check passed. The check, once a device: a product of random rows
 // and weights against vit_gemm_f16, stored and added, with rows of very different sizes, one of zeros and some past the
 // valid ones
-bool f16x_ok() {
-  if (!vit_xmx_mode()) return false;
+bool f16x_ok(bool enc = false) {
+  if (!vit_xmx_mode(enc)) return false;
   static std::mutex mu;
   static std::map<std::string, bool> known;
   std::lock_guard<std::mutex> g(mu);
   const std::string key = cl_.device_id + "|" + std::to_string(f16x_lanes());
   auto it = known.find(key);
-  if (it == known.end()) it = known.emplace(key, f16x_check()).first;
+  if (it == known.end()) {
+    const bool ok = f16x_check();
+    if (f16x_no_room_) return false;  // (vit_gemm_f16 ran in its place: nothing checked, nothing to remember)
+    it = known.emplace(key, ok).first;
+  }
   return it->second;
 }
 bool f16x_check() {

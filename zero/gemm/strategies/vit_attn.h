@@ -8,20 +8,19 @@
 //   in another order
 // (Whisper has an engine of its own, zero/whisper_engine.h, and launches vit_attn_rows there)
 
-// ARC_VIT_ATTN_XMX: 1 on, 0 off, unset the GPU kind's default (GpuDefaults::vit_attn_xmx); 2 the DPAS emulated, on any
-// GPU (tests; ARC_VIT_XMX_LANES=8 its 8-lane form)
-int vit_attn_xmx_mode() const {
+// ARC_VIT_ATTN_XMX: 1 on, 0 off, unset the GPU kind's default (GpuDefaults::vit_attn_xmx) for the encoders it was
+// measured with (enc); 2 the DPAS emulated, on any GPU (tests; ARC_VIT_XMX_LANES=8 its 8-lane form)
+int vit_attn_xmx_mode(bool enc = false) const {
   static const int env = getenv("ARC_VIT_ATTN_XMX") ? atoi(getenv("ARC_VIT_ATTN_XMX")) : -1;
-  if (vit_forms >= 0) return !(vit_forms & 2) ? 0 : env == 2 ? 2 : cl_.xmx ? 1 : 0;
-  if (env == 2) return 2;
-  return (env < 0 ? gemm_defaults().vit_attn_xmx : env != 0) && cl_.xmx ? 1 : 0;
+  return gemm::encoder_xmx_mode(env, vit_forms < 0 ? -1 : vit_forms >> 1 & 1, gemm_defaults().vit_attn_xmx, enc,
+                                cl_.xmx);
 }
 gemm::Plan plan_vit_attn(const gemm::VitAttnIn& a) {
   gemm::Plan p;
   p.route = gemm::Route::VitAttn;
   p.shape = gemm::shape_of(a.n);
   p.why = "vit_attn_rows";
-  if (vit_attn_xmx_mode() && vit_attn_x_ok(a.hd)) p.why = "vit_attn_x", p.vit_attn = vit_attn_x_params(a.hd);
+  if (vit_attn_xmx_mode(a.kind_xmx) && vit_attn_x_ok(a.hd)) p.why = "vit_attn_x", p.vit_attn = vit_attn_x_params(a.hd);
   return p;
 }
 // (128 registers hold it at 16 lanes without a spill, ocloc 26.40. Heads of 64 are 1.3-1.5x faster there than at 256 on

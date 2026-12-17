@@ -69,6 +69,22 @@ int main() {
       d(K::Xe2HPG, 1280).gdn_ahead == 2048 && d(K::Xe2HPG, 2048).gdn_ahead == 2048 && !d(K::Xe3LPG, 0).gdn_ahead &&
           !d(K::Xe2LPG, 0).gdn_ahead && !d(K::XeHPG, 4096).gdn_ahead && !d(K::XeLPG, 896).gdn_ahead &&
           !d(K::XeLPGPlus, 1024).gdn_ahead && !d(K::XeLP, 0).gdn_ahead && !d(K::XeHPC, 0).gdn_ahead);
+  bool others = false;
+  for (int k = 0; k < (int)K::Count; ++k)
+    if ((K)k != K::Xe2HPG) others = others || d((K)k, 0).vit_xmx || d((K)k, 0).vit_attn_xmx;
+  def("the encoders' XMX forms: both on the B-series, no other kind",
+      d(K::Xe2HPG, 1024).vit_xmx && d(K::Xe2HPG, 1280).vit_attn_xmx && d(K::Xe2HPG, 2048).vit_attn_xmx && !others);
+  {  // (switch, --compare's choice, the kind's default, an encoder it holds for, DPAS offered)
+    const auto m = gemm::encoder_xmx_mode;
+    def("an encoder's XMX form: the kind's default for the encoders it was measured with, with DPAS only",
+        m(-1, -1, true, true, true) == 1 && m(-1, -1, true, false, true) == 0 && m(-1, -1, false, true, true) == 0 &&
+            m(-1, -1, true, true, false) == 0);
+    def("an encoder's XMX form: the switch over the default, --compare over both",
+        m(0, -1, true, true, true) == 0 && m(1, -1, false, false, true) == 1 && m(1, -1, false, false, false) == 0 &&
+            m(2, -1, false, false, false) == 2 && m(-1, 0, true, true, true) == 0 && m(1, 0, true, true, true) == 0 &&
+            m(2, 0, true, true, true) == 0 && m(0, 1, false, false, true) == 1 && m(2, 1, false, false, false) == 2 &&
+            m(-1, 1, false, false, false) == 0);
+  }
   def("the encoders' XMX attention, heads of 64: 256 registers on a B50 only",
       !d(K::Xe2HPG, 1024).vit_attn_grf128 && d(K::Xe2HPG, 1152).vit_attn_grf128 &&
           d(K::Xe2HPG, 1280).vit_attn_grf128 && d(K::Xe2HPG, 2048).vit_attn_grf128 &&

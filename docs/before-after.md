@@ -100,6 +100,34 @@ That property is what every speed change is held to:
     get there; of the files' types only Q2_K's requantized values could.
   - Memory: none in the engine. The copy for (c) would take the chunk's rows of one group of experts once more (about
     39 MiB for Qwen4 at 8,192 tokens). Not run yet: any card, so no time, and the real 2D read.
+- **2026-12-18, Qwen's image encoders on XMX by default on the B-series** (`KindEntry::vit_xmx` / `vit_attn_xmx`,
+  `zero/gemm/kind_defaults.h`; the forms are the 2026-12-16 rows below)
+  - A Pro B60, Linux, driver 26.40.40196.15, release 2026.12.18.01, Qwen4-35B-A3B GSQ-RCO IQ3_S with its BF16 projector,
+    `bench/small-text.png` (1,200 x 900, 1,064 image tokens), `vision_testz --compare`, the answer's 262 tokens against
+    the old form (Andr010-lang, #121):
+
+    | Encoder | ms | KL mean | KL max | same top token |
+    |---|---:|---:|---:|---:|
+    | before (again at the end) | 727 (756) | | | |
+    | products on XMX | 420 | 0.00042 | 0.095 | 262 / 262 |
+    | attention on XMX | 560 | 0.00013 | 0.015 | 262 / 262 |
+    | both, now the default | 260 | 0.00008 | 0.012 | 262 / 262 |
+
+  - A B580, the same picture and encoder: the products 626 -> 360 ms (#123). Its log ends in the attention's part,
+    without an error line; why is asked there. The release before ran both forms on that card, the attention in 128
+    registers then and 256 now.
+  - Dense Qwen models run the products in int8 already, so only the attention changes for them: not timed, no KL.
+  - Not Flash Next, which magnifies the encoder's rounding (2026-10-24: tiles of 8 keys alone gave KL 0.015); not Gemma
+    4's or the audio encoders, which no card has compared. `=1` still turns them on there.
+  - New: where the products' f16 copy of the rows (at most 9 MiB) finds no room, the encoder runs `vit_gemm_f16` and
+    says so. It failed the picture before.
+  - The laptop (no XMX, so its default is the old form): the encoder's rows bit for bit those of the build before, Qwen4
+    and Qwen3.5 4B at 1,064 image tokens, and the products emulated at 234. With the copy made to fail, the rows are
+    `vit_gemm_f16`'s bit for bit.
+  - The laptop, launch budget with this and the row below: 6 models, none over; Qwen4's precise logits over a
+    480-token prompt the same bytes as the build before.
+  - Memory: that copy, now on these cards by default; the attention takes none. Not run yet with the default itself: any
+    card, a B50, a B70, Windows.
 - **2026-12-17, `--ctx auto` remembers a plan with weights in RAM** (`src/ctx_row.h`, `tools/server_catalog.h`; issue
   #217)
   - Before: the context of a dense model that nearly fills the GPU was worked out anew at every start and in every model

@@ -241,9 +241,12 @@ struct KindEntry {
   // +1.6 %, noisy); 0: gdn_recur, until a card of the kind measures it
   int gdn_ahead = 0;
   // (the image and audio encoders' f16 products on XMX, vit_x.cl, where DPAS is offered: zero/gemm/strategies/f16.h,
-  //  ARC_VIT_XMX. No kind yet: a B580 and a 140T measured it faster (#123, #127), its effect on answers is not checked)
+  //  ARC_VIT_XMX; for Qwen's image encoders but Flash Next's (F16In::kind_xmx). The B-series since 2026-12-18:
+  //  a Pro B60 with Qwen4, 1,064 image tokens, 727 -> 420 ms, with the attention 260, KL 0.00008 over 262 tokens, #121;
+  //  a B580's products 626 -> 360 ms (#123). The 140T measured the products faster (#127), without a KL)
   bool vit_xmx = false;
-  // (their attention on XMX, vit_x.cl vit_attn_x: zero/gemm/strategies/vit_attn.h, ARC_VIT_ATTN_XMX. No kind yet)
+  // (their attention on XMX, vit_x.cl vit_attn_x: zero/gemm/strategies/vit_attn.h, ARC_VIT_ATTN_XMX;
+  //  VitAttnIn::kind_xmx, as above. The B-series since 2026-12-18; slower on 8 lanes, the 140T and the A770)
   bool vit_attn_xmx = false;
 };
 
@@ -261,11 +264,20 @@ inline const KindEntry& kind_entry(Kind k) {
       {Kind::XeHPG, true, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeHPG, true, 16, false, false, true, 16, {},
        true, true},
       {Kind::Xe2HPG, true, true, 1280, 16, 1, 17, 4, 8, 1, 4, 1, true, kAttnXe2HPG, true, 16, true, true, true, 16, {},
-       true, true, 2048},
+       true, true, 2048, true, true},
       {Kind::XeHPC, true, true, -1, 16, 1, 17, 4, 8, 4, 8, 4, false, kAttnXeHPC},
   };
   const int i = (int)k;
   return e[i < 0 || i >= (int)Kind::Count ? 0 : i];
+}
+
+// The mode of one of an encoder's XMX forms: 0 off, 1 on, 2 its DPAS emulated (tests, any GPU). env: the form's switch
+// (-1 unset); forced: a caller's choice over it (vision_testz --compare; -1 none); kind: the GPU kind's default, taken
+// by an encoder it was measured with (enc); xmx: DPAS offered
+inline int encoder_xmx_mode(int env, int forced, bool kind, bool enc, bool xmx) {
+  if (forced == 0) return 0;
+  if (env == 2) return 2;
+  return (forced > 0 || (env < 0 ? kind && enc : env != 0)) && xmx ? 1 : 0;
 }
 
 // One GPU's defaults: its kind's entry with the facts that vary inside a kind

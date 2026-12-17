@@ -6,6 +6,16 @@
   model needed. The kernel spends most of its instructions around the XMX ones, not in them. The new forms read and
   multiply with fewer, and give the same results bit for bit. The engine does not use them yet: no card has timed them.
   They replace the tiles of 32 and 64 slots, which took 2 and 4 times as long on a Pro B60.
+- **Pictures are read faster on Arc B-series cards, with Qwen4, Qwen3.5, Qwen3.6 and Qwen3.8.** Their image encoder now
+  uses the card's XMX units by default (`ARC_VIT_XMX` and `ARC_VIT_ATTN_XMX`, both switches before).
+  - A Pro B60 with Qwen4 and a 1,200 x 900 picture: 727 ms before, 260 ms now (Andr010-lang, #121). The answer's 262
+    tokens were all the same; the numbers behind them differ very little.
+  - Dense models (Qwen3.5, Qwen3.8 27B) gain from the attention only. They are not timed yet.
+  - The first picture checks each form against the old one, which stays if they differ. `ARC_VIT_XMX=0` and
+    `ARC_VIT_ATTN_XMX=0` bring the old forms back.
+  - Flash Next, Gemma 4, the audio encoders and other GPUs stay as they were: nobody has measured them.
+- **An image encoder on XMX that finds no room for its few MB of working memory uses the old form**, with a line, where it
+  would have failed the request.
 - **`--ctx auto` and the model list remember a model that keeps part of its weights in RAM** (issue #217). It was worked
   out anew at every start and every listing, with up to four loads on paper. The answer is used again while as much RAM is
   free as its plan needed; a plan made with too little free RAM is still worked out each time.
