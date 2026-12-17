@@ -602,17 +602,35 @@ __kernel void gdn_conv(__global const float* qkv, CSTATE_T cstate, __global cons
 #undef CSTATE_T
 
 // Keeps the last 3 raw qkv rows as conv history. grid (C).
-__kernel void conv_state_update(__global const float* qkv, __global float* cstate, int C, int M_valid) {
+// (-DCONV_SAVE / -DCONV_SRC (ARC_GDN_SPEC_FUSE=1, 2026-12-17, opt-in, zero/engine_qwen.h): a verification pass's
+//  update saves the 3 history rows before it in cpre as it writes the new ones, and verify_done's rebuild reads
+//  them from there (the copy of conv_state back gone); only those 3 rows, the PLE / QSA state past them untouched)
+#ifdef CONV_SAVE
+#define CONV_PRE , __global float* cpre
+#elif defined(CONV_SRC)
+#define CONV_PRE , __global const float* cpre
+#else
+#define CONV_PRE
+#endif
+__kernel void conv_state_update(__global const float* qkv, __global float* cstate, int C, int M_valid CONV_PRE) {
   const int c = get_global_id(0);
   if (c >= C) return;
+#ifdef CONV_SRC
+  const float old[3] = {cpre[c], cpre[C + c], cpre[2 * C + c]};  // (the saved rows: cstate holds the pass's own)
+#else
   const float old[3] = {cstate[c], cstate[C + c], cstate[2 * C + c]};
+#endif
   float nw[3];
   for (int i = 0; i < 3; ++i) {
     const int t = M_valid - 3 + i;
     nw[i] = t >= 0 ? qkv[(size_t)t * C + c] : old[i + M_valid];
   }
+#ifdef CONV_SAVE
+  for (int i = 0; i < 3; ++i) cpre[(size_t)i * C + c] = old[i];
+#endif
   for (int i = 0; i < 3; ++i) cstate[(size_t)i * C + c] = nw[i];
 }
+#undef CONV_PRE
 
 // In place: ab[m] = [alpha | beta] (raw projections) -> [decay | beta] with
 // decay = exp(softplus(alpha + dt_bias) * ssm_a), beta = sigmoid(beta). n = M_valid * 2 * nv.

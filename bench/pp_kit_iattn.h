@@ -1,7 +1,8 @@
 // bench/pp_kit.cpp's sixth part: Inkling 2's prompt attention. ink_attn_pt, the engine's (ops_inkling.cl), against
 // ink_attn_x (zero/kernels/ink_attn_x.cl), flash attention on f16 DPAS, with its three ways to read K and V: the
 // cache's rows by 2D block reads, packed spans (the packing timed too), and packed spans that are always in L1 (the
-// arithmetic alone, a ceiling no engine form reaches). 128 and 256 registers. A part of that file.
+// arithmetic alone, a ceiling no engine form reaches). 128 and 256 registers. On 8-lane XMX (Alchemist, the Arc 140T)
+// ink_attn_x8 (ink_attn_x8.cl) in its place, whose work-group lays the keys out in local memory. A part of that file.
 #pragma once
 #include "../src/quants.h"
 
@@ -79,17 +80,18 @@ struct InkAttn {  // one layer's inputs: T rows at positions p0 .., 24 query hea
   }
 };
 
-static bool iattn_part(ClRt& cl, bool emu) {
+static bool iattn_part(ClRt& cl, bool emu, bool sg8) {
   const auto part = [](const char* f) { return read_file(std::string("zero/kernels/") + f) + "\n"; };
   // (the ops parts in the engine's order, zero/clrt.h KernelParts::kOps)
   std::string ops;
   for (const char* f : {"ops.cl", "gemm/tile.h.cl", "ops_attn.cl", "ops_attn_g.cl", "ops_vit.cl", "ops_flashnext.cl",
                         "ops_dflash.cl", "ops_gdn.cl", "ops_ds41.cl", "ink_conv.h.cl", "ops_inkling.cl"})
     ops += part(f);
-  const std::string tile = part("gemm/tile.h.cl"), xs = tile + part("ink_attn_x.cl"), vit = tile + part("vit_x.cl");
-  enum Kind { Pt, Rows, Packed, Ceiling };
-  struct Form { const char* name; Kind kind; bool pf, g256; cl_kernel k; };
-  const int nt = 4;  // (groups of rows a work-group: 4 rows ink_attn_pt's, 4 x 8 ink_attn_x's)
+  const std::string tile = part("gemm/tile.h.cl"), xs = tile + part(sg8 ? "ink_attn_x8.cl" : "ink_attn_x.cl");
+  enum Kind { Pt, Rows, Local, Packed, Ceiling };
+  // (nt: groups of rows a work-group, ink_attn_pt's of one row, the others' of 8. keys, loaders: Local's)
+  struct Form { const char* name; Kind kind; bool pf, g256; cl_kernel k; int nt = 4, keys = 0, loaders = 0; };
+  const int lanes = sg8 ? 8 : 16;
   const auto build = [&](Form& f) {
     const std::string base = f.g256 ? kBase : "-cl-std=CL3.0 -cl-mad-enable";
     if (f.kind == Pt) {  // (as Engine::ink_layer builds it on the B-series: 3 heads a sub-group, V fetched ahead)
@@ -97,7 +99,15 @@ static bool iattn_part(ClRt& cl, bool emu) {
                                         (f.pf ? " -DIAT_PF" : "")), "ink_attn_pt");
       return;
     }
-    f.k = cl.kernel(cl.build(xs, base + " -DIAX_NT=" + std::to_string(nt) + (f.pf ? " -DIAX_PF" : "") +
+    if (sg8) {
+      f.k = cl.kernel(cl.build(xs, base + " -DIA8_NT=" + std::to_string(f.nt) + (f.pf ? " -DIA8_PF" : "") +
+                                       (f.kind == Packed ? " -DIA8_PACKED" : f.kind == Ceiling ? " -DIA8_ONE" :
+                                        " -DIA8_KEYS=" + std::to_string(f.keys) + " -DIA8_LD=" +
+                                            std::to_string(f.loaders)) +
+                                       (emu ? " -DTILE_EMU" : "")), "ink_attn_x8");
+      return;
+    }
+    f.k = cl.kernel(cl.build(xs, base + " -DIAX_NT=" + std::to_string(f.nt) + (f.pf ? " -DIAX_PF" : "") +
                                      (f.kind == Packed ? " -DIAX_PACKED" : f.kind == Ceiling ? " -DIAX_ONE" : "") +
                                      (emu ? " -DTILE_EMU" : "")), "ink_attn_x");
   };
@@ -105,20 +115,49 @@ static bool iattn_part(ClRt& cl, bool emu) {
   const auto both = [&](const char* name, Kind kind, bool pf) {
     for (bool g : {false, true}) forms.push_back({name, kind, pf, g, nullptr});
   };
-  both("ink_attn_pt (the engine)", Pt, true);
-  both("XMX, 2D reads", Rows, true);
-  both("  without fetching ahead", Rows, false);
-  both("XMX, packed", Packed, true);
-  both("  without fetching ahead", Packed, false);
-  both("XMX, always in L1", Ceiling, false);
+  if (sg8) {  // (the engine's on Alchemist: V not fetched ahead, 256 registers. ink_attn_x8 spills at 128)
+    both("ink_attn_pt (the engine)", Pt, false);
+    std::swap(forms[0], forms[1]);
+    forms.push_back({"XMX, local, 32 keys, 10x8", Local, false, true, nullptr, 10, 32, 2});
+    forms.push_back({"XMX, local, 32 keys, 5x8", Local, false, true, nullptr, 5, 32, 1});
+    forms.push_back({"XMX, local, 64 keys, 20x8", Local, false, true, nullptr, 20, 64, 4});
+    forms.push_back({"XMX, packed", Packed, false, true, nullptr});
+    forms.push_back({"XMX, always in L1", Ceiling, false, true, nullptr});
+  } else {
+    both("ink_attn_pt (the engine)", Pt, true);
+    both("XMX, 2D reads", Rows, true);
+    both("  without fetching ahead", Rows, false);
+    both("XMX, packed", Packed, true);
+    both("  without fetching ahead", Packed, false);
+    both("XMX, always in L1", Ceiling, false);
+  }
+  // (the local forms need local block reads, and local memory for their two buffers of keys, 1 KB a key: the driver
+  //  that lacks one gets the other forms, with a line)
+  char ext[16384] = {};
+  clGetDeviceInfo(cl.device, CL_DEVICE_EXTENSIONS, sizeof(ext) - 1, ext, nullptr);
+  const bool blocks = strstr(ext, "cl_intel_subgroup_local_block_io") != nullptr;
+  cl_ulong slm = 0;
+  clGetDeviceInfo(cl.device, 0x1023 /* CL_DEVICE_LOCAL_MEM_SIZE */, sizeof slm, &slm, nullptr);
+  forms.erase(std::remove_if(forms.begin(), forms.end(), [&](const Form& f) {
+    const size_t need = f.kind == Local ? (size_t)f.keys * 1024 : 0;
+    if (!need || (blocks && need <= slm)) return false;
+    if (!blocks) printf("%s: skipped, the driver has no cl_intel_subgroup_local_block_io\n", f.name);
+    else printf("%s: skipped, it takes %zu KB of local memory, this GPU has %zu\n", f.name, need / 1024,
+                (size_t)(slm / 1024));
+    return true;
+  }), forms.end());
   for (Form& f : forms) build(f);
-  const std::string po = "-cl-std=CL3.0 -cl-mad-enable -DVX_TM=64 -DVX_LANES=16 -DHD=128";
-  cl_kernel pack = cl.kernel(cl.build(vit, po + (emu ? " -DTILE_EMU" : "")), "vit_attn_pack");
+  const std::string po = std::string("-cl-std=CL3.0 -cl-mad-enable") + (emu ? " -DTILE_EMU" : "");
+  cl_kernel pack = sg8 ? cl.kernel(cl.build(xs, po + " -DIA8_PACK"), "ink_attn_pack8")
+                       : cl.kernel(cl.build(tile + part("vit_x.cl"), po + " -DVX_TM=64 -DVX_LANES=16 -DHD=128"),
+                                   "vit_attn_pack");
 
   struct Bufs { cl_mem q, r, s, g, k, v, kp, vp, b, bw, o; };
   const auto make = [&](const InkAttn& d) {
     const auto in = [&](const auto& a) { return cl.buffer(CL_MEM_READ_WRITE, a.size() * sizeof(a[0]), a.data()); };
-    return Bufs{in(d.q), in(d.r), in(d.sink), in(d.gate), in(d.k), in(d.v), in(d.k), in(d.v), in(d.bias),
+    // (kp: at 8 lanes K's and V's spans together)
+    const cl_mem kp = sg8 ? cl.buffer(CL_MEM_READ_WRITE, d.k.size() * 4) : in(d.k);
+    return Bufs{in(d.q), in(d.r), in(d.sink), in(d.gate), in(d.k), in(d.v), kp, in(d.v), in(d.bias),
                 in(d.bias_words()), cl.buffer(CL_MEM_READ_WRITE, d.q.size() * 4)};
   };
   const auto drop = [](Bufs& b) {
@@ -132,21 +171,23 @@ static bool iattn_part(ClRt& cl, bool emu) {
     clReleaseEvent(e);
     return ms;
   };
-  // (kp, vp, copies of the cache: their first n keys a head packed in place. An engine packs a chunk's new keys)
+  // (kp, vp, copies of the cache: their first n keys a head packed in place, at 8 lanes from the cache into kp. An
+  //  engine packs a chunk's new keys)
   const auto packing = [&](const InkAttn& d, const Bufs& b, int n) {
-    set_args(pack, 0, b.kp, b.vp, d.cap);
-    return timed({"pack", pack, 2, {(size_t)n / 16 * 16, (size_t)InkAttn::HKV}, {16, 1}});
+    if (sg8) set_args(pack, 0, b.k, b.v, b.kp, d.cap);
+    else set_args(pack, 0, b.kp, b.vp, d.cap);
+    return timed({"pack", pack, 2, {(size_t)n / 16 * lanes, (size_t)InkAttn::HKV}, {(size_t)lanes, 1}});
   };
   const auto run = [&](const Form& f, const InkAttn& d, const Bufs& b) {
-    int H = InkAttn::H, HKV = InkAttn::HKV, ext = InkAttn::ext, nrel = InkAttn::NREL, ldb = InkAttn::ldb, rw = nt;
+    int H = InkAttn::H, HKV = InkAttn::HKV, ext = InkAttn::ext, nrel = InkAttn::NREL, ldb = InkAttn::ldb, rw = f.nt;
     const bool pk = f.kind == Packed || f.kind == Ceiling;
     if (f.kind == Pt)
       set_args(f.k, 0, b.q, b.r, b.s, b.g, b.k, b.v, b.b, ext, nrel, b.o, H, HKV, d.p0, d.win, d.cap, d.T, rw);
     else
       set_args(f.k, 0, b.q, b.r, b.s, b.g, pk ? b.kp : b.k, pk ? b.vp : b.v, b.bw, ext, ldb, b.o, H, HKV, d.p0, d.win,
                d.cap, d.T);
-    const int rows = f.kind == Pt ? nt : 8 * nt;
-    const size_t ls = f.kind == Pt ? 16 * nt : 16 * InkAttn::G * nt;
+    const int rows = f.kind == Pt ? f.nt : 8 * f.nt;
+    const size_t ls = f.kind == Pt ? 16 * f.nt : lanes * (InkAttn::G * f.nt + f.loaders);
     return timed({f.name, f.k, 1, {(size_t)HKV * ((d.T + rows - 1) / rows) * ls, 1}, {ls, 1}});
   };
   const auto read = [&](const InkAttn& d, const Bufs& b) {
@@ -158,9 +199,11 @@ static bool iattn_part(ClRt& cl, bool emu) {
   printf("\n== Inkling 2's prompt attention: 24 query heads over 8 KV heads, 128 dims, every form with the relative "
          "bias\n");
   // the checks, against the rule in double: the first keys of a prompt, a window whose slots wrap at an odd position,
-  // every key with more of them than the bias has distances, and a chunk of less than 8 rows
+  // every key with more of them than the bias has distances, a chunk of less than 8 rows (first: the least work), and
+  // several work-groups' rows over a window shorter than the chunk, in slots that wrap
   struct Case { int T, p0, win, cap; };
-  const Case cases[] = {{45, 0, 1024, 1088}, {45, 2221, 1024, 1088}, {37, 1203, 0, 1280}, {5, 333, 64, 128}};
+  const Case cases[] = {{5, 333, 64, 128},    {45, 0, 1024, 1088}, {45, 2221, 1024, 1088},
+                        {37, 1203, 0, 1280}, {173, 430, 64, 256}};
   std::vector<double> worst(forms.size(), 0.0);
   for (const Case& c : cases)
     for (const bool same : {false, true}) {
@@ -203,6 +246,7 @@ static bool iattn_part(ClRt& cl, bool emu) {
     const int T = emu ? 64 : c.T;
     const InkAttn d(T, c.p0 + c.T - T, c.win, c.cap, false);
     Bufs b = make(d);
+    if (sg8) packing(d, b, c.cap);  // (its buffer holds nothing yet)
     const double pairs = d.pairs();
     printf("\n%s: %d rows%s, %.0f keys a row. GPU time, median of %d:\n",
            c.win ? "a layer with a 1,024-key window" : "a layer that sees every key, at 16K", T,

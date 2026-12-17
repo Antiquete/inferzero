@@ -61,6 +61,10 @@ answers, we build and test them: [docs/task-tests.md](docs/task-tests.md).
 Don't set `ARC_GEMM_SHARED` or use the kit's `-Shared` unless a test ask says so. When a switch is asked for in a
 thread, a run with it and one without, alternated, is worth more than a single number.
 
+A mixture-of-experts model that doesn't fit on the card is measured on a real text, as `--bench-pp` alone uses few of its
+experts ([why](docs/lessons-intel-arc-igpu.md#14-the-benchmarks-prompt-uses-few-experts-17-december-2026)):
+`--bench-pp 4096 --n 128 --text-file zero\kernels\decode.cl`, in releases after 2026.12.16.06.
+
 ## 2. Code
 
 The engine is C++20 on Level Zero, with kernels in OpenCL C. Start with [AGENTS.md](AGENTS.md): the rules every

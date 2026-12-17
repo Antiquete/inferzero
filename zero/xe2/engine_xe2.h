@@ -150,6 +150,48 @@
     return !(e && atoi(e) == 0) && cl_.xmx && cl_.sg8 && w8_resident && !p140_res_ && !hp.moe && !hp.gemma && !hp.hc && !hp.qwen3 &&
            h8_row();
   }
+  // ---- ARC_H8_DENSE=1 (2026-12-16, opt-in; QUEUE, Qwen4 and Inkling 2 on the A770 and the B390, A1): the larger dense
+  // products of a Qwen4 / Flash Next fast-mode or an Inkling 2 prompt in H8 on the 8-lane wide tile (gemm_xw8), on
+  // Alchemist and the Arc 140T. These models run every prompt GEMM on DP4a there: the start's speed check times
+  // gemm_x8, and the preset above leaves them out. Chosen per product, so xmx_ stays as the check left it and the
+  // experts, the attention and the small products run as before. The tile alone (bench/xw_peak, 2,048 tokens, the six
+  // shapes): 86-142 TOPS on an A770 and 28-32 on a 140T, where a profile showed these products at 20-38 and ~10.
+  // Other logits (H8's rounding): KL against f32. Not the precise mode (two int8 passes), not with ARC_H8 set, a split
+  // model or resident weights. xw_init checks the tile bit for bit against gemm.cl on DP4a; a failure turns this off.
+  // ARC_H8_DENSE=2: also on an 8-lane GPU without XMX, the DPAS emulated (tests)
+  bool h8p_ = false;
+  static int h8p_env() {
+    static const int e = getenv("ARC_H8_DENSE") ? atoi(getenv("ARC_H8_DENSE")) : 0;
+    return e;
+  }
+  // (what plan_weights asks, before the rest is set up: this model and GPU take the switch, so the dense weights are
+  //  planned just in time, without their W8 copies)
+  bool h8p_gpu() const {
+    return h8p_env() > 0 && (hp.inkling || (hp.hc && !fn_precise())) && cl_.sg8 && (cl_.xmx || h8p_env() == 2) &&
+           opt.tp_size <= 1 && !getenv("ARC_H8") && h8_row();
+  }
+  bool h8p_wanted() const {
+    const int e = h8p_env();
+    if (e <= 0) return false;
+    const char* no = !hp.hc && !hp.inkling                  ? "for Qwen4 / Flash Next and Inkling 2 only"
+                     : !cl_.sg8 || !(cl_.xmx || e == 2)     ? "for GPUs with 8-lane XMX only (Alchemist, the Arc 140T)"
+                     : q2mm_                                ? "not for the precise mode (two int8 passes)"
+                     : getenv("ARC_H8") || !h8_row()        ? "not with ARC_H8 or ARC_H8_SB set"
+                     : opt.tp_size > 1                      ? "not for a split model"
+                     : w8_resident                          ? "not with resident weights (ARC_W8_RESIDENT=1)"
+                                                            : nullptr;
+    if (no && !opt.dry && first_for_device("h8p_no")) LOG_INF("inferzero: ARC_H8_DENSE not used: %s\n", no);
+    return !no;
+  }
+  // (the attention's and the DeltaNet's projections, roles 0-6; from 1,024 columns and rows of 2,048 values, so the
+  //  tile's six measured shapes and the DeltaNet gate's 4,096 x 2,048 between them, not 512 x 2,048, 2,048 x 512 or
+  //  384 x 2,304, where it gained little; from the preset's chunk length, ARC_140T_MIN)
+  bool h8p_take(const GpuWeight& w, int Mp) const {
+    return h8p_ && xw_ && !w.wq && w.role >= 0 && w.role <= 6 && w.N >= 1024 && w.K >= 2048 && Mp >= p140_min(false) &&
+           Mp % 32 == 0 && xw_takes_n(w.N);
+  }
+  // (gemm_xw8 as the preset runs it: its operands' order and work-groups)
+  bool xw8_preset() const { return p140_ || h8p_; }
 
   // the dense prompt GEMM with the default register file (128) instead of 256 registers per thread: more threads per
   // core; on a Pro B60 the 27B's prompt went 450 -> 617 tok/s (issue #4, 2026-11-02). ARC_GEMM_GRF=256 as before.
@@ -455,7 +497,7 @@
   // (attn_x8, the same flash attention on 8-lane XMX (ARC_ATTN_X8, _WG, _PSH, _LAZY; zero/kernels/attn_x8.cl), was
   //  removed on 2026-11-23: slower on both 8-lane GPUs, the A770 1.4-1.6x, PascalSoftwares' 140T 395 -> 382 tok/s at
   //  4K (#5). 8-lane GPUs keep attn_q8)
-  std::string attnfx_src_, attnfxq_src_, attnfx16_src_, vitx_src_;
+  std::string attnfx_src_, attnfxq_src_, attnfx16_src_, vitx_src_, inkx_src_;
   cl_kernel k_attn_fx_ = nullptr;
   int fx_nt_ = 0, fx_nh_ = 0;
   bool attnfx_wanted() const {

@@ -17,7 +17,7 @@
 #include "../src/igpu_share.h"  // (an integrated GPU's share of the RAM, the arithmetic: Engine::igpu_share)
 #include "../src/sysman_vram.h"  // (cross-process free VRAM ceiling on Linux discrete cards)
 #include "cpu/cpu_experts.h"  // (CPU dot products for expert rows in their GGUF blocks, ARC_XCPU: zero/cpu/engine_xcpu.h)
-#include "gemm/pack_f16.h"
+#include "gemm/expert_types.h"
 #include "gemm/catalog.h"  // (the shared GEMM layer's types and per-GPU-kind catalogs, zero/gemm/: Phase 1)
 #include "hc_rows.h"  // (the HC mixer rows' form on the GPU: engine_load.h hc_mixer_weight)
 #include "xram_plan.h"  // (the RAM tier's room and its runtime guard, pure functions: engine_stream.h, tests/test_xram_plan.cpp)
@@ -225,6 +225,14 @@ class Engine {
   // the rotary position by max(gw, gh) instead of gw * gh); kept by the caller with the conversation
   int rope_shift = 0;
   bool profile = false, w8_resident = false, has_mtp = false;
+  // the encoders' XMX forms set by a caller between runs (vision_testz --compare), over ARC_VIT_XMX (bit 0) and
+  // ARC_VIT_ATTN_XMX (bit 1); -1: as the switches say. vit_forms_here: the ones this GPU can run
+  int vit_forms = -1;
+  int vit_forms_here() {
+    const int was = std::exchange(vit_forms, 3), can = (vit_xmx_mode() ? 1 : 0) | (vit_attn_xmx_mode() ? 2 : 0);
+    vit_forms = was;
+    return can;
+  }
   // w8_jit_chunked: ARC_W8_RESIDENT=0 on a streamed MoE model (zero/engine_setup.h plan_weights): the dense
   // matrices' W8 copies are decoded just in time and the expert cache takes their room, but the prompt runs as with
   // resident weights: in chunks of max_chunk with its checkpoints (tools/server_chat.h feed_tokens and the checkpoint
@@ -858,8 +866,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       });
     }
     h8_dp4a_ = !p140_ && !h8_auto_ && h8_dp4a_wanted();  // (every prompt chunk on iGPUs without XMX: engine_xe2.h)
+    h8p_ = !p140_ && !h8_auto_ && h8p_wanted();  // (ARC_H8_DENSE, some products of a MoE model: engine_xe2.h)
     h8_init();  // (H8 prompt GEMMs, ARC_H8=1: zero/engine_h8.h; after q2_init, before alloc_buffers)
     p140_ = p140_ && h8_;
+    h8p_ = h8p_ && h8_;
     if (!opt.dry) build_kernels();
     // (8-lane GPUs, Arrow Lake H / Arc 140T: XMX only with ARC_XMX_FORCE=1. A 140T, issue #5, 2026-11-07: gemm_x8 right
     //  bit for bit on real DPAS, but the 27B's 2K prompt 114-120 tok/s against 180 on DP4a, GEMMs 1.6x slower, while
@@ -1001,6 +1011,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     if (!opt.dry) x16_init();  // (the f16 XMX prompt GEMM: zero/xe2/engine_xe2.h)
     if (!opt.dry) xw_init();   // (the H8R GEMM with wider XMX tiles: the 140T preset and discrete cards' H8 (h8_auto_), or ARC_GEMM_XW=1: zero/xe2/engine_xw.h)
+    if (!opt.dry) h8p_init();  // (ARC_H8_DENSE, after the tile's check: the same file)
     if (!opt.dry && hp.ssm_nv > 0) gdnx_init();  // (the chunked DeltaNet on XMX, ARC_GDN_CHUNK=3: the same file)
     if (!opt.dry && hp.ssm_nv > 0) gdna_init();  // (its products made ahead, ARC_GDN_AHEAD: the same file)
     if (!opt.dry && k_attn_q8_) attnx_init();      // (the prompt attention on XMX, ARC_ATTN_XMX=1: the same file)
@@ -2507,6 +2518,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     set_args(k_swiglu_, 0, src, KK, MM, TT, aq_, asc_, absum_, a32, fused, gelu);
     size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
     run("quant", k_swiglu_, 2, gws, lws);
+    h8_last_K_ = -1;  // (new rows in aq_: an H8Share scope's rotation is no longer theirs)
   }
 
   // Gemma 4 E2B/E4B: per-layer inputs of the current chunk = combination of a per-layer token embedding and a
@@ -2684,6 +2696,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 #include "npu/engine_npu.h"  // (the NPU experiment: a share of the Qwen FFN's gate / up on the NPU, ARC_NPU=1)
 
 #include "xe2/engine_moe_xw.h"  // (the expert GEMMs on XMX from the raw rows, ARC_MOE_RG_XMX: the plan's X1)
+#include "xe2/engine_ink_x.h"  // (Inkling 2's prompt attention on XMX, ARC_ATTN_PLAN=tile=3)
 #include "engine_moe.h"  // (Mixture-of-experts FFN (qwen35moe, Flash Next, Gemma 4 26B))
 
   // Final norm of rows [r0, r0 + n) of x_ (per-32 layout, as the GEMVs expect; the f32 rows are also written to

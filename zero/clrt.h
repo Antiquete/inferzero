@@ -8,6 +8,7 @@
 #include "../src/kcache.h"
 #include "../src/gpu_order.h"
 #include "ze_min.h"
+#include "../src/dep_steps.h"  // (ARC_LAUNCH_STATS=2: the steps that wait for each other)
 #include "io_beat.h"  // (g_kernel_builds: a program build counted as a split model's sign of life, ClRt::build)
 #include "../src/load_progress.h"  // (kernel_compiled: the warm-up's count)
 #include "gemm/kind.h"  // (gemm::kind_of: ARC_GRF=256 ignored on Xe-LP, zrt::grf_xe_lp)
@@ -88,6 +89,8 @@ struct ZKernel {
   // (the rebuild on spill, zrt::spill_rebuild_on: k is the kernel built again at 256 registers because its 128 build
   //  spilled with this driver, alt that 128 build; the same failsafe as ARC_GRF's (grf_ovr 256, grf_max), said as such)
   bool spill_rb = false;
+  dep::Args dep;                    // (ARC_LAUNCH_STATS=2: its buffers and the ones it writes,
+  std::vector<uint64_t> dep_bytes;  //  and the bytes of the buffer each argument has now)
 };
 // indirect: built with -DXCACHE (see kernel()); bin_bytes: the native binary's size (bench/xw_peak --all: the code a
 // variant compiles to, a measure of its instructions). src / grf_alt: ARC_GRF's per-kernel list only (the source kept to
@@ -107,6 +110,7 @@ struct ZProg {
   // (the rebuild on spill: the source of a program built at 128, kept to build it again at 256 if one of its kernels
   //  spills; one copy per distinct source, shared by its programs, ClRt::src_keep)
   std::shared_ptr<const std::string> src_keep;
+  std::map<std::string, dep::Args> dep;  // (ARC_LAUNCH_STATS=2: its kernels' buffers, from the binary)
   ZProg* narrow = nullptr;  // (its narrower form's build, zrt::narrow_form, made by ClRt::spill_rebuild)
 };
 typedef ZMem* cl_mem;
@@ -225,6 +229,7 @@ struct Dev {
   //  that driver's context, which its memory, modules, lists and events are made in; null: the shared ctx)
   ze_context_handle_t zctx = nullptr;
   ze_driver_handle_t zdrv = nullptr;  // (that driver; null: zrt::driver's, as GPU 0)
+  bool zctx_iso = false;  // (1-device context via zeContextCreateEx for --split layer: 1x WDDM non-local mapping)
   // (batch_append_for's answer for this GPU, looked up once: batching() asks it at every launch)
   mutable std::atomic<void*> batch_app{nullptr};
   mutable std::atomic<int> batch_app_known{0};
@@ -284,6 +289,7 @@ inline bool grf128_asked(const std::string& name, const std::string& o) {
                     gemv_mt = is128("ARC_GEMV_MT_GRF"), h8 = is128("ARC_H8_GRF"), xw = is128("ARC_GEMM_XW_GRF"),
                     x16 = is128("ARC_X16_GRF"), fx = is128("ARC_ATTN_FX_GRF"), dec = is128("ARC_ATTN_DEC_GRF"),
                     rg = is128("ARC_MOE_RG_GRF");
+  if (opt_has(o, "-DKEEP_GRF128")) return true;  // (asked for this one product: ARC_HC_DOWN_GRF=128)
   if (name == "gemm" || name == "gemm_x8") return opt_has(o, "-DMOE_TILES") ? moe : gemm;
   if (name == "gemv" || name == "gemv_v") return gemv;
   if (name == "gemv_mt" || name == "gemv_mt_v") return gemv_mt;
@@ -295,7 +301,7 @@ inline bool grf128_asked(const std::string& name, const std::string& o) {
   return h8 && opt_prefix(o, "-DHB=");  // (h8_grf's kernels: h8.cl's, the rotated decode and norms)
 }
 // The forms measured faster at 128 registers though they spill there: built at 128, they stay (the MoE expert tiles of
-// layouts 8 and 100 on XMX, which only gemm::moe_tiles_spill_ok's cards build at 128, zero/gemm/kind_defaults.h)
+// layouts 8 and 100 on XMX: gemm::moe_tiles_spill_ok's cards, zero/gemm/kind_defaults.h, and any asked for at 128)
 inline bool grf128_measured(const std::string& name, const std::string& o) {
   return name == "gemm" && opt_has(o, "-DMOE_TILES") && opt_has(o, "-DXMX") &&
          (opt_has(o, "-DQTYPE=8") || opt_has(o, "-DQTYPE=100"));
@@ -690,6 +696,8 @@ inline WhyRow& why_row(const char* w) {
   return why_rows[why_max - 1];
 }
 // the immediate list is cut here: the kernels since the last cut end a segment
+inline bool dep_on();
+inline thread_local dep::Steps dep_steps;  // (this thread's launches, ARC_LAUNCH_STATS=2)
 inline void cut_note(Dev& d) {
   if (!launch_stats_on() || !d.ls_k.exchange(0, std::memory_order_relaxed)) return;
   why_row(why_cur).cuts.fetch_add(1, std::memory_order_relaxed);
@@ -777,8 +785,14 @@ struct LaunchGroup {
   LaunchGroup(const LaunchGroup&) = delete;
   LaunchGroup& operator=(const LaunchGroup&) = delete;
 };
-// d's immediate list, for a command that is not a kernel: what was recorded goes first
-inline ze_command_list_handle_t imm(Dev& d) { cut_note(d); flush(d); order_barrier(d, false); return d.cl; }
+// d's immediate list, for a command that is not a kernel: what was recorded goes first (waits: only to wait on it)
+inline ze_command_list_handle_t imm(Dev& d, bool waits = false) {
+  if (dep_on()) waits ? dep_steps.wait() : dep_steps.command();
+  cut_note(d);
+  flush(d);
+  order_barrier(d, false);
+  return d.cl;
+}
 // (the same for a kernel: no cut)
 inline ze_command_list_handle_t imm_k(Dev& d) { flush(d); order_barrier(d, true); return d.cl; }
 inline ze_command_list_handle_t imm() { return imm(D()); }
@@ -938,6 +952,7 @@ inline void marks_for(Dev& d, std::function<void(int64_t)> fn) {
 inline void sync() {
   Dev& d = D();
   if (launch_stats_on()) ++sync_n;
+  if (dep_on()) dep_steps.wait();
   cut_note(d);
   if (d.rec) {
     flush(d);
@@ -1359,6 +1374,43 @@ inline bool video_budget(uint64_t& budget, uint64_t& usage, bool non_local = fal
   return ok;
 #endif
 }
+// The non-local (shared-segment) WDDM budget over every Intel card, and what they have in use: min_budget the
+// smallest budget a card has (an isolated 1-GPU context's layer split works under it, every card's own on alike
+// cards) and sum_usage what they all map together (each card's staging and tier; #219 Part A, engine_stream.h).
+// Windows only; false on Linux. cards_out, when not null, gets the cards that answered with a budget.
+inline bool video_budget_nonlocal_sum(uint64_t& min_budget, uint64_t& sum_usage, int* cards_out = nullptr) {
+  min_budget = 0;
+  sum_usage = 0;
+#ifndef _WIN32
+  (void)cards_out;
+  return false;  // (no WDDM budget on Linux)
+#else
+  IDXGIFactory4* f = nullptr;
+  if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), (void**)&f))) return false;
+  int cards = 0;
+  for (UINT i = 0;; ++i) {
+    IDXGIAdapter1* a1 = nullptr;
+    if (f->EnumAdapters1(i, &a1) != S_OK || !a1) break;
+    DXGI_ADAPTER_DESC1 d{};
+    IDXGIAdapter3* a3 = nullptr;
+    if (SUCCEEDED(a1->GetDesc1(&d)) && d.VendorId == 0x8086 && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+        (uint64_t)d.DedicatedVideoMemory >= (1ull << 30) &&
+        SUCCEEDED(a1->QueryInterface(__uuidof(IDXGIAdapter3), (void**)&a3))) {
+      DXGI_QUERY_VIDEO_MEMORY_INFO m{};
+      if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &m)) && m.Budget > 0) {
+        min_budget = cards == 0 ? m.Budget : std::min(min_budget, m.Budget);
+        sum_usage += m.CurrentUsage;
+        ++cards;
+      }
+      a3->Release();
+    }
+    a1->Release();
+  }
+  f->Release();
+  if (cards_out) *cards_out = cards;
+  return cards > 0 && min_budget > 0;
+#endif
+}
 // The WDDM budget and use (the card's own memory) of this thread's GPU for certain, and the adapter's name: the adapter
 // whose LUID is the device's (Level Zero's ZE_extension_device_luid, DXGI_ADAPTER_DESC1::AdapterLuid), so a machine with
 // two cards reads the one the engine runs on (#125: hansong80 and lact-lab run two A770s, one per run). Without the
@@ -1430,7 +1482,18 @@ inline void print_memory(int lvl = zlog::INF) {
     zlog::log(lvl, "  GPU memory: Windows budget %.2f GiB, in use %.2f GiB (allocated by the engine %.2f GiB); RAM free %.2f GiB\n",
             b / 1073741824.0, u / 1073741824.0, D().device_bytes / 1073741824.0, avail / 1073741824.0);
   uint64_t nb = 0, nu = 0;  // (the shared segment: RAM the GPU maps, pinned host memory included; issue #82)
-  if (!integrated() && video_budget(nb, nu, true))  // (an iGPU's memory is all local: 0 there)
+  // (#219 Part A: this GPU's context is its own, so the line says its budget and use and, when the cards answer,
+  //  what they all map together; without the sum it is the one line as before)
+  std::string nl_name;  // (video_budget_this's adapter name, not printed here)
+  uint64_t sb = 0, su = 0;  // (every card's budget and use, video_budget_nonlocal_sum)
+  if (!integrated() && D().zctx_iso && video_budget_this(nb, nu, nl_name, true)) {
+    if (video_budget_nonlocal_sum(sb, su))
+      zlog::log(lvl, "  RAM the GPU maps: Windows budget %.2f GiB, in use %.2f GiB (all GPUs %.2f GiB)\n",
+                nb / 1073741824.0, nu / 1073741824.0, su / 1073741824.0);
+    else
+      zlog::log(lvl, "  RAM the GPU maps: Windows budget %.2f GiB, in use %.2f GiB\n", nb / 1073741824.0,
+                nu / 1073741824.0);
+  } else if (!integrated() && video_budget(nb, nu, true))  // (an iGPU's memory is all local: 0 there)
     zlog::log(lvl, "  RAM the GPU maps: Windows budget %.2f GiB, in use %.2f GiB\n", nb / 1073741824.0, nu / 1073741824.0);
 #ifndef _WIN32
   else
@@ -1846,7 +1909,7 @@ inline cl_int clReleaseMemObject(cl_mem m, const std::source_location at = std::
     // (its result ignored as before: a split model frees its shards after a fault, engine_tp.h. With ARC_GPU_WAIT_S
     //  set, a free that waits past it is a hang too: audit 2026-11-23)
     const uint64_t lim = zrt::wait_limit_ns();
-    if (zeCommandListHostSynchronize(zrt::imm(d), lim) == ZE_RESULT_NOT_READY && lim != UINT64_MAX)
+    if (zeCommandListHostSynchronize(zrt::imm(d, true), lim) == ZE_RESULT_NOT_READY && lim != UINT64_MAX)
       gpufail::gpu_fatal(gpufail::Hang, "GPU " + std::to_string(d.index) + ": the work before a buffer's free did not finish within " +
                                             std::to_string(lim / 1000000000ull) + " s (ARC_GPU_WAIT_S)");
     zrt::mem_free_n(zrt::ctx_of(d), m->ptr, at, m->size);  // (named by clReleaseMemObject's caller)
@@ -1861,6 +1924,22 @@ inline cl_int clReleaseMemObject(cl_mem m, const std::source_location at = std::
 namespace zrt {
 inline const bool launch_stats = (getenv("ARC_LAUNCH_STATS") && atoi(getenv("ARC_LAUNCH_STATS")) != 0);
 inline bool launch_stats_on() { return launch_stats; }
+// (=2: the dependent steps counted too, src/dep_steps.h. Apart, as it costs host time, which =1 measures)
+inline const bool dep_stats = launch_stats && std::atoi(getenv("ARC_LAUNCH_STATS")) >= 2;
+inline bool dep_on() { return dep_stats; }
+inline void dep_launch(const ZKernel* k) {
+  static thread_local std::vector<dep::Use> uses;
+  uses.clear();
+  for (size_t i = 0; i < k->args.size() && i < 64; ++i) {
+    if (!(k->dep.global >> i & 1) || !k->args[i].set || k->args[i].sz != sizeof(uint64_t)) continue;
+    uint64_t p = 0;
+    memcpy(&p, k->args[i].v, sizeof p);
+    const uint64_t n = i < k->dep_bytes.size() ? std::max<uint64_t>(k->dep_bytes[i], 1) : 1;
+    if (p) uses.push_back({p, n, (k->dep.written >> i & 1) != 0});
+  }
+  if (uses.empty()) dep_steps.command();  // (nothing known of its buffers: a step of its own)
+  else dep_steps.launch(uses);
+}
 inline std::atomic<uint64_t> launch_n{0}, launch_ns{0}, setarg_ns{0};
 struct LaunchTimer {
   std::atomic<uint64_t>& acc;
@@ -2022,6 +2101,10 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
                                  "load without the model's matrices, EngineOptions::no_weights)");
       p = m->ptr;
       v = &p;
+      if (zrt::dep_stats) {  // (before the cache below: a buffer and a part at its start have one address)
+        if (k->dep_bytes.size() <= i) k->dep_bytes.resize(i + 1);
+        k->dep_bytes[i] = m->size;
+      }
     }
   }
   // (ARC_ARG_CACHE=0: every argument set at every launch, as before. Not the cause of 2026-11-04's lost devices: the
@@ -2031,7 +2114,8 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
   const uint32_t gen = zrt::mem_gen.load(std::memory_order_relaxed);  // (read before the set: a free meanwhile counts)
   // (the values are kept with the cache on, and with ARC_ZE_WATCH for its launch ring, where they are only recorded)
   // (local memory, v null: set each time)
-  if ((cache || zrt::watch_ms > 0 || zrt::group_check()) && v && sz <= sizeof(ZKernel::Arg::v) && i < 64) {
+  const bool keep = cache || zrt::watch_ms > 0 || zrt::group_check() || zrt::dep_stats;
+  if (keep && v && sz <= sizeof(ZKernel::Arg::v) && i < 64) {
     if (k->args.size() <= i) k->args.resize(i + 1);
     a = &k->args[i];
     if (cache && a->set && a->sz == sz && a->gen == gen && memcmp(a->v, v, sz) == 0) return CL_SUCCESS;
@@ -2148,6 +2232,7 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
   if (zrt::launch_dry.load(std::memory_order_relaxed)) return CL_SUCCESS;  // (runz --spill-dry: made, not run)
   if (zrt::launch_stats) zrt::D().ls_k.fetch_add(1, std::memory_order_relaxed);  // (a segment has a kernel: the next cut ends it)
   zrt::last_k = k;
+  if (zrt::dep_stats) zrt::dep_launch(k);
   gpufail::last_kernel.store(k->name.c_str(), std::memory_order_relaxed);  // (the failsafe's messages)
   for (int d = 0; d < 3; ++d) zrt::last_gs[d] = gs[d], zrt::last_ls[d] = ls[d];
   if (zrt::grp_chk && zrt::grouping()) zrt::group_launch(k);  // (ARC_ZE_GROUP_CHECK)
@@ -2789,8 +2874,9 @@ struct ClRt {
       // (its own ARC_BATCH default, P0; a simulated shard is GPU 0 again: GPU 0's)
       d->batch_def = sim ? std::max(0, zrt::dev0.batch_def) : zrt::batch_default_for(d->dev);
       // (a GPU of another driver: ARC_BATCH's list append only where the loader exports it, as batch_fns otherwise
-      //  takes its address from GPU 0's driver, which another driver's lists must not be given)
-      if (d->zctx) {
+      //  takes its address from GPU 0's driver, which another driver's lists must not be given. Not on zctx alone:
+      //  an isolated 1-GPU context (#219 Part A) is this driver's own, the append of GPU 0's driver is right there)
+      if (d->zdrv && d->zdrv != zrt::driver) {
         void* zl = plat::dl_loaded("ze_loader.dll", "libze_loader.so.1");
         if (!zl || !plat::dl_sym(zl, "zeCommandListImmediateAppendCommandListsExp")) d->batch_def = 0;
       }
@@ -2802,6 +2888,49 @@ struct ClRt {
       zrt::devs.push_back(d);
     }
     return n;
+  }
+
+  // (ARC_PP_XRAM=1, issue #219 Part A: one 1-device context a GPU, zeContextCreateEx, so the host memory a stage's
+  //  engine pins counts against Windows' non-local budget once, not once a GPU of the one shared context (PR #100's
+  //  / N). Two phases, so a GPU that cannot be isolated leaves every Dev as it was: first the contexts are made into
+  //  ctxs, and a Dev with anything but its command list on it (a GPU of another driver with its own context, buffers,
+  //  events) fails them all; then each Dev takes its context and its list is remade in it. Call once, after
+  //  open_devices, before any engine is built on the GPUs; a Dev isolated already is left alone)
+  static bool isolate_devices(int n) {
+    if (!zrt::driver || !zeContextCreateEx || (int)zrt::devs.size() < n) return false;
+    std::vector<ze_context_handle_t> ctxs((size_t)n, nullptr);
+    auto drop_all = [&ctxs] {
+      for (ze_context_handle_t c : ctxs)
+        if (c) zeContextDestroy(c);
+    };
+    for (int i = 0; i < n; ++i) {
+      zrt::Dev* const d = zrt::devs[i];
+      if (d->zctx_iso) continue;  // (isolated already: a second call keeps it)
+      if (d->zctx || !d->mems.empty() || !d->rec_pool.empty() || d->cl_copy || d->cl_tp || d->stage || d->copy_ev[0] ||
+          d->tp_ev[0] || !d->ev_free.empty()) {
+        drop_all();
+        return false;
+      }
+      ze_context_desc_t cd{ZE_STYPE_CONTEXT_DESC, nullptr, 0};
+      ze_driver_handle_t const drv = d->zdrv ? d->zdrv : zrt::driver;
+      ze_device_handle_t dev = d->dev;
+      if (zeContextCreateEx(drv, &cd, 1, &dev, &ctxs[i]) != ZE_RESULT_SUCCESS || !ctxs[i]) {
+        drop_all();
+        return false;
+      }
+    }
+    for (int i = 0; i < n; ++i) {
+      if (!ctxs[i]) continue;
+      zrt::Dev* const d = zrt::devs[i];
+      if (d->cl) zeCommandListDestroy(d->cl);
+      d->cl = nullptr;
+      d->zctx = ctxs[i];
+      d->zctx_iso = true;
+      ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, (uint32_t)d->q_ord, (uint32_t)d->q_idx,
+                                 zrt::unordered() ? 0u : 2u /* in order */, 2 /* asynchronous */, 0};
+      ZE_CHECK(zeCommandListCreateImmediate(zrt::ctx_of(*d), d->dev, &qd, &d->cl));
+    }
+    return true;
   }
 
   // The native binary for (source, options): from the shared kernel cache, else compiled by OpenCL and saved there.
@@ -2885,6 +3014,7 @@ struct ClRt {
                         big_grf ? "-ze-opt-large-register-file" : "", nullptr};
     ZProg* p = new ZProg{};
     p->bin_bytes = bin.size();
+    if (zrt::dep_stats) p->dep = dep::read_args({(const char*)bin.data(), bin.size()});
     p->indirect = opts.find("-DXCACHE") != std::string::npos;
     p->opts = opts;
     if (!grf.by_name.empty()) p->src = src;  // (ARC_GRF's per-kernel list: built again at the other register file)
@@ -3052,6 +3182,7 @@ struct ClRt {
     ZKernel* k = new ZKernel{};
     k->name = name;
     k->opts = prog->opts;
+    if (const auto it = prog->dep.find(name); it != prog->dep.end()) k->dep = it->second;
     ze_kernel_desc_t kd{ZE_STYPE_KERNEL_DESC, nullptr, 0, name};
     const ze_result_t r = zeKernelCreate(prog->m, &kd, &k->k);
     if (r != ZE_RESULT_SUCCESS) {

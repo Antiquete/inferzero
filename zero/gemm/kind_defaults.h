@@ -79,7 +79,8 @@ struct KindAttn {
   //  more faster; Xe-LPG, Alchemist and the B-series 3, below)
   int ink_pp_gq = 1;
   // (Inkling's prompt attention with 16 keys a tile, ink_attn_pt, the plan's tile, 2026-12-15: 0 off, 1 on, 2 with V
-  //  fetched ahead. KL-checked, not bit for bit. 0 until a card measures it; Xe-LPG and Alchemist 1, the B-series 2)
+  //  fetched ahead, 3 on 16-lane XMX (ink_attn_x). KL-checked, not bit for bit. 0 until a card measures it; Xe-LPG and
+  //  Alchemist 1, the B-series 3)
   int ink_pp_tile = 0;
   // (the fast mode's sparse prompt attention through attn_fxq, the plan's qfx, 2026-12-16, KL-checked, not bit for bit:
   //  Qwen4 only, Flash Next's KL was not run. Off until a card of the kind has timed it; the B-series on, below)
@@ -115,11 +116,12 @@ inline constexpr KindAttn kAttnXe3LPG{true, true, 4, 4, 32, 2, false, 1, false, 
 //  Inkling's prompt attention with 3 q heads a sub-group since 2026-12-15: skipzx-lab's Pro B60, #121, ink_attn
 //  2,380 -> 1,296 ms in a 4K prompt, 18,563 -> 10,097 in a 16K one; bit for bit. And 16 keys a tile, V fetched
 //  ahead, the same day (ink_pp_tile, KL-checked), the same card: tile 1 +19.7 % at 4K and +29.3 % at 16K; tile 2
-//  against it -0.3 % and +1.0 %, taken for the long prompts.
+//  against it -0.3 % and +1.0 %, taken for the long prompts. On XMX (tile 3) since 2026-12-18, KL-checked: Linux,
+//  4K / 16K, a Pro B60 +25 / +46 % (#121), a B580 with 68 % of the experts cached +8 / +19 % (#123), against tile 2.
 //  The fast mode's sparse attention through attn_fxq since 2026-12-16 (qfx): Qwen4's prompt at 4K / 16K +2.1 / +6.3 %
 //  on a Pro B60 (#121), +2.5 / +5.3 % on a Pro B70 (#122))
 inline constexpr KindAttn kAttnXe2HPG{true, true, 4, 4, 32, 2, false, 1, false, 0, 0, 0,
-                                      0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3, 2, true};
+                                      0, 0, 512, 256, 8, 256, -1, false, 8, true, 16, false, false, 0, 3, 3, true};
 inline constexpr KindAttn kAttnXeHPC{true, true, 4, 4, 32, 2, true, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, -1, false};
 
 // The MoE expert tiles on XMX (gemm.cl -DMOE_TILES) that are faster at 128 registers on this kind though they spill
@@ -239,7 +241,7 @@ struct KindEntry {
   // +1.6 %, noisy); 0: gdn_recur, until a card of the kind measures it
   int gdn_ahead = 0;
   // (the image and audio encoders' f16 products on XMX, vit_x.cl, where DPAS is offered: zero/gemm/strategies/f16.h,
-  //  ARC_VIT_XMX. No kind yet: no card has measured it)
+  //  ARC_VIT_XMX. No kind yet: a B580 and a 140T measured it faster (#123, #127), its effect on answers is not checked)
   bool vit_xmx = false;
   // (their attention on XMX, vit_x.cl vit_attn_x: zero/gemm/strategies/vit_attn.h, ARC_VIT_ATTN_XMX. No kind yet)
   bool vit_attn_xmx = false;
@@ -311,10 +313,12 @@ struct GpuDefaults {
   bool moe_rg_xmx = false, moe_rg_fold = false, hc_w8 = false, hc_upmix = false, hc_cnorm = false;  // (KindEntry's)
   int gdn_ahead = 0;       // (KindEntry::gdn_ahead)
   bool vit_xmx = false, vit_attn_xmx = false;  // (KindEntry's)
+  bool vit_attn_grf128 = true;  // (vit_attn_x in 128 registers at 16 lanes and heads of 64: defaults_for)
   // a two-pass model's long chunks' gate / up through decode + GEMM (expert.h q2gemm): Xe-LPG and
   // the 140T since 2026-12-08 (#127, with hc_w8 and vb: +10.9 % precise pp4096), Alchemist since 2026-12-10 (an A770,
   // #125, pp4096 A B B A: +12.6 %; with hc_w8 +18.7 %), the B-series since 2026-12-16 (a B580, #123: +2.8 %)
   bool moe_q2_gemm = false;
+  int moe_rg_max = 1280;     // prompt chunks of fewer rows: moe_rg, from here decode + GEMM (expert.h, ARC_MOE_RG_MAX)
   bool moe_q2_down = false;  // ... and their Q4_K / Q5_K down projection, with its mins (expert.h q2dn, ARC_MOE_Q2_DOWN)
 
   // decode_w8_sb (decode.cl) with its superblock loops unrolled (-DW8_UNROLL; ARC_W8SB_UNROLL=0 / 1): on the kinds with
@@ -410,6 +414,12 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.hc_cnorm = e.hc_cnorm;
   d.gdn_ahead = e.gdn_ahead;
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
+  // (the encoders' XMX attention, heads of 64, pp_kit vit, 2026-12-16, ms at 4,096 / 8,192 patches in 128 and in 256
+  //  registers: a B580 (#123) 1.57 / 5.64 and 2.14 / 8.21, a Pro B60 (#121) 1.87 / 6.41 and 2.38 / 9.35, a Pro B50
+  //  (1,024 threads, #124) 6.02 / 26.24 and 5.53 / 18.09. So 256 below 1,152 threads. A B70 (#122, packed as
+  //  the engine runs it) 0.926 / 4.519 and 1.682 / 8.909. The B570 (1,152) is not measured: 128, as a B580 with fewer
+  //  cores, where a B50 has half its memory bandwidth or less; a count not known keeps 128)
+  d.vit_attn_grf128 = !(k == Kind::Xe2HPG && threads > 0 && threads < 1152);
   // (Xe-LPG, 2026-12-08: the laptop's 125H, Qwen4 UD-IQ4_XS precise mode pp4096 A B B A 238.4 -> 279.2 tok/s, its
   //  IQ4_XS gate / up 4,913 -> 1,808 ms plus 676 ms of decode_w8, KL against f32 as moe_rg's; the 140T too, #127.
   //  Alchemist since 2026-12-10: an A770, #125, driver 9175, Qwen4 35B-A3B UD-IQ4_XS precise pp4096 A B B A
@@ -417,6 +427,11 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  bit-identical SHA256 on a 1,998-token prompt; with HC_W8 959.1 / 961.6 tok/s (+18.7 %), 0 spills.
   //  The B-series since 2026-12-16: a B580, #123, Qwen4 GSQ-RCO IQ3_S precise, A B B A, equal logits: pp4096 1,331 ->
   //  1,368 tok/s, pp16384 1,248 -> 1,281; the down stays on moe_rg's XMX form. The other kinds unmeasured)
+  // (2026-12-17, the laptop's 125H on real code, in turns: moe_rg's speed over decode + GEMM's, Qwen3.6 35B / Qwen4
+  //  fast: 1,024 rows +27 / +32 %, 1,536 +10 / +16 %, 2,048 0 / +3 %, 4,096 -19 / -7 %. 1,280 came from made-up tokens,
+  //  whose rows use fewer experts, so fewer were decoded. The same results bit for bit but for Q2_K / Q4_K /
+  //  Q5_K parts, which the GEMM requantizes and moe_rg reads as they are. Not measured on other kinds)
+  if (k == Kind::XeLPG) d.moe_rg_max = 2048;
   d.moe_q2_gemm = k == Kind::XeLPG || k == Kind::XeLPGPlus || k == Kind::XeHPG || k == Kind::Xe2HPG;
   d.gemv_mt_grf256_from = k == Kind::Xe2HPG ? 15 : 0;
   d.gemv_mt_v_grf256_from = k == Kind::Xe2HPG ? 20 : 0;

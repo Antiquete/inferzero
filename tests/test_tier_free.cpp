@@ -3,9 +3,9 @@
 // two-size workload where the free lists per size (before) left records idle while a demotion of the other size
 // found no room. Since 2026-12-08 also: the no-sliver rule (two record sizes or more), one record size giving the
 // same records as before call for call, and the owner's two record sizes in a model of the engine's complement
-// (case 8), against the other layouts considered.
+// (case 8), against the other layouts considered. Since 2026-12-18 a record taken at its own size (case 9).
 // Build: .\build.ps1 tests\test_tier_free.cpp   Run: .\bin\test_tier_free.exe   (prints ALL OK)
-#include "../zero/tier_free.h"
+#include "../zero/expert_store.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -293,6 +293,103 @@ int main() {
         if (!drift) CHECK(idle[1] < idle[0]);
         CHECK(idle[1] <= idle[0] + idle[0] / 10);
       }
+  }
+  // 9. a record taken at its own size and given back at the slot's (2026-12-18, ARC_XHOST=1 in complement mode: the
+  //    load read experts into the tier through ram_take): the free range covers the start of the next record, which
+  //    the next demotion then gets. So no record comes from ram_take in complement mode: reserve() takes none
+  {
+    const uint64_t A = 337 * KB4, B = 369 * KB4;
+    Tier own(64 * B, 64 * B, 1);
+    char* first = own.take(A);
+    char* second = own.take(A);
+    own.f.put(first, B);  // (the fault: freed at the slot's size)
+    char* demoted = own.take(B);
+    CHECK(demoted == first && demoted + B > second);  // (it would be written over the second record)
+
+    for (const bool comp : {false, true}) {
+      ExpertStore st;
+      st.n_expert = 4;
+      st.layers.resize(2);
+      st.layers[0].rec = A, st.layers[1].rec = B;
+      int pieces = 0;
+      st.ram_alloc = [&](size_t n) { return fake((uint64_t)pieces++ * n * 2); };
+      st.ram_free = [](char*) {};
+      st.set_ram(8 * B);
+      st.set_complement(comp);
+      st.reserve(0, {0, 1});
+      CHECK(st.ram_bytes() == (comp ? 0 : 2 * A));
+      if (!comp) continue;
+      char* p = st.comp_new(A);
+      char* q = st.comp_new(A);
+      CHECK(p && q && (p + B <= q || q + B <= p));  // (a slot each)
+      st.give_back(A, p);
+      CHECK(st.comp_new(B) == p);
+    }
+  }
+  // 10. the fill at load (2026-12-18, ARC_XTIER_FILL): records of their own in keys' order, read in file order; it
+  //     stops when the tier is full, when room() says no, and leaves no record taken behind a failed read
+  {
+    const uint64_t A = 337 * KB4, B = 369 * KB4;
+    auto run = [&](uint64_t cap, int batches, int bad) {  // (batches: room() says yes so often; bad: that read throws)
+      ExpertStore st;
+      st.n_expert = 8;
+      st.layers.resize(2);
+      st.layers[0].rec = A, st.layers[1].rec = B;
+      int pieces = 0, reads = 0, asked = 0;
+      st.ram_alloc = [&](size_t n) { return fake((uint64_t)pieces++ * n * 2); };
+      st.ram_free = [](char*) {};
+      st.set_ram(cap);
+      st.set_complement(true);
+      const std::vector<int> keys = {9, 3, 0, 15, 8, 1, 2, 10};  // (3, 0, 1, 2: layer 0)
+      std::vector<std::pair<int, char*>> got;
+      bool threw = false;
+      ExpertStore::TierFill F;
+      try {
+        F = st.comp_fill(keys, 3, [&](std::vector<ExpertStore::Req>& r) {
+          for (size_t i = 1; i < r.size(); ++i)
+            CHECK(r[i - 1].layer * 8 + r[i - 1].expert < r[i].layer * 8 + r[i].expert);
+          if (reads++ == bad) throw std::runtime_error("read");
+        }, [&](uint64_t piece) {
+          CHECK((piece > 0) == (pieces == 0));  // (one 1 GiB piece holds them all)
+          return asked++ < batches;
+        }, got);
+      } catch (const std::exception&) { threw = true; }
+      CHECK(threw == (bad >= 0));
+      uint64_t bytes = 0;
+      for (size_t i = 0; i < got.size(); ++i) {
+        CHECK(got[i].first == keys[i]);
+        bytes += st.layers[keys[i] / 8].rec;
+        for (size_t j = 0; j < i; ++j) CHECK(got[i].second + B <= got[j].second || got[j].second + B <= got[i].second);
+      }
+      if (!threw) CHECK(F.bytes == bytes && !F.refused);
+      // (what the records taken leave of the tier is free: a failed batch's came back)
+      size_t left = 0;
+      while (st.comp_new(B)) ++left;
+      CHECK(left == cap / B - got.size());
+      CHECK(threw || F.full == (got.size() == cap / B && got.size() < keys.size()));
+      CHECK(threw || F.no_room == (batches < 3 && !F.full));
+      return got.size();
+    };
+    {  // (the second piece refused: full, and said to be refused)
+      ExpertStore st;
+      st.n_expert = 8;
+      st.layers.resize(1);
+      st.layers[0].rec = 400ull << 20;
+      int pieces = 0;
+      st.ram_alloc = [&](size_t) { return pieces++ ? nullptr : fake(0); };
+      st.ram_free = [](char*) {};
+      st.set_ram(8ull << 30);
+      st.set_complement(true);
+      std::vector<std::pair<int, char*>> got;
+      const auto F = st.comp_fill({0, 1, 2, 3}, 4, [](std::vector<ExpertStore::Req>&) {},
+                                  [](uint64_t) { return true; }, got);
+      CHECK(got.size() == 2 && F.full && F.refused && !F.no_room);
+    }
+    CHECK(run(20 * B, 99, -1) == 8);
+    CHECK(run(5 * B, 99, -1) == 5);
+    CHECK(run(20 * B, 1, -1) == 3);
+    CHECK(run(20 * B, 0, -1) == 0);
+    CHECK(run(20 * B, 99, 1) == 3);
   }
   printf("%d cases, %d failed\n", cases, fails);
   if (fails == 0) printf("ALL OK\n");

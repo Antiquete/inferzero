@@ -101,6 +101,7 @@ ARC_GDN_FUSE2	DeltaNet	yes	kind,test	catalog + tuner
 ARC_GDN_L1PF	DeltaNet	yes	sweep,kind	catalog + tuner
 ARC_GDN_NORM_EPI	DeltaNet	yes	sweep,kind,test	opt-in everywhere: flat on Xe-LPG (2026-12-07); the B-series to measure (bit for bit)
 ARC_GDN_PF	DeltaNet	yes	sweep,kind	catalog + tuner
+ARC_GDN_SPEC_FUSE	DeltaNet	yes	kind	opt-in everywhere (bit for bit): measured on A770, other kinds to measure before default
 ARC_GDN_XEMU	tests	no	kind,test	stays hidden: test / log / profile
 ARC_GEMM_2D	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_2D_PF	the prompt GEMMs	yes	sweep,kind	catalog + tuner
@@ -182,6 +183,7 @@ ARC_H8	H8 (rotated int8 prompt GEMMs)	yes	user,sweep,kind,test	stays: a user opt
 ARC_H8_D	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
 ARC_H8_DEC_PRIV	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
 ARC_H8_DEC_R	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
+ARC_H8_DENSE	H8 (rotated int8 prompt GEMMs)	yes	docs	opt-in: the larger dense prompt products of Qwen4 fast and Inkling 2 on 8-lane XMX (Alchemist, the Arc 140T); other logits, KL and the owners' timings decide
 ARC_H8_E2E	tests	no	docs	stays: the failsafe
 ARC_H8_FUSE	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind	catalog + tuner
 ARC_H8_GRF	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind	catalog + tuner
@@ -197,6 +199,7 @@ ARC_H8_SWI	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind,test	catalog + tuner
 ARC_H8N_FORM	H8 (rotated int8 prompt GEMMs)	yes	docs	decide in Phase 1
 ARC_HC_CFUSE	a model's own path: Flash Next	yes	kind	the default since 2026-12-08 (bit for bit, single tokens; a B60 +1.3 %, Xe-LPG +5 %); =0 off
 ARC_HC_CNORM	a model's own path: Flash Next	yes	kind	the default for Qwen4 on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, on Xe3-LPG since 2026-12-16, where hc_upmix reads the streams (bit for bit; the laptop +12 % fast pp4096, +3.9 % precise), =0 off; =1 elsewhere to try, then the default where it wins
+ARC_HC_DOWN_GRF	a model's own path: Flash Next	yes	kind	catalog + tuner
 ARC_HC_DOWN_WAVE	a model's own path: Flash Next	yes	kind	the default on the B-series above 1,280 threads since 2026-12-13 (bit for bit, single tokens; a B70 +1.1 %), =0 off; =1 elsewhere to try
 ARC_HC_F32	a model's own path: Flash Next	yes	docs	registry row
 ARC_HC_FLAT	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit): the B60 to measure (hc_down1 / hc_up1 per launch), then the default where it wins
@@ -234,7 +237,7 @@ ARC_INK_DOWN_TILE	a model's own path: Inkling 2	yes	docs	decide in item 7: an op
 ARC_INK_DUMP	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_INK_F32SG	a model's own path: Inkling 2	yes	docs	catalog: the kind's (ink_f32sg); retire with ink_mm_f32_sg's prompt form
 ARC_INK_FUSE	a model's own path: Inkling 2	yes	test	stays hidden: test / log / profile
-ARC_INK_MOE_GEMM	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
+ARC_INK_MOE_GEMM	a model's own path: Inkling 2	yes	kind	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_MOE_GEMM_MIN	a model's own path: Inkling 2	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_INK_O_CONV	a model's own path: Inkling 2	yes	docs	the default on Alchemist since 2026-12-15 (bit for bit, single tokens; an A770 +0.7 %), =0 off; =1 elsewhere to try (a Pro B60 flat)
 ARC_INK_RESIDENT	a model's own path: Inkling 2	yes	docs	registry row
@@ -271,6 +274,7 @@ ARC_MOE_DPASW	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_G	the experts	yes	docs	catalog + tuner
 ARC_MOE_GEMM_MIN	the experts	yes	kind,test	catalog + tuner
 ARC_MOE_GEMM_PAD	the experts	yes	sweep,kind	catalog + tuner
+ARC_MOE_GEMM_Q8	the experts	yes	kind	catalog + tuner
 ARC_MOE_GR_DN	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_GR_DN_S	the experts	yes	kind	catalog + tuner
 ARC_MOE_GR_GU	the experts	yes	sweep,kind	catalog + tuner
@@ -321,6 +325,7 @@ ARC_OUTCH	the prompt GEMMs	no	docs	opt-in (accuracy only, at a cost; the 27B's K
 ARC_PACK_CHECK	tests	no	docs	stays: the failsafe
 ARC_PLE_CHECK	tests	no	docs	stays hidden: test / log / profile
 ARC_PP_MARKS	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
+ARC_PP_XRAM	multi-GPU	no	docs	registry row
 ARC_PROF	logs, profiles and the KL tools	no	userdoc	stays: a documented diagnostic
 ARC_PROF_GVTYPE	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_PROF_LAYERS	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
@@ -458,6 +463,7 @@ ARC_XSPLIT_TP	the expert cache and its file	no	docs	stays hidden: test / log / p
 ARC_XSTAGE	the expert cache and its file	no	docs	registry row
 ARC_XSTAGE_VRAM	the expert cache and its file	no	docs	registry row
 ARC_XTIER_COMP	the expert cache and its file	no	kind	the default since 2026-12-04 (three owners: the SSD's reads 815 -> 215, 62.3 -> 20.7, 196.5 -> 132.3 GB); =0 the old tier
+ARC_XTIER_FILL	the expert cache and its file	no	kind	registry row
 ARC_XTIER_SCAN	the expert cache and its file	no	kind	the default since 2026-12-09 with XTIER_COMP (#123: a full tier evicts nothing on prompt chunks; bench/xtrace_sim -41 % SSD reads at 85 % cache + tier); =0 evicts on prompts too: a B580 owner's run to confirm
 ARC_XTMP_DAYS	the expert cache and its file	no	docs	registry row
 ARC_XTRACE	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile

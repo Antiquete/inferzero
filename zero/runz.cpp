@@ -362,6 +362,12 @@ static void print_grf_names(Engine& e, const std::vector<std::pair<double, std::
 }
 // ARC_LAUNCH_STATS: the generated tokens' host waits and the immediate list's cuts by cause, per token (zrt::Why,
 // zero/clrt.h; docs/design-step-waits.md step 0). Segments per token: the cuts, each ending a run of kernels
+// (ARC_LAUNCH_STATS=2: the longest chain of launches that wait for each other, src/dep_steps.h)
+static void print_dep_steps(uint64_t before, double n) {
+  if (zrt::dep_stats)
+    printf("dependent steps: %.0f per token (the launches that read or write what an earlier one wrote, the longest "
+           "chain)\n", (double)(zrt::dep_steps.count() - before) / n);
+}
 static void print_step_waits(const std::vector<zrt::WhySnap>& before, int n) {
   std::vector<zrt::WhySnap> d = zrt::why_snap();
   for (zrt::WhySnap& r : d)
@@ -436,6 +442,20 @@ static void print_tp_block_bytes(TpEngine& tp, int gpus) {
   }
 }
 
+// --bench-pp N's prompt: the text's first N tokens where one was given (cut to N when the options are read), else
+// made-up ids, the same ones always. Those repeat a pattern that sends a MoE model's tokens to few of its experts, so
+// its expert cache and tiles are measured on a text
+static std::vector<int> bench_prompt(const std::vector<int>& toks, int n) {
+  if (!toks.empty()) return toks;
+  std::vector<int> ids(n);
+  for (int i = 0; i < n; ++i) ids[i] = 1000 + (i * 7919) % 50000;
+  return ids;
+}
+// (at the end of the pp and tg lines: the scripts read what comes before it)
+static const char* bench_note(int bench_pp, const std::vector<int>& toks) {
+  return bench_pp > 0 && !toks.empty() ? " (text)" : "";
+}
+
 // --gpus N --split layer: the model's layers over N GPUs (zero/mgpu/engine_pp.h): the prompt (or --bench-pp N), then
 // greedy generation, as run_tp; --tensor-split a,b,...: each GPU's share of the layers. With --mtp, the last stage
 // drafts with its MTP block, every stage verifies the drafts in one pass and rolls its own state back
@@ -459,11 +479,8 @@ static int run_pp(const std::string& model, const EngineOptions& eo, int gpus, c
   auto ms_since = [](std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
   };
-  std::vector<int> prompt = toks;
-  if (bench_pp > 0) {
-    prompt.resize(bench_pp);
-    for (int i = 0; i < bench_pp; ++i) prompt[i] = 1000 + (i * 7919) % 50000;
-  }
+  const std::vector<int> prompt = bench_pp > 0 ? bench_prompt(toks, bench_pp) : toks;
+  const bool made_up = bench_pp > 0 && toks.empty();
   if (prompt.empty()) { zlog::eprintf("no tokens\n"); return 1; }
   // (the drafting and verification kernels built once before any timed run, as the server's warm-up: the marker
   //  names the split (every stage's layers and GPU), so a one-GPU run's does not stand for it)
@@ -483,8 +500,8 @@ static int run_pp(const std::string& model, const EngineOptions& eo, int gpus, c
     const auto t0 = std::chrono::steady_clock::now();
     lg = el.forward(prompt.data(), (int)prompt.size());
     const double ms = ms_since(t0);
-    printf("pp%zu run %d: %.1f ms  ->  %.1f tokens/s%s\n", prompt.size(), r, ms, prompt.size() / ms * 1000.0,
-           prof && !prof_gen && r == runs - 1 ? " (profiled)" : "");
+    printf("pp%zu run %d: %.1f ms  ->  %.1f tokens/s%s%s\n", prompt.size(), r, ms, prompt.size() / ms * 1000.0,
+           bench_note(bench_pp, toks), prof && !prof_gen && r == runs - 1 ? " (profiled)" : "");
   }
   // (each stage's table on its own GPU: the bandwidth and int8 probes run there and are kept under its id, as the
   //  tensor split's shard_tables; audit 2026-11-30 #1)
@@ -510,7 +527,7 @@ static int run_pp(const std::string& model, const EngineOptions& eo, int gpus, c
   FILE* dl = dump_logits.empty() ? nullptr : fopen(dump_logits.c_str(), "wb");
   if (dl) fwrite(lg.data(), sizeof(float), lg.size(), dl);
   int tok = (int)logit_scan::first_max(lg.data(), lg.size());
-  if (bench_pp > 0) tok = 1000;
+  if (made_up) tok = 1000;
   std::vector<int> gen;
   std::vector<double> step_ms;
   MtpRunStats mtp_stats;
@@ -570,8 +587,9 @@ static int run_pp(const std::string& model, const EngineOptions& eo, int gpus, c
   if (!step_ms.empty()) {
     std::vector<double> st = step_ms;
     std::sort(st.begin(), st.end());
-    printf("tg%zu: %.1f ms  ->  %.2f tokens/s | steps min %.1f, median %.1f ms%s\n", step_ms.size(), gms,
-           step_ms.size() / gms * 1000.0, st.front(), st[st.size() / 2], prof_gen ? " (profiled: slower)" : "");
+    printf("tg%zu: %.1f ms  ->  %.2f tokens/s%s | steps min %.1f, median %.1f ms%s\n", step_ms.size(), gms,
+           step_ms.size() / gms * 1000.0, bench_note(bench_pp, toks), st.front(), st[st.size() / 2],
+           prof_gen ? " (profiled: slower)" : "");
     if (bench_pp > 0 && el.has_mtp)
       printf("(tg%zu is plain decoding even with --mtp: MTP's speed comes from a prompt, e.g. "
              "runz <model> \"<text>\" --gpus %d --split layer --n 256 --mtp)\n", step_ms.size(), gpus);
@@ -740,11 +758,8 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
     for (int r = 0; r < gpus; ++r) b += tp.shard(r).rd_bytes;
     return b;
   };
-  std::vector<int> prompt = toks;
-  if (bench_pp > 0) {
-    prompt.resize(bench_pp);
-    for (int i = 0; i < bench_pp; ++i) prompt[i] = 1000 + (i * 7919) % 50000;
-  }
+  const std::vector<int> prompt = bench_pp > 0 ? bench_prompt(toks, bench_pp) : toks;
+  const bool made_up = bench_pp > 0 && toks.empty();
   if (prompt.empty()) { zlog::eprintf("no tokens\n"); return 1; }
   if (bench_batch > 1) {  // batched decoding over the split model's slots: bit-identical to each slot alone, then the speed
     const int NS = bench_batch, K = 8;
@@ -907,8 +922,8 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
     lg = tp.forward(prompt.data(), (int)prompt.size());
     const double ms = ms_since(t0);
     const auto [w1, n1] = syncs();
-    printf("pp%zu run %d: %.1f ms  ->  %.1f tokens/s (sums: %lld, %.1f ms waiting)\n", prompt.size(), r, ms,
-           prompt.size() / ms * 1000.0, (long long)(n1 - n0), w1 - w0);
+    printf("pp%zu run %d: %.1f ms  ->  %.1f tokens/s%s (sums: %lld, %.1f ms waiting)\n", prompt.size(), r, ms,
+           prompt.size() / ms * 1000.0, bench_note(bench_pp, toks), (long long)(n1 - n0), w1 - w0);
   }
   if (prof && !prof_gen) shard_tables("prompt, GPU");
   shard_prof(prof_gen);  // (--prof-gen: the generation steps below)
@@ -922,7 +937,7 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
   FILE* dl = dump_logits.empty() ? nullptr : fopen(dump_logits.c_str(), "wb");
   if (dl) fwrite(lg.data(), sizeof(float), lg.size(), dl);
   int tok = (int)logit_scan::first_max(lg.data(), lg.size());
-  if (bench_pp > 0) tok = 1000;
+  if (made_up) tok = 1000;
   std::vector<int> gen;
   std::vector<double> step_ms;
   const uint64_t b0 = read_bytes();
@@ -973,8 +988,10 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
   if (!step_ms.empty()) {
     std::vector<double> st = step_ms;
     std::sort(st.begin(), st.end());
-    printf("tg%zu: %.1f ms  ->  %.2f tokens/s | steps min %.1f, median %.1f ms | sums per token %.0f, %.2f ms of each token waiting\n",
-           step_ms.size(), gms, step_ms.size() / gms * 1000.0, st.front(), st[st.size() / 2],
+    printf("tg%zu: %.1f ms  ->  %.2f tokens/s%s | steps min %.1f, median %.1f ms | sums per token %.0f, "
+           "%.2f ms of each token waiting\n",
+           step_ms.size(), gms, step_ms.size() / gms * 1000.0, bench_note(bench_pp, toks), st.front(),
+           st[st.size() / 2],
            (double)(n1 - n0) / step_ms.size(), (w1 - w0) / step_ms.size());
     if (tp.comm().devsync) printf("(ARC_TP_DEVSYNC: the direct sums wait on the GPUs, not counted in that waiting time)\n");
     const double gb = (read_bytes() - b0) / 1e9;
@@ -1050,6 +1067,8 @@ static int run_main(int argc, char** argv) {
     fprintf(stderr,
             "usage: runz model.gguf PROMPT [options]  feeds a prompt, prints the top next tokens and a greedy continuation\n"
             "       runz model.gguf --bench-pp N [--n N] prompt processing of N tokens, then generation speed\n"
+            "                             (with --text-file / --tokens-file: the text's first N tokens, not\n"
+            "                             made-up ones, which use few of a MoE model's experts)\n"
             "       runz --clear-hang     delete the GPU hang marker (after a GPU hang, GPU programs refuse to start until the\n"
             "                             computer restarts; docs/gpu-failsafe.md)\n"
             "       runz --host-usm-check  check that the driver tells host USM from other memory (ARC_XCPU_KCOPY's\n"
@@ -1183,6 +1202,7 @@ static int run_main(int argc, char** argv) {
     return help ? 0 : 1;
   }
   std::string model = argv[1], tokens_arg, kl_ref, ppl_file, ppl_dump, text_prompt, dump_ids;
+  bool prompt_given = false;  // (a prompt option on the line, whatever its file held)
   std::string ppl_kl_save, ppl_kl;
   int ppl_ctx = 512, ppl_chunks = 0, ppl_score_last = 0, ppl_score_step = 0;
   int n_gen = 16, chunk = 0, ctx = 0, bench_pp = 0, feed_step = 0, gpus = 1;
@@ -1207,6 +1227,7 @@ static int run_main(int argc, char** argv) {
       if (i + 1 >= argc) { zlog::eprintf("%s: missing value\n", a.c_str()); exit(1); }
       return argv[++i];
     };
+    if (a == "--tokens" || a == "--tokens-file" || a == "--text-file") prompt_given = true;
     if (a == "--tokens") tokens_arg = next();
     else if (a == "--tokens-file") {
       std::ifstream f(next());
@@ -1309,6 +1330,15 @@ static int run_main(int argc, char** argv) {
     GgufFile g(model);
     toks = Vocab(g).encode(text_prompt);
     bos_first();
+  }
+  // (before anything loads. A file that is missing or empty too: not the made-up ids in its place)
+  if (bench_pp > 0 && (prompt_given || !toks.empty())) {
+    if ((int)toks.size() < bench_pp) {
+      zlog::eprintf("--bench-pp %d: the text has only %zu tokens; give a longer one or a smaller N\n", bench_pp,
+                    toks.size());
+      return 1;
+    }
+    toks.resize(bench_pp);
   }
   if (!dump_ids.empty()) {
     bos_first();  // (ids from --tokens too, as before)
@@ -2501,8 +2531,9 @@ static int run_main(int argc, char** argv) {
     return 0;
   }
   if (bench_pp > 0) {
-    std::vector<int> bt(bench_pp);
-    for (int i = 0; i < bench_pp; ++i) bt[i] = 1000 + (i * 7919) % 50000;
+    const std::vector<int> bt = bench_prompt(toks, bench_pp);
+    const char* const note = bench_note(bench_pp, toks);
+    int tok = 1000;  // (the first token fed back: a text's own next one, set below)
     eng.forward(bt.data(), std::min(bench_pp, 64));  // warm-up (kernel JIT, page-in)
     // (the one-token kernels too, as the server warms up before serving: the prompt pass above builds only the prompt
     //  path, so a first generated token paid their compilation inside tg: a B580's 35B, step 0 4,224.9 ms against a
@@ -2520,9 +2551,10 @@ static int run_main(int argc, char** argv) {
       eng.profile = prof && r == runs - 1;
       const uint64_t ab0 = gemm::act_bytes_n.load();
       auto t0 = std::chrono::steady_clock::now();
-      eng.forward(bt.data(), bench_pp);
+      const std::vector<float>& lg = eng.forward(bt.data(), bench_pp);
       double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-      printf("pp%d run %d: %.1f ms  ->  %.1f tokens/s\n", bench_pp, r, ms, bench_pp / ms * 1000.0);
+      printf("pp%d run %d: %.1f ms  ->  %.1f tokens/s%s\n", bench_pp, r, ms, bench_pp / ms * 1000.0, note);
+      if (!toks.empty()) tok = (int)logit_scan::first_max(lg.data(), lg.size());
       // (ARC_LAUNCH_STATS: the planned products' activation bytes of the prompt, a pass of bench_pp rows; the last run's)
       if (zrt::launch_stats && r == runs - 1)
         printf("activation bytes: %llu a %d-row prompt (the planned products)\n",
@@ -2534,7 +2566,6 @@ static int run_main(int argc, char** argv) {
     //  below joined the table (a 512 chunk's launches counted with the generated tokens', test_launch_budget's chunk
     //  column) and were timed with an event and a wait a kernel)
     eng.profile = false;
-    int tok = 1000;
     // (--prof-gen: the per-kernel profile below is of generation instead. Its steps carry an event a kernel and a wait
     //  each, so the tokens are generated twice: first profiled, for the table and the kernels' sum, then plain, timed
     //  and counted as without it (tg, ARC_LAUNCH_STATS' lines, GPU idle = the plain step less the kernels); the
@@ -2573,6 +2604,7 @@ static int run_main(int argc, char** argv) {
     }
     const uint64_t b0 = eng.rd_bytes;
     std::vector<double> step_ms;
+    const uint64_t ds0 = zrt::dep_steps.count();
     const uint64_t ln0 = zrt::launch_n, lt0 = zrt::launch_ns, sa0 = zrt::setarg_ns, sy0 = zrt::sync_n;
     const uint64_t ab0 = gemm::act_bytes_n.load();
     const std::vector<zrt::WhySnap> why0 = zrt::why_snap();
@@ -2585,7 +2617,7 @@ static int run_main(int argc, char** argv) {
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     // (--n 0: the prompt only; the summary reads step_ms[0], which crashed before the pp lines were flushed, 2026-11-12)
     if (n_gen > 0) {
-      printf("tg%d: %.1f ms  ->  %.2f tokens/s\n", n_gen, ms, n_gen / ms * 1000.0);
+      printf("tg%d: %.1f ms  ->  %.2f tokens/s%s\n", n_gen, ms, n_gen / ms * 1000.0, note);
       // (--bench-pp's generation is one token a step, never drafted: with --mtp it measured plain decoding plus the MTP
       //  block's upkeep, and an A770 owner read it as MTP losing to plain; issue #45, 2026-11-18)
       if (eng.has_mtp)
@@ -2597,6 +2629,7 @@ static int run_main(int argc, char** argv) {
       if (zrt::launch_stats)  // (the planned products' activation bytes a token, gemm_op.h act_bytes)
         printf("activation bytes: %.0f per token (the planned products)\n",
                (double)(gemm::act_bytes_n.load() - ab0) / n_gen);
+      print_dep_steps(ds0, n_gen);
       if (zrt::launch_stats) print_step_waits(why0, n_gen);
       if (prof_gen)  // (GPU idle per token: the plain step against its kernels' own times, from the profiled pass)
         printf("GPU idle per token: %.2f ms of a %.2f ms step (the plain tg%d above; its kernels %.2f ms in the profiled "
@@ -2842,6 +2875,7 @@ static int run_main(int argc, char** argv) {
     std::vector<int> gen;
     int tok = tk[0].first;
     const uint64_t rb0 = eng.rd_bytes;
+    const uint64_t g_ds0 = zrt::dep_steps.count();
     const uint64_t g_ln0 = zrt::launch_n, g_lt0 = zrt::launch_ns, g_sa0 = zrt::setarg_ns, g_sy0 = zrt::sync_n;  // (ARC_LAUNCH_STATS)
     const std::vector<zrt::WhySnap> g_why0 = zrt::why_snap();
     auto t1 = std::chrono::steady_clock::now();
@@ -2917,6 +2951,7 @@ static int run_main(int argc, char** argv) {
              (double)(zrt::launch_n - g_ln0) / ng, (double)(zrt::sync_n - g_sy0) / ng, (zrt::launch_ns - g_lt0) / 1e6 / ng,
              (zrt::setarg_ns - g_sa0) / 1e6 / ng,
              (zrt::launch_ns - g_lt0 + zrt::setarg_ns - g_sa0) / 1e3 / std::max<uint64_t>(1, zrt::launch_n - g_ln0));
+      print_dep_steps(g_ds0, ng);
       print_step_waits(g_why0, (int)gen.size());
     }
     if (!eng.expert_stats().empty()) printf("%s\n", eng.expert_stats().c_str());

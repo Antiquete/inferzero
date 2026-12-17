@@ -31,6 +31,7 @@
     InkMat q, k, v, o, gate, rel, sink, kcp, vcp, router;
     cl_mem res_q = nullptr, ffn_res_q = nullptr, an = nullptr, inorm[3] = {nullptr, nullptr, nullptr}, fn = nullptr;
     cl_mem q_clip = nullptr, rel_clip = nullptr, rel_bias = nullptr, k_conv = nullptr, v_conv = nullptr;
+    cl_mem bias_x = nullptr;  // (rel_bias as ink_attn_x reads it, with the plan's tile=3: xe2/engine_ink_x.h)
     cl_mem post_conv = nullptr, ffn_conv = nullptr, probs_b = nullptr, gu_scale = nullptr, dn_scale = nullptr;
     cl_mem gu = nullptr, dn = nullptr;  // (the experts' raw rows)
     uint32_t gu_type = 0, dn_type = 0;
@@ -370,6 +371,7 @@
       L.q_clip = load_vec(p + "attn_q_clip.weight", H * D);
       L.rel_clip = load_vec(p + "attn_rel_clip.weight", H * k.nrel);
       L.rel_bias = load_vec(p + "attn_rel_bias.weight", L.ext * k.nrel);
+      if (ink_x_planned()) L.bias_x = ink_x_bias(p + "attn_rel_bias.weight", L.ext);
       L.k_conv = load_vec(p + "attn_k_conv.weight", KG * k.nc);
       L.v_conv = load_vec(p + "attn_v_conv.weight", KG * k.nc);
       L.post_conv = load_vec(p + "attn_post_conv.weight", E * k.nc);
@@ -459,6 +461,8 @@
       S.cap = inkl_[S.ip].glob ? ctx : swa_cap;
       S.kc = buf((size_t)S.cap * KG * 2);
       S.vc = buf((size_t)S.cap * KG * 2);
+      // (ink_attn_x multiplies whole spans of 16 keys, those past the last row's at weight 0: no NaN may lie there)
+      if (ink_x_planned()) fill(S.kc, (size_t)S.cap * KG * 2), fill(S.vc, (size_t)S.cap * KG * 2);
       for (int c = 0; c < 4; ++c) S.conv[c] = ink_sub(ink_conv_arena_, ink_conv_off_[(size_t)s * 4 + c], (size_t)ch[c] * (k.nc - 1) * 4);
     }
     ink_reset();
@@ -842,6 +846,7 @@
       set_args(kk, 0, x, xs, w, out, EE, eps, MM, TT, aq_, asc_, absum_, a32);
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
       run("ink_rmsnorm_quant", kk, 2, gws, lws);
+      h8_last_K_ = -1;  // (as quant_rows)
     }
     ink_q_x_ = out, ink_q_k_ = E;
   }
@@ -1289,6 +1294,8 @@
       ~Back() { for (int i = 0; i < 5; ++i) *a[i] = v[i]; }
     } back{{&ink_q_, &ink_g_, &ink_r_, &ink_k0_, &ink_v0_}, {ink_q_, ink_g_, ink_r_, ink_k0_, ink_v0_}};
     bool stk_q = false, stk_r = false, stk_kv = false;
+    std::optional<H8Share> h8s;  // (ARC_H8_DENSE: products of the same rows rotate them once, engine_h8.h)
+    if (h8p_) h8s.emplace(this);
     // (one token: the products of the attention inputs in one launch group, zrt::LaunchGroup: they read in[0..2]'s
     //  rows, normed and quantized before it, and each writes its own output; side by side with ARC_ZE_UNORDERED=1.
     //  Ended before a deferred norm, which writes the rows they read)
@@ -1334,6 +1341,7 @@
       if (L.glob) ink_mm("ink_vcp", L.vcp, in[2], ink_vd_, T, Mp, true);
     }
     lg.reset();
+    h8s.reset();
     static const bool unfused = getenv("ARC_INK_FUSE") && atoi(getenv("ARC_INK_FUSE")) == 0;
     if (T == 1 && !unfused && !dsp_save(S, 0) && !dsp_save(S, 1)) {
       // (one token: K's and V's convolutions in one launch, ink_conv1x2, each as its own ink_conv1: 48 fewer a token)
@@ -1418,7 +1426,8 @@
             zlog::eprintf("inferzero: Inkling 2: the prompt attention one sub-group for %s and %s, %d rows a "
                           "work-group%s (%s)\n", pp_nr == 1 ? "a row" : (std::to_string(pp_nr) + " rows").c_str(),
                           pp_nh == 1 ? "a head" : (std::to_string(pp_nh) + " heads").c_str(), pp_tt,
-                          attn_plan().ink_tile == 0 ? "" : attn_plan().ink_tile == 1 ? ", 16 keys a tile"
+                          ink_x_planned() ? ", where not on XMX"
+                          : attn_plan().ink_tile == 0 ? "" : attn_plan().ink_tile == 1 ? ", 16 keys a tile"
                                                            : ", 16 keys a tile, V fetched ahead",
                           attn_pp_env == 1 ? "ARC_INK_ATTN_PP=1"
                                            : (std::string(ink_kind()) + "; ARC_INK_ATTN_PP=0 off").c_str());
@@ -1427,12 +1436,16 @@
           if (pp_nr > 1) pd += " -DIAP_NR=" + std::to_string(pp_nr);
           if (attn_plan().ink_kb != 2) pd += " -DIAP_KB=" + std::to_string(attn_plan().ink_kb);
           if (attn_plan().ink_grf256) pd += " -cl-intel-256-GRF-per-thread";
-          if (attn_plan().ink_tile == 2) pd += " -DIAT_PF";
+          if (attn_plan().ink_tile >= 2) pd += " -DIAT_PF";
           cl_kernel kp = ink_k(attn_plan().ink_tile > 0 ? "ink_attn_pt" : "ink_attn_pp", pd);
-          int TN = T, tt = pp_tt;
-          set_args(kp, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.rel_bias, ext, nrel, ink_att_, HH, HK, p0, win, cap,
-                   TN, tt);
-          ink_rung("ink_attn", kp, (size_t)HKV * ((T + pp_tt - 1) / pp_tt), (size_t)16 * pp_sgr * pp_tt / pp_nr);
+          const auto pp_run = [&](const char* name, int TN) {
+            int tt = pp_tt;
+            set_args(kp, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.rel_bias, ext, nrel, ink_att_, HH, HK, p0,
+                     win, cap, TN, tt);
+            ink_rung(name, kp, (size_t)HKV * ((TN + pp_tt - 1) / pp_tt), (size_t)16 * pp_sgr * pp_tt / pp_nr);
+          };
+          if (ink_x_takes(L, S, T, p0, win, cap, pp_run)) ink_x_run("ink_attn", L, S, T, p0, win, cap);
+          else pp_run("ink_attn", T);
         } else {
           cl_kernel ka = ink_k("ink_attn");
           set_args(ka, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.rel_bias, ext, nrel, ink_att_, HH, HK, p0, win, cap);

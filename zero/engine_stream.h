@@ -12,9 +12,13 @@
   // (the sums at 8,192 rows) and a margin of 10.2 (5 %): 184.1 in all, 46.0 a GPU, under the 47 that ran (48 failed); the old "in use, read on
   // GPU 0" was 0.0 there and gave 49.1
   bool pp_shared_ctx() const { return opt.pp_size > 1 && !zrt::D().zctx; }
+  // (#219 Part A: this stage's GPU has a context of its own (ARC_PP_XRAM=1, ClRt::isolate_devices), so the host
+  //  memory its engine pins counts against Windows' non-local budget once, not once a GPU of the shared context:
+  //  the tier's room below and its runtime guard read one GPU's budget with the sum of what every GPU maps)
+  bool pp_iso_ctx() const { return opt.pp_size > 1 && zrt::D().zctx_iso; }
   uint64_t xram_known_mapped() const {
     const uint64_t chunk = (uint64_t)std::max(opt.chunk > 0 ? opt.chunk : 8192, opt.min_chunk);
-    if (pp_shared_ctx() && !tp_on())
+    if ((pp_shared_ctx() || pp_iso_ctx()) && !tp_on())
       return (uint64_t)opt.pp_size * ((xc_ ? xc_->stage_bytes : 0) + (64ull << 20));
     return xram::known_mapped(opt.tp_size, tp_on(), xc_ ? xc_->stage_bytes : 0, chunk, (uint64_t)hp.n_embd);
   }
@@ -166,17 +170,27 @@
     if (!zrt::integrated() && ram > 0 && !tp_sized) {
       uint64_t nb = 0, nu = 0;
       const bool pp_shared = pp_shared_ctx();
+      // (#219 Part A, isolated contexts: the budget below is the smallest a card has and the use what every GPU maps
+      //  (zrt::video_budget_nonlocal_sum), one GPU's budget the split's tiers share undivided, not budget / N)
+      const bool pp_iso = pp_iso_ctx() && !tp_on();
       const bool shared_split = tp_on() || pp_shared;
       const int N_split = tp_on() ? std::max(1, opt.tp_size) : (pp_shared ? opt.pp_size : 1);
       // (a budget read as 0: not known, no cap from it)
       // (a split model: GPU 0 says the hand-set cap for all)
       const bool say = (!tp_on() || opt.tp_rank == 0) && (opt.pp_size <= 1 || opt.pp_begin <= 0);
       const double asked = ram_gb > 0 ? ram_gb : ram / 1073741824.0;  // (the size given, before the file's size clipped it)
-      if (zrt::video_budget(nb, nu, true) && nb > 0) {
+      const bool has_budget = pp_iso ? (zrt::video_budget_nonlocal_sum(nb, nu) && nb > 0)
+                                     : (zrt::video_budget(nb, nu, true) && nb > 0);
+      if (has_budget) {
         // (one GPU: the budget less what is mapped and the margin; a split: budget / N less what the split maps and the
-        //  margin, / N; zero/xram_plan.h room, as the automatic size above)
-        const xram::Room rm = xram::room(nb, nu, xram_known_mapped(), N_split, shared_split);
-        const uint64_t room = pp_shared && opt.expert_ram_auto ? rm.total : rm.per_gpu;
+        //  margin, / N; zero/xram_plan.h room, as the automatic size above. An isolated-context layer split: one
+        //  GPU's budget, the sum of what they all map against it)
+        const xram::Room rm = pp_iso ? xram::room(nb, nu, xram_known_mapped(), 1, false)
+                                     : xram::room(nb, nu, xram_known_mapped(), N_split, shared_split);
+        // (an isolated split's room is all the stages' together, the sum they map against one budget; a hand-set size
+        //  is each stage's share of it)
+        const uint64_t room = pp_iso ? (opt.expert_ram_auto ? rm.total : rm.total / (uint64_t)std::max(1, opt.pp_size))
+                                     : (pp_shared && opt.expert_ram_auto ? rm.total : rm.per_gpu);
         char b[200];
         // (an automatic size: the engine's own, or a layer split's stage share (opt.expert_ram_auto); a size the user
         //  set is capped in the branch after this one, with its own line. A stage's share was taken for a hand-set one: no cap, and a warning naming
@@ -198,11 +212,12 @@
                           nb / 1073741824.0, nu / 1073741824.0);
           ram = room;
         }
-      } else if (shared_split && ram_gb > 0 && !opt.expert_ram_auto) {
+      } else if ((shared_split || pp_iso) && ram_gb > 0 && !opt.expert_ram_auto) {
         // (Linux, a split model: no budget is known, so a hand-set size keeps the automatic size's caps, 32 GiB a GPU
         //  and 128 in all, until a Linux run measures the limit; the only measured big-tier failure, on Windows, hung
         //  the machine)
-        const uint64_t cap = std::min<uint64_t>(32ull << 30, (128ull << 30) / (uint64_t)N_split);
+        const int N_cap = pp_iso ? std::max(1, opt.pp_size) : N_split;
+        const uint64_t cap = std::min<uint64_t>(32ull << 30, (128ull << 30) / (uint64_t)N_cap);
         if (ram > cap) {
           if (say)
             zlog::eprintf("inferzero: --expert-ram-gb / ARC_XRAM_GB %.1f GiB a GPU asked, %.1f GiB used: the cap while the "
@@ -222,30 +237,46 @@
       auto pinned = std::make_shared<std::atomic<uint64_t>>(0);
       // (a split: each GPU's tier stops on its own, its line names it)
       const int rank = tp_on() ? opt.tp_rank : (opt.pp_size > 1 ? zrt::D().index : -1);
+      // (#219 Part A: an isolated-context split reads what every GPU maps against the smallest budget a card has, so
+      //  the guard holds whatever the driver counts, with no startup probe; the shared-context guard below as before)
+      const bool pp_iso = pp_iso_ctx() && !tp_on();
       // (the decision itself: zero/xram_plan.h may_take, tested on the host, tests/test_xram_plan.cpp)
-      xc_->st.ram_alloc = [zc = xc_->zc, Ng, rank, pinned, said = std::make_shared<std::atomic<bool>>(false)](size_t n) -> char* {
+      xc_->st.ram_alloc = [zc = xc_->zc, Ng, rank, pp_iso, pinned,
+                           said = std::make_shared<std::atomic<bool>>(false)](size_t n) -> char* {
         // (the check and the allocation one step for the whole process: a split's GPUs fill their tiers on threads of
         //  their own, and N pieces passing the same check together are N GiB, the guard's whole margin on 4 GPUs; the
         //  Researcher's review of c85d0d9; one mutex for the process, xram::take_mutex; a 1 GiB host allocation now and
         //  then need not run in parallel)
         // (zero/xram_plan.h guarded_alloc: the read, the decision, the allocation and the count under its mutex)
+        auto alloc = [&](uint64_t m) -> void* {
+          ze_host_mem_alloc_desc_t hd{ZE_STYPE_HOST_MEM_ALLOC_DESC, nullptr, 0};
+          void* q = nullptr;
+          if (zeMemAllocHost(zc, &hd, m, 4096, &q) != 0) return nullptr;
+          *pinned += m;
+          return q;
+        };
         bool stop = false;
         uint64_t nb = 0, nu = 0;
-        void* p = xram::guarded_alloc([](uint64_t& b, uint64_t& u) { return zrt::video_budget(b, u, true); },
-                                      [&](uint64_t m) -> void* {
-                                        ze_host_mem_alloc_desc_t hd{ZE_STYPE_HOST_MEM_ALLOC_DESC, nullptr, 0};
-                                        void* q = nullptr;
-                                        if (zeMemAllocHost(zc, &hd, m, 4096, &q) != 0) return nullptr;
-                                        *pinned += m;
-                                        return q;
-                                      },
-                                      Ng, Ng > 1, n, &stop, &nb, &nu);
-        if (stop && !said->exchange(true))
-          zlog::eprintf("inferzero: the RAM tier%s stopped at %.1f GiB: Windows lets the GPU%s map %.1f GiB of RAM%s, "
-                        "%.1f in use (a piece more would pass it less %.1f)\n",
-                        rank >= 0 ? (" of GPU " + std::to_string(rank)).c_str() : "", pinned->load() / 1073741824.0,
-                        Ng > 1 ? "s" : "", nb / 1073741824.0, Ng > 1 ? (" (/ " + std::to_string(Ng) + ")").c_str() : "",
-                        nu / 1073741824.0, xram::guard_margin(nb / (uint64_t)Ng) / 1073741824.0);
+        void* p = pp_iso ? xram::guarded_alloc(
+                              [](uint64_t& b, uint64_t& u) { return zrt::video_budget_nonlocal_sum(b, u); }, alloc, 1,
+                              false, n, &stop, &nb, &nu)
+                         : xram::guarded_alloc([](uint64_t& b, uint64_t& u) { return zrt::video_budget(b, u, true); },
+                                               alloc, Ng, Ng > 1, n, &stop, &nb, &nu);
+        if (stop && !said->exchange(true)) {
+          if (pp_iso)
+            // (the smallest budget over the cards, the use what they all map together)
+            zlog::eprintf("inferzero: the RAM tier of GPU %d stopped at %.1f GiB: Windows lets the GPUs map %.1f GiB "
+                          "of RAM, %.1f in use across all GPUs (a piece more would pass it less %.1f)\n",
+                          rank, pinned->load() / 1073741824.0, nb / 1073741824.0, nu / 1073741824.0,
+                          xram::guard_margin(nb) / 1073741824.0);
+          else
+            zlog::eprintf("inferzero: the RAM tier%s stopped at %.1f GiB: Windows lets the GPU%s map %.1f GiB "
+                          "of RAM%s, %.1f in use (a piece more would pass it less %.1f)\n",
+                          rank >= 0 ? (" of GPU " + std::to_string(rank)).c_str() : "",
+                          pinned->load() / 1073741824.0, Ng > 1 ? "s" : "", nb / 1073741824.0,
+                          Ng > 1 ? (" (/ " + std::to_string(Ng) + ")").c_str() : "",
+                          nu / 1073741824.0, xram::guard_margin(nb / (uint64_t)Ng) / 1073741824.0);
+        }
         return (char*)p;
       };
       xc_->st.ram_free = [zc = xc_->zc](char* p) { zrt::mem_free(zc, p); };
@@ -258,6 +289,9 @@
       const uint64_t share = hp.n_expert > 0 ? (uint64_t)((double)xc_->st.file_bytes * xc_->nloc() / hp.n_expert)
                                              : xc_->st.file_bytes;
       xc_->st.set_complement(comp_env && ram < share);
+      if (XCache::xhost_env() && xc_->st.complement())
+        zlog::eprintf("inferzero: warning: ARC_XHOST=1 ignored: it needs a RAM tier that holds every expert, "
+                      "ARC_XRAM_GB=%d or more here, with ARC_XTIER_COMP=0 ARC_XRAM_FILL=1\n", (int)(share >> 30) + 1);
       zlog::eprintf("inferzero: experts read from the SSD are also kept in RAM, up to %.1f GiB%s%s\n", ram / 1073741824.0,
                     ram_note.c_str(),
                     xc_->st.complement() ? " (the experts the GPU's cache does not hold; ARC_XTIER_COMP=0: the ones read first)"
@@ -268,15 +302,43 @@
   // the cache does not hold, in the bytes they take in the tier (a slot each where the sizes share one,
   // ExpertStore::tier_bytes: their own bytes would leave it ~4-5 % short on a mixed file), and room to pack them
   // (gaps between records of several sizes; records copied in but not yet published, or freed but not yet given back:
-  // StealthDrifter's B580 showed ~0.4 GB waiting on a 6.85 GiB complement), here max(1 GiB, an eighth). An automatic
-  // size above that is lowered to it: RAM the tier would never use stays the system's. A size the user set is kept.
+  // StealthDrifter's B580 showed ~0.4 GB waiting on a 6.85 GiB complement), xram::pack_room. An automatic size above
+  // that is lowered to it: RAM the tier would never use stays the system's; one below it grows towards it
+  // (xram::grow). A size the user set is kept.
   // Where the tier is short of it, one line says by how much: those experts are read from the SSD. A tier that holds
   // every expert (not complement mode: the cache's fill at load puts them all in) is left as it is
   bool tier_auto_ = false;  // (the tier's size is the engine's own, not --expert-ram-gb / ARC_XRAM_GB)
+ public:
+  // (a layer split's stage loop, zero/mgpu/engine_pp.h: whether this engine streams experts, and the RAM tier it kept)
+  bool has_expert_stream() const { return xc_ != nullptr; }
+  uint64_t ram_tier_cap_bytes() const { return xc_ ? xc_->st.ram_capacity() : 0; }
+ private:
   void fit_tier_to_complement() {
     ExpertStore& st = xc_->st;
-    if (!st.complement() || !st.ram_cap()) return;
+    if (!st.ram_cap()) return;
     const double GiB = 1073741824.0;
+    const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 speaks for all, its own figures)
+    // (a layer split's stage, its automatic tier (#219): where every pool has slots for all of its layers' experts,
+    //  the tier is lowered to none so its offer stays free for the stages after it, engine_pp.h's carry-forward. If
+    //  the cache shrinks later for an encoder or on OOM, dropped experts read from the SSD instead of a 1 GiB tier;
+    //  giving the RAM to the next stage is still the better trade)
+    if (opt.pp_size > 1 && tier_auto_) {
+      bool all_fit = true;
+      for (size_t p = 0; p < xc_->pools.size(); ++p) {
+        int64_t want = 0;
+        for (size_t l = 0; l < xc_->lrec.size() && l < xc_->pool_of.size(); ++l)
+          if (xc_->pool_of[l] == (int)p && xc_->lrec[l]) want += xc_->nloc();
+        if (xc_->pools[p].n < want) { all_fit = false; break; }
+      }
+      if (all_fit) {
+        if (say)
+          zlog::eprintf("inferzero: the RAM tier lowered from %.1f to 0.0 GiB: the GPU's cache holds all of its "
+                        "experts\n", st.ram_cap() / GiB);
+        st.set_ram(0);
+        return;
+      }
+    }
+    if (!st.complement()) return;
     const uint64_t all = xc_->all_bytes(), cached = xc_->cache_real_bytes();
     uint64_t comp = all > cached ? all - cached : 0;
     if (st.slot()) {  // (the experts left out, at the mean record, each in a slot)
@@ -284,8 +346,24 @@
       for (uint64_t r : xc_->lrec) n += r ? (uint64_t)xc_->nloc() : 0;
       if (n && all) comp = (uint64_t)((double)comp / ((double)all / n) * st.slot());
     }
-    const uint64_t need = comp + std::max<uint64_t>(1ull << 30, comp / 8);
-    const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 speaks for all, its own figures)
+    const uint64_t need = comp + xram::pack_room(comp);
+    // (an automatic size short of that grows towards it, 2026-12-17: it starts from half the free RAM before the
+    //  cache's size is known. StealthDrifter's B580 (#133), 12.5 GB free: 6.1 GiB, 7.05 GB read from the SSD a
+    //  request; 8.0 set by hand: 0.22 GB. One GPU: a split's GPUs share the RAM, their sizes come from its own plan)
+    if (tier_auto_ && !tp_on() && opt.pp_size <= 1 && st.ram_cap() < need) {
+      uint64_t nb = 0, nu = 0;
+      const bool win = zrt::video_budget(nb, nu, true) && nb > 0;
+      // (1 byte: Windows has no room left; 0 would be "not known")
+      const uint64_t room = win ? std::max<uint64_t>(1, xram::room(nb, nu, xram_known_mapped(), 1, false).per_gpu) : 0;
+      const uint64_t was = st.ram_cap();
+      // (4 GiB left free, as the other automatic sizes: the server keeps a prompt in RAM only above 2 GiB free)
+      const uint64_t to = xram::grow(was, need, plat::ram_available(), (4ull << 30) + ckpt_reserve(), room);
+      if (to > was) {
+        st.set_ram(to);
+        zlog::eprintf("inferzero: the RAM tier raised from %.1f to %.1f GiB, towards the experts the GPU's cache does "
+                      "not hold (%.1f GiB), leaving the system at least 4 GiB\n", was / GiB, to / GiB, comp / GiB);
+      }
+    }
     if (tier_auto_ && st.ram_cap() > need) {
       if (say)
         zlog::eprintf("inferzero: the RAM tier lowered from %.1f to %.1f GiB%s: the experts the GPU's cache does not hold "
@@ -472,6 +550,9 @@
     fit_tier_to_complement();
     xbuf_auto();  // (the expert file through the OS file cache where the cache and the tier cannot hold every expert)
     if (!getenv("ARC_XWARM") || atoi(getenv("ARC_XWARM")) != 0) {
+      // (each GPU of a split checks the free RAM for itself, so the others' next 1 GiB pieces are left free too)
+      const uint64_t gpus = tp_on() ? std::max(1, opt.tp_size) : 1;
+      xc_->tier_floor = (4ull << 30) + ckpt_reserve() * gpus + ((gpus - 1) << 30);
       xc_->warm();
       zlog::eprintf("inferzero: cache filled from the SSD: %.2f GB in %.1f s\n", xc_->warm_bytes / 1e9, xc_->warm_ms / 1000);
     }

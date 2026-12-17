@@ -2,20 +2,34 @@
 // A part of class Engine (zero/engine.h), included inside the class body at the place it was cut from: not a
 // header of its own. Split out of engine.h unchanged on 2026-10-23 (QUEUE F26.3).
 
-  void gdn_ab_input(Layer& L, int Mp, int act32) {
-    if (!L.ab_f32) return gdn_ab(L, Mp, act32);
+  // (ARC_GDN_SPEC_FUSE=1, 2026-12-17, opt-in, off by default: a verification pass's GDN layers with fewer launches,
+  //  bit-identical — the gates fused in gdn_recur as a plain token's (-DFUSE_GATES), the qkv / ab GEMVs writing
+  //  straight into the rows verify_done replays from (no copies back) and conv_state_update saving the old history
+  //  as it writes the new one; verify_done replays from what the pass saved, ops.cl -DCONV_SRC)
+  static bool gdn_spec_fuse_on() {
+    static const bool on = getenv("ARC_GDN_SPEC_FUSE") && atoi(getenv("ARC_GDN_SPEC_FUSE")) != 0;
+    return on;
+  }
+  void gdn_ab_input(Layer& L, int Mp, int act32, cl_mem out = nullptr) {
+    if (!L.ab_f32) return gdn_ab(L, Mp, act32, out);
     // (the f32 strategy's gemv_bf16 at any rows, zero/gemm/strategies/f32.h; f32 rows: fn_ab32)
     gemm::F32In a;
     a.in = hco_, a.ld_in = hp.n_embd, a.K = hp.n_embd, a.w = L.ab_f32, a.wtype = (int)GGML_F32, a.N = 2 * hp.ssm_nv;
-    a.C = gb_, a.ldc = a.N, a.T = cur_T_, a.Mp = Mp, a.tiles_from = INT_MAX;
+    a.C = out ? out : gb_, a.ldc = a.N, a.T = cur_T_, a.Mp = Mp, a.tiles_from = INT_MAX;
     linear_f32("gemm_ab", a);
   }
   void layer_gdn(Layer& L, int T, int Mp) {
     const int E = hp.n_embd, C = hp.conv_dim(), nv = hp.ssm_nv, nk = hp.ssm_nk, Di = hp.ssm_d_inner;
     float eps = hp.eps;
     const int a_in = act32_for(false);
+    // (ARC_GDN_SPEC_FUSE=1, opt-in: the pass's GEMVs write straight into the rows verify_done replays from, so the
+    //  copies in seq below are gone; direct_ab needs the stacked qz's ab rows, or no split, whose pack reads pad
+    //  rows a saved buffer must not hold)
+    const bool spec_fuse = spec_ && gdn_spec_fuse_on();
+    const bool direct_qkv = spec_fuse && batch_.empty() && L.qkvin && L.xin && T > 1 && T <= 1 + kMaxDrafts;
+    const bool direct_ab = direct_qkv && L.abin && (!tp_on() || L.qz_ab);
     // (one token with the stacked weights: one GEMV, the outputs are views of qz_out_)
-    cl_mem bigc = big_, zc = z_, gbc = gb_;
+    cl_mem bigc = direct_qkv ? L.qkvin : big_, zc = z_, gbc = direct_ab ? L.abin : gb_;
     bool conv_done = false;  // (the conv ran in the qkv GEMV's epilogue: no gdn_conv launch below)
     // (ARC_GDN_CONV_EPI=1, Phase 2 item 5: gdn_conv -DCONV_UPD in the epilogue of the one-token GEMV whose first C rows
     //  are the qkv channels, the stacked gemm_qkvz or gemm_qkv, decode.cl -DGDN_CONV; the cases where gdn_conv
@@ -60,12 +74,16 @@
         H8Share sh(this);  // (one rotation of the input for both, engine_h8.h; with ARC_H8_NORM made by the norm)
         if (!hp.hc) rmsnorm_h8(x_, 0, L.attn_norm, E, Mp, T, a_in, L.qkv);
         npu = npu_qkv_start(L, T, Mp);  // (ARC_NPU=1: the NPU's share of attn_qkv, zero/npu/engine_npu.h)
-        if (!npu) qkv_gemv("gemm_qkv", L.qkv, big_, C);
-        linear("gemm_z", L.z, Mp, z_, Di, 0, false, a_in);
+        if (!npu) qkv_gemv("gemm_qkv", L.qkv, bigc, C);
+        linear("gemm_z", L.z, Mp, zc, Di, 0, false, a_in);
       }
-      gdn_ab_input(L, Mp, a_in);
+      gdn_ab_input(L, Mp, a_in, gbc);
       if (npu) npu_qkv_finish(L, Mp);
     }
+    // (ARC_GDN_SPEC_FUSE=1: the gates fused in a verification pass too — gdn_recur makes them from the raw ab rows
+    //  the pass saves, so gdn_gates never runs; with the switch off a pass keeps the separate launch, its replay
+    //  needs the processed gates)
+    const bool fuse_gates = gdn_fuse_ && (!spec_ || spec_fuse);
     const bool fuse = gdn_fuse_ && !spec_;  // (gates in gdn_recur, the conv history in gdn_conv for one token)
     const int a_out = act32_for(true);
     // (ARC_GDN_NORM_EPI=1, Phase 2 item 3 step 3: gated_norm_quant in gdn_recur's epilogue, -DGNORM_EPI, one generated
@@ -75,7 +93,7 @@
     const bool norm_epi = gdn_norm_epi_on() && fuse && T == 1 && cur_T_ == 1 && batch_.empty() && !tp_on() && !h8out &&
                           Di == nv * 128 && Di % 256 == 0 && wide_rows(T);  // (row 0 only, as its wide launch)
     bool norm_done = false;
-    if (!fuse) {
+    if (!fuse_gates) {
       int n = T * 2 * nv;
       set_args(k_gdn_gates_, 0, gbc, L.dt_bias, L.ssm_a, nv, n);
       size_t g1 = ((size_t)n + 255) / 256 * 256, l1 = 256;
@@ -83,7 +101,7 @@
     }
     // (a batched pass: per sequence, on its rows of the buffers and its slot's states)
     auto seq = [&](int r0, int Tq) {
-      cl_mem bq = from(bigc, (size_t)r0 * C * 4), cq = from(conv_out_, (size_t)r0 * C * 4),
+      cl_mem bq = from(bigc, (size_t)r0 * C * 4), cq = direct_qkv ? L.xin : from(conv_out_, (size_t)r0 * C * 4),
              gq = from(gbc, (size_t)r0 * 2 * nv * 4), oq = from(o_, (size_t)r0 * Di * 4);
       if (!conv_done) {
         const bool upd1 = fuse && Tq == 1;
@@ -94,14 +112,25 @@
         run("gdn_conv", kc, 2, gws, lws);
         size_t g1 = ((size_t)C + 255) / 256 * 256, l1 = 256;  // (conv_state_update checks c < C)
         if (spec_) {  // (verification pass: what verify_done() needs to replay the accepted tokens)
-          CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_state, L.conv_pre, 0, 0, (size_t)3 * C * 4, 0, nullptr, nullptr));
-          CL_CHECK(clEnqueueCopyBuffer(cl_.queue, bq, L.qkvin, 0, 0, (size_t)Tq * C * 4, 0, nullptr, nullptr));
-          CL_CHECK(clEnqueueCopyBuffer(cl_.queue, cq, L.xin, 0, 0, (size_t)Tq * C * 4, 0, nullptr, nullptr));
-          CL_CHECK(clEnqueueCopyBuffer(cl_.queue, gq, L.abin, 0, 0, (size_t)Tq * 2 * nv * 4, 0, nullptr, nullptr));
+          // (ARC_GDN_SPEC_FUSE=1: no copies back — the GEMV above wrote the qkv rows straight into L.qkvin, the
+          //  conv its rows into L.xin, and the history update below saves the old rows in L.conv_pre as it goes)
+          if (!spec_fuse)
+            CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_state, L.conv_pre, 0, 0, (size_t)3 * C * 4, 0, nullptr,
+                                         nullptr));
+          if (!direct_qkv) {
+            CL_CHECK(clEnqueueCopyBuffer(cl_.queue, bq, L.qkvin, 0, 0, (size_t)Tq * C * 4, 0, nullptr, nullptr));
+            CL_CHECK(clEnqueueCopyBuffer(cl_.queue, cq, L.xin, 0, 0, (size_t)Tq * C * 4, 0, nullptr, nullptr));
+          }
+          if (!direct_ab)
+            CL_CHECK(clEnqueueCopyBuffer(cl_.queue, gq, L.abin, 0, 0, (size_t)Tq * 2 * nv * 4, 0, nullptr, nullptr));
         }
         if (!upd1) {
-          cl_kernel ku = T > 8 ? k_conv_upd_c_ : k_conv_upd_;
+          // (ARC_GDN_SPEC_FUSE=1: the update saves the 3 history rows in L.conv_pre as it writes the new ones,
+          //  so the copy above is gone and verify_done rebuilds from there, ops.cl -DCONV_SRC)
+          if (spec_fuse && !k_conv_upd_save_) k_conv_upd_save_ = kernel("ops", "-DCONV_SAVE", "conv_state_update");
+          cl_kernel ku = spec_fuse ? k_conv_upd_save_ : T > 8 ? k_conv_upd_c_ : k_conv_upd_;
           set_args(ku, 0, bq, L.conv_state, C, Tq);
+          if (spec_fuse) set_args(ku, 4, L.conv_pre);
           run("conv_state_update", ku, 1, &g1, &l1);
         }
       }
@@ -140,9 +169,9 @@
           const std::vector<int> z((size_t)Di / 256, 0);
           gnorm_cnt_ = buf(z.size() * sizeof(int), z.data());
         }
-        cl_kernel k = epi ? k_gdn_recur_n_ : fuse ? k_gdn_recur_g_ : k_gdn_recur_;
+        cl_kernel k = epi ? k_gdn_recur_n_ : fuse_gates ? k_gdn_recur_g_ : k_gdn_recur_;
         set_args(k, 0, cq, C, gq, nk, nv, L.S, Tq, oq, spec_ ? L.S_next : L.S);
-        if (fuse) set_args(k, 9, L.dt_bias, L.ssm_a);
+        if (fuse_gates) set_args(k, 9, L.dt_bias, L.ssm_a);
         if (epi) {
           int mp = Mp, a32 = a_out;
           set_args(k, 11, zc, L.ssm_norm, eps, mp, aq_, asc_, absum_, a32, gnorm_cnt_);

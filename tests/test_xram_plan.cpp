@@ -151,6 +151,108 @@ int main() {
     CHECK(may_take(b, gib(27.0), 3, true, gib(1)));
     CHECK(!may_take(b, gib(28.0), 3, true, gib(1)));
   }
+  // StealthDrifter's B580 (#133): 12.5 GB free, 6.1 GiB taken at first, 6.85 GiB of experts outside the GPU's cache
+  {
+    const uint64_t comp = gib(6.85), need = comp + pack_room(comp), avail = (uint64_t)12.5e9;
+    CHECK(need > gib(7.3) && need < gib(7.4));                              // (0.39 GB of it was used: room for it)
+    CHECK(grow(gib(6.1), need, avail, gib(4), gib(11)) == need);            // (all of it: 11.6 GiB free less 4)
+    CHECK(grow(gib(6.1), need, gib(11), gib(4), gib(11)) == gib(7));        // (the 4 GiB floor)
+    CHECK(grow(gib(6.1), need, gib(9), gib(4), gib(11)) == gib(6.1));       // (5 GiB above it: never smaller)
+    CHECK(grow(gib(6.1), need, avail, gib(4), gib(6.5)) == gib(6.5));       // (Windows' room)
+    CHECK(grow(gib(6.1), need, avail, gib(4), 1) == gib(6.1));              // (no room left there: as it was)
+    CHECK(grow(gib(6.1), need, avail, gib(4), 0) == need);                  // (no such budget: Linux)
+    CHECK(grow(gib(6.1), need, gib(1), gib(4), 0) == gib(6.1));             // (RAM taken since: never smaller)
+    CHECK(pack_room(gib(1)) == gib(0.5) && pack_room(gib(64)) == gib(4));
+  }
+  // a layer split's automatic RAM tier by stage (#219): the offer from the budget still free, weighted by this
+  // stage's layers over the layers left, and what a stage that kept less than its offer leaves for the stages
+  // after it (zero/xram_plan.h pp_stage_offer / pp_stage_remaining, engine_pp.h's loop)
+  // 2x A770 (the 47.18 GiB budget above): 15.6 GiB for all the stages, 12 layers on GPU 0 and 36 on GPU 1. Stage
+  // 0's offer is its share (3.9 GiB); its cache holds all of its experts, so it keeps no tier and stage 1 is
+  // offered the whole budget
+  {
+    const uint64_t o0 = pp_stage_offer(gib(15.6), 12, 48, 0);
+    CHECK(o0 >= gib(3.89) && o0 <= gib(3.91));
+    const uint64_t rem0 = pp_stage_remaining(gib(15.6), 0);
+    CHECK(rem0 == gib(15.6));
+    CHECK(pp_stage_offer(rem0, 36, 36, 0) == gib(15.6));
+  }
+  // the same 2 GPUs, 24 layers each: stage 0's offer is 7.8 GiB, of which it keeps 2.5 GiB (its experts need less),
+  // so stage 1 is offered the rest in full
+  {
+    const uint64_t o0 = pp_stage_offer(gib(15.6), 24, 48, 0);
+    CHECK(o0 >= gib(7.79) && o0 <= gib(7.81));
+    const uint64_t rem0 = pp_stage_remaining(gib(15.6), gib(2.5));
+    CHECK(rem0 >= gib(13.09) && rem0 <= gib(13.11));
+    CHECK(pp_stage_offer(rem0, 24, 24, 0) == rem0);
+  }
+  // the prompt checkpoints' reserve counts as kept too (engine_pp.h: the tier plus ckpt_cap()), 1.0 GiB of them on
+  // the 15.6 GiB budget and on a tight 2.0 GiB one: the stages together never take more than the budget
+  {
+    const uint64_t rem0 = pp_stage_remaining(gib(15.6), gib(2.5) + gib(1.0));
+    CHECK(rem0 >= gib(12.09) && rem0 <= gib(12.11));
+    CHECK(gib(2.5) + gib(1.0) + pp_stage_offer(rem0, 24, 24, 0) <= gib(15.6));
+    const uint64_t t0 = pp_stage_offer(gib(2.0), 24, 48, 0);
+    CHECK(t0 >= gib(0.99) && t0 <= gib(1.01));
+    CHECK(pp_stage_remaining(gib(2.0), t0 + gib(1.0)) == 0);  // (stage 0 kept it all)
+    CHECK(pp_stage_offer(0, 24, 24, 0) == 0);                 // (stage 1: nothing left to take)
+  }
+  // 3 GPUs, 16 layers each, 24 GiB: stage 0 keeps none of its 8 GiB offer, so stage 1 is offered half of what is
+  // left (12 GiB); it keeps 9 GiB, and stage 2 gets the remaining 15 GiB in full
+  {
+    const uint64_t o0 = pp_stage_offer(gib(24), 16, 48, 0);
+    CHECK(o0 >= gib(7.99) && o0 <= gib(8.01));
+    const uint64_t o1 = pp_stage_offer(pp_stage_remaining(gib(24), 0), 16, 32, 0);
+    CHECK(o1 >= gib(11.99) && o1 <= gib(12.01));
+    CHECK(pp_stage_offer(pp_stage_remaining(gib(24), gib(9)), 16, 16, 0) == gib(15));
+  }
+  // Linux, no budget known (engine_pp.h): 92 GiB for all the stages, 3 GPUs x 16 layers, a stage at most 32 GiB
+  // until its limit is measured. Stage 0 keeps none, and stages 1 and 2 are capped at 32 GiB although their shares
+  // of 92 and of the 60 left would be more
+  {
+    const uint64_t cap = gib(32);
+    const uint64_t o0 = pp_stage_offer(gib(92), 16, 48, cap);
+    CHECK(o0 >= gib(30.6) && o0 <= gib(30.8));  // (stage 0's share, under the cap)
+    CHECK(pp_stage_offer(gib(92), 16, 32, cap) == cap);  // (stage 1: its share would be 46 GiB)
+    CHECK(pp_stage_offer(pp_stage_remaining(gib(92), cap), 16, 16, cap) == cap);  // (stage 2: 60 left, still 32)
+  }
+  // the guards: no offer from an empty budget, a stage without layers, or none left after it; a keep past the
+  // budget never underflows
+  CHECK(pp_stage_offer(0, 12, 36, 0) == 0);
+  CHECK(pp_stage_offer(gib(15.6), 0, 36, 0) == 0);
+  CHECK(pp_stage_offer(gib(15.6), 12, 0, 0) == 0);
+  CHECK(pp_stage_remaining(gib(2), gib(5)) == 0);
+  // (#219 Part A) the physical RAM ceiling of the one host budget an isolated-context layer split shares
+  // (xram::avail_tier_cap, engine_pp.h): the free RAM beyond 16 GiB and the extra kept out of it (every GPU's
+  // staging, the stages' host weights), or half the free RAM leaving 4 GiB and that on smaller machines
+  CHECK(avail_tier_cap(gib(50), gib(1)) == gib(33));  // (64 GB: 50 free, the 16 GiB rule)
+  CHECK(avail_tier_cap(gib(24), gib(1)) == gib(12));  // (32 GB: half of 24 free beats 24 less 17)
+  CHECK(avail_tier_cap(gib(10), gib(1)) == gib(5));   // (16 GB: half of 10 free, leaving 4 and the 1)
+  CHECK(avail_tier_cap(gib(4), gib(1)) == 0);         // (low RAM: the floor and the keep leave nothing)
+  // the isolated 1x WDDM room (2x A770 on 64 GB RAM, every GPU its own context): one GPU's budget undivided, both
+  // stages' staging (0.8 GiB) counted against it, and one GPU's margin (4 GiB, not the split's 8)
+  {
+    const Room ri = room(gib(47.18), 0, gib(0.8), 1, false);
+    CHECK(ri.total >= gib(42.3) && ri.total <= gib(42.45));  // (47.18 - 0.8 - 4)
+    CHECK(ri.margin == gib(4));
+    CHECK(ri.per_gpu == ri.total);  // (no second division)
+  }
+  // a driver that counts a piece against every GPU's budget (the shared context's 2x on 2 GPUs) needs no startup
+  // probe, as agreed in #219: the runtime guard reads the live non-local sum and stops the tier below the budget
+  // whatever the driver counts (2x a piece here, pieces of 1 GiB against the 47.18 GiB budget)
+  {
+    const uint64_t b = gib(47.18), piece = gib(1);
+    uint64_t used = 0;
+    int taken = 0;
+    auto read = [&](uint64_t& bb, uint64_t& u) { bb = b, u = used; return true; };
+    auto alloc = [&](uint64_t m) -> void* { used += 2 * m; ++taken; return (void*)1; };  // (counted 2x)
+    bool st = false;
+    for (int i = 0; i < 100; ++i)
+      if (!guarded_alloc(read, alloc, 1, false, piece, &st)) break;
+    CHECK(st);                                       // (the guard refused the next piece)
+    CHECK(taken == 22);                              // (2x a piece: 22 pieces map 44 of the 47.18)
+    CHECK(used == gib(44) && used < b);               // (stopped before the sum reached the budget)
+  }
   if (fails) { printf("%d FAILED\n", fails); return 1; }
   printf("ALL OK\n");
   return 0;

@@ -67,7 +67,7 @@
   bool xw_wanted() const {
     const char* e = getenv("ARC_GEMM_XW");
     const bool on = e ? atoi(e) != 0 : (p140_ || h8_auto_);
-    return h8_ && h8_row() && (xw_try() || (on && xmx_));
+    return h8_ && h8_row() && (xw_try() || (on && xmx_) || h8p_);  // (h8p_: ARC_H8_DENSE, its own check below)
   }
   // ARC_GEMM_XW_PF=0 / 1 / 2 / 3 (16 lanes; B60 prefill plan 13.2): the weights (1), the activations (2, with 2D
   // loads) or both (3) of the chunk ARC_GEMM_XW_PFD (1 / 2 / 4) chunks ahead prefetched into L1; the same results bit
@@ -106,7 +106,7 @@
     //  2026-11-16: a 140T's 27B 8K prompt 359.0 / 359.3 -> 366.4 / 366.9 tok/s, +2 % (PascalSoftwares, issue #5,
     //  release 2026.11.16.12; 2 and 3 slower: 341.9 / 338.5); a prefetch reads no value into the sums. Otherwise
     //  only when ARC_GEMM_XW_PF is set; the activations' part with the packed layout (XW_PACKA) only)
-    if (xw_lanes() != 16) return (getenv("ARC_GEMM_XW_PF") || p140_) ? xw_pf() : 0;
+    if (xw_lanes() != 16) return (getenv("ARC_GEMM_XW_PF") || xw8_preset()) ? xw_pf() : 0;
     if (xw_pf_max_def()) return (!x2d_ || xw_emu_) ? 0 : 2;  // (as ARC_GEMM_XW_PF=2 set by hand: 2 & 1 without 2D)
     return (!x2d_ || xw_emu_) ? (xw_pf() & 1) : xw_pf_v();
   }
@@ -156,7 +156,7 @@
     //  Review 2026-11-14)
     if (xw_lanes() != 8 || !h8_row() || !(xw_nc() == 1 || (xw_nc() == 2 && xw_wgx() > 1))) return 0;
     const int e = xw_pack_env();
-    return e >= 0 ? e : (p140_ ? 3 : 0);
+    return e >= 0 ? e : (xw8_preset() ? 3 : 0);
   }
   bool xw_pack_a(int Mp, int K) const { return xw_ && (xw_pack_cfg() & 1) && Mp % xw_tm() == 0 && K % 256 == 0; }
   bool xw_pack_w(const GpuWeight& w, int Mp) const {
@@ -189,7 +189,7 @@
     // (a Data Center GPU Max: 8 by default, see xehpc_on in zero/xe2/engine_xe2.h)
     static const bool set = getenv("ARC_GEMM_XW_WGX") != nullptr;
     if (xw_lanes() == 16) return !set && (xehpc_on() || xe2_g21_tile()) ? 8 : v;  // (the B60's die: 8, see xe2_g21_tile)
-    return v8 ? v8 : p140_ ? 2 : 1;
+    return v8 ? v8 : xw8_preset() ? 2 : 1;
   }
   bool xw_lock() const {
     static const bool v = getenv("ARC_GEMM_XW_LOCK") && atoi(getenv("ARC_GEMM_XW_LOCK")) != 0;
@@ -478,10 +478,14 @@
   // (on by default on discrete 8-lane cards, Alchemist, since 2026-11-23: skipzx-lab's A770 (Linux, #45), xw_peak +11.9 %
   //  / +13.8 % at 4x4 / 4x8, the 27B 4K 1,594 -> 1,710 tok/s with the big tile 4x8; Windows confirmed (hansong80: 1,653 -> 1,760 against SPLIT=0);
   //  =0 off. Where the start check fails: the plain barrier, as before)
-  static bool xw_split_env() {
+  // (on: the default where no card's rule gives one, ARC_H8_DENSE's below)
+  static bool xw_split_env(bool on = false) {
     static const int e = getenv("ARC_GEMM_XW_SPLIT") ? atoi(getenv("ARC_GEMM_XW_SPLIT")) : -1;
-    return e > 0 || (e < 0 && !zrt::integrated());
+    return e > 0 || (e < 0 && (on || !zrt::integrated()));
   }
+  // (ARC_H8_DENSE on the 140T: the split barrier and the work-group order (xw_wgl_try) by default too, the fastest form
+  //  of a 140T's xw_peak at these products' shapes; its dense preset keeps its own)
+  bool xw_split_want() const { return xw_split_env(h8p_); }
   bool xw_ptr() const {
     static const int e = getenv("ARC_GEMM_XW_PTR") ? (atoi(getenv("ARC_GEMM_XW_PTR")) != 0 ? 1 : 0) : -1;
     return e >= 0 ? e == 1 : (cl_.sg8 && !zrt::integrated()) || p140_big();
@@ -500,7 +504,7 @@
     static const bool on = !getenv("ARC_140T_BIG") || atoi(getenv("ARC_140T_BIG")) != 0;
     return on;
   }
-  bool p140_big() const { return p140_big_env() && p140_ && zrt::integrated() && cl_.sg8; }
+  bool p140_big() const { return p140_big_env() && xw8_preset() && zrt::integrated() && cl_.sg8; }
   // (the row groups of the big tile's launches: ARC_GEMM_RG when set, else 4; the 140T preset with ARC_140T_BIG: 2 from
   //  2,048 tokens, 8 below)
   int xw_rg(int Mp) const {
@@ -620,9 +624,9 @@
   // (on by default on discrete 8-lane cards, Alchemist, since 2026-11-23: skipzx-lab's A770 (Linux, #45); Windows
   //  to confirm (hansong80); =0 off.
   //  Where it applies at all: the big tile's 8 lanes, xw_wgl_try)
-  static bool xw_wgl_env() {
+  static bool xw_wgl_env(bool on = false) {  // (on: as xw_split_env's)
     static const int e = getenv("ARC_GEMM_XW_WGL") ? atoi(getenv("ARC_GEMM_XW_WGL")) : -1;
-    return e > 0 || (e < 0 && !zrt::integrated());
+    return e > 0 || (e < 0 && (on || !zrt::integrated()));
   }
   int xw_wgl_ok_ = -1;  // (the start check: -1 not run, 0 differs or fails, 1 checked)
   bool xw_wgl_bad_ = false;
@@ -680,7 +684,7 @@
   bool xw_bg_bad_ = false;
   bool xw_bg_on() const { return xw_bg_env() && xw_bg_ok_ == 1 && xw_wgl_on(); }
   bool xw_wgl_try() const {
-    return xw_wgl_env() && xw_lanes() == 8 && xw_big_on() && xw_ptr() && (xw_pack_cfg() & 3) == 3 &&
+    return xw_wgl_env(h8p_) && xw_lanes() == 8 && xw_big_on() && xw_ptr() && (xw_pack_cfg() & 3) == 3 &&
            !p140_res_ && !h8_q2();
   }
   bool xw_wgl_on() const { return xw_ && xw_wgl_ok_ == 1 && xw_wgl_try(); }
@@ -1086,14 +1090,16 @@
                             (xw_shape_on() ? "|shape" + std::to_string(hp.n_embd) : "") + (xw_db(32) ? "|db" + std::to_string(xw_db_env()) : "") +
                             (xw_slm_wgy() ? "|slm" + std::to_string(xw_slm_wgy()) : "") + (xw_epi2() ? "|e2" : "") +
                             (xw_big_on() ? "|big" + xw_big_key() : "") + (xw_wgl_try() ? "|wgl" : "") +
-                            (xw_wgl_try() && xw_bg_env() ? "|bg" : "") + (xw_dpasw_env() ? "|dpasw" : "") +(xw_lsc_opt().empty() ? "" : "|lsc") + (xw_split_env() && xw_big_on() ? "|split" : "");
+                            (xw_wgl_try() && xw_bg_env() ? "|bg" : "") + (xw_dpasw_env() ? "|dpasw" : "") +
+                            (xw_lsc_opt().empty() ? "" : "|lsc") +
+                            (xw_split_want() && xw_big_on() ? "|split" : "");
     std::lock_guard<std::mutex> g(mu);
     static std::map<std::string, int> fb2d;  // (per key: the 2D fallback its check ended at, then checked that way)
     static std::map<std::string, bool> crnd;  // (per key: whether its check ended with XW_C_RND)
     static std::map<std::string, bool> wglk;  // (per key: ARC_GEMM_XW_WGL's forms checked the same)
     static std::map<std::string, bool> bgk;  // (and ARC_GEMM_XW_BG's)
     static std::map<std::string, bool> splk;  // (and whether ARC_GEMM_XW_SPLIT's check passed)
-    xw_split_ = xw_split_env() && xw_big_on() && xw_lanes() == 8;
+    xw_split_ = xw_split_want() && xw_big_on() && xw_lanes() == 8;
     if (splk.count(key)) xw_split_ = splk[key];
     static std::map<std::string, bool> layk;  // (and ARC_GEMM_XW_DPASW's)
     xw_lay_ok_ = true;
@@ -1210,6 +1216,17 @@
     xw_wgl_ok_ = wglk.count(key) && wglk[key] ? 1 : 0;
     xw_bg_ok_ = bgk.count(key) && bgk[key] ? 1 : 0;
     xw_ = it->second;
+  }
+  // ARC_H8_DENSE after xw_init: on where the tile passed its check, else H8 off again (nothing else asked for it)
+  void h8p_init() {
+    if (!h8p_) return;
+    if (!xw_) h8p_ = h8_ = false;
+    if (!first_for_device("h8p")) return;
+    if (xw_)
+      LOG_INF("inferzero: the larger dense prompt GEMMs in H8 on 8-lane XMX%s, chunks of %d+ tokens (ARC_H8_DENSE)\n",
+              xw_emu_ ? " (DPAS emulated: tests)" : "", p140_min(false));
+    else
+      LOG_WRN("inferzero: ARC_H8_DENSE: the XMX tile is not used on this GPU (above): the prompt GEMMs as before\n");
   }
   // random H8R weights (int8 values, per-column scales), int8 activations with per-token scales over three decades;
   // stored, in 3 split-K pieces, added and with the fused SwiGLU; two shapes (a partial row group, two and three

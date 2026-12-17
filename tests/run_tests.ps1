@@ -179,9 +179,11 @@ if ($ListModels) { Pop-Location; exit 0 }
 # ---------------------------------------------------------------------------------------------------------------
 # 1. model-free checks (CPU, plus the hyper-connection kernel test on random data)
 Section "model-free checks"
-function Unit($name, $exe, [string[]]$argv, $pattern) {
+function Unit($name, $exe, [string[]]$argv, $pattern, $skipPattern = "") {
   if (-not (Test-Path -LiteralPath $exe)) { Skip $name "$exe not built"; return }
   $o = Run-Exe $exe $argv
+  # (a test that could not run says why: the pattern's first group)
+  if ($skipPattern -and $o -match $skipPattern) { Skip $name $matches[1].Trim(); return }
   $ok = $o -match $pattern -and $script:exitCode -eq 0
   if (-not $ok) { Write-Host $o.TrimEnd() }
   Check $name $ok
@@ -221,11 +223,13 @@ Unit "the RAM tier's room and its runtime guard (PR #100's numbers)" .\bin\test_
 Unit "the hang marker's probe decision (#114: Linux discrete cards only)" .\bin\test_hang_probe.exe @() "ALL OK"
 Unit "a split's GPU order from the host links: ranking and cache (#113)" .\bin\test_gpu_order.exe @() "ALL OK"
 Unit "an iGPU's share: the total and available RAM caps (#127)" .\bin\test_igpu_share.exe @() "ALL OK"
+Unit "the steps of a token that wait for each other" .\bin\test_dep_steps.exe @() "ALL OK"
 Unit "the memory check before an image or audio encoder is loaded" .\bin\test_encoder_room.exe @() "ALL OK"
 $env:ARC_GPU_WAIT_S = "0"
 Unit "ARC_GPU_WAIT_S=0 switches the driver watcher off" .\bin\test_encoder_room.exe @("0") "ALL OK"
 Remove-Item Env:ARC_GPU_WAIT_S
 Unit "when a remembered --ctx auto row is used again" .\bin\test_ctx_row.exe @() "ALL OK"
+Unit "the expert types decode + GEMM takes, two-pass models unchanged (#122)" .\bin\test_expert_types.exe @() "ALL OK"
 Unit "the shared GEMM layer's GPU kinds by device ID (DG1, the 140T, Lunar Lake)" .\bin\test_gemm_kind.exe @() "ALL OK"
 Unit "the shared GEMM layer's per-kind defaults against the trait rules they replaced" .\bin\test_gemm_params.exe @() "ALL OK"
 Unit "the attention plan against the rules it replaced, and ARC_ATTN_PLAN's keys against their aliases" .\bin\test_attn_plan.exe @() "ALL OK"
@@ -283,7 +287,7 @@ if ($SkipGpu) { Skip "the spill list (each register spill named)" "-SkipGpu" }
 else {
   Unit "the spill list (each register spill named)" (Get-Command powershell).Source `
     @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_spill_budget.ps1", "-AllowNone") `
-    "spill_budget: \d+ model\(s\) checked, \d+ new or over"
+    "spill_budget: \d+ model\(s\) checked, \d+ new or over" "spill_budget: skipped: ([^\r\n]+)"
 }
 
 if ($SkipGpu) {

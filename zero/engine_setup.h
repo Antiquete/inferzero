@@ -430,16 +430,18 @@
       // (=0, opt-in, #186: the dense matrices' copies decoded just in time, their room for the expert cache; the
       //  server's prompt still in chunks with its checkpoints, w8_jit_chunked. Only where it was measured: standard
       //  MoE models with streamed experts on one GPU, the experts smaller than its memory. Elsewhere as without it)
-      if (wr && atoi(wr) == 0) {
+      // (ARC_H8_DENSE too, Inkling 2 included: H8 reads weights decoded just in time, engine_xe2.h h8p_gpu)
+      const bool h8d = !wr && h8p_gpu();
+      if ((wr && atoi(wr) == 0) || h8d) {
         const bool one_gpu = !tp_on() && opt.pp_size <= 1;
         if (hp.moe_std && opt.stream_experts && one_gpu && zrt::D().global_mem && !hp.gemma && !hp.ds41 &&
-            !hp.inkling && ex <= zrt::D().global_mem) {
+            (h8d || !hp.inkling) && ex <= zrt::D().global_mem) {
           w8_resident = false;
           w8_jit_chunked = true;
           return;
         }
         static std::once_flag said;
-        std::call_once(said, [] {
+        if (!h8d) std::call_once(said, [] {  // (h8d: h8p_wanted says it)
           LOG_WRN("ARC_W8_RESIDENT=0: off here (only MoE models with streamed experts on one GPU whose experts fit its "
                   "memory, not Gemma / DeepSeek-V4.1 / Inkling 2)\n");
         });
@@ -593,6 +595,11 @@
       if (attnfx16_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_fx16.cl");
       attnfx16_src_ = tile_src() + attnfx16_src_;
     }
+    if (which == "inkx" && inkx_src_.empty()) {  // (Inkling 2's prompt attention on XMX, xe2/engine_ink_x.h)
+      inkx_src_ = read_file(opt.kernel_dir + "/ink_attn_x.cl");
+      if (inkx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/ink_attn_x.cl");
+      inkx_src_ = tile_src() + inkx_src_;
+    }
     if (which == "attnx" && attnx_src_.empty()) {  // (attn_q8 on XMX: attn_x.cl in front of the ops parts, engine_xe2.h)
       const std::string ax = read_file(opt.kernel_dir + "/attn_x.cl");
       if (ax.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_x.cl");
@@ -603,6 +610,7 @@
                              : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
                              : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_
                              : which == "attnfx16" ? attnfx16_src_ : which == "vitx" ? vitx_src_
+                             : which == "inkx" ? inkx_src_
                              : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
                              : which == "mxw8" ? mxw8_src_ : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
                              : ops_.for_kernel(name);
@@ -654,7 +662,8 @@
   // (xe2_gemm_grf / moe_grf / cg: zero/xe2/engine_xe2.h, the defaults on GPUs without XMX)
   // tm: tokens per sub-group (0: gemm_tm()); g128: 1 the default register file, 0 256 registers, -1 xe2_gemm_grf()
   // (the 140T preset, zero/xe2/engine_xe2.h p140_, picks both per GEMM)
-  cl_kernel gemm_kernel(int qtype, bool act32, int xmx = -1, int cg = 1, int tm = 0, int g128 = -1) {
+  cl_kernel gemm_kernel(int qtype, bool act32, int xmx = -1, int cg = 1, int tm = 0, int g128 = -1,
+                        const char* more = "") {  // (more: options in front of the kernel's own)
     const int tmv = tm ? tm : gemm_tm();
     std::string grf = g128 < 0 ? xe2_gemm_grf() : g128 ? std::string() : std::string("-cl-intel-256-GRF-per-thread ");
     // (the 16-lane XMX form at the default 128 where it spills there: 256, xmx_fits128 in zero/gemm/layer.h.
@@ -689,7 +698,7 @@
     //  -DACT32) pp4096 A B B A (TP 16 / 8 / 8 / 16) 111.5 / 137.6 / 127.0 / 109.4 tok/s, gate + up + down 23.7 / 17.8 /
     //  19.8 / 23.9 s. 2026-12-09)
     const bool tp8 = cl_.sg8 && qtype == 101 && !act32 && tmv == 16 && !(xmx < 0 ? xmx_ : xmx != 0);
-    return kernel("gemm", grf + "-DQTYPE=" + std::to_string(qtype) + (act32 ? " -DACT32" : "") +
+    return kernel("gemm", grf + more + "-DQTYPE=" + std::to_string(qtype) + (act32 ? " -DACT32" : "") +
                               (tmv != 16 ? " -DTM=" + std::to_string(tmv) : std::string()) +
                               (tp8 ? " -DTP=8" : "") +
                               (tp_keep ? " -DW8M_TP_KEEP" : "") + xe2_cg_defs(cg) + gemm_extra() +

@@ -196,6 +196,9 @@
         }
       } else if (moe_gemm_pad_on() && getenv("ARC_MOE_GEMM_PAD") && !opt.dry) {  // (asked for by name: say why not)
         zlog::eprintf("inferzero: ARC_MOE_GEMM_PAD=1: this model's expert types do not take decode + GEMM; per tile as before\n");
+      } else if (!opt.dry) {
+        const std::string line = moe_per_tile_line();
+        if (!line.empty() && first_for_device(("moe_per_tile " + line).c_str())) zlog::eprintf("%s", line.c_str());
       }
     }
     if (hp.n_ple) {

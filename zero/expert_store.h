@@ -516,8 +516,9 @@ struct ExpertStore {
   // next (read() with keep = false then fills these and takes no others). Which records enter the tier then depends
   // only on the order of the calls, not on two threads' timing near the cap: ARC_XCPU, whose choice of experts
   // follows the tier, gives the same results run to run (2026-11-21). A record not read leaves its slot pending.
+  // (nothing in complement mode: its records come from comp_new alone, at tier_bytes, the size give_back frees)
   void reserve(int l, const std::vector<int>& es) {
-    if (!ram_rec_ || l < 0 || (size_t)l >= layers.size()) return;
+    if (!ram_rec_ || comp_ || l < 0 || (size_t)l >= layers.size()) return;
     for (int e : es) {
       if (e < 0 || e >= n_expert) continue;
       const size_t key = (size_t)l * n_expert + e;
@@ -612,6 +613,53 @@ struct ExpertStore {
     give_back(layers[l].rec, p);
     return false;
   }
+  // Complement mode's fill at load (ARC_XTIER_FILL, #133): the experts `keys` (layer * n_expert + expert, the ones
+  // worth most first) read into records of their own, `batch` at a time, until one gets no record (the tier is full) or
+  // room(bytes) says no before a batch; bytes: the pinned memory the batch may allocate, 0 where the tier's pieces hold
+  // it already. got: the experts read, in keys' order, not yet published. A read that throws: its batch's records free
+  // again, got keeps the batches before
+  // (refused: full because the driver, or Windows' limit, gave no more pinned memory)
+  struct TierFill { uint64_t bytes = 0; bool full = false, no_room = false, refused = false; };
+  template <class Read, class Room>
+  TierFill comp_fill(const std::vector<int>& keys, size_t batch, Read read_to, Room room,
+                     std::vector<std::pair<int, char*>>& got) {
+    TierFill F;
+    for (size_t b0 = 0; b0 < keys.size() && !F.full && !F.no_room; b0 += batch) {
+      const size_t b1 = std::min(keys.size(), b0 + batch);
+      uint64_t need = 0;
+      for (size_t i = b0; i < b1; ++i) need += tier_bytes(layers[keys[i] / n_expert].rec);
+      if (!room(comp_piece_for(need))) { F.no_room = true; break; }
+      std::vector<Req> reqs;
+      for (size_t i = b0; i < b1 && !F.full; ++i) {
+        const int l = keys[i] / n_expert, e = keys[i] % n_expert;
+        if (char* p = comp_new(layers[l].rec)) reqs.push_back({l, e, p});
+        else F.full = true;
+      }
+      if (reqs.empty()) break;
+      const size_t g0 = got.size();
+      for (const Req& r : reqs) got.push_back({r.layer * n_expert + r.expert, (char*)r.dst});
+      // (in file order: the SSD reads neighbours together)
+      std::sort(reqs.begin(), reqs.end(), [](const Req& a, const Req& b) {
+        return a.layer != b.layer ? a.layer < b.layer : a.expert < b.expert;
+      });
+      try {
+        read_to(reqs);
+      } catch (...) {
+        for (size_t i = g0; i < got.size(); ++i) give_back(layers[got[i].first / n_expert].rec, got[i].second);
+        got.resize(g0);
+        throw;
+      }
+      for (const Req& r : reqs) F.bytes += layers[r.layer].rec;
+    }
+    std::lock_guard<std::mutex> g(ram_mu_);
+    F.refused = F.full && ram_refused_;
+    return F;
+  }
+  // (what `bytes` more of records may allocate: 0 where the pieces made so far hold them, else a new piece's size)
+  uint64_t comp_piece_for(uint64_t bytes) const {
+    std::lock_guard<std::mutex> g(ram_mu_);
+    return bytes <= ram_left_ ? 0 : std::max<uint64_t>(bytes, 1ull << 30);
+  }
   std::atomic<uint64_t> comp_demoted{0}, comp_lost{0}, comp_reused{0}, comp_evicted{0}, comp_scan{0};
   // (issue #133: the most tier bytes at once in records copied into but not yet published, or freed but not yet
   //  given back (ensure's chain until its copies ran, a deep prefetch's demotions until join): room not in the tier)
@@ -623,7 +671,8 @@ struct ExpertStore {
   // src (out): where the record is now, for the GPU copy: dst, or its place in the RAM tier (to_dst: always dst)
   struct Req { int layer, expert; void* dst; const void* src = nullptr; };
   // keep: records read from the SSD may enter the tier (false: the expert cache's fill at load, ARC_XRAM_FILL=0, so
-  // the tier holds what the GPU's cache does not; tier hits are still taken)
+  // the tier holds what the GPU's cache does not; tier hits are still taken). In complement mode never,
+  // whatever keep says
   void read(std::vector<Req>& reqs, int set = 0, bool to_dst = false, bool keep = true) {
     Slot* slots = slots_ + (set ? kQD : 0);
     if (!ram_rec_) {
@@ -650,7 +699,7 @@ struct ExpertStore {
       // (a record reserve() set aside for this read: read into it and published below)
       char* home = nullptr;
       if (m == kPending && ram_resv_[key]) home = ram_resv_[key], ram_resv_[key] = nullptr;
-      else if (!m && keep) home = ram_take(slot, layers[r.layer].rec);
+      else if (!m && keep && !comp_) home = ram_take(slot, layers[r.layer].rec);
       todo.push_back({r.layer, r.expert, home ? home : r.dst});
       at.push_back(i);
     }
@@ -692,7 +741,10 @@ struct ExpertStore {
     if (ram_left_ < rec) {  // (pieces of 1 GiB)
       const size_t piece = std::max<size_t>(rec, 1ull << 30);
       char* p = ram_alloc ? ram_alloc(piece) : nullptr;
-      if (!p) { ram_cap_ = ram_used_; return nullptr; }  // (no more pinned memory: the tier stays as it is)
+      if (!p) {  // (no more pinned memory: the tier stays as it is)
+        ram_cap_ = ram_used_, ram_refused_ = true;
+        return nullptr;
+      }
       // (complement mode: the last piece's end too short for this record is free space for a smaller one)
       if (comp_ && ram_left_) comp_free_.put(ram_next_, ram_left_), ram_used_ += ram_left_;
       ram_pieces_.push_back(p);
@@ -712,6 +764,7 @@ struct ExpertStore {
   std::vector<char*> ram_resv_;
   size_t ram_n_ = 0;
   uint64_t ram_cap_ = 0, ram_used_ = 0, ram_left_ = 0;
+  bool ram_refused_ = false;  // (a piece of pinned memory was refused: the tier ends short of its size)
   char* ram_next_ = nullptr;
   std::vector<char*> ram_pieces_;
   mutable std::mutex ram_mu_;

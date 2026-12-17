@@ -75,6 +75,14 @@ void w8_form(const char* name, const GpuWeight& w, cl_mem& wq, cl_mem& wh) {
   }
 }
 
+// ARC_HC_DOWN_GRF=128 (2026-12-18, opt-in): the HC mixers' down product of a prompt chunk (hc_down, K 8,192) on the
+// DP4a tile with 128 registers a thread, so twice the threads, the other products staying at 256. A 140T with
+// ARC_GRF=gemm=128 (#127): hc_down 747.5 -> 613.5 ms of a 4,096-token prompt, every other product much slower. The same
+// sums: bit for bit. -DKEEP_GRF128: the build stays at 128 where it spills too (zrt::grf128_asked)
+static bool hc_down_grf128() {
+  static const bool on = getenv("ARC_HC_DOWN_GRF") && atoi(getenv("ARC_HC_DOWN_GRF")) == 128;
+  return on;
+}
 // a prompt chunk's GEMM on the weight's W8 form (gemm.cl, gemm_x8.cl; gemm_x16.cl where x16_ takes it), the form
 // decoded into the role's staging buffers unless resident
 // (t: the plan's values, plan_tile in zero/gemm/layer.h)
@@ -89,7 +97,10 @@ void mm_tile(const char* name, const GpuWeight& w, const gemm::TileParams& t, in
     if (x16_matmul(name, w, wq, wh, Mp, C, ldc, c_off, a, act32)) return;
   }
   const int cg = t.cg, tm = t.tm;
-  cl_kernel k = t.form == 1 ? gemm_kernel(w.gemm_qtype, act32, 1, 2, 32, p140_g128(w.gemm_qtype))
+  const bool f0 = t.form == 0;
+  const bool dn128 = hc_down_grf128() && !strcmp(name, "hc_down") && t.form != 1 && !gemm_on_xmx(w.gemm_qtype, t.form);
+  cl_kernel k = dn128 ? gemm_kernel(w.gemm_qtype, act32, 0, f0 ? 1 : cg, f0 ? 16 : 0, 1, "-DKEEP_GRF128 ")
+                : t.form == 1 ? gemm_kernel(w.gemm_qtype, act32, 1, 2, 32, p140_g128(w.gemm_qtype))
                 : t.form == 0 ? gemm_kernel(w.gemm_qtype, act32, 0, 1, 16, 0) : gemm_kernel(w.gemm_qtype, act32, -1, cg);
   int M = Mp, N = w.N, K = w.K;
   // (the grid covers whole 16-column groups and tm-token tiles: other shapes would leave rows or columns out)

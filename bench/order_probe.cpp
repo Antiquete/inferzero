@@ -2,12 +2,19 @@
 // each on a row of its own, nothing shared, appended to the in-order immediate list (as the engine does), to a list
 // without the in-order flag, each launch waiting on the previous one's event (both lists), to that list with a
 // barrier every 1, 2, 3 or 8 launches, and as one launch of N
-// work-groups (the ceiling). The same work each way; the best of 5.
-//   bin/order_probe [N=2000] [work-groups a launch=1]    (ZE_AFFINITY_MASK picks the GPU)
+// work-groups (the ceiling). The same work each way; the best of 5. Then the same inside recorded lists, with a check
+// of the order and a last line that says what it means for this card (order_probe_lists.h).
+//   Windows:  .\bin\order_probe.exe [N=2000] [work-groups a launch=1]
+//   Linux:    bin/order_probe [N=2000] [work-groups a launch=1]
+// (ZE_AFFINITY_MASK=N picks the GPU; a 2,000-launch run needs no model and no file)
 #include "../src/clrt.h"
 #include "../zero/ze_min.h"
+#include <algorithm>
 #include <chrono>
+#include <string>
+#include <utility>
 #include <vector>
+#include "order_probe_lists.h"
 
 static const char* kSrc = R"CLC(
 __kernel void normk(__global const float* x, __global float* out, int E) {
@@ -26,6 +33,12 @@ __kernel void normk(__global const float* x, __global float* out, int E) {
   for (int i = l; i < E; i += 256) q += fabs(out[(size_t)t * E + i]);
   red[l] = q;
 }
+__kernel void mixk(__global const uint* src, __global uint* dst, uint add, int reps) {
+  const int i = get_global_id(0);
+  uint v = src[i];
+  for (int r = 0; r < reps; ++r) v = v * 3 + add;
+  dst[i] = v;
+}
 )CLC";
 
 int main(int argc, char** argv) {
@@ -40,16 +53,29 @@ int main(int argc, char** argv) {
   clGetProgramInfo(prog, CL_PROGRAM_BINARIES, sizeof(bp), &bp, nullptr);
   if (!ze_load()) return 1;
   ZE_CHECK(zeInit(1));
-  uint32_t nd = 1;
-  ze_driver_handle_t drv;
-  ZE_CHECK(zeDriverGet(&nd, &drv));
-  uint32_t ndev = 8;
-  ze_device_handle_t devs[8];
-  ZE_CHECK(zeDeviceGet(drv, &ndev, devs));
-  ze_device_handle_t dev = devs[0];
+  // (the GPU the kernels were compiled for: OpenCL and Level Zero can list an iGPU and a card in another order)
+  cl_uint want = 0;
+  clGetDeviceInfo(cl.device, 0x4251 /* CL_DEVICE_ID_INTEL */, sizeof want, &want, nullptr);
+  uint32_t nd = 8;
+  ze_driver_handle_t drvs[8], drv = nullptr;
+  ZE_CHECK(zeDriverGet(&nd, drvs));
+  ze_device_handle_t dev = nullptr;
   ze_device_properties_t dp{};
-  dp.stype = ZE_STYPE_DEVICE_PROPERTIES;
-  ZE_CHECK(zeDeviceGetProperties(dev, &dp));
+  for (uint32_t d = 0; d < nd && !dev; ++d) {
+    uint32_t ndev = 16;
+    ze_device_handle_t devs[16];
+    if (zeDeviceGet(drvs[d], &ndev, devs) != ZE_RESULT_SUCCESS) continue;
+    for (uint32_t i = 0; i < ndev && !dev; ++i) {
+      dp = {};
+      dp.stype = ZE_STYPE_DEVICE_PROPERTIES;
+      ZE_CHECK(zeDeviceGetProperties(devs[i], &dp));
+      if (dp.deviceId == want) drv = drvs[d], dev = devs[i];
+    }
+  }
+  if (!dev) {
+    printf("order_probe: Level Zero does not show the GPU that OpenCL uses (%s)\n", cl.device_id.c_str());
+    return 1;
+  }
   printf("%s, N %d launches of %d work-group(s), E %d\n", dp.name, N, W, E);
   ze_context_handle_t ctx;
   ze_context_desc_t cd{ZE_STYPE_CONTEXT_DESC, nullptr, 0};
@@ -61,6 +87,10 @@ int main(int argc, char** argv) {
   ze_kernel_handle_t k;
   ZE_CHECK(zeKernelCreate(mod, &kd, &k));
   ZE_CHECK(zeKernelSetGroupSize(k, 256, 1, 1));
+  ze_kernel_desc_t kd2{ZE_STYPE_KERNEL_DESC, nullptr, 0, "mixk"};
+  ze_kernel_handle_t k2;
+  ZE_CHECK(zeKernelCreate(mod, &kd2, &k2));
+  ZE_CHECK(zeKernelSetGroupSize(k2, 256, 1, 1));
   ze_device_mem_alloc_desc_t dd{ZE_STYPE_DEVICE_MEM_ALLOC_DESC, nullptr, 0, 0};
   const size_t rows = (size_t)N * W, bytes = rows * E * 4;
   void *x = nullptr, *o = nullptr;
@@ -140,5 +170,5 @@ int main(int argc, char** argv) {
     const double d = run(0, false, bar);
     printf("no in-order flag, a barrier every %d: %9.0f us  %6.2f us a launch\n", bar, d, d / N);
   }
-  return 0;
+  return lists_part(drv, ctx, dev, k, k2, E) ? 0 : 1;
 }

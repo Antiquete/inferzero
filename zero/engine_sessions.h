@@ -495,6 +495,9 @@
   // (DeltaNet with fewer launches, bit-identical, ARC_GDN_FUSE=0 off: gdn_conv storing the conv history for one
   //  token, gdn_recur computing the gates; not in verification passes, whose replay needs the separate results)
   cl_kernel k_gdn_conv1_ = nullptr, k_gdn_recur_g_ = nullptr;
+  // (ARC_GDN_SPEC_FUSE=1, 2026-12-17, opt-in, off by default: conv_state_update -DCONV_SAVE / -DCONV_SRC,
+  //  zero/engine_qwen.h / engine_drafters.h)
+  cl_kernel k_conv_upd_save_ = nullptr, k_conv_upd_src_ = nullptr;
   // (ARC_GDN_NORM_EPI=1, opt-in: gated_norm_quant in one token's gdn_recur, -DGNORM_EPI, built at its first use;
   //  gnorm_cnt_ a count per 256 values of the output, back at 0 after every launch)
   cl_kernel k_gdn_recur_n_ = nullptr;

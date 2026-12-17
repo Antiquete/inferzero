@@ -285,7 +285,7 @@ static std::string plan_params_text(const gemm::Plan& p) {
       else snprintf(b, sizeof b, "vit_gemm_f16 rows %d", p.f16.rows);
       return b;
     case gemm::Route::VitAttn:
-      if (p.vit_attn.lanes) snprintf(b, sizeof b, "vit_attn_x lanes %d", p.vit_attn.lanes);
+      if (p.vit_attn.lanes) snprintf(b, sizeof b, "vit_attn_x lanes %d grf %d", p.vit_attn.lanes, p.vit_attn.grf);
       else snprintf(b, sizeof b, "vit_attn_rows");
       return b;
     case gemm::Route::ExpertSmall:  // (a planned expert route: plan_experts' values; ExpertCpu has none)

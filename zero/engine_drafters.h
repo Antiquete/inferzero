@@ -974,13 +974,27 @@
           // the states after token `accepted`: the same recurrence over the pass's first accepted + 1 tokens, from the
           // states before it (same kernel, same inputs: the values the pass computed there)
           const int C = hp.conv_dim(), nk = hp.ssm_nk, nv = hp.ssm_nv, rows = accepted + 1;
-          set_args(k_gdn_recur_, 0, L.xin, C, L.abin, nk, nv, L.S, rows, o_, L.S_next);
+          // (ARC_GDN_SPEC_FUSE=1: the pass left the raw [alpha | beta] rows in L.abin and the history before it in
+          //  L.conv_pre, so the replay makes the gates itself (-DFUSE_GATES) and the rebuild reads that history
+          //  (-DCONV_SRC) instead of the copy back)
+          const bool sf = gdn_spec_fuse_on();
+          cl_kernel kr = sf && gdn_fuse_ ? k_gdn_recur_g_ : k_gdn_recur_;
+          set_args(kr, 0, L.xin, C, L.abin, nk, nv, L.S, rows, o_, L.S_next);
+          if (sf && gdn_fuse_) set_args(kr, 9, L.dt_bias, L.ssm_a);
           size_t g1 = (size_t)nv * 128, l1 = 64;
-          run("gdn_recur", k_gdn_recur_, 1, &g1, &l1);
-          CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_pre, L.conv_state, 0, 0, (size_t)3 * C * 4, 0, nullptr, nullptr));
-          size_t g2 = ((size_t)C + 255) / 256 * 256, l2 = 256;
-          set_args(k_conv_upd_, 0, L.qkvin, L.conv_state, C, rows);
-          run("conv_state_update", k_conv_upd_, 1, &g2, &l2);
+          run("gdn_recur", kr, 1, &g1, &l1);
+          if (sf) {
+            if (!k_conv_upd_src_) k_conv_upd_src_ = kernel("ops", "-DCONV_SRC", "conv_state_update");
+            size_t g2 = ((size_t)C + 255) / 256 * 256, l2 = 256;
+            set_args(k_conv_upd_src_, 0, L.qkvin, L.conv_state, C, rows, L.conv_pre);
+            run("conv_state_update", k_conv_upd_src_, 1, &g2, &l2);
+          } else {
+            CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_pre, L.conv_state, 0, 0, (size_t)3 * C * 4, 0, nullptr,
+                                         nullptr));
+            size_t g2 = ((size_t)C + 255) / 256 * 256, l2 = 256;
+            set_args(k_conv_upd_, 0, L.qkvin, L.conv_state, C, rows);
+            run("conv_state_update", k_conv_upd_, 1, &g2, &l2);
+          }
         }
         std::swap(L.S, L.S_next);
       }
