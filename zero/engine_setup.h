@@ -430,16 +430,18 @@
       // (=0, opt-in, #186: the dense matrices' copies decoded just in time, their room for the expert cache; the
       //  server's prompt still in chunks with its checkpoints, w8_jit_chunked. Only where it was measured: standard
       //  MoE models with streamed experts on one GPU, the experts smaller than its memory. Elsewhere as without it)
-      if (wr && atoi(wr) == 0) {
+      // (ARC_H8_DENSE too, Inkling 2 included: H8 reads weights decoded just in time, engine_xe2.h h8p_gpu)
+      const bool h8d = !wr && h8p_gpu();
+      if ((wr && atoi(wr) == 0) || h8d) {
         const bool one_gpu = !tp_on() && opt.pp_size <= 1;
         if (hp.moe_std && opt.stream_experts && one_gpu && zrt::D().global_mem && !hp.gemma && !hp.ds41 &&
-            !hp.inkling && ex <= zrt::D().global_mem) {
+            (h8d || !hp.inkling) && ex <= zrt::D().global_mem) {
           w8_resident = false;
           w8_jit_chunked = true;
           return;
         }
         static std::once_flag said;
-        std::call_once(said, [] {
+        if (!h8d) std::call_once(said, [] {  // (h8d: h8p_wanted says it)
           LOG_WRN("ARC_W8_RESIDENT=0: off here (only MoE models with streamed experts on one GPU whose experts fit its "
                   "memory, not Gemma / DeepSeek-V4.1 / Inkling 2)\n");
         });

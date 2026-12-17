@@ -160,15 +160,25 @@
   // model or resident weights. xw_init checks the tile bit for bit against gemm.cl on DP4a; a failure turns this off.
   // ARC_H8_DENSE=2: also on an 8-lane GPU without XMX, the DPAS emulated (tests)
   bool h8p_ = false;
-  bool h8p_wanted() const {
+  static int h8p_env() {
     static const int e = getenv("ARC_H8_DENSE") ? atoi(getenv("ARC_H8_DENSE")) : 0;
+    return e;
+  }
+  // (what plan_weights asks, before the rest is set up: this model and GPU take the switch, so the dense weights are
+  //  planned just in time, without their W8 copies)
+  bool h8p_gpu() const {
+    return h8p_env() > 0 && (hp.inkling || (hp.hc && !fn_precise())) && cl_.sg8 && (cl_.xmx || h8p_env() == 2) &&
+           opt.tp_size <= 1 && !getenv("ARC_H8") && h8_row();
+  }
+  bool h8p_wanted() const {
+    const int e = h8p_env();
     if (e <= 0) return false;
     const char* no = !hp.hc && !hp.inkling                  ? "for Qwen4 / Flash Next and Inkling 2 only"
                      : !cl_.sg8 || !(cl_.xmx || e == 2)     ? "for GPUs with 8-lane XMX only (Alchemist, the Arc 140T)"
                      : q2mm_                                ? "not for the precise mode (two int8 passes)"
                      : getenv("ARC_H8") || !h8_row()        ? "not with ARC_H8 or ARC_H8_SB set"
                      : opt.tp_size > 1                      ? "not for a split model"
-                     : w8_resident                          ? "not with resident weights (--budget 0 drops them)"
+                     : w8_resident                          ? "not with resident weights (ARC_W8_RESIDENT=1)"
                                                             : nullptr;
     if (no && !opt.dry && first_for_device("h8p_no")) LOG_INF("inferzero: ARC_H8_DENSE not used: %s\n", no);
     return !no;
