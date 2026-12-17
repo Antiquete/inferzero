@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Layer splits carry unused automatic RAM tier room forward to later stages and log each stage's share** (#219).
+
 ## 2026-12-17: released as 2026.12.17.01
 
 - **`runz --bench-pp N` can measure on a real text**: with `--text-file` or `--tokens-file` it takes the text's first N
