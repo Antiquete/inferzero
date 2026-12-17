@@ -13,6 +13,9 @@
   of a prompt, but the setting they had changed every product and made the whole prompt slower. The answers stay the same.
 - **`ARC_LAUNCH_STATS=2` with `runz` also prints a token's dependent steps**: the longest chain of launches that wait
   for each other's results, beside the number of launches. Nothing changes without it.
+- **`order_probe` is in both packages and tests recorded lists too**: whether small launches that do not depend on each
+  other may run side by side inside them, and whether that is faster on the card. Its last line says so. No model
+  needed.
 - **Faster prompts for mixture-of-experts files with Q8_0, Q4_0, IQ4_NL or Q5_0 experts, a switch to measure:
   `ARC_MOE_GEMM_Q8=1`** (off by default; #122). One layer with such experts sends the whole model's long prompts through
   the slow per-tile kernels today. With the switch each layer takes a fast path.
