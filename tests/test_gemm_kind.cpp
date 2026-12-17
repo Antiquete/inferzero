@@ -71,9 +71,9 @@ int main() {
           !d(K::XeLPGPlus, 1024).gdn_ahead && !d(K::XeLP, 0).gdn_ahead && !d(K::XeHPC, 0).gdn_ahead);
   bool others = false;
   for (int k = 0; k < (int)K::Count; ++k)
-    if ((K)k != K::Xe2HPG) others = others || d((K)k, 0).vit_xmx || d((K)k, 0).vit_attn_xmx;
-  def("the encoders' XMX forms: both on the B-series, no other kind",
-      d(K::Xe2HPG, 1024).vit_xmx && d(K::Xe2HPG, 1280).vit_attn_xmx && d(K::Xe2HPG, 2048).vit_attn_xmx && !others);
+    if ((K)k != K::Xe2HPG) others = others || d((K)k, 0).vit_xmx;
+  def("the encoders' XMX forms: the products on the B-series alone, the attention on no kind yet",
+      d(K::Xe2HPG, 1024).vit_xmx && d(K::Xe2HPG, 2048).vit_xmx && !d(K::Xe2HPG, 1280).vit_attn_xmx && !others);
   {  // (switch, --compare's choice, the kind's default, an encoder it holds for, DPAS offered)
     const auto m = gemm::encoder_xmx_mode;
     def("an encoder's XMX form: the kind's default for the encoders it was measured with, with DPAS only",

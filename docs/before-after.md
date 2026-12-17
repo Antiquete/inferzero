@@ -100,8 +100,9 @@ That property is what every speed change is held to:
     get there; of the files' types only Q2_K's requantized values could.
   - Memory: none in the engine. The copy for (c) would take the chunk's rows of one group of experts once more (about
     39 MiB for Qwen4 at 8,192 tokens). Not run yet: any card, so no time, and the real 2D read.
-- **2026-12-18, Qwen's image encoders on XMX by default on the B-series** (`KindEntry::vit_xmx` / `vit_attn_xmx`,
-  `zero/gemm/kind_defaults.h`; the forms are the 2026-12-16 rows below)
+- **2026-12-18, the products of Qwen's image encoders on XMX by default on the B-series** (`KindEntry::vit_xmx`,
+  `zero/gemm/kind_defaults.h`; the forms are the 2026-12-16 rows below). The attention stays a switch, `ARC_VIT_ATTN_XMX=1`,
+  until a B580 has run it to the end
   - A Pro B60, Linux, driver 26.40.40196.15, release 2026.12.18.01, Qwen4-35B-A3B GSQ-RCO IQ3_S with its BF16 projector,
     `bench/small-text.png` (1,200 x 900, 1,064 image tokens), `vision_testz --compare`, the answer's 262 tokens against
     the old form (Andr010-lang, #121):
@@ -109,14 +110,14 @@ That property is what every speed change is held to:
     | Encoder | ms | KL mean | KL max | same top token |
     |---|---:|---:|---:|---:|
     | before (again at the end) | 727 (756) | | | |
-    | products on XMX | 420 | 0.00042 | 0.095 | 262 / 262 |
+    | products on XMX, now the default | 420 | 0.00042 | 0.095 | 262 / 262 |
     | attention on XMX | 560 | 0.00013 | 0.015 | 262 / 262 |
-    | both, now the default | 260 | 0.00008 | 0.012 | 262 / 262 |
+    | both | 260 | 0.00008 | 0.012 | 262 / 262 |
 
   - A B580, the same picture and encoder: the products 626 -> 360 ms (#123). Its log ends in the attention's part,
     without an error line; why is asked there. The release before ran both forms on that card, the attention in 128
     registers then and 256 now.
-  - Dense Qwen models run the products in int8 already, so only the attention changes for them: not timed, no KL.
+  - Dense Qwen models run the products in int8 already, so nothing changes for them by default; the attention is not timed there, no KL.
   - Not Flash Next, which magnifies the encoder's rounding (2026-10-24: tiles of 8 keys alone gave KL 0.015); not Gemma
     4's or the audio encoders, which no card has compared. `=1` still turns them on there.
   - New: where the products' f16 copy of the rows (at most 9 MiB) finds no room, the encoder runs `vit_gemm_f16` and
