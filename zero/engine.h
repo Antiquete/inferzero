@@ -2683,6 +2683,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 #include "npu/engine_npu.h"  // (the NPU experiment: a share of the Qwen FFN's gate / up on the NPU, ARC_NPU=1)
 
 #include "xe2/engine_moe_xw.h"  // (the expert GEMMs on XMX from the raw rows, ARC_MOE_RG_XMX: the plan's X1)
+#include "xe2/engine_ink_x.h"  // (Inkling 2's prompt attention on XMX, ARC_ATTN_PLAN=tile=3)
 #include "engine_moe.h"  // (Mixture-of-experts FFN (qwen35moe, Flash Next, Gemma 4 26B))
 
   // Final norm of rows [r0, r0 + n) of x_ (per-32 layout, as the GEMVs expect; the f32 rows are also written to
