@@ -119,7 +119,8 @@ zero/       the engine: engine.h (the forward passes, dispatch) with its parts, 
             140T preset, attention on XMX, the f16 GEMM; engine_xw.h the wide-tile H8 GEMM; engine_moe_xw.h the MoE
             expert GEMM on XMX; engine_ink_x.h Inkling's prompt attention on XMX),
             mgpu/ (one model over several GPUs: engine_tp.h TpEngine and the sums,
-            engine_tp_shard.h what a shard holds, engine_tp_draft.h a split model's MTP draft step,
+            engine_tp_shard.h what a shard holds, tp_rules.h the split rules by block kind,
+            engine_tp_draft.h a split model's MTP draft step,
            tp_mirror.h the server's mirrored calls), cpu/ (the CPU's shares:
             engine_hostcpu.h one token's GEMV of a matrix kept in RAM, engine_xcpu.h the expert cache's misses,
             cpu_experts.h the dot products on an expert's GGUF blocks), mgpu_probe.cpp /

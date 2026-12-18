@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Several GPUs: the tensor split's rules as data** (`zero/mgpu/tp_rules.h`): how each block kind's weights
+  divide over the GPUs (DeltaNet by k-head, attention by kv-head, the FFN and the shared expert by columns) is a table
+  the split reads, no longer a list of tensor names in its code, and a block's partial outputs are summed into any
+  buffer (`tp_sum_into`). The first step of Inkling 2 on several GPUs. The same logits bit for bit on one GPU and on
+  every split.
+
 ## 2026-12-18: released as 2026.12.18.05
 
 - **Faster prompts on the B-series (B580, B570, Pro B50 / B60 / B65 / B70), three defaults from a Pro B70's runs:**
