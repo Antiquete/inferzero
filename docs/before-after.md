@@ -81,6 +81,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, the lean expert tile in the engine, opt-in: `ARC_MOE_LEAN=1`** (16-lane XMX: the B-series, Lunar Lake,
+  Panther Lake; `zero/gemm/strategies/expert.h` moe_lean_form, the start check in `zero/engine_setup.h`). The
+  `pp_kit moe` form a + b of 2026-12-18 below (gemm.cl `-DTILE_RD64 -DTILE_FSC`) for W8 layouts 100 and 101, a alone for
+  experts from Q2_K. Registers: 256 for the gate and a plain up, 128 for the down and Inkling's up
+  (`gemm::moe_lean_grf128`, from the B580's kit times).
+  - A B580, Windows, driver 32.0.101.9261, release 2026.12.18.02, `pp_kit moe`, ms, today's tile at its best register
+    count against a + b at its best (CNBFTSDE, #123): gate per 32 1.281 -> 0.914 (1.40x), down per 32 1.410 -> 1.181
+    (1.19x), gate per 16 1.735 -> 1.204 (1.44x), up with situ per 16 1.766 -> 1.559 (1.13x), down per 16 1.955 -> 1.271
+    (1.54x). Every form the same bits as DP4a. For both downs b + c at 128 registers was faster still (1.119 and 1.185);
+    not in the engine yet.
+  - Bits: the start check compares each lean form with DP4a (both layouts, the down's and gate / up's builds,
+    Inkling's situ); a difference keeps today's tile. Every form compiles for bmg-g21 with ocloc 26.40 (the situ form of
+    layout 100 at 128 registers spills, as the kit's did).
+  - The laptop (no 16-lane XMX) never takes it: switch on or off, the same logits. Not run on any card in the engine yet.
+  - Memory: none.
 - **2026-12-18, `ARC_H8_DENSE=1` on 16-lane XMX too, opt-in** (the B-series, Lunar Lake, Panther Lake;
   `zero/xe2/engine_xe2.h` h8p_xmx). Before, it was for Alchemist and the Arc 140T only. Qwen4's fast mode and Inkling 2,
   chunks of 512 tokens and more, on `gemm_xw`, the tile of the 27B's prompt.

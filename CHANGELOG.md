@@ -10,6 +10,14 @@
   `zero-server` and `zero-pi` points there; a release had none of it before). `make-package` checks that every file
   is in exactly one of the two. `setup -Tests` and `setup -Rebuild` without the kit stop with a line that says to
   unpack it.
+- **Faster expert step for Inkling 2 and Qwen4's fast mode on Arc B-series cards, a switch to measure:
+  `ARC_MOE_LEAN=1`** (off by default). The experts' prompt kernel does the same work with fewer instructions around its
+  XMX ones, and gives the same output bit for bit.
+  - On a B580, `pp_kit moe` timed it 1.13 to 1.54 times as fast on each kind of expert matrix (CNBFTSDE, #123).
+  - The engine checks it against today's kernel at start and keeps today's if they differ.
+  - No card has timed it on a whole prompt yet.
+
+## 2026-12-18: released as 2026.12.18.03
 
 - **Fixed: a first start that compiles kernels for longer than 10 minutes is no longer stopped** (#226, an A770 with
   Qwen4). `zero-server` and the Windows launcher gave up 10 minutes after the start. Now they give up only after 10
