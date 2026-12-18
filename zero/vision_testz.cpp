@@ -590,9 +590,9 @@ static int audio_main(Engine& eng, const char* mmproj, const std::string& clip) 
 static void check_pair(const GgufFile& model, const GgufFile& proj, bool audio) {
   const std::string arch = model.get_str("general.architecture", "");
   const std::string image = proj.get_str("clip.vision.projector_type", proj.get_str("clip.projector_type", ""));
-  const std::string sound = proj.get_str("clip.audio.projector_type", "");
+  const std::string sound = proj.get_str("clip.audio.projector_type", proj.get_str("clip.projector_type", ""));
   const bool gemma = arch == "gemma4", qwen = arch.rfind("qwen", 0) == 0;
-  if (audio ? gemma && (sound == "gemma4a" || sound == "gemma4ua")
+  if (audio ? (gemma && (sound == "gemma4a" || sound == "gemma4ua")) || (qwen && sound == "qwen3a")
             : (gemma && image == "gemma4v") || (qwen && VisionQwen3VL::usable(proj)) ||
                   VisionInkling2::usable(proj))  // (Inkling's encoder with any model that loads: inkling_main)
     return;
@@ -601,7 +601,7 @@ static void check_pair(const GgufFile& model, const GgufFile& proj, bool audio) 
                            arch + ") with a projector of type \"" + (have.empty() ? "none" : have) +
                            "\". It takes, for images: Gemma 4 with its gemma4v projector; Qwen3.5, 3.6, 3.8, Qwen4 and "
                            "Flash Next with their qwen3vl_merger one; an inkling2v one with any model; for audio: "
-                           "Gemma 4 with gemma4a or gemma4ua");
+                           "Gemma 4 with gemma4a or gemma4ua, Qwen3-ASR with qwen3a");
 }
 
 int main(int argc, char** argv) {
