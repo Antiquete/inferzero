@@ -6,7 +6,8 @@
   MoE experts through decode + GEMM without the separate `decode_w8` step: each work-group of the expert GEMM decodes
   its expert's 16 rows into local memory and multiplies from there, so the 8-bit copy is never written to and read
   back from memory. The logits are bit for bit the same. Off on every GPU: on the laptop's DP4a tiles it is slower
-  (Qwen4 fast, a 4K prompt: 278-290 tok/s against 437-463); the B-series cards, where it was written for, measure it.
+  (Qwen4 fast, a 4K prompt: 329 tok/s at its best, `ARC_MOE_W8I_WY=16`, against 465); the B-series cards, which it
+  was written for, measure it.
 
 - **Faster drafted generation on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification pass's dense
   products of 4,096 rows or fewer (Qwen4's `gemm_z`, its shared expert, `gemm_ssm_out`) now run 2 rows a sub-group

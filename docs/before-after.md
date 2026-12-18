@@ -90,11 +90,23 @@ That property is what every speed change is held to:
   5 125H, decode + GEMM forced (`ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`), logits of 16 tokens, =0 against =1: the same
   bits for Qwen4-35B-A3B UD-IQ4_XS fast and precise at 256-token chunks and on a 4,466-token prompt, and for
   Qwen3.6-35B-A3B UD-IQ4_XS (IQ3_S / IQ4_XS / Q6_K experts) at 256-token chunks; `gemm_check --stage experts` equal
-  on three routings. Speed, Qwen4 fast, the 4,466-token prompt, time to first token, no `--prof`:
+  on three routings; the same bits again with the local block reads (cl_intel_subgroup_local_block_io, the word a lane
+  form where a driver lacks it) at `ARC_MOE_W8I_WY` 4 / 8 / 16. Speed, Qwen4 fast, the 4,466-token prompt, time to
+  first token, no `--prof`; first with lane reads at WY 8, then with block reads:
 
   | `ARC_MOE_W8_INLINE` | 0 | 1 | 1 | 0 |
   |---|---|---|---|---|
-  | prompt tok/s | 437.0 | 278.0 | 289.7 | 463.1 |
+  | prompt tok/s, lane reads | 437.0 | 278.0 | 289.7 | 463.1 |
+
+  | Block reads: =, WY | 0 | 1, 4 | 1, 8 | 1, 16 | 1, 16 | 1, 8 | 1, 4 | 0 |
+  |---|---|---|---|---|---|---|---|---|
+  | prompt tok/s | 464.7 | 219.9 | 295.4 | 329.2 | 328.7 | 295.5 | 218.1 | 468.0 |
+
+  The block reads changed little; more sub-groups helped. Its likely limit: a work-group decodes its 16 rows with
+  only K / 256 x 16 work-items (one a row and superblock: 8 sub-groups' worth at K 2,048, 2 for the down projection's
+  K 512) while the rest wait at the barrier, and 37 KiB of local memory a group (the int8 words alone 32 KiB at K
+  2,048; splitting K would change the order of the sums). Precise mode at 256-token chunks, which decodes once a
+  pass: 140.0 against 57.1 tok/s.
 
   `decode_w8` was 28 % of the profiled prompt time there (fast), 9 % precise, 62 % at 256-token chunks on Qwen3.6:
   the share the tile takes over. Slower on the DP4a tile; the B-series to measure on their XMX tiles.

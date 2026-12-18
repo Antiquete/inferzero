@@ -184,11 +184,19 @@ inline uint sub32_bytes(uint q) { return ((q | 0x80808080u) - 0x20202020u) ^ 0x8
     defined(IQ3T) || (defined(SGN_MASKS) && QT == IQ3_S)
 #error "W8_INLINE: the expert tile (MOE_TILES) of layouts 100-103 and 8, W8I_NSB and W8I_WY; not WPF / TILE_2D / SITU"
 #endif
-// (the weights' reads: lane l takes word l + 16 i of a group of 16 i words, as intel_sub_group_block_read does)
+// (the weights' reads from local memory: block reads where the driver has cl_intel_subgroup_local_block_io, else lane l
+//  takes word l + 16 i of a group of 16 i words, the same words)
+#if defined(cl_intel_subgroup_local_block_io) && !defined(W8I_SCALAR)
+#define WRD(p) intel_sub_group_block_read(p)
+#define WRD2(p) intel_sub_group_block_read2(p)
+#define WRD4(p) intel_sub_group_block_read4(p)
+#define WRD8(p) intel_sub_group_block_read8(p)
+#else
 #define WRD(p) ((p)[get_sub_group_local_id()])
 #define WRD2(p) ((uint2)(WRD(p), WRD((p) + SG)))
 #define WRD4(p) ((uint4)(WRD(p), WRD((p) + SG), WRD((p) + 2 * SG), WRD((p) + 3 * SG)))
 #define WRD8(p) ((uint8)(WRD4(p), WRD4((p) + 4 * SG)))
+#endif
 #define WAS __local
 #else
 #define WRD(p) intel_sub_group_block_read(p)
@@ -452,8 +460,8 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
       lo[0] = r0.s0; lo[1] = r0.s1; lo[2] = r0.s2; lo[3] = r0.s3; lo[4] = r0.s4; lo[5] = r0.s5; lo[6] = r0.s6; lo[7] = r0.s7;
       hi[0] = r1.s0; hi[1] = r1.s1; hi[2] = r1.s2; hi[3] = r1.s3; hi[4] = r1.s4; hi[5] = r1.s5; hi[6] = r1.s6; hi[7] = r1.s7;
 #else
-      const uint8 raw = WRD8(dp);
-      const uint r[8] = {raw.s0, raw.s1, raw.s2, raw.s3, raw.s4, raw.s5, raw.s6, raw.s7};
+      const uint8 rw8 = WRD8(dp);
+      const uint r[8] = {rw8.s0, rw8.s1, rw8.s2, rw8.s3, rw8.s4, rw8.s5, rw8.s6, rw8.s7};
 #if QTYPE == Q5_K
       const uint2 hb = WRD2(dp + 8 * SG);
 #elif QTYPE == Q6_K
