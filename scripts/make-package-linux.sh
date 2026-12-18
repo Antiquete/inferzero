@@ -104,12 +104,16 @@ echo "$(find "$stage" -type f | wc -l) files in the main archive, $(wc -l < "dis
 tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$name.tar.gz" "$name"
 tar -C dist/kit --owner=0 --group=0 --numeric-owner -czf "dist/inferzero-$version-kit-linux-x64.tar.gz" "$name"
 # (older packages go, as make-package.ps1 does: the newest ARC_DIST_KEEP (default 3) folders and archives of this
-#  script's own name form stay; anything else in dist/ is left alone)
+#  script's own name form stay; anything else in dist/ is left alone; a form with nothing in dist/ is no error: the
+#  kit has no folder of its own there, and grep finding nothing ends the script under pipefail, as on CI since
+#  2026-12-18)
 keep="${ARC_DIST_KEEP:-3}"; [[ "$keep" =~ ^[0-9]+$ ]] || keep=3; [ "$keep" -ge 1 ] || keep=1
 for own in '^inferzero-[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]{2})?-[0-9a-f]{7,}(-dirty)?-linux-x64' \
            '^inferzero-[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]{2})?-[0-9a-f]{7,}(-dirty)?-kit-linux-x64'; do
-  (cd dist && ls -1dt -- */ 2>/dev/null | sed 's#/$##' | grep -E "$own\$" | tail -n +$((keep + 1)) | xargs -r rm -rf --)
-  (cd dist && ls -1t -- *.tar.gz 2>/dev/null | grep -E "$own\.tar\.gz\$" | tail -n +$((keep + 1)) | xargs -r rm -f --)
+  (cd dist && ls -1dt -- */ 2>/dev/null | sed 's#/$##' | { grep -E "$own\$" || true; } |
+    tail -n +$((keep + 1)) | xargs -r rm -rf --)
+  (cd dist && ls -1t -- *.tar.gz 2>/dev/null | { grep -E "$own\.tar\.gz\$" || true; } |
+    tail -n +$((keep + 1)) | xargs -r rm -f --)
 done
 echo "dist/$name.tar.gz ($(du -h "dist/$name.tar.gz" | cut -f1)): unpack it anywhere, then ./zero-launcher.sh"
 kit_tgz="dist/inferzero-$version-kit-linux-x64.tar.gz"
