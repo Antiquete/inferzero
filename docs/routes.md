@@ -165,6 +165,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops_inkling.cl` | `dsp_mix` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `dsp_qk` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `dsp_select` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
+| `ops_inkling.cl` | `dsp_score` | item 7 (Inkling) | the DSpark drafter on a tensor split: dsp_select's sum per candidate, on the GPU holding its row | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `dsp_topk` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `dsp_w1_gather` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `ink_add` | item 7 (Inkling) | Inkling's chain: mixes, norms, convs as prologue / epilogue, attention and controller as their own kernels or GEMMs | golden Inkling | old default |
