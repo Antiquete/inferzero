@@ -2,8 +2,9 @@
 // Qwen4's prompt on one B70, the encoders on XMX). Synthetic data; every form is checked before it is timed.
 //   gdn   the DeltaNet of a prompt chunk: gdn_recur (the engine's) against zero/kernels/gdn_ahead.cl, whose small
 //         products are made ahead in launches of their own. Both against the rule in double on the CPU
-//   moe   a layer's experts on 16-lane XMX: gemm.cl's tile (the engine's) against the same tile with fewer reads and
-//         multiplies around its DPAS, over the slot counts of a Qwen4 prompt chunk
+//   moe   a layer's experts on XMX: gemm.cl's tile (the engine's) against the same tile with fewer reads and
+//         multiplies around its DPAS and against work-group tiles sharing their operands, over the slot counts of a
+//         Qwen4 prompt chunk; with each form's share of the peak (8-lane XMX too: the DP4a tile, gemm_x8's, A8)
 //   ink   Inkling 2's experts in each weight form they take, with 128 and 256 registers, and what the up pass's
 //         activation (situ) costs, as it is and with native_exp
 //   attn  the fast mode's sparse attention (QSA): attn_q8 (the engine's) against its XMX sums and against attn_fx with
@@ -11,13 +12,13 @@
 //   iattn Inkling 2's prompt attention: ink_attn_pt (the engine's) against flash attention on f16 DPAS (8 lanes too)
 //         (zero/kernels/ink_attn_x.cl), its keys and values by 2D reads, packed, or always in L1 (a ceiling)
 //   vit   the image encoders' product and attention: the engine's kernels against the XMX ones (zero/kernels/vit_x.cl)
-//         with plain and packed operands. This part runs on 8-lane XMX too (Alchemist, the Arc 140T), and so do the
-//         DP4a forms of ink
+//         with plain and packed operands. This part runs on 8-lane XMX too (Alchemist, the Arc 140T), and so do moe
+//         and the DP4a forms of ink
 // usage: pp_kit [gdn|moe|ink|iattn|attn|vit|all]   from the repository's (or the package's) root: it reads
 // zero/kernels and bench
 // env: PK_T (tokens of the DeltaNet's chunk, 8192), PK_ITERS (timed passes, 12), PK_EMU=1 (no XMX: DPAS emulated, the
 //      check alone means anything), PK_SG16=1 (the kernels of a GPU without 8-lane sub-groups),
-//      PK_SG8=1 (with PK_EMU: vit, ink and iattn as on 8-lane XMX)
+//      PK_SG8=1 (with PK_EMU: vit, ink, iattn and moe as on 8-lane XMX), PK_PEAK=TOPS (moe's peak, measured)
 #include "../src/clrt.h"
 #include <algorithm>
 #include <cmath>
@@ -232,7 +233,8 @@ int main(int argc, char** argv) {
   // (DPAS at 16 lanes: the B-series and Xe3. Where 8-lane sub-groups exist, it takes those: other kernels)
   const bool xmx = strstr(ext, "cl_intel_subgroup_matrix_multiply_accumulate"), xmx16 = xmx && least >= 16;
   const bool emu = env("PK_EMU", 0) != 0;
-  if (!xmx16 && !emu && (!xmx || (what != "vit" && what != "ink" && what != "iattn" && what != "all"))) {
+  const bool sg8_part = what == "vit" || what == "ink" || what == "iattn" || what == "moe" || what == "all";
+  if (!xmx16 && !emu && (!xmx || !sg8_part)) {
     printf("this GPU has no %sXMX: nothing to measure here (PK_EMU=1: the checks alone)\n", xmx ? "16-lane " : "");
     return 0;
   }
@@ -240,7 +242,7 @@ int main(int argc, char** argv) {
   bool ok = true;
   const bool all = what == "all" && (xmx16 || emu);
   if (what == "gdn" || all) ok = gdn_part(cl, emu) && ok;
-  if (what == "moe" || all) ok = moe_part(cl, emu) && ok;
+  if (what == "moe" || what == "all") ok = moe_part(cl, emu, emu ? env("PK_SG8", 0) != 0 : !xmx16) && ok;
   if (what == "ink" || what == "all") ok = ink_part(cl, emu, emu ? env("PK_SG8", 0) != 0 : !xmx16) && ok;
   if (what == "iattn" || what == "all") ok = iattn_part(cl, emu, emu ? env("PK_SG8", 0) != 0 : !xmx16) && ok;
   if (what == "attn" || all) ok = attn_part(cl, emu) && ok;

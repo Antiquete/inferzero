@@ -1,5 +1,10 @@
 // bench/pp_kit.cpp's second part: a prompt chunk's experts on 16-lane XMX, gemm.cl's
-// tile (the engine's) against the same tile with fewer instructions around its DPAS. A part of that file.
+// tile (the engine's) against the same tile with fewer instructions around its DPAS, and against work-group tiles
+// whose sub-groups share their operands through local memory (bench/pp_kit_moe_wg.cl, 2026-12-18). A part of that
+// file. Each line has its share of the XMX peak (EUs x clock x 512 int8 operations, 256 on 8-lane XMX, or
+// PK_PEAK=TOPS) and the operand bytes the form's tiles fetch, by a model (each tile's activation rows and weight
+// columns once). On 8-lane XMX (Alchemist, the Arc 140T; or PK_EMU=1 PK_SG8=1): the DP4a tile (the engine's there),
+// gemm_x8.cl's tile (ARC_MOE_X8) and the work-group tile A8 (bench/pp_kit_moe_wg8.cl), gate and down.
 #pragma once
 
 // the slots of each expert in one layer of an 8,192-token chunk of Qwen4 35B-A3B (layer 25, the middle one of its 40 by
@@ -18,7 +23,7 @@ static const int kSlots[] = {
 };
 
 // (Wider tiles, 32 / 64 slots a weight read, were timed here until 2026-12-18: 2x / 4x the time on a Pro B60, #121)
-static bool moe_part(ClRt& cl, bool emu) {
+static bool moe_part(ClRt& cl, bool emu, bool sg8) {
   // one of the engine's groups of 64 experts: every 4th of the list, in a mixed order
   const int G = 64, F = 512, E = 2048, M = 8192;  // (gate / up 2,048 -> 512, down 512 -> 2,048)
   std::mt19937 rng(11);
@@ -35,6 +40,15 @@ static bool moe_part(ClRt& cl, bool emu) {
   const int MS = (slots + 15) / 16 * 16 + 16;
   tstart[G] = nt;
   tiles.insert(tiles.begin(), nt);  // (moe_scan's list: the count, then the tiles)
+  // (the work-group form A's tiles: 64 slots)
+  std::vector<int> tiles64, tstart64(G + 1, 0);
+  for (int e = 0; e < G; ++e) {
+    tstart64[e] = (int)(tiles64.size() / 3);
+    for (int i = 0; i < cnt[e]; i += 64) tiles64.insert(tiles64.end(), {e, off[e] + i, std::min(64, cnt[e] - i)});
+  }
+  const int nt64 = (int)(tiles64.size() / 3);
+  tstart64[G] = nt64;
+  tiles64.insert(tiles64.begin(), nt64);
   std::vector<int> rowmap(slots);
   for (int e = 0; e < G; ++e) {  // (an expert's tokens in order, spread over the chunk)
     std::vector<int> t(M);
@@ -77,6 +91,8 @@ static bool moe_part(ClRt& cl, bool emu) {
   cl_mem besc = cl.buffer(CL_MEM_READ_ONLY, esc.size() * 4, esc.data());
   cl_mem bt = cl.buffer(CL_MEM_READ_ONLY, tiles.size() * 4, tiles.data());
   cl_mem bts = cl.buffer(CL_MEM_READ_ONLY, tstart.size() * 4, tstart.data());
+  cl_mem bt64 = cl.buffer(CL_MEM_READ_ONLY, tiles64.size() * 4, tiles64.data());
+  cl_mem bts64 = cl.buffer(CL_MEM_READ_ONLY, tstart64.size() * 4, tstart64.data());
   cl_mem bnone = cl.buffer(CL_MEM_READ_WRITE, 64);
   cl_mem bsq = cl.buffer(CL_MEM_READ_WRITE, (size_t)MS * E), bss = cl.buffer(CL_MEM_READ_WRITE, (size_t)MS * E / 8);
   cl_mem bc = cl.buffer(CL_MEM_READ_WRITE, (size_t)slots * E * 4);
@@ -96,6 +112,50 @@ static bool moe_part(ClRt& cl, bool emu) {
                           (emu && !dp4a ? " -DTILE_EMU" : "");
     const std::string front = emu ? read_file("zero/kernels/gemm/tile.h.cl") : std::string();
     return cl.kernel(cl.build(front + read_file("zero/kernels/gemm.cl"), o), "gemm");
+  };
+  // (the work-group forms, bench/pp_kit_moe_wg.cl: A 4 x 2 sub-groups, 64 slots x 64 columns; B 1 x 8, 16 x 128;
+  //  and A's two measures, without loads and the DPAS alone)
+  struct Wg { const char* name; int wm, wn, cs; const char* extra; bool measure; };
+  const Wg wgs[] = {{"A: 64 x 64", 4, 2, 2, "", false}, {"B: 16 x 128", 1, 8, 1, "", false},
+                    {"A, no loads", 4, 2, 2, " -DWG_NOLOAD", true},
+                    {"A, DPAS only", 4, 2, 2, " -DWG_NOLOAD -DWG_NOPOST", true}};
+  // (8 lanes: A8, 4 x 4 sub-groups of 8 lanes, 64 slots x 64 columns, and its measures)
+  const Wg wgs8[] = {{"A8: 64 x 64", 4, 4, 1, "", false}, {"A8, no loads", 4, 4, 1, " -DWG_NOLOAD", true},
+                     {"A8, DPAS only", 4, 4, 1, " -DWG_NOLOAD -DWG_NOPOST", true}};
+  const std::string wg_src = sg8 ? read_file("bench/pp_kit_moe_wg8.cl")
+                                 : read_file("zero/kernels/gemm/tile.h.cl") + read_file("bench/pp_kit_moe_wg.cl");
+  auto wg_build = [&](int qt, const Wg& w, bool grf256) {
+    const std::string o = std::string(grf256 ? kBase : "-cl-std=CL3.0 -cl-mad-enable") + " -DQTYPE=" +
+                          std::to_string(qt) + " -DWM=" + std::to_string(w.wm) + " -DWN=" + std::to_string(w.wn) +
+                          " -DCS=" + std::to_string(w.cs) + w.extra + (emu ? (sg8 ? " -DX8_EMU" : " -DTILE_EMU") : "");
+    return cl.kernel(cl.build(wg_src, o), sg8 ? "moe_wg8" : "moe_wg");
+  };
+  auto wg_launch = [&](cl_kernel k, const Wg& w, Pass p, int d) {
+    const bool dn = p == Down, big = w.wm > 1;
+    const int N = dn ? E : F, K = dn ? F : E, nl = (sg8 ? 8 : 16) * w.wm * w.wn;
+    set_args(k, 0, bwq[d], bwh[d], baq[d], basc, bc, dn ? MS : M, N, K, N, 0, big ? bt64 : bt, big ? bts64 : bts, 0, G,
+             brow, dn ? 0 : 1, brs, dn ? 1 : 0);
+    const size_t gx = (size_t)N / (16 * w.wn * w.cs) * nl, gy = big ? nt64 : nt;
+    return Launch{"moe_wg", k, 2, {gx, gy}, {(size_t)nl, 1}};
+  };
+  // (the peak: EUs x clock x 512 int8 operations a clock, the B-series' XMX; PK_PEAK=TOPS for a measured one)
+  cl_uint eus = 0, mhz = 0;
+  clGetDeviceInfo(cl.device, 0x1002 /* CL_DEVICE_MAX_COMPUTE_UNITS */, sizeof eus, &eus, nullptr);
+  clGetDeviceInfo(cl.device, 0x100C /* CL_DEVICE_MAX_CLOCK_FREQUENCY */, sizeof mhz, &mhz, nullptr);
+  const int per_clk = sg8 ? 256 : 512;
+  const double peak = env("PK_PEAK", 0) > 0 ? (double)env("PK_PEAK", 0) : (double)eus * mhz * 1e6 * per_clk / 1e12;
+  // (the operand bytes a form's tiles fetch, by the model: per tile of ts slots and nc columns, ts K + nc K bytes)
+  auto bytes = [&](int ntiles, int ts, int nc, int N, int K) {
+    return (double)ntiles * (N / nc) * ((double)ts + nc) * K;
+  };
+  printf("\n  peak %s%.0f TOPS (%u EUs x %u MHz x %d%s); tiles of 16 slots %d, of 64 slots %d\n",
+         env("PK_PEAK", 0) > 0 ? "(PK_PEAK) " : "", peak, eus, mhz, per_clk, env("PK_PEAK", 0) > 0 ? ", not used" : "",
+         nt, nt64);
+  // (8 lanes: gemm_x8.cl's tile, ARC_MOE_X8's; the engine's default there is the DP4a tile)
+  auto x8_build = [&](int qt, bool grf256) {
+    const std::string o = std::string(grf256 ? kBase : "-cl-std=CL3.0 -cl-mad-enable") +
+                          " -DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qt) + (emu ? " -DX8_EMU" : "");
+    return cl.kernel(cl.build(read_file("zero/kernels/gemm_x8.cl"), o), "gemm_x8");
   };
   cl_program pc = cl.build(read_file("bench/pp_kit_moe.cl"), "-cl-std=CL3.0");
   cl_kernel krow = cl.kernel(pc, "moe_rows"), ksc = cl.kernel(pc, "moe_rows_sc");
@@ -162,12 +222,29 @@ static bool moe_part(ClRt& cl, bool emu) {
       if (p == UpSitu && qt == 101) continue;  // (the slowest pass, in the slower layout alone)
       printf("%s, int8 with a scale per %d (%s):\n", pass_name[p], qt == 101 ? 32 : 16,
              qt == 101 ? "IQ3_S, IQ4_XS" : "IQ2_S, IQ2_XS, IQ1_S, Q6_K, Q3_K, Q2_K");
-      cl_kernel k0 = build(qt, p, Today, true);
+      if (sg8 && p == UpSitu) continue;
       const std::vector<float> ref = output(build(qt, p, Today, true, true), p, Today, Plain);  // (on DP4a)
+      if (sg8) {  // (8 lanes: the DP4a tile, gemm_x8's, then the work-group forms below)
+        const int N = p == Down ? E : F, K = p == Down ? F : E;
+        const double gb = bytes(nt, 16, 16, N, K) / 1e9;
+        for (int x8 : {0, 1, 0})  // (the DP4a tile again at the end: the card's drift)
+          for (bool g256 : {false, true}) {
+            cl_kernel k = x8 ? x8_build(qt, g256) : build(qt, p, Today, g256, true);
+            const size_t bad = differ(output(k, p, Today, Plain), ref);
+            ok = ok && !bad;
+            const auto t = timed({launch(k, p, Today, Plain)});
+            const double tops = 2.0 * slots * F * E / t.first / 1e9;
+            printf("  %-12s %3d registers %7.3f ms  (best %.3f)  %5.1f TOPS %4.1f %%  %5.2f GB  spill %zu B  %s\n",
+                   x8 ? "gemm_x8" : "DP4a tile", g256 ? 256 : 128, t.first, t.second, tops, 100 * tops / peak, gb,
+                   cl.spill_bytes(k), bad ? "DIFFERENT" : "same bits");
+          }
+      }
+      cl_kernel k0 = sg8 ? nullptr : build(qt, p, Today, true);
       struct Row { Form f; bool g256; };
       std::vector<Row> rows = {{Today, true}, {Today, false}, {Fewer, true}, {Fewer, false}};
-      if (has2d && p != UpSitu) rows.insert(rows.end(), {{Rows2D, true}, {Rows2D, false}});
-      rows.push_back({Today, false});  // (again: the card's drift)
+      if (sg8) rows.clear();
+      if (!sg8 && has2d && p != UpSitu) rows.insert(rows.end(), {{Rows2D, true}, {Rows2D, false}});
+      if (!sg8) rows.push_back({Today, false});  // (again: the card's drift)
       for (const Row& r : rows) {
         cl_kernel k = build(qt, p, r.f, r.g256);
         const size_t bad = differ(output(k, p, r.f, Plain), ref);
@@ -180,13 +257,40 @@ static bool moe_part(ClRt& cl, bool emu) {
           xs.insert(xs.begin(), c.begin(), c.end());
         }
         const auto t = timed(xs);
-        printf("  %-12s %3d registers %7.3f ms  (best %.3f)  %5.1f TOPS  spill %zu B  %s", form_name[r.f],
-               r.g256 ? 256 : 128, t.first, t.second, 2.0 * slots * F * E / t.first / 1e9, cl.spill_bytes(k),
+        const double tops = 2.0 * slots * F * E / t.first / 1e9;
+        const double gb = bytes(nt, 16, 16, p == Down ? E : F, p == Down ? F : E) / 1e9;
+        printf("  %-12s %3d registers %7.3f ms  (best %.3f)  %5.1f TOPS %4.1f %%  %5.2f GB  spill %zu B  %s",
+               form_name[r.f], r.g256 ? 256 : 128, t.first, t.second, tops, 100 * tops / peak, gb, cl.spill_bytes(k),
                bad ? "DIFFERENT" : "same bits");
         if (copy_ms > 0.0) printf("  (the copy alone %.3f ms)", copy_ms);
         printf("\n");
       }
+      // the work-group forms (gate and down: the up pass's situ is not in them)
+      const std::vector<Wg> wl = sg8 ? std::vector<Wg>(std::begin(wgs8), std::end(wgs8))
+                                     : std::vector<Wg>(std::begin(wgs), std::end(wgs));
+      for (const Wg& w : wl) {
+        if (p == UpSitu) break;
+        for (bool g256 : {false, true}) {
+          cl_kernel k = wg_build(qt, w, g256);
+          const size_t cb = (size_t)slots * (p == Down ? E : F) * 4;
+          const float nan = NAN;
+          CL_CHECK(clEnqueueFillBuffer(cl.queue, bc, &nan, 4, 0, cb, 0, nullptr, nullptr));
+          clReleaseEvent(enqueue(cl, wg_launch(k, w, p, Plain)));
+          std::vector<float> out(cb / 4);
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bc, CL_TRUE, 0, cb, out.data(), 0, nullptr, nullptr));
+          const size_t bad = differ(out, ref);
+          ok = ok && (w.measure || !bad);
+          const auto t = timed({wg_launch(k, w, p, Plain)});
+          const double tops = 2.0 * slots * F * E / t.first / 1e9;
+          const int N = p == Down ? E : F, K = p == Down ? F : E;
+          const double gb = bytes(w.wm > 1 ? nt64 : nt, 16 * w.wm, 16 * w.wn * w.cs, N, K) / 1e9;
+          printf("  %-12s %3d registers %7.3f ms  (best %.3f)  %5.1f TOPS %4.1f %%  %5.2f GB  spill %zu B  %s\n",
+                 w.name, g256 ? 256 : 128, t.first, t.second, tops, 100 * tops / peak, gb, cl.spill_bytes(k),
+                 w.measure ? "(a measure)" : bad ? "DIFFERENT" : "same bits");
+        }
+      }
       // b's equality: layout 101 always; layout 100 while |16 values' sum x scale| <= 2^24 (gemm.cl, TILE_FSC)
+      if (sg8) continue;  // (the lean tile's own checks: 16 lanes)
       cl_kernel kb = build(qt, p, Fewer, true);
       for (int d : {BigScales, Worst}) {
         const std::vector<float> a = output(k0, p, Today, d), b = output(kb, p, Fewer, d);
@@ -201,6 +305,6 @@ static bool moe_part(ClRt& cl, bool emu) {
   if (!ok) printf("a form's results differ from the DP4a tile's: please report this\n");
   for (int d : {Plain, BigScales, Worst})
     for (cl_mem m : {bwq[d], bwh[d], baq[d]}) clReleaseMemObject(m);
-  for (cl_mem m : {basc, brow, brs, besc, bt, bts, bnone, bsq, bss, bc}) clReleaseMemObject(m);
+  for (cl_mem m : {basc, brow, brs, besc, bt, bts, bt64, bts64, bnone, bsq, bss, bc}) clReleaseMemObject(m);
   return ok;
 }
