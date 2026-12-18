@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026-12-18: released as 2026.12.18.06
+
 - **From the owners' runs of 2026.12.18.05:**
   - Alchemist (A770): Inkling 2's dense prompt products in H8 by default (`ARC_H8_DENSE`; +10.3 % on a GSQ IQ3_S
     file, #125), and its streamed experts without the deep prefetch of a prompt chunk's experts (as
