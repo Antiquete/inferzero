@@ -1449,7 +1449,7 @@
           if (pp_nr > 1) pd += " -DIAP_NR=" + std::to_string(pp_nr);
           if (attn_plan().ink_kb != 2) pd += " -DIAP_KB=" + std::to_string(attn_plan().ink_kb);
           if (attn_plan().ink_grf256) pd += " -cl-intel-256-GRF-per-thread";
-          if (attn_plan().ink_tile >= 2) pd += " -DIAT_PF";
+          if (attn_plan().ink_tile >= 2 && !attn_plan().ink_x8) pd += " -DIAT_PF";
           cl_kernel kp = ink_k(attn_plan().ink_tile > 0 ? "ink_attn_pt" : "ink_attn_pp", pd);
           const auto pp_run = [&](const char* name, int TN) {
             int tt = pp_tt;

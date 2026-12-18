@@ -81,6 +81,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
+  the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:
+  tile 3 needed 16-lane XMX; Alchemist ran `ink_attn_pt` (tile 1). After: tile 3 there runs `ink_attn_x8`, the keys
+  and values in local memory, 10 x 8 rows a work-group, 256 registers.
+  - Speed, from `pp_kit iattn` (skipzx-lab's A770, #125), the 1,024-key window: 9.17 -> 6.22 ms at 4K (1.47x),
+    135.8 -> 106.3 ms at 16K (1.28x). Whole prompts: the A770's A B B A to come; the default stays tile 1 until then.
+  - The start check against `ink_attn_pt` (the laptop, DPAS emulated as on 8 lanes, `ARC_ATTN_XEMU=8`): max
+    difference 2.5e-4 of the output range on the window's layers, 2.2e-4 on those that see every key (tolerance 5e-2).
+  - KL against f32, the laptop, Inkling-2-Mini-UD-IQ4_XS, one chunk of up to 4,096 tokens:
+
+    | Text | Positions | `tile=1` (today's on Alchemist) | `tile=3`, emulated as on 8 lanes |
+    |---|---|---|---|
+    | code | 512-1,535 | 0.00444 (max 0.160), top token 98.7 % | 0.00380 (max 0.112), 99.1 % |
+    | prose | 200-999 | 0.00450 (max 0.138), 98.4 % | 0.00474 (max 0.087), 98.3 % |
+
+    (Top token without the reference's near-ties, top-2 margin under 0.08.) The code text in chunks of 256: the same
+    16 greedy tokens as one chunk with either tile.
+  - The laptop's default path: the golden prompt's logits as before bit for bit.
+
 - **2026-12-18 (later), Inkling 2's DSpark on several GPUs** (`zero/engine_dspark.h` dsp_block_here and the split
   verification, `zero/engine_inkling.h` the taps in the layer split's hand-off, `zero/mgpu/engine_tp_draft.h`
   dsp_draft_split, `ops_inkling.cl` dsp_score). Before: `--dspark` refused with `--gpus`. After, the laptop's Core

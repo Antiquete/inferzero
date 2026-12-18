@@ -413,6 +413,11 @@
     static const bool e = getenv("ARC_ATTN_XEMU") && atoi(getenv("ARC_ATTN_XEMU")) != 0;
     return e;
   }
+  // (ARC_ATTN_XEMU=8: emulated as on 8-lane XMX, Inkling's prompt attention through ink_attn_x8; tests, 2026-12-18)
+  static bool attn_xemu8() {
+    static const bool e = getenv("ARC_ATTN_XEMU") && atoi(getenv("ARC_ATTN_XEMU")) == 8;
+    return e;
+  }
   bool attnx_wanted() const {
     // (the attention plan's q8x since 2026-12-05, zero/gemm/attn_plan.h: ARC_ATTN_XMX, ARC_ATTN_PLAN=q8x / q8 / fx, or
     //  the kind's default (16-lane XMX))
@@ -510,7 +515,7 @@
   // (attn_x8, the same flash attention on 8-lane XMX (ARC_ATTN_X8, _WG, _PSH, _LAZY; zero/kernels/attn_x8.cl), was
   //  removed on 2026-11-23: slower on both 8-lane GPUs, the A770 1.4-1.6x, PascalSoftwares' 140T 395 -> 382 tok/s at
   //  4K (#5). 8-lane GPUs keep attn_q8)
-  std::string attnfx_src_, attnfxq_src_, attnfx16_src_, vitx_src_, inkx_src_;
+  std::string attnfx_src_, attnfxq_src_, attnfx16_src_, vitx_src_, inkx_src_, inkx8_src_;
   cl_kernel k_attn_fx_ = nullptr;
   int fx_nt_ = 0, fx_nh_ = 0;
   bool attnfx_wanted() const {
