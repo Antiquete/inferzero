@@ -118,7 +118,7 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 ## Drafts from the common tokens (English and code) (`ARC_MTP_VOCAB=32768`)
 
 - **What it does:** With --mtp: each draft reads only the 32,768 most common tokens' rows of the output head, not all 248,320; the model still checks every draft against the full vocabulary, so the text stays the same.
-- **Default:** off.
+- **Default:** 65536 on the B-series (2026-12-19: a B70 +9-10 % with --mtp on Qwen4); off elsewhere.
 - **Best for:** dense, moe.
 - **Cost:** 69 MB of GPU memory (the 4B; more with a wider model); Chinese text drafts less well (the laptop's 4B 31.6 -> 26.7 tok/s), Indonesian about even.
 - **Output:** the same, bit for bit.

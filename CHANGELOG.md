@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Faster drafted generation on the B-series (Arc B580 / B60 / B70), the same text:** with `--mtp`, the drafts now
+  read only the output head's 65,536 most common tokens by default instead of all 248,320 (the verification still
+  checks every draft against the whole vocabulary). On a Pro B70 (#122), Qwen4-35B-A3B fast mode: +9.6 % on a short
+  code prompt (139.9 -> 153.4 tok/s), +9 % after a 17K-token one; drafting 4.4 -> 2.1 ms a pass, acceptance 72.3 ->
+  70.0 %. `ARC_MTP_VOCAB=0` drafts from the full head as before, `=N` sets another size; the other GPU kinds keep
+  the full head until measured.
+
 - **Faster drafted generation on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification pass's dense
   products of 4,096 rows or fewer (Qwen4's `gemm_z`, its shared expert, `gemm_ssm_out`) now run 2 rows a sub-group
   instead of 1. On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B with `--mtp`: fast mode +1.6 %, precise +3.9 %;

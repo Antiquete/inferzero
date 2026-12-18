@@ -81,6 +81,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, the MTP drafts from 65,536 rows of the output head by default on the B-series**
+  (`gemm::GpuDefaults::mtp_vocab`, `zero/engine_drafters.h` mtp_vocab_env; `ARC_MTP_VOCAB` still wins, 0 the full
+  head). Measured by a Pro B70's owner (#122, release .07, Windows): Qwen4-35B-A3B UD-Q4_K_XL fast, `--mtp --n 256`,
+  warm, A B C C B A, the same greedy text in every run.
+
+  | prompt | full head (unset) | `ARC_MTP_VOCAB=32768` | `=65536` |
+  |---|---|---|---|
+  | 53-token code, tok/s | 139.9 / 139.8 / 140.2 | ~153.1 | 153.1-153.7 (+9.6 %) |
+  | 16,951-token code, tok/s | 121.0 | 133.4 | 132.0 (+9 %) |
+
+  Drafting 4.4 -> 2.1 ms a pass; acceptance 72.3 -> 70.0 % on the short prompt. 65536 is kept over 32768 for the
+  drafts outside English and code (the laptop's story at 64K: 121 of 310 drafts kept, against 124 of 306 with the
+  full head). Output: the same text by construction (verification reads the whole vocabulary), as in every owner's
+  run. Memory: the reduced head's rows, about a quarter of the output head's bytes, on the card. The other kinds
+  keep the full head until measured.
+
 - **2026-12-19, a verification pass's short dense GEMVs at 2 rows a sub-group on Xe-LPG**
   (`zero/gemm/strategies/gemv.h` plan_gemv_mt, `gemm::GpuDefaults::gemv_mt_rows`; `ARC_GEMV_MT_ROWS`, a test switch).
   Before: `gemv_mt` (2-8 rows, not `gemv_mt_v`) took 1 row a sub-group for matrices of 4,096 rows or fewer. After:

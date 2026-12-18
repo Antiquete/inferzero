@@ -688,12 +688,16 @@
   // and Flash Next's; not Gemma's drafter or DFlash2, not a split model's shards
   GpuWeight draft_head_;        // (empty when off)
   std::vector<int> draft_ids_;  // (row i of draft_head_ is token draft_ids_[i], ascending)
+  // (the variable's value, -1 when unset)
   static int mtp_vocab_var() {
-    static const int n = getenv("ARC_MTP_VOCAB") ? std::max(0, atoi(getenv("ARC_MTP_VOCAB"))) : 0;
+    static const int n = getenv("ARC_MTP_VOCAB") ? std::max(0, atoi(getenv("ARC_MTP_VOCAB"))) : -1;
     return n;
   }
-  // (this engine's: EngineOptions::mtp_vocab when a model-list variant set it, else the environment's)
-  int mtp_vocab_env() const { return opt.mtp_vocab >= 0 ? opt.mtp_vocab : mtp_vocab_var(); }
+  // (this engine's: EngineOptions::mtp_vocab when a model-list variant set it, else the environment's, else the
+  //  GPU kind's, gemm::GpuDefaults::mtp_vocab: 65536 on the B-series since 2026-12-19; 0 the full head)
+  int mtp_vocab_env() const {
+    return opt.mtp_vocab >= 0 ? opt.mtp_vocab : mtp_vocab_var() >= 0 ? mtp_vocab_var() : gemm_defaults().mtp_vocab;
+  }
   // the ranked list next to the package (zero/kernels/../../scripts, kernels/../scripts) or in the folder run from
   std::vector<int> draft_vocab_file(int V) const {
     namespace fs = std::filesystem;
@@ -719,7 +723,7 @@
     const int want = mtp_vocab_env();
     if (want <= 0) return;  // (the full head drafts)
     const int V = full_vocab > 0 ? full_vocab : lm_head_.N;
-    if (!opt.mtp || hp.gemma || V <= 0 || draft_head_on()) return;
+    if (!opt.mtp || hp.gemma || V <= 0 || want <= 0 || draft_head_on()) return;  // (0: the full head drafts)
     const int N = std::min(V, (want + 63) / 64 * 64);  // (whole groups of 64 rows: the GEMV's row groups)
     std::vector<char> in(V, 0);
     std::vector<int> ids;
