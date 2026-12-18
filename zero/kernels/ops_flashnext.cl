@@ -50,6 +50,15 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
   const bool valid = m < M_valid;
   __global float* xr = res + (size_t)(r0 + m) * HCE;
   __local float rs[16];
+#ifdef HN_SLM
+  // (-DHN_SLM=<HC x E>, ARC_HC_CNORM_SLM, with -DHN_VEC: the streams' values the sums' loop reads (with -DHN_ADD after
+  //  the combine) kept in local memory for the norm's loop, which then reads neither the streams nor the combine's
+  //  operand again; the sums as before, the same values: the same bits; HC x E floats a work-group)
+#ifndef HN_VEC
+#error "HN_SLM takes HN_VEC"
+#endif
+  __local float xs[HN_SLM];
+#endif
 #ifdef HN_ADD
   __local float wc[16];
   if (valid && get_local_id(0) < HC)
@@ -61,6 +70,9 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
     if (valid)
       for (int i = get_local_id(0); i < E; i += get_local_size(0)) {
         const float x = HN_X(c * E + i);
+#ifdef HN_SLM
+        xs[c * E + i] = x;
+#endif
         ss += x * x;
       }
     ss = work_group_reduce_add(ss);
@@ -81,12 +93,19 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
     // (-DHN_VEC, ARC_HC_CNORM_VEC: the lane's 16 values read and written as one 64-byte vector each (the streams, the
     //  combine's operand, w), the scalar loop's per-element loads and stores below otherwise; the same operations on
     //  the same values, element by element: the same bits)
+#ifdef HN_SLM
+    const float16 xv = valid ? vload16(0, xs + base) : (float16)0.0f;
+#ifdef HN_ADD
+    if (valid) vstore16(xv, 0, xr + base);
+#endif
+#else
     float16 xv = valid ? vload16(0, xr + base) : (float16)0.0f;
 #ifdef HN_ADD
     if (valid) {
       xv = xv + wc[c] * vload16(0, out + (size_t)m * E + base % E);
       vstore16(xv, 0, xr + base);
     }
+#endif
 #endif
     const float16 vv = valid ? xv * r * vload16(0, w + base) : (float16)0.0f;
     vstore16(vv, 0, v);

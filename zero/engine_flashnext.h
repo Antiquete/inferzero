@@ -55,6 +55,16 @@
     return env;
   }
   bool hc_cnorm_vec() const { return hc_cnorm_vec_env() >= 0 ? hc_cnorm_vec_env() == 1 : gemm_defaults().hc_cnorm_vec; }
+  // ARC_HC_CNORM_SLM=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_slm): the streams read once, -DHN_SLM, with
+  // the vector form; where HC x E floats fit in 40 KiB
+  static int hc_cnorm_slm_env() {
+    static const int env = getenv("ARC_HC_CNORM_SLM") ? (atoi(getenv("ARC_HC_CNORM_SLM")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_slm() const {
+    const bool on = hc_cnorm_slm_env() >= 0 ? hc_cnorm_slm_env() == 1 : gemm_defaults().hc_cnorm_slm;
+    return on && hp.hc_n * hp.n_embd <= 10240;
+  }
   bool hc_ctake_ok(int T) const { return hc_cfuse_ok(T) || hc_cnorm_ok(T); }
   // ARC_HC_LFUSE (2026-12-09, default on, =0 off): a layer's FFN combine left to the next layer's attention mixer
   // (run_layer): hc_pend_ld_ its row stride (-1: none), hc_pend_il_ its layer. hc_lfuse_seq_ is false in the chunked
@@ -203,7 +213,8 @@
       const bool noxn = xres && *ux_state > 0;
       const std::string defs = std::string(cmb ? " -DHN_ADD" : "") + (xres ? " -DHN_RINV" : "") +
                                (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "") +
-                               (hc_cnorm_vec() ? " -DHN_VEC" : "");
+                               (hc_cnorm_vec() || hc_cnorm_slm() ? " -DHN_VEC" : "") +
+                               (hc_cnorm_slm() ? " -DHN_SLM=" + std::to_string(HC * E) : std::string());
       cl_kernel k = kernel("ops", defs, "hc_norm_quant");
       int rr = r0, e = E, hc = HC, mm = Mp, tt = T, a32 = a32m, off = LR, a = 13;
       set_args(k, 0, x_, rr, normw, e, hc, mm, tt, eps, hc_xn_, aq_, asc_, absum_, a32);
