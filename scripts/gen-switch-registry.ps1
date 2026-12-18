@@ -259,10 +259,10 @@ $overrides["SPILL_REBUILD"] = "the default since 2026-12-09 (bit for bit: a kern
 # (phase2/gv-words: plain IQ3_S's GEMV decode reading words, 16-lane GPUs only, opt-in until a B70 / B60 measures it)
 $overrides["GV_WORDS"] = "opt-in (16-lane GPUs only, bit for bit): the B70 / B60 / B390 to measure (bench\gemv_probe.ps1's words row)"
 # (phase2/gv-sgnmask: the codebook types' sign masks from a local table in gemv_v / gemv_mt_v, opt-in until measured)
-$overrides["HC_CNORM_VEC"] = "opt-in everywhere (bit for bit): the B70 / B60 / laptop to measure hc_cnorm, " +
-  "then the default where it wins"
-$overrides["HC_CNORM_SLM"] = "opt-in everywhere (bit for bit, with HC_CNORM_VEC): the B70 / B60 / laptop to " +
-  "measure hc_cnorm, then the default where it wins"
+$overrides["HC_CNORM_VEC"] = "on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit), opt-in " +
+  "on the other kinds: the B70 / B60 to measure hc_cnorm, then the default where it wins"
+$overrides["HC_CNORM_SLM"] = "opt-in everywhere (bit for bit, with HC_CNORM_VEC; slower on the laptop): the " +
+  "B70 / B60 to measure hc_cnorm, then the default where it wins"
 $overrides["GV_SGNMASK"] = "opt-in everywhere (bit for bit): the A770 / B70 / B60 to measure, then the default where it wins"
 # (feat/b60-gemv-forms: the B60's one-token GEMV forms, opt-in until its gemv_probe --shapes table and an A B decide)
 # (2026-12-15: the residual's outlier channel kept exact, zero/engine_outch.h; accuracy only, at a cost)

@@ -81,6 +81,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, the HC mixers' prompt norms as 16-float vectors on Xe-LPG** (`zero/kernels/ops_flashnext.cl`
+  hc_norm_quant `-DHN_VEC`, `gemm::KindEntry::hc_cnorm_vec`; `ARC_HC_CNORM_VEC`; `-DHN_SLM`, `ARC_HC_CNORM_SLM`,
+  off). Qwen4-35B-A3B UD-IQ4_XS, a 4,466-token prompt, `--ctx 8192`, 60 s pauses, defaults otherwise.
+
+  | | old | vector | local memory |
+  |---|---|---|---|
+  | fast, prompt tok/s (A B C C B A) | 482.9 / 503.4 | 534.5 / 536.3 | 483.2 / 492.3 |
+  | fast, `hc_cnorm` / `hc_norm` ms (`--prof`) | 402.7 / 192.3 | 256.0 / 150.2 | 637.5 / 515.8 |
+  | precise, `hc_cnorm` / `hc_norm` ms (`--prof`) | 388.9 / 171.1 | 265.9 / 164.6 | 696.9 / 605.2 |
+
+  Fast +8.6 % with the vector form (the means 493.2 -> 535.4 tok/s); the local-memory form no faster (32 KiB a
+  work-group). Answers: the logits of 16 generated tokens after the prompt, identical bit for bit across the three
+  forms in fast and in precise mode. On by default on Xe-LPG; the other kinds keep the old form until measured.
+
 - **2026-12-19, a verification pass's short dense GEMVs at 2 rows a sub-group on Xe-LPG**
   (`zero/gemm/strategies/gemv.h` plan_gemv_mt, `gemm::GpuDefaults::gemv_mt_rows`; `ARC_GEMV_MT_ROWS`, a test switch).
   Before: `gemv_mt` (2-8 rows, not `gemv_mt_v`) took 1 row a sub-group for matrices of 4,096 rows or fewer. After:

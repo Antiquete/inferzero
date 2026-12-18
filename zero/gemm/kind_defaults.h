@@ -244,10 +244,13 @@ struct KindEntry {
   // off until a card of the kind measures it
   bool hc_cnorm = false;
   // hc_norm_quant's second loop (hc_cnorm / hc_norm, a prompt chunk's mixer norms) with a lane's 16 values read and
-  // written as one vector each (-DHN_VEC, ARC_HC_CNORM_VEC; bit for bit): off until a card measures it
+  // written as one vector each (-DHN_VEC, ARC_HC_CNORM_VEC; bit for bit): on Xe-LPG since 2026-12-19 (the laptop's
+  // 125H, Qwen4 UD-IQ4_XS, a 4,466-token prompt, fast, old vec vec old 482.9 / 534.5 / 536.3 / 503.4 tok/s, +8.6 %;
+  // hc_cnorm 402.7 -> 256.0 ms, precise 388.9 -> 265.9 ms); off until a card of the kind measures it
   bool hc_cnorm_vec = false;
   // ... and the streams' values kept in local memory between its two loops, read once (-DHN_SLM, ARC_HC_CNORM_SLM; with
-  // the vector form; HC x E floats a work-group, 40 KiB at most; bit for bit): off until a card measures it
+  // the vector form; HC x E floats a work-group, 40 KiB at most; bit for bit): off until a card measures it (the
+  // laptop's 125H: slower, hc_cnorm 402.7 -> 637.5 ms, the prompt 487.8 against the old form's 493.2 tok/s)
   bool hc_cnorm_slm = false;
   // the DeltaNet of a prompt chunk with its small products made ahead, in pieces of so many tokens (ARC_GDN_AHEAD,
   // zero/xe2/engine_xe2.h gdna_run; KL-checked, not bit for bit; not Flash Next, whose KL was not run): on the
@@ -286,7 +289,7 @@ inline const KindEntry& kind_entry(Kind k) {
   static const KindEntry e[(int)Kind::Count] = {
       {Kind::XeLP, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLP},
       {Kind::XeLPG, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPG, true, 16, false, false, true, 16,
-       kMoeXeLPG, true, true},
+       kMoeXeLPG, true, true, true},
       {Kind::XeLPGPlus, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPGPlus, true, 16, false, false, true,
        16, {}, true, true},
       {Kind::Xe2LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXmx16, true, 16, false, false, true},

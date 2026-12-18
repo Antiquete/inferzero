@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Faster long prompts for Qwen4 on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** the HC mixers' norms of a
+  prompt chunk (`hc_cnorm`, `hc_norm`) now read and write a lane's 16 values as one vector. On the laptop's Core
+  Ultra 5 125H, Qwen4-35B-A3B fast mode on a 4,466-token prompt: +8.6 % (493 -> 535 tok/s), `hc_cnorm` 36 % faster;
+  precise mode's `hc_cnorm` 32 % faster. The other GPU kinds keep the old form until measured: `ARC_HC_CNORM_VEC=1`
+  turns it on, `=0` off. `ARC_HC_CNORM_SLM=1` (off everywhere) also keeps the values in local memory between the
+  norm's two passes; slower on the laptop, for cards with other caches to measure. `--prof` now shows the bytes and
+  GB/s of both kernels.
+
 - **Faster drafted generation on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification pass's dense
   products of 4,096 rows or fewer (Qwen4's `gemm_z`, its shared expert, `gemm_ssm_out`) now run 2 rows a sub-group
   instead of 1. On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B with `--mtp`: fast mode +1.6 %, precise +3.9 %;
