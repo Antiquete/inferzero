@@ -236,6 +236,8 @@ $overrides["MOE_RG_XMX"] = (
   "slower so, 2026-11-17)")
 $overrides["HC_UPN"] = ("the default since 2026-12-07 with HC_RINV (bit for bit, single tokens; Xe-LPG, " +
   "a B580 and a B390 faster); =0 off")
+$overrides["HC_UP_RT"] = ("opt-in everywhere (bit for bit): a verification pass's 2-8-row hc_up1 in one " +
+  "token's forms, =1 HC_UPN, =2 also HC_SHAPE; the owners to measure, then the default where it wins")
 $overrides["HC_RINV"] = ("the default since 2026-12-07 with HC_UPN (bit for bit; Xe-LPG, a B580 and a " +
   "B390 faster); =0 off")
 # (feat/b60-hc: the mixers' shape as constants and the attention combine inside the FFN mixer, opt-in until a B60 measures)

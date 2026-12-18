@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`ARC_HC_UP_RT=1` / `=2` (opt-in, bit for bit):** Qwen4's and Flash Next's verification passes (2-8 tokens with
+  MTP or DFlash2) can run the up-mixer `hc_up1` in the single-token forms: every stream's sums first, and with `=2`
+  the shape as build constants. Slower on the laptop's Core Ultra 5 125H (hc_up1 18-20 %), so it is off everywhere
+  until a card with 64-byte registers (the B-series) measures it.
+
 ## 2026-12-18: released as 2026.12.18.07
 
 - **Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist (A770) and the Arc
