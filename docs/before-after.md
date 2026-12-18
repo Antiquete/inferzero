@@ -112,6 +112,11 @@ That property is what every speed change is held to:
   - Also dropped the same week: the verification rows' combine fused into hc_down1 (`ARC_HC_CFUSE_RT`, branch
     `feat/hc-cfuse-rt`, 50e6ec73, local only). The logits were the same bit for bit, but net 1.5 % slower: a pass's
     hc_down1 6.07 -> 8.58 ms and hc_up1 7.85 -> 9.58 ms, against the combine's 0.78 -> 0.02 ms.
+  - Also measured the same day, kept off: a verification pass's experts in tiles of one slot (`ARC_MOE_TM_SMALL=1`,
+    all TM 1) or 2, against the default 2 / 4 / 8 (Qwen4 fast, `--mtp`, the same run, in the order default 1 2 1
+    default). The logits the same bit for bit (E34069E7ADC8). tok/s 28.77 / 28.37 / 27.76 / 28.67 / 28.99; IQ4_XS
+    moe_gateup 1,149 / 1,306 / 1,345 / 1,304 / 1,156 ms (+13-16 %), moe_down 848 / 879 / 877 / 876 / 852 ms (+3 %):
+    the larger tiles share each weight read between their slots.
 
 - **2026-12-18 (later), a verification pass's hc_up1 in the single-token forms, opt-in: `ARC_HC_UP_RT`**
   (`zero/engine_flashnext.h` hc_up_rt, `gemm::GpuDefaults::hc_up_rt` 0 on every kind). Before: the 2-8 rows of a
