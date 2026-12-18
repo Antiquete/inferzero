@@ -140,6 +140,19 @@ inline uint64_t min_bytes(const std::vector<uint64_t>& lrec, int NE) {
   else if (!d.empty()) s = d.back() * NE;
   return s;
 }
+// (a layer's cache hits: with 8 experts used a token, slots past the hot set add no hits, and a pool of one layer
+//  holds all its experts (NE) while the other pools each pay NE slots of their minimum. Score a grouping by the slots
+//  a layer can use up to 32 (four tokens' worth of distinct experts): a small cache that can hold only a few layers'
+//  minimums keeps one pool of the largest record instead of starving the many-layer pool, which is what picks
+//  per-size pools when every pool can hold a layer's experts. The total slots break ties, then bytes, then pools.)
+inline uint64_t useful_slots(const Plan& P, int NE) {
+  constexpr int kUsefulPerLayer = 32;
+  uint64_t s = 0;
+  for (size_t g = 0; g < P.rec.size(); ++g)
+    s += std::min<uint64_t>(P.n[g], std::min<uint64_t>((uint64_t)NE * P.layers[g],
+                                                       (uint64_t)kUsefulPerLayer * P.layers[g]));
+  return s;
+}
 inline Plan choose(const std::vector<uint64_t>& lrec, int NE, uint64_t bytes) {
   const auto d = sizes(lrec);
   if (d.size() <= 2) {
@@ -150,6 +163,7 @@ inline Plan choose(const std::vector<uint64_t>& lrec, int NE, uint64_t bytes) {
   // (bit i of a mask: a run ends after size i; mask 0: one pool, always kept as the fallback)
   const int nm = d.size() > 20 ? 1 : 1 << (d.size() - 1);
   Plan best;
+  uint64_t best_use = 0;
   for (int mask = 0; mask < nm; ++mask) {
     std::vector<uint64_t> bounds;
     for (size_t i = 0; i + 1 < d.size(); ++i) if (mask >> i & 1) bounds.push_back(d[i]);
@@ -159,9 +173,14 @@ inline Plan choose(const std::vector<uint64_t>& lrec, int NE, uint64_t bytes) {
     if (mask && need > bytes) continue;
     Plan P = group(lrec, bounds);
     size_even(P, NE, bytes);
-    if (best.rec.empty() || P.slots > best.slots ||
-        (P.slots == best.slots && (P.bytes < best.bytes || (P.bytes == best.bytes && P.rec.size() < best.rec.size()))))
+    const uint64_t use = useful_slots(P, NE);
+    if (best.rec.empty() || use > best_use ||
+        (use == best_use && (P.slots > best.slots ||
+                             (P.slots == best.slots && (P.bytes < best.bytes ||
+                                                        (P.bytes == best.bytes && P.rec.size() < best.rec.size())))))) {
       best = std::move(P);
+      best_use = use;
+    }
   }
   return best;
 }

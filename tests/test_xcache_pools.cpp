@@ -175,6 +175,19 @@ int main() {
   q35[40] = 1507328;
   for (double gb : {3.0, 6.0, 10.0}) report("Qwen3.6 35B", q35, 256, (uint64_t)(gb * GiB));
 
+  // Qwen4 35B A3B IQ3_XXS (256 experts, 41 layers): 34 large layers and 7 small ones. At 1.6 GiB the per-size pools
+  // each paid a layer's 256 slots and starved the many-layer pool; the useful-slots choice keeps at most two pools
+  // and most of the slots on the 34-layer one.
+  {
+    std::vector<uint64_t> q4(41, 1770000);
+    for (int l = 34; l < 38; ++l) q4[l] = 1050000;
+    q4[38] = 750000, q4[39] = 920000, q4[40] = 1020000;
+    const xpools::Plan P = xpools::choose(q4, 256, (uint64_t)(1.6 * GiB));
+    CHECK(P.rec.size() <= 2);
+    for (int l = 0; l < 34; ++l) CHECK(P.pool_of[l] == P.pool_of[0]);
+    CHECK(P.n[P.pool_of[0]] >= 700);
+  }
+
   // one or two sizes: one pool per size, split by their share of the bytes
   {
     std::vector<uint64_t> two(41, 1409024);

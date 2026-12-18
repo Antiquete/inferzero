@@ -578,6 +578,13 @@ That property is what every speed change is held to:
   The same 256 tokens and 183 of 211 drafts accepted in all six. The rows' forms spilled at 128 registers (128-2,880
   bytes a thread) and ran rebuilt at 256. Stays off everywhere until a B-series card measures it (64-byte registers).
 
+- **2026-12-18, expert cache pools chosen by usable slots per layer** (`zero/xcache.h`,
+  `tests/test_xcache_pools.cpp`)
+  - Before: the grouping with the most total slots won; single-layer pools could starve the many-layer pool. After:
+    score by usable slots per layer (up to 32), then total slots, bytes and pool count.
+  - A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB VRAM: 29.62 -> 39.08 tok/s. Bit for bit.
+
+
 - **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
   the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:
   tile 3 needed 16-lane XMX; Alchemist ran `ink_attn_pt` (tile 1). After: tile 3 there runs `ink_attn_x8`, the keys
