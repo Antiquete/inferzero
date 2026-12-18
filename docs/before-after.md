@@ -81,6 +81,14 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18 (later), `ARC_XCPU`: a CPU kernel for Q5_0 experts** (#220; `zero/cpu/cpu_experts.h` dot_q5_0 and its
+  `kern()` entry: the GGUF layout in both forms, 176 bytes a superblock). Before: Unsloth's Flash Next UD-IQ4_XS took
+  `ARC_XCPU` on 15 of its 48 expert layers ("no CPU kernel for Q5_0", MaineTim's B60 log). After: the CPU takes Q5_0
+  rows too; the B60 log named no other missing type, so all 48 layers should take it (to confirm on the owner's run).
+  `tests/test_cpu_kquants.cpp`: Q5_0 and Q5_1 rows of 1-64 blocks (Flash Next's K = 640 included) with d of both
+  signs, against `dequant_row` in double, within 1e-5 of the sum of magnitudes; the GPU raw form the same bit for
+  bit. No laptop file has Q5_0 experts, so no model run here; speed: the owner's A B B A (#220). Nothing else changes.
+
 - **2026-12-18 (later), Inkling 2 on several GPUs by layers** (`--split layer`; `zero/mgpu/engine_pp.h` the
   segments' schedule, `zero/engine_inkling.h` the hand-off). Before: `--split layer` refused for Inkling. After, the
   laptop's Core Ultra 5 125H under `ARC_TP_SIM=1` (correctness only, not speed), Inkling-2-Mini-UD-IQ4_XS, the golden

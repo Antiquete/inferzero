@@ -383,6 +383,35 @@ template <bool G> float dot_q5_1(int n, const void* vx, const int8_t* aq, const 
   }
   return hsum8(acc);
 }
+// Q5_0 (blocks of 32 in 22 bytes: f16 d, 32 high bits, 16 bytes of low nibbles; value d (q - 16), q in 0..31;
+// 2026-12-18, #220: Unsloth's Flash Next UD-IQ4_XS has Q5_0 down projections in 33 of its 48 expert layers). The
+// expert file keeps the GGUF layout (G alike: 8 blocks are 176 bytes, padded to nothing, not regrouped). Q5_1's sums
+// without its min: d (sum(q a) - 16 sum(a)), the difference exact in integers; d of either sign
+template <bool G> float dot_q5_0(int n, const void* vx, const int8_t* aq, const float* as) {
+  const uint8_t* x = (const uint8_t*)vx;
+  const __m128i m4b = _mm_set1_epi8(0x0f);
+  const __m256i mone = _mm256_set1_epi16(1), one8 = _mm256_set1_epi8(1), b5 = _mm256_set1_epi8(0x10);
+  const __m256i shuf =
+      _mm256_set_epi64x(0x0303030303030303, 0x0202020202020202, 0x0101010101010101, 0x0000000000000000);
+  const __m256i bitm = _mm256_set1_epi64x(0x7fbfdfeff7fbfdfe);
+  __m256 acc = _mm256_setzero_ps();
+  for (int ib = 0; ib < n / 32; ++ib) {
+    const uint8_t* p = x + 22 * ib;
+    const __m128i lo = _mm_loadu_si128((const __m128i*)(p + 6));
+    __m256i q = CPUX_SET_M128I(_mm_and_si128(_mm_srli_epi16(lo, 4), m4b), _mm_and_si128(lo, m4b));  // elements 0..31
+    uint32_t hb;
+    memcpy(&hb, p + 2, 4);
+    const __m256i hi = _mm256_cmpeq_epi8(_mm256_or_si256(_mm256_shuffle_epi8(_mm256_set1_epi32((int)hb), shuf), bitm),
+                                         _mm256_set1_epi64x(-1));  // (as Q5_1: bit j of hb, element j's 5th bit)
+    q = _mm256_or_si256(q, _mm256_and_si256(hi, b5));
+    const __m256i a = _mm256_loadu_si256((const __m256i*)(aq + 32 * ib));
+    const __m256i pq = _mm256_madd_epi16(_mm256_maddubs_epi16(q, a), mone);      // sum q a (q unsigned, a signed)
+    const __m256i pa = _mm256_madd_epi16(_mm256_maddubs_epi16(one8, a), mone);   // sum a
+    const __m256i s = _mm256_sub_epi32(pq, _mm256_slli_epi32(pa, 4));             // sum (q - 16) a
+    acc = _mm256_fmadd_ps(_mm256_set1_ps(as[ib] * d16(p)), _mm256_cvtepi32_ps(s), acc);
+  }
+  return hsum8(acc);
+}
 
 // ---- the K-quants (Q2_K / Q3_K / Q4_K / Q5_K / Q6_K, 2026-12-09, #146: before, ARC_XCPU took no layer of a Q3_K_M /
 // Q4_K_M MoE file). Their GPU raw form is the GGUF superblock padded to 8 bytes (gpu_raw_sb: Q2_K 84 -> 88, Q3_K
@@ -531,6 +560,7 @@ inline Kern kern(uint32_t t, bool gpu) {
     case GGML_MXFP4: return {gpu ? dot_mxfp4<true> : dot_mxfp4<false>, 32, 136};
     case GGML_Q8_0: return {gpu ? dot_q8_0<true> : dot_q8_0<false>, 32, 272};
     case GGML_Q5_1: return {dot_q5_1<false>, 32, 192};
+    case GGML_Q5_0: return {dot_q5_0<false>, 32, 176};
     // (the K-quants: the GGUF superblock, padded to 8 bytes in the GPU raw form)
     case GGML_Q2_K: return {gpu ? dot_kq<GGML_Q2_K, 88> : dot_kq<GGML_Q2_K, 84>, 256, gpu ? 88u : 84u};
     case GGML_Q3_K: return {gpu ? dot_kq<GGML_Q3_K, 112> : dot_kq<GGML_Q3_K, 110>, 256, gpu ? 112u : 110u};

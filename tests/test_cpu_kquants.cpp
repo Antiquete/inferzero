@@ -1,6 +1,7 @@
 // The CPU experts' K-quant dot products (zero/cpu/cpu_experts.h dot_kq, ARC_XCPU, #146) against src/quants.h's
 // dequant_row in double: Q2_K / Q3_K / Q4_K / Q5_K / Q6_K rows of random superblocks, random int8 activations with a
-// scale per 32, in the GGUF layout and the GPU raw form (gpu_raw_sb: the same results, bit for bit). Model-free.
+// scale per 32, in the GGUF layout and the GPU raw form (gpu_raw_sb: the same results, bit for bit); Q5_0 / Q5_1 rows
+// of any block count, d of both signs (#220). Model-free.
 // usage: test_cpu_kquants   (prints "test_cpu_kquants: all passed")
 #include "../zero/cpu/cpu_experts.h"
 #include <cstdio>
@@ -50,6 +51,56 @@ int main() {
         }
         const float got = kg.dot(K, row.data(), aq.data(), as.data());
         const float gotr = kr.dot(K, raw.data(), aq.data(), as.data());
+        const double err = std::fabs(got - ref);
+        ++checked;
+        if (!(err <= 1e-5 * mag + 1e-6) || got != gotr) {
+          if (fails < 10)
+            printf("%s K %d: got %.7g (raw form %.7g), reference %.7g, error %.3g of %.3g\n", ggml_type_name(t), K, got,
+                   gotr, ref, err, mag);
+          ++fails;
+        }
+      }
+    }
+  }
+  // (2026-12-18, #220) the small blocks with a 5th bit, Q5_0 and Q5_1: rows of any number of blocks (odd counts and
+  // Flash Next's K = 640 included), d of both signs (Unsloth writes negative ones in about half the blocks); the GPU
+  // raw form is the GGUF layout for both, so it is checked on whole superblocks
+  for (uint32_t t : {GGML_Q5_0, GGML_Q5_1}) {
+    const size_t bb = gguf_sb_bytes(t), blkb = bb / 8;
+    const cpux::Kern kg = cpux::kern(t, false), kr = cpux::kern(t, true);
+    if (!kg.dot || !kr.dot || kg.sb != bb || kr.sb != (size_t)raw_padded_sb_bytes(t) || kg.blk != 32) {
+      printf("%s: kernel missing or wrong sizes (sb %zu / %zu, want %zu)\n", ggml_type_name(t), kg.sb, kr.sb, bb);
+      ++fails;
+      continue;
+    }
+    std::uniform_int_distribution<int> sign(0, 1);
+    for (int K : {32, 96, 160, 256, 640, 2016, 2048}) {
+      for (int rep = 0; rep < 50; ++rep) {
+        const int nb = K / 32;
+        std::vector<uint8_t> row(nb * blkb), raw(row.size());
+        for (auto& b : row) b = (uint8_t)byte(rng);
+        for (int b = 0; b < nb; ++b) {  // (the f16 d, and Q5_1's m: finite, either sign)
+          uint8_t* x = row.data() + b * blkb;
+          const uint16_t d = f32_to_fp16(sign(rng) ? -scale(rng) : scale(rng));
+          const uint16_t m = f32_to_fp16(sign(rng) ? -scale(rng) : scale(rng));
+          memcpy(x, &d, 2);
+          if (t == GGML_Q5_1) memcpy(x + 2, &m, 2);
+        }
+        for (int s = 0; s < K / 256; ++s) gpu_raw_sb(t, row.data() + s * bb, raw.data() + s * bb);
+        std::vector<int8_t> aq(K);
+        std::vector<float> as(K / 32), w(K);
+        for (auto& a : aq) a = (int8_t)act(rng);
+        for (auto& s : as) s = scale(rng);
+        dequant_row(t, row.data(), K, w.data());
+        double ref = 0, mag = 0;
+        for (int i = 0; i < K; ++i) {
+          const double term = (double)w[i] * aq[i] * as[i / 32];
+          ref += term;
+          mag += std::fabs(term);
+        }
+        const float got = kg.dot(K, row.data(), aq.data(), as.data());
+        const bool whole = K % 256 == 0;
+        const float gotr = whole ? kr.dot(K, raw.data(), aq.data(), as.data()) : got;
         const double err = std::fabs(got - ref);
         ++checked;
         if (!(err <= 1e-5 * mag + 1e-6) || got != gotr) {
