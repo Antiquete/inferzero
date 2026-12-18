@@ -8,7 +8,9 @@
   background thread now reads the whole table once, in order, into the system's file cache, when the RAM free after
   the load, less what the RAM tier and the prompt checkpoints may still take, holds it with 4 GB to spare; else one
   line says why not. The cost: one read of the table per load (about 5 s on the laptop) and standby memory the system
-  takes back when it needs it, nothing reserved. `ARC_PLE_WARM=1` warms it anyway, `=0` never. Measurements to follow.
+  takes back when it needs it, nothing reserved. On iGPUs it usually skips, since their weights take the same RAM;
+  `ARC_PLE_WARM=1` warms it anyway, `=0` never. The benchmark scripts (`bench/website_bench`, `bench/gpu_sweep`) run
+  with `=0` unless you set it. Measurements to follow.
 
 - **An expert tile that decodes its own weights (opt-in, bit for bit):** `ARC_MOE_W8_INLINE=1` runs a long prompt's
   MoE experts through decode + GEMM without the separate `decode_w8` step: each work-group of the expert GEMM decodes

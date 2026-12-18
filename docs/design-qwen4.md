@@ -38,6 +38,13 @@ are those of the Qwen3.6 35B-A3B, which inferzero also runs.
 Parameters: 35B in the model plus a 20B PLE table and the 2B MTP layer; about 3B active a token. The PLE table is
 read 16 rows a token, as Flash Next's is: from the SSD, on the CPU.
 
+Those rows are random places in 11.5 GB, so new text reads them cold from the SSD unless the whole table sits in the
+system's file cache. Since 2026-12-19 a background thread reads the table once, in order, after the load
+(`ARC_PLE_WARM`): about 5 s on the laptop, at background I/O priority, into standby memory the system takes back when
+it needs it. By default it runs only where the RAM free after the load, less what the RAM tier and the prompt
+checkpoints may still take, holds the table and 4 GB more; on iGPUs it usually skips, because their weights take the
+same RAM. `ARC_PLE_WARM=1` warms it anyway, `=0` never. The benchmark scripts set `=0` unless you set it.
+
 ### What differs from Flash Next in the file (the loader's work)
 
 1. **Fused tensors.** llama.cpp's converter now writes:
