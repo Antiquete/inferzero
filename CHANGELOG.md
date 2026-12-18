@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`pp_kit moe`: the experts' work-group tiles, and 8-lane XMX** (testers' kit). Two new forms share their operands
+  in local memory, laid out for the DPAS: 64 slots x 64 columns (A) and 16 slots x 128 columns (B), each beside
+  today's tile and the lean one. Two measures of A split a card's time into loads, the steps after the DPAS and the
+  DPAS itself. Each line now shows its share of the card's XMX peak and the bytes its tiles read. On 8-lane XMX
+  (Alchemist, the Arc 140T) the part now runs too: the DP4a tile (the engine's there), `gemm_x8`'s tile
+  (`ARC_MOE_X8`) and an 8-lane A (A8). Every form is checked bit for bit against the DP4a tile before it is timed.
+  The engine is unchanged.
+
 - **Inkling 2's DSpark drafting on several GPUs** (`--dspark` with `--gpus N`, both splits). By layers, the last GPU
   drafts as one GPU does: the drafter's taps of the stream go along with the hand-off between GPUs, and every GPU
   verifies its own layers and rolls back its own conv states. By tensors, GPU 0 runs the drafter's block, every GPU
