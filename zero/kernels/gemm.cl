@@ -182,7 +182,7 @@ inline uint sub32_bytes(uint q) { return ((q | 0x80808080u) - 0x20202020u) ^ 0x8
 #if !defined(MOE_TILES) || !defined(W8I_NSB) || !defined(W8I_WY) || defined(WPF) || defined(TILE_2D) || \
     defined(MOE_SITU) || (QTYPE != 100 && QTYPE != 101 && QTYPE != 102 && QTYPE != 103 && QTYPE != Q8_0) || \
     defined(IQ3T) || (defined(SGN_MASKS) && QT == IQ3_S)
-#error "W8_INLINE: the expert tile (MOE_TILES) of layouts 100-103 and 8, with W8I_NSB and W8I_WY, not WPF / TILE_2D / SITU"
+#error "W8_INLINE: the expert tile (MOE_TILES) of layouts 100-103 and 8, W8I_NSB and W8I_WY; not WPF / TILE_2D / SITU"
 #endif
 // (the weights' reads: lane l takes word l + 16 i of a group of 16 i words, as intel_sub_group_block_read does)
 #define WRD(p) ((p)[get_sub_group_local_id()])

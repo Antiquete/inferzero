@@ -1077,8 +1077,8 @@ bool moe_gemm_w8i_ok(int gqt, bool nv16g, bool ink_up, int K) const {
   const size_t local = (size_t)(K / 256) * 16 * (64 + hdr) * 4 + 8192;  // (+ the largest codebook staged)
   return local <= 48 * 1024;
 }
-// its kernel: moe_gemm_kernel's options (no 2D block reads: its activations stay as they are) and decode_w8_sb's, in the
-// program "gemmw8i" (decode.cl in front of gemm.cl)
+// its kernel: moe_gemm_kernel's options (no 2D block reads: its activations stay as they are) and decode_w8_sb's,
+// in the program "gemmw8i" (decode.cl in front of gemm.cl)
 cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lean, bool mins, int K, int wy) {
   const bool x16 = (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8;
   const uint32_t type = L.ex_type[i];

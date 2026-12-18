@@ -180,7 +180,8 @@
  private:
   std::vector<std::string>* gc_log_ = nullptr;   // (set while a check runs: run() notes each kernel launched)
   std::vector<std::pair<uint32_t, uint32_t>> gc_props_;  // (each noted kernel's private and spill bytes)
-  int gc_w8i_ = -1;  // (the experts check: moe_gemm's decoding tile (ExpertParams::w8_inline) forced off / on; -1 the plan's)
+  // (the experts check: moe_gemm's decoding tile (ExpertParams::w8_inline) forced off / on; -1 the plan's)
+  int gc_w8i_ = -1;
   std::vector<float> gc_last_[2];  // (the last two cases' results, resident and just in time: the pair)
   void gc_note(cl_kernel k) {
     const std::string s = k->name + " [" + plan_opts(k->opts) + "]";
@@ -961,8 +962,9 @@
           } else {
             gc_cmpf(q.out, runs[0].p.out, r);
             if (runs[0].p.kernels.find("decode_w8") == std::string::npos)
-              r.status = "ERROR", r.note = "no decode + GEMM at this T (ARC_MOE_RG_MAX / ARC_MOE_GEMM_MIN): nothing compared";
-            else if (q.kernels.find("decode_w8") != std::string::npos || q.kernels.find("W8_INLINE") == std::string::npos)
+              r.status = "ERROR", r.note = "no decode + GEMM at this T (ARC_MOE_RG_MAX / _GEMM_MIN): nothing compared";
+            else if (q.kernels.find("decode_w8") != std::string::npos ||
+                     q.kernels.find("W8_INLINE") == std::string::npos)
               r.status = "ERROR", r.note = "decode_w8 ran or no decoding tile did: the tile not taken";
           }
           rows.push_back(r);
