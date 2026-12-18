@@ -81,6 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, the expert tile that decodes its own weights, opt-in** (`zero/kernels/gemm.cl` -DW8_INLINE with
+  `decode.cl`'s `w8_decode_sb` in front, the program "gemmw8i"; `zero/gemm/strategies/expert.h`
+  moe_gemm_w8i_ok / moe_gemm_w8i_kernel; `gemm::GpuDefaults::moe_w8_inline`, off on every kind; `ARC_MOE_W8_INLINE`,
+  `ARC_MOE_W8I_WY`). Before: decode + GEMM ran `decode_w8` (the experts' rows to the W8 form in memory), then the
+  tile. After, with =1: a work-group per (16 rows, expert) decodes the rows into local memory once, one barrier, then
+  its sub-groups take the expert's slot tiles; experts with no slots leave before any barrier. The laptop's Core Ultra
+  5 125H, decode + GEMM forced (`ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`), logits of 16 tokens, =0 against =1: the same
+  bits for Qwen4-35B-A3B UD-IQ4_XS fast and precise at 256-token chunks and on a 4,466-token prompt, and for
+  Qwen3.6-35B-A3B UD-IQ4_XS (IQ3_S / IQ4_XS / Q6_K experts) at 256-token chunks; `gemm_check --stage experts` equal
+  on three routings. Speed, Qwen4 fast, the 4,466-token prompt, time to first token, no `--prof`:
+
+  | `ARC_MOE_W8_INLINE` | 0 | 1 | 1 | 0 |
+  |---|---|---|---|---|
+  | prompt tok/s | 437.0 | 278.0 | 289.7 | 463.1 |
+
+  `decode_w8` was 28 % of the profiled prompt time there (fast), 9 % precise, 62 % at 256-token chunks on Qwen3.6:
+  the share the tile takes over. Slower on the DP4a tile; the B-series to measure on their XMX tiles.
+
 - **2026-12-19, a verification pass's short dense GEMVs at 2 rows a sub-group on Xe-LPG**
   (`zero/gemm/strategies/gemv.h` plan_gemv_mt, `gemm::GpuDefaults::gemv_mt_rows`; `ARC_GEMV_MT_ROWS`, a test switch).
   Before: `gemv_mt` (2-8 rows, not `gemv_mt_v`) took 1 row a sub-group for matrices of 4,096 rows or fewer. After:

@@ -925,7 +925,9 @@
             if (rep == 0) {
               p.out = out;
               for (const std::string& s : log)
-                if (s.find("moe") != std::string::npos || s.find("decode_w8") != std::string::npos) p.kernels += (p.kernels.empty() ? "" : "; ") + s;
+                if (s.find("moe") != std::string::npos || s.find("decode_w8") != std::string::npos ||
+                    s.find("MOE_TILES") != std::string::npos)  // (moe_gemm's kernel, "gemm")
+                  p.kernels += (p.kernels.empty() ? "" : "; ") + s;
             } else {
               p.det = memcmp(out.data(), p.out.data(), out.size() * 4) ? "DIFFERS" : "equal";
             }
@@ -958,7 +960,10 @@
             r.note = q.err.empty() ? runs[0].p.err : q.err;
           } else {
             gc_cmpf(q.out, runs[0].p.out, r);
-            if (q.kernels.find("decode_w8") != std::string::npos) r.status = "ERROR", r.note = "decode_w8 still ran: the tile not taken";
+            if (runs[0].p.kernels.find("decode_w8") == std::string::npos)
+              r.status = "ERROR", r.note = "no decode + GEMM at this T (ARC_MOE_RG_MAX / ARC_MOE_GEMM_MIN): nothing compared";
+            else if (q.kernels.find("decode_w8") != std::string::npos || q.kernels.find("W8_INLINE") == std::string::npos)
+              r.status = "ERROR", r.note = "decode_w8 ran or no decoding tile did: the tile not taken";
           }
           rows.push_back(r);
         }
