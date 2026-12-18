@@ -49,6 +49,22 @@
     const int env = hc_cnorm_env();
     return (env >= 0 ? env == 1 : hp.qwen4 && gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
   }
+  // ARC_HC_CNORM_VEC=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_vec): the norm's vector form, -DHN_VEC
+  static int hc_cnorm_vec_env() {
+    static const int env = getenv("ARC_HC_CNORM_VEC") ? (atoi(getenv("ARC_HC_CNORM_VEC")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_vec() const { return hc_cnorm_vec_env() >= 0 ? hc_cnorm_vec_env() == 1 : gemm_defaults().hc_cnorm_vec; }
+  // ARC_HC_CNORM_SLM=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_slm): the streams read once, -DHN_SLM, with
+  // the vector form; where HC x E floats fit in 40 KiB
+  static int hc_cnorm_slm_env() {
+    static const int env = getenv("ARC_HC_CNORM_SLM") ? (atoi(getenv("ARC_HC_CNORM_SLM")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_slm() const {
+    const bool on = hc_cnorm_slm_env() >= 0 ? hc_cnorm_slm_env() == 1 : gemm_defaults().hc_cnorm_slm;
+    return on && hp.hc_n * hp.n_embd <= 10240;
+  }
   bool hc_ctake_ok(int T) const { return hc_cfuse_ok(T) || hc_cnorm_ok(T); }
   // ARC_HC_LFUSE (2026-12-09, default on, =0 off): a layer's FFN combine left to the next layer's attention mixer
   // (run_layer): hc_pend_ld_ its row stride (-1: none), hc_pend_il_ its layer. hc_lfuse_seq_ is false in the chunked
@@ -196,7 +212,9 @@
     {
       const bool noxn = xres && *ux_state > 0;
       const std::string defs = std::string(cmb ? " -DHN_ADD" : "") + (xres ? " -DHN_RINV" : "") +
-                               (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "");
+                               (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "") +
+                               (hc_cnorm_vec() || hc_cnorm_slm() ? " -DHN_VEC" : "") +
+                               (hc_cnorm_slm() ? " -DHN_SLM=" + std::to_string(HC * E) : std::string());
       cl_kernel k = kernel("ops", defs, "hc_norm_quant");
       int rr = r0, e = E, hc = HC, mm = Mp, tt = T, a32 = a32m, off = LR, a = 13;
       set_args(k, 0, x_, rr, normw, e, hc, mm, tt, eps, hc_xn_, aq_, asc_, absum_, a32);
@@ -204,6 +222,13 @@
       if (xres) set_args(k, a, from(hc_gate_, gr)), a += 1;
       if (nres) set_args(k, a, hc_gate_, from(hc_gate_, gq), from(hc_gate_, gs));
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
+      // (--prof's bytes, a valid row's: the streams read; with the combine its operand read and the streams written;
+      //  xn unless noxn; the int8 rows with their scales and sums, twice in the two-pass layout, again with nres; w
+      //  once)
+      const uint64_t hce = (uint64_t)HC * E, qrow = hce + hce / (a32m ? 32 : 256) * 4 + hce / 16 * 2;
+      const uint64_t row = hce * 4 + (cmb ? (uint64_t)E * 4 + hce * 4 : 0) + (noxn ? 0 : hce * 4) +
+                           qrow * (q2mm_ ? 2 : 1) * (nres ? 2 : 1);
+      launch_bytes(row * T + hce * 4);
       run(cmb ? "hc_cnorm" : "hc_norm", k, 2, gws, lws);
     }
     // (ARC_HC_F32=1: the prompt chunk's mixers with f32 activations as single tokens have them, hc_gemm_f32; Flash Next

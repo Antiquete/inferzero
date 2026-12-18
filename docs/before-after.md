@@ -81,6 +81,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, the HC mixers' prompt norms as 16-float vectors on Xe-LPG** (`zero/kernels/ops_flashnext.cl`
+  hc_norm_quant `-DHN_VEC`, `gemm::GpuDefaults::hc_cnorm_vec`; `ARC_HC_CNORM_VEC`; `-DHN_SLM`, `ARC_HC_CNORM_SLM`,
+  off). Qwen4-35B-A3B UD-IQ4_XS, a 4,466-token prompt, `--ctx 8192`, 60 s pauses, defaults otherwise.
+
+  | | old | vector | local memory |
+  |---|---|---|---|
+  | fast, prompt tok/s (A B C C B A) | 482.9 / 503.4 | 534.5 / 536.3 | 483.2 / 492.3 |
+  | fast, `hc_cnorm` / `hc_norm` ms (`--prof`) | 402.7 / 192.3 | 256.0 / 150.2 | 637.5 / 515.8 |
+  | precise, `hc_cnorm` / `hc_norm` ms (`--prof`) | 388.9 / 171.1 | 265.9 / 164.6 | 696.9 / 605.2 |
+
+  Fast +8.6 % with the vector form (the means 493.2 -> 535.4 tok/s); the local-memory form no faster (32 KiB a
+  work-group). Answers: the logits of 16 generated tokens after the prompt, identical bit for bit across the three
+  forms in fast and in precise mode. On by default on Xe-LPG; the other kinds keep the old form until measured.
+
 - **2026-12-19, the expert tile that decodes its own weights, opt-in** (`zero/kernels/gemm.cl` -DW8_INLINE with
   `decode.cl`'s `w8_decode_sb` in front, the program "gemmw8i"; `zero/gemm/strategies/expert.h`
   moe_gemm_w8i_ok / moe_gemm_w8i_kernel; `gemm::GpuDefaults::moe_w8_inline`, off on every kind; `ARC_MOE_W8_INLINE`,

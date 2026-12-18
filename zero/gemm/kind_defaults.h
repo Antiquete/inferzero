@@ -156,6 +156,8 @@ struct KindMoe {
 //  fewer a token; bit for bit. Not the 140T (Xe-LPG+): its owner's -MoeDec first)
 inline constexpr KindMoe kMoeXeLPG{true};
 
+// (New fields go last: kind_entry's rows below are positional, and a field put in the middle shifts every value
+//  after it in the rows that set it. A default for one or two kinds can go in defaults_for instead, by Kind)
 struct KindEntry {
   Kind kind;
   bool discrete;  // a card (its own memory): the GEMV rules were measured on cards only
@@ -352,6 +354,15 @@ struct GpuDefaults {
   int moe_rg_th = 16;      // (KindEntry::moe_rg_th)
   int moe_rg_tm = 16;      // (KindEntry::moe_rg_tm)
   bool moe_rg_xmx = false, moe_rg_fold = false, hc_w8 = false, hc_upmix = false, hc_cnorm = false;  // (KindEntry's)
+  // hc_norm_quant's second loop (hc_cnorm / hc_norm, a prompt chunk's mixer norms) with a lane's 16 values read and
+  // written as one vector each (-DHN_VEC, ARC_HC_CNORM_VEC; bit for bit): on Xe-LPG since 2026-12-19 (the laptop's
+  // 125H, Qwen4 UD-IQ4_XS, a 4,466-token prompt, fast, old vec vec old 482.9 / 534.5 / 536.3 / 503.4 tok/s, +8.6 %;
+  // hc_cnorm 402.7 -> 256.0 ms, precise 388.9 -> 265.9 ms); off until a card of the kind measures it
+  bool hc_cnorm_vec = false;  // (set in defaults_for)
+  // ... and the streams' values kept in local memory between its two loops, read once (-DHN_SLM, ARC_HC_CNORM_SLM; with
+  // the vector form; HC x E floats a work-group, 40 KiB at most; bit for bit): off until a card measures it (the
+  // laptop's 125H: slower, hc_cnorm 402.7 -> 637.5 ms, the prompt 487.8 against the old form's 493.2 tok/s)
+  bool hc_cnorm_slm = false;
   int gdn_ahead = 0;       // (KindEntry::gdn_ahead)
   bool vit_xmx = false, vit_attn_xmx = false;  // (KindEntry's)
   bool moe_lean = false, h8_dense = false, moe_lean_q8 = false;  // (KindEntry's)
@@ -464,6 +475,7 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.moe_rg_tm = e.moe_rg_tm;
   d.moe_rg_xmx = e.moe_rg_xmx, d.moe_rg_fold = e.moe_rg_fold, d.hc_w8 = e.hc_w8, d.hc_upmix = e.hc_upmix;
   d.hc_cnorm = e.hc_cnorm;
+  d.hc_cnorm_vec = k == Kind::XeLPG;
   d.gdn_ahead = e.gdn_ahead;
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
   d.moe_lean = e.moe_lean && dpas, d.h8_dense = e.h8_dense && dpas, d.moe_gemm_q8 = dpas ? e.moe_gemm_q8 : 0;

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Faster long prompts for Qwen4 on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** the HC mixers' norms of a
+  prompt chunk (`hc_cnorm`, `hc_norm`) now read and write a lane's 16 values as one vector. On the laptop's Core
+  Ultra 5 125H, Qwen4-35B-A3B fast mode on a 4,466-token prompt: +8.6 % (493 -> 535 tok/s), `hc_cnorm` 36 % faster;
+  precise mode's `hc_cnorm` 32 % faster. The other GPU kinds keep the old form until measured: `ARC_HC_CNORM_VEC=1`
+  turns it on, `=0` off. `ARC_HC_CNORM_SLM=1` (off everywhere) also keeps the values in local memory between the
+  norm's two passes; slower on the laptop, for cards with other caches to measure. `--prof` now shows the bytes and
+  GB/s of both kernels.
+
 - **An expert tile that decodes its own weights (opt-in, bit for bit):** `ARC_MOE_W8_INLINE=1` runs a long prompt's
   MoE experts through decode + GEMM without the separate `decode_w8` step: each work-group of the expert GEMM decodes
   its expert's 16 rows into local memory and multiplies from there, so the 8-bit copy is never written to and read
