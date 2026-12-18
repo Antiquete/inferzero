@@ -915,7 +915,7 @@
   // (a layer split, #161: the mirrored call runs this on every stage -- the rows of the stage before as forward
   //  takes them, this stage's rows saved for the next one; the last stage alone reads the head's rows)
   const std::vector<float>& verify(int tok, const std::vector<int>& drafts) {
-    TP_MIRROR(verify(tok, drafts), TpMirror::kSpecLogits, 1 + (int)drafts.size());
+    TP_MIRROR_ROWS(verify(tok, drafts), TpMirror::kSpecLogits, 1 + (int)drafts.size());
     const PartScope part(*this, kVerify);
     deferred_ = false;  // (engine_compact.h)
     if (dsp_) return dsp_verify(tok, drafts);

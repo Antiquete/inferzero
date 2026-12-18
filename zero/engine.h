@@ -1217,15 +1217,29 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   }
   const float* pp_in_ = nullptr;
   std::vector<float>* pp_out_ = nullptr;
+  // (Inkling 2, whose token visits its loop core's layers several times: a call runs the segment of visits
+  //  [pp_seg_lo_, pp_seg_hi_), set by PpEngine's schedule; a stage may get several segments of one forward, the first
+  //  and the last said by pp_seg_first_ / pp_seg_final_. Every other model: one call a stage, its whole range)
+  int pp_seg_lo_ = 0, pp_seg_hi_ = INT_MAX;
+  bool pp_seg_first_ = true, pp_seg_final_ = true;
+  bool pp_emb() const { return pp_first() && pp_seg_lo_ <= 0; }  // (this call embeds the tokens)
+  bool pp_end() const { return pp_last() && pp_seg_hi_ == INT_MAX; }  // (this call has the head)
+  // floats a token of this call's output rows to the next call (the residual's; Inkling's hand-off)
+  size_t pp_w_out() const { return hp.inkling ? (size_t)ink_pp_width(pp_seg_hi_) : (size_t)hp.hce(); }
   void pp_load(int t0, int T, int Mp, cl_mem dst) {
     cur_T_ = T;
     attn_in_ready_ = ffn_in_ready_ = false;
+    if (hp.inkling) {  // (ink_forward reads the hand-off itself, these rows of it)
+      ink_pp_t0_ = t0;
+      return;
+    }
     const size_t W = hp.hce();
     std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * W, 0.0f);
     std::copy(pp_in_ + (size_t)t0 * W, pp_in_ + (size_t)(t0 + T) * W, x_host_.begin());
     CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dst, CL_TRUE, 0, (size_t)Mp * W * 4, x_host_.data(), 0, nullptr, nullptr));
   }
   void pp_save(int t0, int T, cl_mem src) {
+    if (hp.inkling) return ink_pp_io(pp_seg_hi_, t0, T, false);  // (the hand-off after this segment)
     const size_t W = hp.hce();
     CL_CHECK(clEnqueueReadBuffer(cl_.queue, src, CL_TRUE, 0, (size_t)T * W * 4, pp_out_->data() + (size_t)t0 * W, 0, nullptr,
                                  nullptr));
@@ -1235,10 +1249,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   int prompt_more = 0;
   const std::vector<float>& forward(const int* tokens, int n) {
     deferred_ = false;  // (engine_compact.h: this call's head, if deferred, sets it again)
-    TP_MIRROR(forward(tokens, n), TpMirror::kLogits, 0);
+    TP_MIRROR_ROWS(forward(tokens, n), TpMirror::kLogits, 0);
     const int more = std::exchange(prompt_more, 0);  // (after the mirror: a layer split's earlier stages copy it there)
-    if (!pp_last()) pp_out_->assign((size_t)n * hp.hce(), 0.0f);  // (a stage before the last: its rows, not logits)
+    if (!pp_end()) pp_out_->assign((size_t)n * pp_w_out(), 0.0f);  // (a stage before the last: its rows, not logits)
     if (pos + n > ctx) throw std::runtime_error("context overflow");
+    // (an Inkling stage's segment before its last of this forward: the next one starts at the same position)
+    struct SegPos { Engine& e; int p0; ~SegPos() { if (!e.pp_seg_final_) e.pos = p0; } } seg_pos{*this, pos};
     if (has_mtp) flush_mtp_pending();
     if (has_ple()) ple_refresh();  // (read back only when the host's pair may be stale, ple_known_)
     struct DflCommit { Engine& e; int p0; ~DflCommit() { if (e.dfl_) e.dfl_commit_prompt(p0); } } dfl_commit{*this, pos};
@@ -1289,7 +1305,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       const int Mp = T >= 128 ? std::min((T + 127) / 128 * 128, max_chunk) : (T + 15) / 16 * 16;
       if (by_layer) keep_block();
       ring_guard(T);  // (Gemma: a snapshot's rings' window copied before this chunk overwrites it)
-      if (pp_first()) embed(tokens + c0, T, Mp);
+      if (pp_emb()) embed(tokens + c0, T, Mp);
       else {
         pp_load(c0, T, Mp, x_);  // (a layer split's later stage: the stage before's rows)
         if (has_ple()) ple_embed_tokens(tokens + c0, T);
@@ -1306,7 +1322,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       }
       pos += T;
       x_rows_ = T;
-      if (!pp_last()) {  // (an earlier stage: its rows to the next one, no head)
+      if (!pp_end()) {  // (an earlier stage: its rows to the next one, no head)
         pp_save(c0, T, x_);
         if (profile) collect_profile();
         continue;
@@ -1315,7 +1331,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       if (c0 + T >= n) head(T);
       if (profile) collect_profile();
     }
-    if (!pp_last()) {
+    if (!pp_end()) {
       static const std::vector<float> none;
       collect_profile();
       return none;
@@ -1481,10 +1497,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   const std::vector<float>& forward_embd(const float* embd, int n, bool non_causal, bool logits,
                                          const int* rpos = nullptr) {
     deferred_ = false;
-    TP_MIRROR(forward_embd(embd, n, non_causal, logits, rpos), logits ? TpMirror::kLogits : TpMirror::kNone, 0);
+    TP_MIRROR_ROWS(forward_embd(embd, n, non_causal, logits, rpos), logits ? TpMirror::kLogits : TpMirror::kNone, 0);
     if (n <= 0 || n > max_chunk) throw std::runtime_error("forward_embd: 1..max_chunk rows");
     if (hp.ds41) throw std::runtime_error("DeepSeek-V4.1: image / audio rows are not supported yet");
-    if (!pp_last()) pp_out_->assign((size_t)n * hp.hce(), 0.0f);  // (a layer split's earlier stage, as forward)
+    if (!pp_end()) pp_out_->assign((size_t)n * pp_w_out(), 0.0f);  // (a layer split's earlier stage, as forward)
     if (rpos) {
       if (!rpos_) rpos_ = buf((size_t)max_chunk * 3 * 4);
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, rpos_, CL_TRUE, 0, (size_t)n * 3 * 4, rpos, 0, nullptr, nullptr));
@@ -1492,9 +1508,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     struct NoRpos { int& u; ~NoRpos() { u = 0; } } no_rpos{use_rpos_};
     if (pos + n > ctx) throw std::runtime_error("context overflow");
+    // (as forward)
+    struct SegPos { Engine& e; int p0; ~SegPos() { if (!e.pp_seg_final_) e.pos = p0; } } seg_pos{*this, pos};
     const int Mp = n >= 128 ? std::min((n + 127) / 128 * 128, max_chunk) : (n + 15) / 16 * 16;
     cur_T_ = n;
-    if (!pp_first()) {  // (a layer split's later stage: the stage before's rows, the PLE layer's ids when it is here)
+    if (!pp_emb()) {  // (a layer split's later stage: the stage before's rows, the PLE layer's ids when it is here)
       pp_load(0, n, Mp, x_);
       if (has_ple()) ple_embed(std::vector<int>(n, hp.ple_img >= 0 ? hp.ple_img : (int)hp.ple_eos).data(), n);
     } else if (hp.hc) {
@@ -1539,8 +1557,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       for (auto& L : layers_) run_layer(L, n, Mp);
     }
     pos += n;
-    if (!pp_last()) pp_save(0, n, x_);
-    if (logits && pp_last()) {
+    if (!pp_end()) pp_save(0, n, x_);
+    if (logits && pp_end()) {
       head(n);
       if (!skip_logits_read())
         CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_TRUE, 0, (size_t)n_logits() * 4, logits_host_.data(), 0,

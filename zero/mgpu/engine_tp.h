@@ -1888,10 +1888,10 @@ class TpEngine {
 };
 
 // (a layer split's half of the mirror: zero/mgpu/engine_pp.h)
-inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f);
+inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f, bool rows);
 inline void pp_mirror_finish(Engine& last, bool threw);
 // ---- TpMirror (zero/mgpu/tp_mirror.h): a served shard 0's call on the other shards, then their logits joined
-inline void TpMirror::start(Engine* e, std::function<void(Engine&)> f, Gather g, int rows) {
+inline void TpMirror::start(Engine* e, std::function<void(Engine&)> f, Gather g, int rows, bool pp_rows) {
   e_ = e;
   if (e->tp_depth_++ > 0) {
     nested_ = true;
@@ -1903,7 +1903,7 @@ inline void TpMirror::start(Engine* e, std::function<void(Engine&)> f, Gather g,
   if (e->pp_front_) {  // (a layer split: the earlier stages first, zero/mgpu/engine_pp.h)
     pp_ = true;
     try {
-      pp_mirror_start(*e, f);
+      pp_mirror_start(*e, f, pp_rows);
     } catch (...) {
       --e->tp_depth_;
       e_ = nullptr;

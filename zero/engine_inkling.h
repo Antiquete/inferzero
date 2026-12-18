@@ -7,7 +7,8 @@
 //  - attention in f32 over an f16 K / V cache per cache slot (llama's slots: the 24 physical layers, then the loop's
 //    later passes, 48 for Inkling 2 Mini), with each slot's short-convolution state;
 //  - one sequence: --slots N runs one slot (with a line, engine.h); the MTP / DFlash2 drafters and the tensor split
-//    are refused at load (load_hparams_inkling), the layer split too (engine_load.h). DSpark drafts (--dspark FILE,
+//    are refused at load (load_hparams_inkling); the tensor and layer splits run it (zero/mgpu/). DSpark drafts
+//    (--dspark FILE,
 //    engine_dspark.h), and the GPU and host snapshots work (ink_snapshot / ink_snapshot_host); the disk copy of the
 //    prompt cache and saved sessions do not (saved_size 0, engine_sessions.h).
 // Hooks outside this file, each under hp.inkling: load_hparams (engine_setup.h), build_kernels / load_weights
@@ -50,6 +51,7 @@
   cl_mem ink_stk_out_ = nullptr;  // (one token's stacked projections: q, gate, rel, k, v rows, views in InkLayer::sv)
   struct InkSlot {  // per cache slot
     int ip = 0, cap = 0;
+    bool held = true;  // (a layer split's stage: its layer is on this GPU; the others have no K / V, cap 0)
     cl_mem kc = nullptr, vc = nullptr, conv[4] = {nullptr, nullptr, nullptr, nullptr};  // (conv: K, V, attn out, ffn out)
     cl_mem save[4] = {nullptr, nullptr, nullptr, nullptr};  // (DSpark: a verification's conv inputs, engine_dspark.h)
   };
@@ -213,7 +215,7 @@
     if (opt.mtp || !opt.dflash.empty())
       throw std::runtime_error("Inkling 2: the MTP / DFlash2 drafters are not supported (--slots: one slot, engine.h)");
     // (the tensor split, 2026-12-18: its experts streamed (tp_setup), DSpark not yet on a split)
-    if (opt.tp_size > 1 && !opt.dspark.empty())
+    if ((opt.tp_size > 1 || opt.pp_size > 1) && !opt.dspark.empty())
       throw std::runtime_error("Inkling 2: DSpark drafting on several GPUs is not supported yet (run without "
                                "--dspark)");
     for (const GgufTensor& t : f_.tensors)
@@ -237,6 +239,10 @@
       hp.n_ff_exp_pad = (hp.n_ff_exp + 255) / 256 * 256;
       hp.n_ff_shexp = 0;
     }
+    // (the layer split, 2026-12-18: streamed experts only, as the tensor split's tp_setup)
+    if (opt.pp_size > 1 && !ink_streamed_)
+      throw std::runtime_error("--split layer: Inkling 2 splits with its experts streamed (the default); "
+                               "ARC_INK_RESIDENT=1 and ARC_ZERO_NO_STREAM run on one GPU");
   }
   bool ink_streamed_ = false;
 
@@ -344,6 +350,7 @@
     layers_.resize(hp.n_layer);  // (the engine's own per-layer state stays unused but for il)
     for (int il = 0; il < hp.n_layer; ++il) {
       layers_[il].il = il;
+      if (!ink_holds(il)) continue;  // (a layer split's stage: its own layers' weights only)
       InkLayer& L = inkl_[il];
       const std::string p = "blk." + std::to_string(il) + ".";
       L.ext = L.glob ? k.ext : k.swa;
@@ -445,7 +452,8 @@
     ink_kv_ = buf(16, kv);
     // (split: this shard's vocabulary rows, tpv_)
     const int head_rows = tp_on() ? (int)(tpv_.second - tpv_.first) : hp.n_vocab;
-    if (lm_head_.N != head_rows) throw std::runtime_error("inkling2: the output head's rows differ from vocab_size");
+    if (pp_last() && lm_head_.N != head_rows)
+      throw std::runtime_error("inkling2: the output head's rows differ from vocab_size");
     ink_fast_moe_ = ink_streamed_;  // (I1.7 step 5: streamed experts through layer_moe; else I1.5's exact experts)
     // the cache slots: K / V (f16) at the slot's capacity, the conv states (zeroed by ink_reset)
     inks_.assign(k.nslot, InkSlot());
@@ -464,12 +472,14 @@
     for (int s = 0; s < k.nslot; ++s) {
       InkSlot& S = inks_[s];
       S.ip = ink_layer_phys(s);
+      S.held = ink_holds(S.ip);
+      for (int c = 0; c < 4; ++c) S.conv[c] = ink_sub(ink_conv_arena_, ink_conv_off_[(size_t)s * 4 + c], (size_t)ch[c] * (k.nc - 1) * 4);
+      if (!S.held) continue;  // (a layer split: another GPU's layer, no K / V here)
       S.cap = inkl_[S.ip].glob ? ctx : swa_cap;
       S.kc = buf((size_t)S.cap * KG * 2);
       S.vc = buf((size_t)S.cap * KG * 2);
       // (ink_attn_x multiplies whole spans of 16 keys, those past the last row's at weight 0: no NaN may lie there)
       if (ink_x_planned()) fill(S.kc, (size_t)S.cap * KG * 2), fill(S.vc, (size_t)S.cap * KG * 2);
-      for (int c = 0; c < 4; ++c) S.conv[c] = ink_sub(ink_conv_arena_, ink_conv_off_[(size_t)s * 4 + c], (size_t)ch[c] * (k.nc - 1) * 4);
     }
     ink_reset();
     if (!opt.dspark.empty()) load_dspark(opt.dspark);  // (I2 step 6: zero/engine_dspark.h)
@@ -482,7 +492,8 @@
     size_t n = 0;
     const int swa_cap = swa_ring_cap(c, max_chunk, 0);
     for (int s = 0; s < ink_.nslot; ++s)
-      n += (size_t)(inkl_[ink_layer_phys(s)].glob ? c : swa_cap) * hp.n_head_kv * hp.head_dim * 2 * 2;
+      if (ink_holds(ink_layer_phys(s)))  // (a layer split's stage: its own layers' slots)
+        n += (size_t)(inkl_[ink_layer_phys(s)].glob ? c : swa_cap) * hp.n_head_kv * hp.head_dim * 2 * 2;
     return n;
   }
 
@@ -638,7 +649,7 @@
   int ink_ring_cap() const {  // (the smallest sliding ring: the target's slots, the drafter's layers)
     int c = ctx;
     for (const auto& S : inks_)
-      if (!inkl_[S.ip].glob) c = std::min(c, S.cap);
+      if (S.held && !inkl_[S.ip].glob) c = std::min(c, S.cap);
     for (const auto& L : dsp_l_)
       if (L.local) c = std::min(c, L.cap);
     return c;
@@ -671,7 +682,7 @@
       }
     };
     for (const auto& S : inks_)
-      if (!inkl_[S.ip].glob) { add(S.kc, S.cap, hp.n_head_kv); add(S.vc, S.cap, hp.n_head_kv); }
+      if (S.held && !inkl_[S.ip].glob) { add(S.kc, S.cap, hp.n_head_kv); add(S.vc, S.cap, hp.n_head_kv); }
     for (const auto& L : dsp_l_)
       if (L.local) { add(L.kc, L.cap, dsp_HKV_); add(L.vc, L.cap, dsp_HKV_); }
     return v;
@@ -1563,6 +1574,86 @@
     ink_dump("out", ip, ink_cur_, (size_t)T * E, T);
   }
 
+  // ---- the layer split (zero/mgpu/engine_pp.h, --split layer; 2026-12-18): a GPU holds whole layers, and a token's
+  //  visits (ink_visits: the layers before the loop core, the core `passes` times, the layers after it) run in
+  //  segments, each a call on the GPU that holds its layers (PpEngine's schedule; pp_seg_lo_ / pp_seg_hi_). A cut
+  //  inside the core sends the stream back and forth once a pass. Between two segments goes the state the next visits
+  //  read (the hand-off, a row of ink_pp_width floats a token): the stream, the residual blocks so far, the prelude
+  //  while a later pass still starts from it, and inside a later pass the bank and its output. On a split the loop
+  //  takes its copies (no buffer swaps), which give the same words as the swaps (2026-12-03)
+ public:
+  // the physical layers in the order a token visits them
+  static std::vector<int> ink_visits(int n_layer, int start, int end, int passes) {
+    std::vector<int> v;
+    for (int il = 0; il < std::min(start, n_layer); ++il) v.push_back(il);
+    for (int pass = 0; pass < (start < end ? passes : 0); ++pass)
+      for (int ip = start; ip < end; ++ip) v.push_back(ip);
+    for (int il = std::max(end, start); il < n_layer; ++il) v.push_back(il);
+    return v;
+  }
+  // floats a token of the hand-off before visit v (PpEngine sizes its rows by it)
+  int ink_pp_width(int v) const { return hp.n_embd * ink_cut_at(v).parts(); }
+
+ private:
+  bool ink_holds(int il) const { return il >= pp_lo() && il < pp_hi(); }
+  struct InkCut {
+    int nb = 0, nbank = 0;
+    bool prelude = false, bank = false;
+    int parts() const { return 1 + nb + (prelude ? 1 : 0) + (bank ? 1 + nbank : 0); }
+  };
+  // what is live before visit v (v = the visit count: after the last), by ink_forward's copies form
+  InkCut ink_cut_at(int v) const {
+    const InkHp& k = ink_;
+    InkCut c;
+    const int L = k.end - k.start;
+    const bool loop = k.start < k.end;
+    const int ve = k.start + (loop ? k.passes * L : 0);  // (the first visit after the core)
+    int np = 0, cb = 0;
+    for (int il = 0; il < k.start; ++il) np += il % k.block == 0;
+    for (int ip = k.start; ip < k.end; ++ip) cb += ip % k.block == 0;
+    const std::vector<int> order = ink_visits(hp.n_layer, k.start, k.end, k.passes);
+    for (int u = 0; u < v && u < (int)order.size(); ++u) {
+      if (loop && u > k.start && u < ve && (u - k.start) % L == 0) c.nb = np;  // (a later pass starts again from np)
+      c.nb += order[u] % k.block == 0;
+    }
+    c.prelude = loop && v > k.start && v <= k.start + (k.passes - 1) * L;
+    c.bank = loop && v > k.start + L && v < ve && (v - k.start) % L != 0;
+    c.nbank = c.bank ? cb - 1 : 0;
+    return c;
+  }
+  // the hand-off's parts before visit v, in a row's order: (buffer, the byte offset of its row 0)
+  std::vector<std::pair<cl_mem, size_t>> ink_pp_parts(const InkCut& c) const {
+    const size_t blockB = (size_t)max_chunk * hp.n_embd * 4;
+    std::vector<std::pair<cl_mem, size_t>> p{{ink_cur_, 0}};
+    if (c.prelude) p.push_back({ink_prelude_, 0});
+    if (c.bank) p.push_back({ink_bank_out_, 0});
+    for (int b = 0; b < c.nb; ++b) p.push_back({ink_blocks_, (size_t)b * blockB});
+    for (int b = 0; b < c.nbank; ++b) p.push_back({ink_bank_, (size_t)b * blockB});
+    return p;
+  }
+  // rows [t0, t0 + T) of the call's hand-off before visit v: from pp_in_ into the buffers (load) or out to pp_out_
+  void ink_pp_io(int v, int t0, int T, bool load) {
+    const InkCut c = ink_cut_at(v);
+    const size_t E = hp.n_embd, W = E * c.parts();
+    const auto parts = ink_pp_parts(c);
+    std::vector<float> tmp((size_t)T * E);
+    for (size_t i = 0; i < parts.size(); ++i) {
+      if (load) {
+        for (int t = 0; t < T; ++t)
+          std::copy(pp_in_ + (t0 + t) * W + i * E, pp_in_ + (t0 + t) * W + (i + 1) * E, tmp.begin() + (size_t)t * E);
+        CL_CHECK(clEnqueueWriteBuffer(cl_.queue, parts[i].first, CL_TRUE, parts[i].second, tmp.size() * 4, tmp.data(),
+                                      0, nullptr, nullptr));
+      } else {
+        CL_CHECK(clEnqueueReadBuffer(cl_.queue, parts[i].first, CL_TRUE, parts[i].second, tmp.size() * 4, tmp.data(), 0,
+                                     nullptr, nullptr));
+        for (int t = 0; t < T; ++t)
+          std::copy(tmp.begin() + (size_t)t * E, tmp.begin() + (size_t)(t + 1) * E,
+                    pp_out_->data() + (t0 + t) * W + i * E);
+      }
+    }
+  }
+  int ink_pp_t0_ = 0;  // (the chunk's first row of the call: pp_load / pp_save, engine.h)
+
   // The whole chunk (run_layer's first layer runs it; x_ holds the embeddings, and on return the output mix's rows,
   // which head() then normalizes with output_norm and multiplies by the head)
   // (the execution order of the physical layers for this forward, the position in it, the layer after the current
@@ -1573,14 +1664,20 @@
   uint64_t ink_seq_ = 0, ink_seq_xall_ = 0, ink_seq_xcpu_ = 0;
   void ink_forward(int T, int Mp) {
     const InkHp& k = ink_;
-    ink_ring_guard(T);  // (a snapshot's window copied before this pass overwrites it)
+    ink_order_ = ink_visits(hp.n_layer, k.start, k.end, k.passes);
+    const int V = (int)ink_order_.size();
+    // (a layer split's segment: the visits [v0, v1) of this call; one GPU: all of them. A stage's later segments of the
+    //  same forward find the rings guarded and the forward counted by its first)
+    const int v0 = std::max(0, pp_seg_lo_), v1 = std::min(pp_seg_hi_, V);
+    const auto in = [&](int v) { return v >= v0 && v < v1; };
+    if (pp_seg_first_) ink_ring_guard(T);  // (a snapshot's window copied before this pass overwrites it)
     const int E = hp.n_embd;
     const size_t rowE = (size_t)E * 4, blockB = (size_t)max_chunk * rowE;
     // (a forward that stopped midway (an exception) may have left the loop's stream swapped, or its start set)
     if (ink_swaps_ & 1) std::swap(ink_cur_, ink_bank_out_);
     ink_swaps_ = 0, ink_sin_ = nullptr, ink_chain_nb_ = -1;
     // (a picture's rows, embed() or forward_embd, go in as the encoder gives them: only tokens take the token norm)
-    for (int t = 0; t < T;) {
+    for (int t = 0; v0 == 0 && t < T;) {
       const bool raw = !raw_rows_.empty() && raw_rows_[t];
       int n = 1;
       while (t + n < T && (!raw_rows_.empty() && raw_rows_[t + n]) == raw) ++n;
@@ -1590,41 +1687,46 @@
     }
     raw_rows_.clear();
     // (I1.7 step 2: the expert cache follows the execution order, not the layer index. ink_next_il_ is the physical
-    //  layer that runs after the one about to run (-1 after the last): the prefetch reads its missing experts, and after
-    //  layer end - 1 of an earlier pass that is layer start, not end. ink_seq_ counts the forward calls, so the MoE
-    //  path's token boundary does not come from a layer index going down, which the loop does three times a token)
-    ++ink_seq_;
-    ink_order_.clear();
-    for (int il = 0; il < k.start; ++il) ink_order_.push_back(il);
-    for (int pass = 0; pass < (k.start < k.end ? k.passes : 0); ++pass)
-      for (int ip = k.start; ip < k.end; ++ip) ink_order_.push_back(ip);
-    for (int il = k.end; il < hp.n_layer; ++il) ink_order_.push_back(il);
-    ink_pos_ = 0;
+    //  layer that runs after the one about to run (-1 after the last, and after a segment's last: another GPU's): the
+    //  prefetch reads its missing experts, and after layer end - 1 of an earlier pass that is layer start, not end.
+    //  ink_seq_ counts the forward calls, so the MoE path's token boundary does not come from a layer index going
+    //  down, which the loop does three times a token)
+    if (pp_seg_first_) ++ink_seq_;
     int nb = 0;
-    auto run_layer_at = [&](int slot, bool msgs) {
+    if (v0 > 0) {  // (a later segment: the hand-off of the one before, rows ink_pp_t0_ on of the call)
+      ink_pp_io(v0, ink_pp_t0_, T, true);
+      nb = ink_cut_at(v0).nb;
+    }
+    auto run_layer_at = [&](int v, int slot, bool msgs) {
+      ink_pos_ = v;
       if (dsp_) dsp_tap((int)ink_pos_, T);  // (DSpark's taps: the stream as this visit starts, engine_dspark.h)
-      ink_next_il_ = ink_pos_ + 1 < ink_order_.size() ? ink_order_[ink_pos_ + 1] : -1;
+      ink_next_il_ = v + 1 < v1 ? ink_order_[v + 1] : -1;
       ++ink_pos_;
       ink_layer(slot, T, Mp, msgs, nb);
     };
-    for (int il = 0; il < k.start; ++il) run_layer_at(il, false);
+    int v = 0;  // (the visit about to run)
+    for (int il = 0; il < k.start; ++il, ++v)
+      if (in(v)) run_layer_at(v, il, false);
     if (k.start < k.end) {
-      const int np = nb;
+      const int np = in(v) ? nb : ink_cut_at(v).nb;
       // (2026-12-03: the loop without copies where its shape allows, Inkling 2 Mini's (start 6, end 18, block 6, three
       //  passes). The prelude's stream is block np, pushed by the core's first layer, a block start, in every pass: a
       //  later pass reads it there (ink_sin_). The previous pass's output stays in its buffer, the bank's output: the
       //  stream and ink_bank_out_ swap (an even number of times a forward, so they end where they began). The bank's
       //  one block is read in the blocks until the pass's second block start overwrites it, which moves it to
-      //  ink_bank_ first (ink_chain_nb_). Otherwise, and with DSpark (its taps read ink_cur_), the copies of before.
-      //  The same words: 23 launches a token fewer than the copies, design-step-waits.md step 1's follow-up)
+      //  ink_bank_ first (ink_chain_nb_). Otherwise, with DSpark (its taps read ink_cur_) and on a layer split (its
+      //  hand-off names buffers), the copies of before. The same words: 23 launches a token fewer than the copies,
+      //  design-step-waits.md step 1's follow-up)
       int cb = 0;
       for (int ip = k.start; ip < k.end; ++ip) cb += ip % k.block == 0;
-      const bool direct = !dsp_ && k.start % k.block == 0 && cb >= 1 && cb <= 2 && (k.passes - 1) % 2 == 0;
-      if (!direct) ink_copy(ink_cur_, 0, ink_prelude_, 0, rowE * T);
+      const bool direct =
+          !dsp_ && opt.pp_size <= 1 && k.start % k.block == 0 && cb >= 1 && cb <= 2 && (k.passes - 1) % 2 == 0;
+      if (!direct && in(v)) ink_copy(ink_cur_, 0, ink_prelude_, 0, rowE * T);
       for (int pass = 0; pass < k.passes; ++pass) {
-        int nbank = 0;
-        if (pass > 0) {  // the bank: the previous pass's blocks after the first core one, and its output
-          nbank = nb - (np + 1);
+        // (the bank: the previous pass's blocks after the first core one, and its output; a segment that starts
+        //  inside a later pass has them from the hand-off)
+        const int nbank = pass > 0 ? (in(v) ? nb - (np + 1) : cb - 1) : 0;
+        if (pass > 0 && in(v)) {
           if (direct) {
             std::swap(ink_cur_, ink_bank_out_);
             ++ink_swaps_;
@@ -1637,18 +1739,24 @@
           }
           nb = np;
         }
-        for (int ip = k.start; ip < k.end; ++ip) {
+        for (int ip = k.start; ip < k.end; ++ip, ++v) {
+          if (!in(v)) continue;
           const int slot = pass == 0 ? ip : hp.n_layer + (pass - 1) * (k.end - k.start) + (ip - k.start);
           cl_mem bank = !nbank ? nullptr : direct && ink_chain_nb_ != -2 ? ink_blockv_[np + 1] : ink_bank_;
           if (pass > 0) ink_mix(bank, nbank, ink_bank_out_, inkl_[ip].msg_q, 4, ink_msgs_, T);
-          run_layer_at(slot, pass > 0);
+          run_layer_at(v, slot, pass > 0);
         }
         ink_chain_nb_ = -1;
       }
       if (ink_swaps_ & 1) throw std::logic_error("inkling2: the stream left in the bank's output buffer");
     }
-    for (int il = k.end; il < hp.n_layer; ++il) run_layer_at(il, false);
+    for (int il = std::max(k.end, k.start); il < hp.n_layer; ++il, ++v)
+      if (in(v)) run_layer_at(v, il, false);
     ink_next_il_ = -1;
+    if (v1 < V) {  // (a segment before the last: its hand-off to the next GPU's, pp_save)
+      if (nb != ink_cut_at(v1).nb) throw std::logic_error("inkling2: the layer split's hand-off has the wrong blocks");
+      return;
+    }
     // the output's mix, into x_ (head(): output_norm, the head, the softcap)
     ink_mix(ink_blocks_, nb, ink_cur_, ink_out_res_q_, 1, x_, T);
     ink_dump("fin", 99, x_, (size_t)T * E, T);

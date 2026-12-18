@@ -15,9 +15,10 @@ class Engine;
 class PpEngine;
 struct TpMirror {
   enum Gather { kNone, kLogits, kBatch, kSpecLogits };  // (what to join: logits_host_, batch rows, or verification rows)
+  // (pp_rows: a call that passes rows from stage to stage, run by a layer split's schedule, zero/mgpu/engine_pp.h)
   template <class F>
-  TpMirror(bool active, Engine* e, F&& f, Gather g = kNone, int rows = 0) {
-    if (active) start(e, std::function<void(Engine&)>(std::forward<F>(f)), g, rows);
+  TpMirror(bool active, Engine* e, F&& f, Gather g = kNone, int rows = 0, bool pp_rows = false) {
+    if (active) start(e, std::function<void(Engine&)>(std::forward<F>(f)), g, rows, pp_rows);
   }
   ~TpMirror() noexcept(false) {
     if (e_) finish();
@@ -33,10 +34,14 @@ struct TpMirror {
   int uncaught_ = 0;
   bool was_guarded_ = false;  // (zrt::tp_guarded of the calling thread before: set during the call)
   bool pp_ = false;  // (a layer split's last stage, PpEngine: the earlier stages ran the call first)
-  void start(Engine* e, std::function<void(Engine&)> f, Gather g, int rows);
+  void start(Engine* e, std::function<void(Engine&)> f, Gather g, int rows, bool pp_rows);
   void finish();
 };
 
 // the first line of a mirrored member function: TP_MIRROR(forward(tokens, n), TpMirror::kLogits, 0)
 #define TP_MIRROR(call, gather, rows) \
   TpMirror tp_mirror_(tp_front_ != nullptr || pp_front_ != nullptr, this, [&](Engine& tp_e_) { tp_e_.call; }, gather, rows)
+// (a call whose rows go from stage to stage: forward, forward_embd, verify, forward_batch)
+#define TP_MIRROR_ROWS(call, gather, rows) \
+  TpMirror tp_mirror_(tp_front_ != nullptr || pp_front_ != nullptr, this, [&](Engine& tp_e_) { tp_e_.call; }, gather, \
+                      rows, true)

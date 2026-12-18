@@ -15,6 +15,11 @@
 // MTP drafting (#161): the MTP block sits on pp_last() (GPU 0), which drafts alone; verify() and verify_done()
 // mirror across every stage so each stage rolls back its own recurrent / QSA / PLE state. Not yet (QUEUE): saved
 // prompts and sessions in the server, the prompts pipelined over the stages (L3), two requests in flight (L4).
+// Inkling 2 (2026-12-18): a token visits its loop core's layers (6-17 of Inkling 2 Mini) three times, so its visits
+// run in segments, each on the GPU that holds its layers (sched_): a stage may run several segments of one call, and
+// between two segments goes the state the next visits read (Engine::ink_pp_width a token). Cuts at the core's ends
+// (6 / 18) keep one hand-off a cut; the automatic shares move a cut inside the core to the nearer end, and a cut left
+// inside it (given shares, or 4 GPUs) says the hand-offs it costs.
 #pragma once
 #include <memory>
 #include <string>
@@ -59,16 +64,86 @@ class PpEngine {
     }
     return c;
   }
-  // the layers' cut over n stages: stage r has the layers [cut[r], cut[r + 1]); shares by GPU (empty: auto VRAM shares)
-  static std::vector<int> cut(const std::string& path, int n, const std::vector<double>& shares) {
+  // a model's loop core: the layers [start, end) a token visits `passes` times (Inkling 2's inkling2_loop); none:
+  // start = end
+  struct Loop {
+    int start = 0, end = 0, passes = 1;
+  };
+  static Loop loop_of(GgufFile& g) {
+    const std::string a = g.get_str("general.architecture");
+    Loop l;
+    if (a != "inkling2_loop") return l;
+    l.start = (int)g.get_int(a + ".loop.start", 0), l.end = (int)g.get_int(a + ".loop.end", 0);
+    l.passes = (int)g.get_int(a + ".loop.count", 1);
+    if (l.start >= l.end || l.passes < 2) l = Loop{};
+    return l;
+  }
+  // a cut inside the loop core moved to its nearer end (the later one on a tie: the last stage, GPU 0, keeps the
+  // fewer layers beside the head) where that leaves each stage a layer; pure, as cut_layers
+  static void cut_at_core_ends(std::vector<int>& c, const Loop& l) {
+    for (size_t i = 1; i + 1 < c.size(); ++i) {
+      if (c[i] <= l.start || c[i] >= l.end) continue;
+      const bool later = l.end - c[i] <= c[i] - l.start;
+      for (int x : {later ? l.end : l.start, later ? l.start : l.end})
+        if (x > c[i - 1] && x < c[i + 1]) {
+          c[i] = x;
+          break;
+        }
+    }
+  }
+  // the layers' cut over n stages: stage r has the layers [cut[r], cut[r + 1]); shares by GPU (empty: auto VRAM
+  // shares); core_ends: a loop core's cuts moved to its ends (the automatic shares: no shares given)
+  static std::vector<int> cut(const std::string& path, int n, const std::vector<double>& shares, bool core_ends) {
     if (n < 2 || n > 64) throw std::runtime_error("--split layer: 2 to 64 GPUs");
     int NL = 0;
+    Loop l;
     {
       GgufFile g(path);
       const std::string a = g.get_str("general.architecture");
       NL = (int)g.get_int(a + ".block_count", 0) - (int)g.get_int(a + ".nextn_predict_layers", 0);  // (not the MTP layer)
+      l = loop_of(g);
     }
-    return cut_layers(NL, n, shares.empty() ? auto_shares(n) : shares);
+    std::vector<int> c = cut_layers(NL, n, shares.empty() ? auto_shares(n) : shares);
+    if (core_ends && l.start < l.end) cut_at_core_ends(c, l);
+    return c;
+  }
+  static std::vector<int> cut(const std::string& path, int n, const std::vector<double>& shares) {
+    return cut(path, n, shares, shares.empty());
+  }
+  // a call's visits on one stage: the segment [lo, hi) of the token's visits (hi INT_MAX: to the end); every model
+  // but Inkling 2: one a stage, all of its layers
+  struct Seg {
+    int r = 0, lo = 0, hi = INT_MAX;
+    bool first = true, final = true;  // (the stage's first / last segment of a call)
+  };
+  // the segments of a call in order, the cut c over the layers and the loop core l
+  static std::vector<Seg> schedule(const std::vector<int>& c, const Loop& l) {
+    const int S = (int)c.size() - 1;
+    std::vector<Seg> v;
+    if (l.start >= l.end) {
+      for (int r = 0; r < S; ++r) v.push_back({r, 0, INT_MAX, true, true});
+      return v;
+    }
+    const std::vector<int> order = Engine::ink_visits(c.back(), l.start, l.end, l.passes);
+    auto owner = [&](int il) {
+      int r = 0;
+      while (r + 1 < S && il >= c[r + 1]) ++r;
+      return r;
+    };
+    for (int u = 0; u < (int)order.size(); ++u) {
+      const int r = owner(order[u]);
+      if (v.empty() || v.back().r != r) {
+        if (!v.empty()) v.back().hi = u;
+        v.push_back({r, u, INT_MAX, true, true});
+      }
+    }
+    for (size_t k = 0; k < v.size(); ++k)
+      for (size_t j = 0; j < v.size(); ++j)
+        if (v[j].r == v[k].r) {
+          if (j < k) v[k].first = false;
+          if (j > k) v[k].final = false;
+        }
+    return v;
   }
   // a stage's options: its layers, the MTP block only on the last, the NPU off (its table is by the global layer
   // number, sized by layers_: a stage not from layer 0 would read past it)
@@ -122,7 +197,7 @@ class PpEngine {
     open(n);
     const std::vector<double> auto_s = shares.empty() && !sim() ? auto_shares(n) : std::vector<double>{};
     const bool is_auto = !auto_s.empty();
-    const std::vector<int> c = cut(path, n, is_auto ? auto_s : shares);
+    const std::vector<int> c = cut(path, n, is_auto ? auto_s : shares, shares.empty());
     zlog::eprintf("inferzero: %d GPUs by layers%s:", n, sim() ? " (ARC_TP_SIM: all on GPU 0)" : "");
     for (int r = 0; r < n; ++r) zlog::eprintf(" GPU %d layers %d-%d", gpu_of(r, n), c[r], c[r + 1] - 1);
     if (is_auto) {
@@ -131,6 +206,15 @@ class PpEngine {
       zlog::eprintf(" GiB)");
     }
     zlog::eprintf("\n");
+    {
+      GgufFile g(path);
+      const Loop l = loop_of(g);
+      sched_ = schedule(c, l);
+      if ((int)sched_.size() > n)
+        zlog::eprintf("inferzero: a cut inside the loop core (layers %d-%d, visited %d times a token) passes the "
+                      "stream between GPUs %d times a token instead of %d; cuts at layers %d / %d (3 GPUs) avoid "
+                      "that\n", l.start, l.end - 1, l.passes, (int)sched_.size() - 1, n - 1, l.start, l.end);
+    }
     zrt::Dev* const saved = zrt::cur;
     struct Back { zrt::Dev* s; ~Back() { zrt::cur = s; } } back{saved};
     // (a MoE model's RAM tier, one budget for all the stages, measured once before any of them pins memory: the free
@@ -346,7 +430,7 @@ class PpEngine {
                       stages_[r]->ram_tier_cap_bytes() / GiB);
       zlog::eprintf("\n");
     }
-    rows_.resize(n);
+    rows_.resize(sched_.size());
     mtp_on_ = stages_.back()->mtp_placed();
     if (!o.dry && o.mtp) {
       zlog::eprintf("inferzero: MTP drafting on the split: %s\n",
@@ -385,13 +469,12 @@ class PpEngine {
     // (a stage that throws, a context overflow or a GPU fault, leaves the earlier stages a call ahead: all of them
     //  are reset, so the next call does not mix positions)
     try {
-      for (int r = 0; r < S; ++r) {
-        zrt::cur = zrt::devs[gpu_of(r, S)];
-        Engine& e = *stages_[r];
-        e.pp_in_ = r ? rows_[r - 1].data() : nullptr;
-        e.pp_out_ = r + 1 < S ? &rows_[r] : nullptr;
+      const int K = (int)sched_.size();
+      for (int k = 0; k < K; ++k) {
+        zrt::cur = zrt::devs[gpu_of(sched_[k].r, S)];
+        Engine& e = seg_on(k);
         const std::vector<float>& l = e.forward(tokens, n);
-        if (r + 1 == S) return l;
+        if (k + 1 == K) return l;
       }
     } catch (...) {
       try { reset(); } catch (const std::exception& ex_) { LOG_WRN("inferzero: resetting the layer split after a failed pass failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: resetting the layer split after a failed pass failed\n"); }
@@ -447,11 +530,21 @@ class PpEngine {
   bool mtp_drafting() const { return mtp_on_; }
 
  private:
-  friend void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f);
+  friend void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f, bool rows);
   friend void pp_mirror_finish(Engine& last, bool threw);
   int n_ = 1;  // (the split's stage count as given: fit_warnings reads it)
   std::vector<std::unique_ptr<Engine>> stages_;
-  std::vector<std::vector<float>> rows_;  // (stage r's output rows, the next stage's input)
+  std::vector<Seg> sched_;  // (a call's segments in order: one a stage, but Inkling 2's)
+  std::vector<std::vector<float>> rows_;  // (segment k's output rows, segment k + 1's input)
+  // segment k's stage, its visits and rows set for the call
+  Engine& seg_on(int k) {
+    const Seg& g = sched_[k];
+    Engine& e = *stages_[g.r];
+    e.pp_seg_lo_ = g.lo, e.pp_seg_hi_ = g.hi, e.pp_seg_first_ = g.first, e.pp_seg_final_ = g.final;
+    e.pp_in_ = k ? rows_[k - 1].data() : nullptr;
+    e.pp_out_ = k + 1 < (int)sched_.size() ? &rows_[k] : nullptr;
+    return e;
+  }
   bool broken_ = false;
   bool mtp_on_ = false;
   std::function<bool()> cancel_saved_;  // (the last stage's cancel, off during a mirrored call)
@@ -463,38 +556,46 @@ class PpEngine {
 // prompt): one stopped inside a call would leave the earlier stages ahead. A stage failing before any other ran the
 // call leaves all in step (a context overflow, a bad slot: the first stage says it); after one did, the split is
 // broken until it is loaded again.
-inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f) {
+// rows: a call that passes rows on (forward, forward_embd, verify, forward_batch), run by the schedule's segments
+// (Inkling 2: a stage may run several); every other call once a stage
+inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f, bool rows) {
   PpEngine& p = *last.pp_front_;
   if (p.broken_) throw std::runtime_error("a GPU's stage failed earlier: restart (or load the model again)");
-  const int S = p.stages();
+  const int S = p.stages(), K = rows ? (int)p.sched_.size() : S;
   zrt::Dev* const saved = zrt::cur;
   struct Back { zrt::Dev* s; ~Back() { zrt::cur = s; } } back{saved};
-  for (int r = 0; r + 1 < S; ++r) {
+  // (the last stage's cancel off first: it may run an earlier segment too, Inkling's cut inside the loop core)
+  p.cancel_saved_ = std::move(last.cancel);
+  last.cancel = nullptr;
+  struct CancelBack {  // (back on a throw here; pp_mirror_finish puts it back otherwise)
+    PpEngine& p;
+    Engine& e;
+    bool done = false;
+    ~CancelBack() { if (!done) e.cancel = std::move(p.cancel_saved_), p.cancel_saved_ = nullptr; }
+  } cancel_back{p, last};
+  for (int k = 0; k + 1 < K; ++k) {
+    const int r = rows ? p.sched_[k].r : k;
     zrt::cur = zrt::devs[PpEngine::gpu_of(r, S)];
-    Engine& s = *p.stages_[r];
+    Engine& s = rows ? p.seg_on(k) : *p.stages_[r];
     s.rope_shift = last.rope_shift;  // (the fields the server sets on its engine before a call)
     s.prompt_more = last.prompt_more;
     s.profile = last.profile;
     s.cancel = nullptr;
-    s.pp_in_ = r ? p.rows_[r - 1].data() : nullptr;
-    s.pp_out_ = &p.rows_[r];
     try {
       f(s);
     } catch (const std::exception& e) {
-      if (r > 0) {
+      if (k > 0) {  // (a segment before ran the call)
         p.broken_ = true;
         zlog::eprintf("multi-GPU: GPU %d (layers from %d): %s\n", PpEngine::gpu_of(r, S), s.opt.pp_begin, e.what());
       }
       throw;
     } catch (...) {
-      if (r > 0) p.broken_ = true;
+      if (k > 0) p.broken_ = true;
       throw;
     }
   }
-  last.pp_in_ = p.rows_[S - 2].data();
-  last.pp_out_ = nullptr;
-  p.cancel_saved_ = std::move(last.cancel);
-  last.cancel = nullptr;
+  if (rows) p.seg_on(K - 1);  // (the last segment: the last stage's, its rows from the one before)
+  cancel_back.done = true;
 }
 inline void pp_mirror_finish(Engine& last, bool threw) {
   PpEngine& p = *last.pp_front_;

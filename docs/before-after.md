@@ -81,6 +81,14 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18 (later), Inkling 2 on several GPUs by layers** (`--split layer`; `zero/mgpu/engine_pp.h` the
+  segments' schedule, `zero/engine_inkling.h` the hand-off). Before: `--split layer` refused for Inkling. After, the
+  laptop's Core Ultra 5 125H under `ARC_TP_SIM=1` (correctness only, not speed), Inkling-2-Mini-UD-IQ4_XS, the golden
+  prompt (1,052 tokens in chunks of 512) and 16 generated tokens, `runz --dump-logits`: `--gpus 2`, `3`, `4` and
+  `--gpus 2 --tensor-split 1,1` (a cut inside the loop core) give one GPU's logits bit for bit. `serverz --split
+  layer --gpus 2 / 3 / 4`: one GPU's 64-token answer word for word. Unchanged bit for bit against main 2cd94af9:
+  Inkling on one GPU, the 35B's and Qwen4 fast's layer splits on 2 / 3 GPUs. Speed: needs several cards (#131).
+
 - **2026-12-18, Inkling 2 on several GPUs by tensors** (`--gpus N`, its experts streamed; `zero/mgpu/tp_rules.h`
   InkAttention, two sums before the convolutions). Before: `--gpus` refused for Inkling. After, the laptop's Core
   Ultra 5 125H under `ARC_TP_SIM=1` (correctness only, not speed), Inkling-2-Mini-UD-IQ4_XS, 320 prose tokens against
