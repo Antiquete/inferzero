@@ -1177,6 +1177,97 @@
         rows.push_back(r);
         if (r.status == "not taken") break;  // (off for every type then: one row says so)
       }
+      // 7. stacked T = 2..8 verification projections (-DMT_SPLIT, ARC_MT_STACK=1) against separate launches
+      for (int i = 0; i < reps; ++i) {
+        const int K = e_sizes[gc_below(e_sizes.size())], N1 = 16 * (int)(1 + gc_below(128)),
+                  N2 = 16 * (int)(1 + gc_below(128)), N3 = 16 * (int)(1 + gc_below(4));
+        const int T = 2 + (int)gc_below(7), Mp = mp_of(T);
+        if (Mp > mmax) continue;
+        GcRow r = row("stacked 2-8 rows (mt_split qkv+z+ab)", type, N1 + N2 + N3, K, T);
+        try {
+          const std::vector<uint8_t> r1 = gc_rows(type, N1, K), r2 = gc_rows(type, N2, K), r3 = gc_rows(type, N3, K);
+          std::vector<uint8_t> rs(r1);
+          rs.insert(rs.end(), r2.begin(), r2.end());
+          rs.insert(rs.end(), r3.begin(), r3.end());
+          GcW w1(this, type, N1, K, 0, &r1), w2(this, type, N2, K, 1, &r2), w3(this, type, N3, K, 2, &r3),
+              ws(this, type, N1 + N2 + N3, K, 0, &rs);
+          const std::vector<float> xs = gc_randf((size_t)Mp * K, -2, 2), nws = gc_randf(K, 0.5f, 1.5f);
+          GcBuf x(this, xs.size() * 4, xs.data()), nw(this, nws.size() * 4, nws.data());
+          GcBuf ca1(this, (size_t)Mp * N1 * 4), ca2(this, (size_t)Mp * N2 * 4), ca3(this, (size_t)Mp * N3 * 4);
+          GcBuf cs1(this, (size_t)Mp * N1 * 4), cs2(this, (size_t)Mp * N2 * 4), cs3(this, (size_t)Mp * N3 * 4);
+          cur_T_ = T;
+          const int a32 = act32_for(false);
+          rmsnorm_quant(x.m, 0, nw.m, K, Mp, T, a32);
+          linear("gemm_qkv", w1.w, Mp, ca1.m, N1, 0, 0, a32);
+          linear("gemm_z", w2.w, Mp, ca2.m, N2, 0, 0, a32);
+          linear("gemm_ab", w3.w, Mp, ca3.m, N3, 0, 0, a32);
+          {
+            const MtSplitScope ms(*this, {cs2.m, N2, cs3.m, N3, N1, N1, N1 + N2});
+            linear("gemm_qkvz", ws.w, Mp, cs1.m, N1, 0, 0, a32);
+          }
+          std::vector<float> got = gc_read<float>(cs1.m, (size_t)T * N1);
+          const std::vector<float> g2 = gc_read<float>(cs2.m, (size_t)T * N2),
+                                   g3 = gc_read<float>(cs3.m, (size_t)T * N3);
+          got.insert(got.end(), g2.begin(), g2.end());
+          got.insert(got.end(), g3.begin(), g3.end());
+          std::vector<float> exp = gc_read<float>(ca1.m, (size_t)T * N1);
+          const std::vector<float> e2 = gc_read<float>(ca2.m, (size_t)T * N2),
+                                   e3 = gc_read<float>(ca3.m, (size_t)T * N3);
+          exp.insert(exp.end(), e2.begin(), e2.end());
+          exp.insert(exp.end(), e3.begin(), e3.end());
+          gc_cmpf(got, exp, r);
+        } catch (const std::exception& e) {
+          r.status = "ERROR", r.note = e.what();
+        }
+        rows.push_back(r);
+      }
+    }
+    // 7b. MoE stacked 2-8 rows (router + padding + shared gate/up via -DMT_SPLIT, and shared gate+up gemm_gu_sh)
+    for (int i = 0; i < reps; ++i) {
+      const int K = e_sizes[gc_below(e_sizes.size())], NR = 128, NRP = 144, Fs = 16 * (int)(1 + gc_below(64));
+      const int T = 2 + (int)gc_below(7), Mp = mp_of(T);
+      if (Mp > mmax) continue;
+      GcRow r1 = row("stacked 2-8 rows (mt_split router+sh)", GGML_Q8_0, NRP + 2 * Fs, K, T);
+      GcRow r2 = row("stacked 2-8 rows (gemm_gu_sh)", GGML_Q8_0, 2 * Fs, K, T);
+      try {
+        const std::vector<uint8_t> rr = gc_rows(GGML_Q8_0, NR, K), rp = gc_rows(GGML_Q8_0, NRP - NR, K),
+                                   rg = gc_rows(GGML_Q8_0, Fs, K), ru = gc_rows(GGML_Q8_0, Fs, K);
+        std::vector<uint8_t> rgu(rg), rall(rr);
+        rgu.insert(rgu.end(), ru.begin(), ru.end());
+        rall.insert(rall.end(), rp.begin(), rp.end());
+        rall.insert(rall.end(), rgu.begin(), rgu.end());
+        GcW wr(this, GGML_Q8_0, NR, K, 0, &rr), wg(this, GGML_Q8_0, Fs, K, 1, &rg), wu(this, GGML_Q8_0, Fs, K, 2, &ru),
+            wgu(this, GGML_Q8_0, 2 * Fs, K, 3, &rgu), wall(this, GGML_Q8_0, NRP + 2 * Fs, K, 4, &rall);
+        const std::vector<float> xs = gc_randf((size_t)Mp * K, -2, 2), nws = gc_randf(K, 0.5f, 1.5f);
+        GcBuf x(this, xs.size() * 4, xs.data()), nw(this, nws.size() * 4, nws.data());
+        GcBuf ca_rl(this, (size_t)Mp * NR * 4), ca_gu(this, (size_t)Mp * 2 * Fs * 4);
+        GcBuf cs_rl(this, (size_t)Mp * NR * 4), cs_gu(this, (size_t)Mp * 2 * Fs * 4),
+              cg_gu(this, (size_t)Mp * 2 * Fs * 4);
+        cur_T_ = T;
+        const int a32 = act32_for(false);
+        rmsnorm_quant(x.m, 0, nw.m, K, Mp, T, a32);
+        linear("gemm_router", wr.w, Mp, ca_rl.m, NR, 0, 0, a32);
+        linear("gemm_gate_sh", wg.w, Mp, ca_gu.m, 2 * Fs, 0, 0, a32);
+        linear("gemm_up_sh", wu.w, Mp, ca_gu.m, 2 * Fs, Fs, 0, a32);
+        {
+          const MtSplitScope ms(*this, {cs_gu.m, 2 * Fs, cs_gu.m, 2 * Fs, NR, NRP, NRP + 2 * Fs});
+          linear("gemm_router_sh", wall.w, Mp, cs_rl.m, NR, 0, 0, a32);
+        }
+        linear("gemm_gu_sh", wgu.w, Mp, cg_gu.m, 2 * Fs, 0, 0, a32);
+        const std::vector<float> exp_gu = gc_read<float>(ca_gu.m, (size_t)T * 2 * Fs);
+        std::vector<float> got1 = gc_read<float>(cs_rl.m, (size_t)T * NR);
+        const std::vector<float> g_gu = gc_read<float>(cs_gu.m, (size_t)T * 2 * Fs);
+        got1.insert(got1.end(), g_gu.begin(), g_gu.end());
+        std::vector<float> exp1 = gc_read<float>(ca_rl.m, (size_t)T * NR);
+        exp1.insert(exp1.end(), exp_gu.begin(), exp_gu.end());
+        gc_cmpf(got1, exp1, r1);
+        gc_cmpf(gc_read<float>(cg_gu.m, (size_t)T * 2 * Fs), exp_gu, r2);
+      } catch (const std::exception& e) {
+        r1.status = r2.status = "ERROR";
+        r1.note = r2.note = e.what();
+      }
+      rows.push_back(r1);
+      rows.push_back(r2);
     }
     // 5. the residual add, its norm and the next input's norm and quantization in one kernel (add_norm_quant, Gemma 4's
     //    sandwich) against add_rmsnorm + rmsnorm_quant: x_ and the next input, on the model's row length

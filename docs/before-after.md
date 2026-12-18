@@ -202,6 +202,39 @@ That property is what every speed change is held to:
     layouts 100 / 101 (a + b spills 29 on 100 there). Its own start check; the owners time it.
   - The laptop: never taken (no 16-lane XMX), logits bit for bit (the row above).
 
+- **2026-12-18, stacked `T = 2..8` verification projections in one `gemv_mt` launch (`ARC_MT_STACK=1`, opt-in)**
+  (`zero/kernels/decode.cl`, `zero/gemm/gemm_op.h`, `zero/gemm/strategies/gemv.h`, `zero/engine_moe.h`,
+  `zero/engine_qwen.h`, lact-lab, #227):
+  - Before: `T = 2..8` verification split `L.rgu` (`router + shared gate/up`) and `L.qz` (`qkv + z (+ ab)`) into 2–3
+    separate `gemv_mt` launches per block.
+  - After: keeps them in one `gemv_mt` / `gemv_mt_v` launch (`-DMT_SPLIT`) when `ARC_MT_STACK=1` (`outch_ < 0`), with
+    `L.gu_sh` for `L.router_bf16` layers (`stage=false`, 0 extra VRAM).
+  - 2× A770 (GPU 1 PCIe 4.0 x16 / GPU 0 PCIe 3.0 x4, driver `32.0.101.9175`, Windows 11, `tg128` A/B/B/A after warmup):
+
+| Mode | Model | Prompt | `0 -> 1` (tok/s) | Delta |
+|---|---|---|---:|---:|
+| `BATCH=64, GDN1` | Qwen4-35B Precise (`2×A770`) | `code` | `57.32 -> 60.40` | `+5.4%` |
+| `BATCH=64, GDN1` | Qwen4-35B Precise (`2×A770`) | `story` | `48.66 -> 51.34` | `+5.5%` |
+| `BATCH=64, GDN1` | Qwen4-35B Fast (`FN_PRECISE=0`) | `code` | `83.98 -> 85.93` | `+2.3%` |
+| `BATCH=64, GDN1` | Qwen4-35B Fast (`FN_PRECISE=0`) | `story` | `63.90 -> 67.34` | `+5.4%` |
+| `BATCH=64, GDN1` | Tiel-Coder-35B (`2×A770`) | `code` | `103.10 -> 105.99` | `+2.8%` |
+| `BATCH=64, GDN1` | Tiel-Coder-35B (`2×A770`) | `story` | `76.08 -> 78.63` | `+3.4%` |
+| `BATCH=64, GDN1` | Qwen3.8-27B (`1×A770`, dense) | `code` | `48.79 -> 48.98` | `+0.4%` |
+| `BATCH=64, GDN1` | Qwen3.8-27B (`1×A770`, dense) | `story` | `34.91 -> 35.11` | `+0.6%` |
+| `BATCH=64, GDN0` | Qwen4-35B Fast / Tiel-35B | `code` | `66.44` / `82.57` -> `67.86` / `84.36` | `+2.1%` / `+2.2%` |
+| `BATCH=64, GDN0` | Qwen4-35B Fast / Tiel-35B | `story` | `50.48` / `58.37` -> `51.46` / `59.56` | `+1.9%` / `+2.0%` |
+| `BATCH=0, GDN1` | Qwen4-35B Fast (`FN_PRECISE=0`) | `code` | `31.62 -> 33.39` | `+5.6%` |
+| `BATCH=0, GDN1` | Qwen4-35B Fast (`FN_PRECISE=0`) | `story` | `23.80 -> 25.12` | `+5.5%` |
+| `BATCH=0, GDN1` | Tiel-Coder-35B (`2×A770`) | `code` | `41.92 -> 46.68` | `+11.4%` |
+| `BATCH=0, GDN1` | Tiel-Coder-35B (`2×A770`) | `story` | `28.27 -> 31.93` | `+12.9%` |
+| `BATCH=0, GDN1` | Qwen3.8-27B (`1×A770`, dense) | `code` | `32.25 -> 32.44` | `+0.6%` |
+
+  - Bit-identical (`--dump-logits` SHA-256, `0 == 1`): 17/17 configs across 7 GGUF files (`Qwen3.5-9B`, `Qwen3.8-27B`,
+    `Qwen4-35B`, `Tiel-35B` MTP/base, `Qwen3.6-35B`, `Flash-Next`), plus `ARC_TP_SIM=1 --gpus 2` / `--gpus 3`
+    (`Qwen3.5-9B` and `Tiel-Coder-35B-MTP`). `gemm_check`: 36/36 `mt_split` / `gemm_gu_sh` rows `ok` (`err=0`,
+    `Q8_0/Q5_K/IQ3_S/IQ4_XS`). `serverz --slots 2 --ctx auto --mtp` (`temp=0`): exact text match on both slots
+    (`711/711` and `1004/1004` chars). `--spill-scan`: `0` new spills. Untested: Linux, iGPU, B-series, DFlash2.
+
 - **2026-12-18, Inkling 2 reads pictures, and the image and audio encoders share one layer** (`zero/encoder.h`;
   Inkling's encoder `zero/vision_inkling2.h`, its f32 reference `tools/inkling2v_ref.cpp` on `tools/ref_vit.h`). The
   laptop, Inkling 2 Mini UD-IQ4_XS with `mmproj-F16`, `bench/small-text.png` (a page of small text):

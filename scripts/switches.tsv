@@ -305,6 +305,7 @@ ARC_MOE_WY	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_X8	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_XW8	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_XW8_TEST	tests	no	kind	stays hidden: test / log / profile
+ARC_MT_STACK	the generation GEMVs and the head	yes	kind	opt-in everywhere (bit for bit): measured on A770, other kinds to measure before default
 ARC_MTP_AUTO	drafting	no	docs	stays: the server's drafting guard, on by default since 2026-12-10 (a slot drafts only while drafting is faster than plain decoding, measured per slot); =0 drafts at every step, as before
 ARC_MTP_TRACE	drafting	no	docs	registry row
 ARC_MTP_VOCAB	drafting	no	user,test	stays: a user option

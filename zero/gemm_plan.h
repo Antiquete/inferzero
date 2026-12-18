@@ -80,6 +80,7 @@ std::string plan_fused(const std::string& k, const std::string& o, const std::st
   if (plan_has(o, "-DXW_GU") || role == "gemm_gateup") f.push_back("gate+up+swiglu");
   if (role == "gemm_qkvz") f.push_back("qkv+z");
   if (role == "gemm_router_sh") f.push_back("router+shared gate/up");
+  if (role == "gemm_gu_sh") f.push_back("shared gate+up");
   if (plan_has(o, "-DQ2F")) f.push_back("two int8 passes in one read");
   if (k == "rmsnorm_h8r") f.push_back("norm+rot");
   if (k == "attn_gate_h8r") f.push_back("attn gate+rot");

@@ -122,6 +122,18 @@ struct GemvMtParams {
   bool fused = false;   // the two-pass form (-DQ2F, the residuals as TB further rows)
   bool grf256 = false;  // the large register file (gemv_mt_grf_opt)
   bool head = false;    // the output head: its softcap in the epilogue (-DSOFTCAP)
+  bool stack = false;   // ARC_MT_STACK / GpuDefaults::mt_stack: stacked T=2..8 projections in one launch (-DMT_SPLIT)
+};
+// (ARC_MT_STACK=1, 2026-12-18, opt-in, off by default: a 2-8 row pass's stacked projections in one gemv_mt launch,
+//  decode.cl -DMT_SPLIT. MtSplitScope (zero/gemm/strategies/gemv.h) arms it around one linear call and mm_gemv_mt
+//  reads it; rows [n1, s1) are not stored, [s1, s2) write C1 (ldc1) and [s2, N) C2 (ldc2), [0, n1) C as before)
+struct MtSplit {
+  cl_mem C1 = nullptr;
+  int ldc1 = 0;
+  cl_mem C2 = nullptr;
+  int ldc2 = 0;
+  int n1 = 0, s1 = 0, s2 = 0;
+  bool used = false;  // set by mm_gemv_mt; MtSplitScope throws if the linear call bypassed mm_gemv_mt
 };
 // a prompt chunk's GEMM on the W8 form (gemm.cl, gemm_x8.cl)
 struct TileParams {

@@ -1270,7 +1270,7 @@
         L.rgu.raw = upload_padded(GGML_Q8_0, cat.data(), cat.size());
         L.rgu.host = up_host_;
         has_rgu_ = true;
-        auto view = [&](int row0, int N, int role) {
+        auto view = [&](int row0, int N, int role, bool stage = true) {
           GpuWeight w;
           w.type = GGML_Q8_0;
           w.gemm_qtype = (int)GGML_Q8_0;  // (prompt chunks: decoded just in time, as make_weight does for MoE models)
@@ -1278,8 +1278,10 @@
           w.K = E;
           w.role = role;  // (a slot each: kept decoded through a layer-major segment, weight_role)
           w.host = L.rgu.host;  // (a view of the stack: its memory)
-          stage_need_q_[w.role] = std::max(stage_need_q_[w.role], w8_bytes_q(N, E));
-          stage_need_h_[w.role] = std::max(stage_need_h_[w.role], w8_bytes_h(N, E));
+          if (stage) {
+            stage_need_q_[w.role] = std::max(stage_need_q_[w.role], w8_bytes_q(N, E));
+            stage_need_h_[w.role] = std::max(stage_need_h_[w.role], w8_bytes_h(N, E));
+          }
           if (L.rgu.raw) {  // (+kRawSlack: the GEMV's block reads run past a row's end, up to BBP + 63 bytes for an odd
                             //  superblock count, as upload_padded allows)
             cl_buffer_region reg{(size_t)row0 * sbr, (size_t)N * sbr + kRawSlack};
@@ -1299,6 +1301,8 @@
         L.router = view(0, NR, weight_role(p + "ffn_gate_inp.weight"));
         L.gate_sh = view(NRP, Fs, weight_role(p + "ffn_gate_shexp.weight"));
         L.up_sh = view(NRP + Fs, Fs, weight_role(p + "ffn_up_shexp.weight"));
+        // (ARC_MT_STACK=1: the shared expert's gate | up stacked for BF16-router layers; zero stage/weight bytes)
+        if (L.router_bf16) L.gu_sh = view(NRP, 2 * Fs, kRoles - 1, false);
       } else {
         L.router = make_weight(GGML_Q8_0, q8.data(), q8.size(), NR, E, weight_role(p + "ffn_gate_inp.weight"));
         L.gate_sh = load_w_pad(p + "ffn_gate_shexp.weight", Fs);

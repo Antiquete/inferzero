@@ -1,7 +1,13 @@
 # Changelog
 
-## 2026-12-18: released as 2026.12.18.07
+## Unreleased
 
+- **Stacked `T = 2..8` verification projections in one `gemv_mt` launch (`ARC_MT_STACK=1`, opt-in, off by default)**:
+  keeps `router + shared gate/up` (`L.rgu` / `L.gu_sh`) and `qkv + z (+ ab)` (`L.qz`) in one launch instead of 2–3. On
+  1–2× A770 (Windows), `+2%` to `+5.5%` tok/s at `ARC_BATCH=64` and `+5.5%` to `+12.9%` on MoE at `ARC_BATCH=0`,
+  bit-identical across all 7 tested GGUF files (lact-lab, #227).
+
+## 2026-12-18: released as 2026.12.18.07
 - **Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist (A770) and the Arc
   140T.** The engine now runs `ink_attn_x8` there: flash attention on f16 DPAS with the keys and values in local
   memory, 10 groups of 8 rows a work-group. On skipzx-lab's A770, `pp_kit iattn` timed it 1.47 times as fast as
