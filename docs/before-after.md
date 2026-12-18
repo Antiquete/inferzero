@@ -81,6 +81,38 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, tried and dropped: the HC mixers' 1 / rms applied after hc_down1's sums (`ARC_HC_FAC`).** Over a
+  slice, dot(W, x * rinv * nw) = rinv * dot(W, x * nw): hc_down1 wrote its partial sums without the stream's 1 / rms
+  and each slice's sum of squares; hc_up1 built 1 / rms from them and scaled each partial sum. This removed
+  hc_combine_rms from a verification pass and the whole stream's re-sum from every hc_down1 work-group. Not on main:
+  branch `feat/hc-fac`, 26b72587 (local only). Anyone who tries it again needs these points:
+  - **Slower with drafting.** The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS, the code prompt, 256 tokens,
+    tok/s in the order A B B A (A: `=0`, B: `=1`):
+
+    | Mode | plain A | B | B | A | `--mtp` A | B | B | A |
+    |---|---|---|---|---|---|---|---|---|
+    | precise | 17.73 | 17.98 | 18.02 | 17.84 | 22.03 | 20.70 | 20.88 | 22.23 |
+    | fast | 19.08 | 19.38 | 19.60 | 19.50 | 29.55 | 26.17 | 26.29 | 29.57 |
+
+    Plain decoding about +1 % (within the drift), `--mtp` -6 % precise and -11 % fast.
+  - **Why:** a verification pass's hc_up1 went from 8.05 to 18.7 ms a run (81 launches), the scale of every partial
+    sum in its inner loop. hc_down1 saved about 0.1 ms and hc_combine_rms's 0.79 ms went. One token: hc_down1 1.50 ->
+    1.43 ms, hc_up1 1.33 -> 1.56 ms. A form that scales once per row after the sums might win back hc_up1's loss, but
+    hc_down1's saving is too small to pay for much.
+  - **KL rose** (`--kl-decode`, 480 positions, mean, max, top-1 without the reference's near-ties):
+
+    | Mode, text | `=0` | `=1` |
+    |---|---|---|
+    | precise, prose | 0.00367, 0.129, 99.1 % | 0.00381, 0.147, 99.1 % |
+    | precise, code | 0.00458, 0.127, 98.9 % | 0.00480, 0.124, 98.9 % |
+    | fast, prose | 0.01566, 0.371, 96.1 % | 0.01723, 0.713, 96.1 % |
+    | fast, code | 0.01945, 0.287, 94.7 % | 0.02229, 0.533, 95.3 % |
+
+  - **The drafted text differed from plain decoding** at `=1`, in both modes.
+  - Also dropped the same week: the verification rows' combine fused into hc_down1 (`ARC_HC_CFUSE_RT`, branch
+    `feat/hc-cfuse-rt`, 50e6ec73, local only). The logits were the same bit for bit, but net 1.5 % slower: a pass's
+    hc_down1 6.07 -> 8.58 ms and hc_up1 7.85 -> 9.58 ms, against the combine's 0.78 -> 0.02 ms.
+
 - **2026-12-18 (later), a verification pass's hc_up1 in the single-token forms, opt-in: `ARC_HC_UP_RT`**
   (`zero/engine_flashnext.h` hc_up_rt, `gemm::GpuDefaults::hc_up_rt` 0 on every kind). Before: the 2-8 rows of a
   verification pass built hc_up1 without `-DHC_UPN` and `-DHC_SHAPE`, which spilled there on the laptop's driver.
