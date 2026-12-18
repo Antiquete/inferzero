@@ -69,14 +69,14 @@
   // ARC_HC_DOWN_WAVE=1 / 0, else the kind's (gemm::GpuDefaults::hc_down_wave): one token's hc_down1
   // without its last work-group a slice, whose 16 rows (Qwen4: 4 inject rows and 12 of padding) go to the other groups
   // (-DHC_TAIL, bit for bit): 2,048 sub-groups instead of 2,176, a B70's 2,048 hardware threads. Needs 16 other groups
-  // ARC_HC_UP_RT=0 / 1 / 2, else the kind's (gemm::GpuDefaults::hc_up_rt, 0 on every kind until a card measures it;
+  // ARC_HC_UP_RT=0 / 1 / 2, -1 or unset: the kind's (gemm::GpuDefaults::hc_up_rt, 0 on every kind until measured;
   // 2026-12-18): the 2-8 rows of a verification pass's hc_up1 in one token's forms. 1: every stream's dots before the
   // reductions (-DHC_UPN), 2: that and the shape as build constants (-DHC_SHAPE). Both were left to one token because
   // they spilled on the laptop's driver with rows (60 scratch messages at 8 rows with HC_UPN; 1,056-4,224 bytes a
   // thread with HC_SHAPE); a spill decides nothing by itself (docs/spills.md), the time does. The same sums in the same
   // order: bit for bit. A 4-row pass's hc_up1 on the laptop read 30 GB/s against one token's 47
   int hc_up_rt(int T) const {
-    static const int env = getenv("ARC_HC_UP_RT") ? std::clamp(atoi(getenv("ARC_HC_UP_RT")), 0, 2) : -1;
+    static const int env = getenv("ARC_HC_UP_RT") ? std::clamp(atoi(getenv("ARC_HC_UP_RT")), -1, 2) : -1;
     return T > 1 && T <= 8 ? (env >= 0 ? env : gemm_defaults().hc_up_rt) : 0;
   }
   bool hc_tail_ok(int T, int N) const {
