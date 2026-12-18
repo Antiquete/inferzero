@@ -210,8 +210,12 @@
     if (k.loop && (k.passes < 2 || k.rank < 1 || k.start < 1 || k.start >= k.end || k.end > hp.n_layer ||
                    k.start % k.block || k.end % k.block))
       throw std::runtime_error("inkling2: invalid loop core");
-    if (opt.mtp || !opt.dflash.empty() || opt.tp_size > 1)
-      throw std::runtime_error("Inkling 2: the MTP / DFlash2 drafters and several GPUs are not supported (--slots: one slot, engine.h)");
+    if (opt.mtp || !opt.dflash.empty())
+      throw std::runtime_error("Inkling 2: the MTP / DFlash2 drafters are not supported (--slots: one slot, engine.h)");
+    // (the tensor split, 2026-12-18: its experts streamed (tp_setup), DSpark not yet on a split)
+    if (opt.tp_size > 1 && !opt.dspark.empty())
+      throw std::runtime_error("Inkling 2: DSpark drafting on several GPUs is not supported yet (run without "
+                               "--dspark)");
     for (const GgufTensor& t : f_.tensors)
       if (t.name.size() > 12 && t.name.compare(t.name.size() - 12, 12, ".input_scale") == 0)
         throw std::runtime_error("Inkling 2: activation scales (" + t.name + ") are not supported");
@@ -243,7 +247,7 @@
     m.N = N, m.K = K;
     const std::string sn = name.substr(0, name.size() - 7) + ".scale";
     if (f_.find(sn)) throw std::runtime_error("Inkling 2: weight scales on 2D weights (" + sn + ") are not supported yet");
-    const GgufTensor& t = f_.get(name);
+    const GgufTensor& t = T(name);  // (this shard's part on a split, by its rules: zero/mgpu/tp_rules.h)
     if (t.dims.size() != 2 || (int)t.dims[0] != K || (int)t.dims[1] != N)
       throw std::runtime_error("unexpected tensor shape: " + name + " (" + std::to_string(N) + " x " + std::to_string(K) + ")");
     if (f32 || N % 16 || K % 256) {
@@ -275,7 +279,7 @@
     bool in[5] = {};
     for (int i = 0; i < 5; ++i) {
       if (i >= 3 && L.glob) break;
-      const GgufTensor& g = f_.get(p + parts[i].name);
+      const GgufTensor& g = T(p + parts[i].name);
       if (g.dims.size() != 2 || (int)g.dims[0] != E || (int)g.dims[1] != parts[i].N)
         throw std::runtime_error("unexpected tensor shape: " + p + parts[i].name);
       if (f_.find(p + std::string(parts[i].name).substr(0, strlen(parts[i].name) - 7) + ".scale")) continue;
@@ -439,7 +443,9 @@
     ink_out_res_q_ = load_vec("output_res_query.weight", E);
     static const int8_t kv[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
     ink_kv_ = buf(16, kv);
-    if (lm_head_.N != hp.n_vocab) throw std::runtime_error("inkling2: the output head's rows differ from vocab_size");
+    // (split: this shard's vocabulary rows, tpv_)
+    const int head_rows = tp_on() ? (int)(tpv_.second - tpv_.first) : hp.n_vocab;
+    if (lm_head_.N != head_rows) throw std::runtime_error("inkling2: the output head's rows differ from vocab_size");
     ink_fast_moe_ = ink_streamed_;  // (I1.7 step 5: streamed experts through layer_moe; else I1.5's exact experts)
     // the cache slots: K / V (f16) at the slot's capacity, the conv states (zeroed by ink_reset)
     inks_.assign(k.nslot, InkSlot());
@@ -1471,7 +1477,16 @@
       ink_epi_.cw = L.post_conv, ink_epi_.state = S.conv[2], ink_epi_.out = ink_tmp_, ink_epi_.add = ink_cur_;
       ink_epi_.NC = ink_.nc, ink_epi_.C_rows = E, ink_epi_.scale = 1.0f / std::sqrt((float)(ink_.nc + 1));
     }
-    ink_mm("ink_o", L.o, ink_att_, ink_ao_, T, Mp);
+    // (split: the shards' partial outputs summed into ink_ao_ before its conv, which reads the whole row; the conv
+    //  then runs on its own, not in the GEMV's epilogue)
+    if (tp_on()) {
+      ink_epi_ = {};
+      if (!tp_part_) tp_part_ = buf((size_t)max_chunk * E * 4);
+      ink_mm("ink_o", L.o, ink_att_, tp_part_, T, Mp);
+      tp_sum_into(ink_ao_, T, true);
+    } else {
+      ink_mm("ink_o", L.o, ink_att_, ink_ao_, T, Mp);
+    }
     const bool o_conv = ink_epi_.ran;
     ink_epi_ = {};
     if (bstart) {
@@ -1647,10 +1662,12 @@
  private:
 
   // the logits past the vocabulary to -inf (rows of nl)
+  // (split: this shard's vocabulary rows start at tpv_.first, the rows past the tokens by their global index)
   void ink_mask_logits(int rows, int nl) {
-    if (nl <= ink_.nv) return;
+    const int nv = std::clamp(ink_.nv - (tp_on() ? (int)tpv_.first : 0), 0, nl);
+    if (nl <= nv) return;
     cl_kernel kk = ink_k("ink_mask_logits");
-    int n = nl, nv = ink_.nv, r = rows;
-    set_args(kk, 0, logits_, n, nv, r);
-    ink_run1("ink_mask_logits", kk, (size_t)(nl - ink_.nv) * rows);
+    int n = nl, nvv = nv, r = rows;
+    set_args(kk, 0, logits_, n, nvv, r);
+    ink_run1("ink_mask_logits", kk, (size_t)(nl - nv) * rows);
   }
