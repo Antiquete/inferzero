@@ -127,6 +127,7 @@ $overrides = @{
   AUDIO_EMB = $diag; VIS_LM = $diag; KLIST = $diag; PROF = $diag; WAIT_STATS = $diag
   PROMPT_WARM = $hid; TP_DEVSYNC_WRAP = $hid; GEMM_XW_LANES = $hid; GEMM_XW_TRY = $hid; GEMM_DEFS = $hid
   GDN_FUSE = $hid; INK_FUSE = $hid  # (golden's fusion-off rows)
+  GEMV_MT_ROWS = $hid  # (a sweep of the 2-8-row gemv_mt's rows, 2026-12-19)
   FN_KV16 = $hid; QSA_TOPK = $hid; XSPLIT_TP = $hid; XLIST_SYNC = $hid; LOGITS_FULL = $hid; QSA_ALWAYS = $hid
   XMX_TRY = $hid; X16_TRY = $hid; XMX_SPEED = $hid; TP_F16_LIMIT = $hid; GPU_FAULT_TEST = $hid
   FIT_PARTS = $hid; SLOT_BYTES = $hid; MEDIA_PASSES = $hid

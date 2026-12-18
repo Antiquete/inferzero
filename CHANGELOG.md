@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Faster drafted generation on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification pass's dense
+  products of 4,096 rows or fewer (Qwen4's `gemm_z`, its shared expert, `gemm_ssm_out`) now run 2 rows a sub-group
+  instead of 1. On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B with `--mtp`: fast mode +1.6 %, precise +3.9 %;
+  `gemm_z` 27 % faster. The other GPU kinds keep the rule until measured. `ARC_GEMV_MT_ROWS=1..8`, a test switch,
+  sets the rows of those products on any card.
+
 - **Faster drafted generation of MoE models on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification
   pass (2-8 tokens with MTP or DFlash2) now runs the experts' down projection with 8 rows a sub-group instead of 4,
   in its one-pass form (Qwen4's fast mode, and the other MoE models). On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B
