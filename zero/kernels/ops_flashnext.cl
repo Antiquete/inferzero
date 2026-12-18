@@ -77,6 +77,20 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
     const int base = s * 256 + 16 * lane, c = (s * 256) / E;
     const float r = rs[c];
     float v[16];
+#ifdef HN_VEC
+    // (-DHN_VEC, ARC_HC_CNORM_VEC: the lane's 16 values read and written as one 64-byte vector each (the streams, the
+    //  combine's operand, w), the scalar loop's per-element loads and stores below otherwise; the same operations on
+    //  the same values, element by element: the same bits)
+    float16 xv = valid ? vload16(0, xr + base) : (float16)0.0f;
+#ifdef HN_ADD
+    if (valid) {
+      xv = xv + wc[c] * vload16(0, out + (size_t)m * E + base % E);
+      vstore16(xv, 0, xr + base);
+    }
+#endif
+    const float16 vv = valid ? xv * r * vload16(0, w + base) : (float16)0.0f;
+    vstore16(vv, 0, v);
+#else
 #pragma unroll
     for (int i = 0; i < 16; ++i) {
 #ifdef HN_ADD
@@ -87,9 +101,14 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
 #endif
       v[i] = valid ? x * r * w[base + i] : 0.0f;
     }
+#endif
 #ifndef HN_NOXN
+#ifdef HN_VEC
+    vstore16(vload16(0, v), 0, xn + (size_t)m * HCE + base);
+#else
 #pragma unroll
     for (int i = 0; i < 16; ++i) xn[(size_t)m * HCE + base + i] = v[i];
+#endif
 #endif
     quant_store16(v, s, m, M, HCE, aq, asc, absum, act32);
 #ifdef HN_RES
