@@ -180,6 +180,7 @@
  private:
   std::vector<std::string>* gc_log_ = nullptr;   // (set while a check runs: run() notes each kernel launched)
   std::vector<std::pair<uint32_t, uint32_t>> gc_props_;  // (each noted kernel's private and spill bytes)
+  int gc_w8i_ = -1;  // (the experts check: moe_gemm's decoding tile (ExpertParams::w8_inline) forced off / on; -1 the plan's)
   std::vector<float> gc_last_[2];  // (the last two cases' results, resident and just in time: the pair)
   void gc_note(cl_kernel k) {
     const std::string s = k->name + " [" + plan_opts(k->opts) + "]";
@@ -872,7 +873,12 @@
     const int E = hp.n_embd, NE = hp.n_expert, NU = hp.n_expert_used, tm = 16;
     const int Tbig = std::min(max_chunk, 1408) / tm * tm;  // (decode + GEMM: past ARC_MOE_RG_MAX's 1280)
     const int T0 = cur_T_;
-    struct Back { Engine* e; int t; ~Back() { e->cur_T_ = t; e->gc_rl_ = nullptr; e->gc_log_ = nullptr; } } back{this, T0};
+    struct Back {
+      Engine* e;
+      int t;
+      ~Back() { e->cur_T_ = t, e->gc_rl_ = nullptr, e->gc_log_ = nullptr, e->gc_w8i_ = -1; }
+    } back{this, T0};
+    gc_w8i_ = 0;  // (decode + GEMM as decode_w8 + the tile; the decoding tile its own row below)
     std::vector<int> moe_layers;
     for (size_t i = 0; i < layers_.size(); ++i)
       if (layers_[i].ex_type[0]) moe_layers.push_back((int)i);
@@ -933,6 +939,28 @@
           const char* path = T >= 1280 ? "decode + GEMM" : T >= 320 ? "moe_rg" : T > 8 ? "per tile, 16 slots" :
                              T > 1 ? "per tile, 2-8 slots" : "one token";
           runs.push_back({T, path, pass(T)});
+        }
+        // the decoding tile (ARC_MOE_W8_INLINE) against decode_w8 + the tile, the same rows: bit for bit
+        if (!runs.empty() && runs[0].T == Tbig) {
+          gc_w8i_ = 1;
+          Pass q = pass(Tbig);
+          gc_w8i_ = 0;
+          GcRow r;
+          r.type = ggml_type_name(layers_[il].ex_type[0]);
+          r.shape = std::string("layer ") + std::to_string(il) + ", " + rnames[rt];
+          r.N = NE, r.K = E, r.T = Tbig;
+          r.form = "decode + GEMM, the tile decoding (T " + std::to_string(Tbig) + ")";
+          r.ref = "decode_w8 + the tile, the same rows";
+          r.det = q.det;
+          r.kernels = q.kernels;
+          if (!q.err.empty() || !runs[0].p.err.empty()) {
+            r.status = "ERROR";
+            r.note = q.err.empty() ? runs[0].p.err : q.err;
+          } else {
+            gc_cmpf(q.out, runs[0].p.out, r);
+            if (q.kernels.find("decode_w8") != std::string::npos) r.status = "ERROR", r.note = "decode_w8 still ran: the tile not taken";
+          }
+          rows.push_back(r);
         }
         // each path against the next larger one, on the smaller one's rows
         for (size_t i = 0; i + 1 < runs.size(); ++i) {

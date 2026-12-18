@@ -166,8 +166,37 @@
 #define SBYTE(u, k) ((int)(char)(((u) >> (8 * (k))) & 0xFF))
 #define UBYTE(u, k) ((int)(((u) >> (8 * (k))) & 0xFF))
 
+#ifndef W8_INLINE  // (decode.cl, in front of this file there, has it)
 // Per-byte (q - 32) for 6-bit unsigned values packed in a uint, without cross-byte borrows.
 inline uint sub32_bytes(uint q) { return ((q | 0x80808080u) - 0x20202020u) ^ 0x80808080u; }
+#endif
+
+// -DW8_INLINE (kit (C), 2026-12-19, ARC_MOE_W8_INLINE; with MOE_TILES, the engine's "gemmw8i" program: decode.cl in
+// front, built with -DQT=<the experts' GGUF type>, -DW8I_NSB=<K / 256> and -DW8I_WY=<sub-groups>): the expert tile
+// decodes its weights itself instead of reading decode_w8's copy. A work-group is one 16-column group of one expert
+// and W8I_WY sub-groups: they decode the group's K x 16 weights into local memory with decode.cl's w8_decode_sb (the
+// words and headers decode_w8 writes), then each sub-group takes every W8I_WY-th slot tile of the expert, reading the
+// weights from there in place of global memory. The same words, scales and order of sums: decode_w8 + the tile's
+// results bit for bit. The tile count is read on the GPU: an expert with none leaves before any barrier
+#ifdef W8_INLINE
+#if !defined(MOE_TILES) || !defined(W8I_NSB) || !defined(W8I_WY) || defined(WPF) || defined(TILE_2D) || \
+    defined(MOE_SITU) || (QTYPE != 100 && QTYPE != 101 && QTYPE != 102 && QTYPE != 103 && QTYPE != Q8_0) || \
+    defined(IQ3T) || (defined(SGN_MASKS) && QT == IQ3_S)
+#error "W8_INLINE: the expert tile (MOE_TILES) of layouts 100-103 and 8, with W8I_NSB and W8I_WY, not WPF / TILE_2D / SITU"
+#endif
+// (the weights' reads: lane l takes word l + 16 i of a group of 16 i words, as intel_sub_group_block_read does)
+#define WRD(p) ((p)[get_sub_group_local_id()])
+#define WRD2(p) ((uint2)(WRD(p), WRD((p) + SG)))
+#define WRD4(p) ((uint4)(WRD(p), WRD((p) + SG), WRD((p) + 2 * SG), WRD((p) + 3 * SG)))
+#define WRD8(p) ((uint8)(WRD4(p), WRD4((p) + 4 * SG)))
+#define WAS __local
+#else
+#define WRD(p) intel_sub_group_block_read(p)
+#define WRD2(p) intel_sub_group_block_read2(p)
+#define WRD4(p) intel_sub_group_block_read4(p)
+#define WRD8(p) intel_sub_group_block_read8(p)
+#define WAS __global
+#endif
 
 // (MOE_TILES: one tile slot per lane, the tokens broadcast from it, and no m0 for the min terms)
 // (-DMOE_SITU with MOE_TILES, Inkling 2, I1.7 step 3: the fused up pass takes situ instead of SwiGLU, after the
@@ -221,7 +250,66 @@ inline float gemm_situ(float g, float u) {
 #endif
 
 __attribute__((intel_reqd_sub_group_size(SG)))
-#ifdef MOE_TILES
+#if defined(W8_INLINE)
+// (grid (N, (e1 - e0) x W8I_WY), local (16, W8I_WY); raw: the experts' GGUF rows, expert e's at e x N rows, or with
+//  -DXCACHE each in its record at xaddr[e] + xoff)
+__kernel void gemm(__global const uchar* restrict raw, __global const uint* restrict tabs,
+                   __global const char* restrict aq, __global const float* restrict asc,
+                   __global const ushort* restrict absum, __global float* restrict C,
+                   int M, int N, int K, int ldc, int accumulate, __global const int* restrict tiles,
+                   __global const int* restrict tstart, int e0, int e1, __global const int* restrict rowmap,
+                   int use_map, __global const float* restrict rowscale, int use_scale
+#ifdef XCACHE
+                   , __global const ulong* xaddr, int xoff
+#endif
+                   ) {
+#if HDR != HSTR
+#error "W8_INLINE: the tile's header (HDR) is not decode.cl's (HSTR)"
+#endif
+  const int nsb = W8I_NSB, s_begin = 0, s_end = nsb, lane = get_sub_group_local_id();
+  const int gc = get_group_id(0), e = e0 + get_group_id(1), sgi = get_local_id(1);
+  // (the expert's tiles, read once: the same for the whole work-group, which leaves together before any barrier)
+  const int t_beg = tstart[e], t_end = tstart[e + 1];
+  if (t_beg == t_end) return;
+#ifdef GRID_OFF
+  __local uint lgrid[GRID_N];
+  for (int i = get_local_id(1) * SG + lane; i < GRID_N; i += SG * W8I_WY) lgrid[i] = tabs[GRID_OFF + i];
+  const uint* grid = lgrid;
+#else
+  const uint* grid = tabs;
+#endif
+#ifdef AUX_OFF
+  __local uint laux[AUX_N];
+  for (int i = get_local_id(1) * SG + lane; i < AUX_N; i += SG * W8I_WY) laux[i] = tabs[AUX_OFF + i];
+  const uint* aux = laux;
+#else
+  const uint* aux = tabs;
+#endif
+  barrier(CLK_LOCAL_MEM_FENCE);
+  // the column group's K x 16 weights: superblock s of row (16 gc + lane) by sub-group s % W8I_WY
+  __local uint wl[W8I_NSB * 4 * DPJ * SG], hl[W8I_NSB * HDR * SG];
+  for (int s = sgi; s < nsb; s += W8I_WY) {
+    uint sbu[BBP / 4];
+#ifdef XCACHE
+    __global const uint* src = (__global const uint*)((__global const uchar*)xaddr[e] + xoff +
+                                                      ((size_t)(gc * SG + lane) * nsb + s) * BBP);
+#else
+    __global const uint* src = (__global const uint*)(raw + (((size_t)e * N + gc * SG + lane) * nsb + s) * BBP);
+#endif
+#pragma unroll
+    for (int i = 0; i < BBP / 8; ++i) {
+      const uint2 v = vload2(i, src);
+      sbu[2 * i] = v.x;
+      sbu[2 * i + 1] = v.y;
+    }
+    w8_decode_sb((const uchar*)sbu, grid, aux, wl + s * 4 * DPJ * SG, hl + s * HDR * SG, lane);
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  for (int t = t_beg + sgi; t < t_end; t += W8I_WY) {
+  const int r0 = tiles[2 + 3 * t], nr = tiles[3 + 3 * t];
+  const int rl = r0 + min(lane, nr - 1);   // this lane's slot (rows past the tile repeat its last slot)
+  const int tokl = use_map ? rowmap[rl] : rl;
+#elif defined(MOE_TILES)
 __kernel void gemm(__global const uint* restrict wq, __global const uint* restrict wh,
                    __global const char* restrict aq, __global const float* restrict asc,
                    __global const ushort* restrict absum, __global float* restrict C,
@@ -258,8 +346,13 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
   const int nsb = K / 256;
 #endif
 
+#ifdef W8_INLINE
+  __local const uint* wqp = wl;
+  __local const uint* whp = hl;
+#else
   __global const uint* wqp = wq + (size_t)g * nsb * (4 * DPJ * SG);
   __global const uint* whp = wh + (size_t)g * nsb * (HDR * SG);
+#endif
 #ifndef MOE_TILES
   __global const char* ap = aq + (size_t)m0 * K;
 #endif
@@ -279,37 +372,37 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 
   // superblocks [s_begin, s_end) of K (split-K: later splits accumulate into C)
   for (int s = s_begin; s < s_end; ++s) {
-    __global const uint* hp = whp + s * HDR * SG;
+    WAS const uint* hp = whp + s * HDR * SG;
     // ---- per-superblock weight header
 #if defined(H8R)
     // (none: one scale per column, read after the loop)
 #elif defined(H8)
-    const float d = as_float(intel_sub_group_block_read(hp));
+    const float d = as_float(WRD(hp));
 #elif defined(W8)
-    const uint2 hd = intel_sub_group_block_read2(hp);
+    const uint2 hd = WRD2(hp);
     const float d = as_float(hd.s0), dmin = as_float(hd.s1);
-    const uint4 hs4 = intel_sub_group_block_read4(hp + 2 * SG);
+    const uint4 hs4 = WRD4(hp + 2 * SG);
     const uint hsc[4] = {hs4.s0, hs4.s1, hs4.s2, hs4.s3};
 #if HAS_MIN
-    const uint4 hm4 = intel_sub_group_block_read4(hp + 6 * SG);
+    const uint4 hm4 = WRD4(hp + 6 * SG);
     const uint hmn[4] = {hm4.s0, hm4.s1, hm4.s2, hm4.s3};
 #endif
 #elif QTYPE == Q4_K || QTYPE == Q5_K
-    const uint4 h = intel_sub_group_block_read4(hp);
-    const uint2 h2 = intel_sub_group_block_read2(hp + 4 * SG);
+    const uint4 h = WRD4(hp);
+    const uint2 h2 = WRD2(hp + 4 * SG);
     const float d = as_float(h.s0), dmin = as_float(h.s1);
 #elif QTYPE == Q6_K
-    const float d = as_float(intel_sub_group_block_read(hp));
-    const uint4 h = intel_sub_group_block_read4(hp + SG);
+    const float d = as_float(WRD(hp));
+    const uint4 h = WRD4(hp + SG);
     const uint hsc[4] = {h.s0, h.s1, h.s2, h.s3};
 #elif QTYPE == Q8_16
-    const uint8 ha = intel_sub_group_block_read8(hp), hb = intel_sub_group_block_read8(hp + 8 * SG);
+    const uint8 ha = WRD8(hp), hb = WRD8(hp + 8 * SG);
     const float d16[16] = {as_float(ha.s0), as_float(ha.s1), as_float(ha.s2), as_float(ha.s3),
                            as_float(ha.s4), as_float(ha.s5), as_float(ha.s6), as_float(ha.s7),
                            as_float(hb.s0), as_float(hb.s1), as_float(hb.s2), as_float(hb.s3),
                            as_float(hb.s4), as_float(hb.s5), as_float(hb.s6), as_float(hb.s7)};
 #else
-    const uint8 h = intel_sub_group_block_read8(hp);
+    const uint8 h = WRD8(hp);
     const float d8[8] = {as_float(h.s0), as_float(h.s1), as_float(h.s2), as_float(h.s3),
                          as_float(h.s4), as_float(h.s5), as_float(h.s6), as_float(h.s7)};
 #endif
@@ -339,14 +432,14 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 
 #pragma unroll
     for (int j = 0; j < 4; ++j) {
-      __global const uint* dp = wqp + (s * 4 + j) * DPJ * SG;
+      WAS const uint* dp = wqp + (s * 4 + j) * DPJ * SG;
       // ---- decode this 64-element chunk into 16 int8x4 words: lo = elements 0..31, hi = 32..63
       uint lo[8], hi[8];
 #if defined(W8) || F32S
 #ifdef DBG_NOWLOAD
       const uint8 r0 = (uint8)(s * 7 + j) ^ (uint8)(get_sub_group_local_id()), r1 = r0 * 3u;
 #else
-      const uint8 r0 = intel_sub_group_block_read8(dp), r1 = intel_sub_group_block_read8(dp + 8 * SG);
+      const uint8 r0 = WRD8(dp), r1 = WRD8(dp + 8 * SG);
 #endif
 #if defined(WPF) && defined(XMX)
       // (ARC_GEMM_WPF=n, zero/xe2/engine_xe2.h: the weights n 64-value chunks ahead into the cache, within this column
@@ -359,12 +452,12 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
       lo[0] = r0.s0; lo[1] = r0.s1; lo[2] = r0.s2; lo[3] = r0.s3; lo[4] = r0.s4; lo[5] = r0.s5; lo[6] = r0.s6; lo[7] = r0.s7;
       hi[0] = r1.s0; hi[1] = r1.s1; hi[2] = r1.s2; hi[3] = r1.s3; hi[4] = r1.s4; hi[5] = r1.s5; hi[6] = r1.s6; hi[7] = r1.s7;
 #else
-      const uint8 raw = intel_sub_group_block_read8(dp);
+      const uint8 raw = WRD8(dp);
       const uint r[8] = {raw.s0, raw.s1, raw.s2, raw.s3, raw.s4, raw.s5, raw.s6, raw.s7};
 #if QTYPE == Q5_K
-      const uint2 hb = intel_sub_group_block_read2(dp + 8 * SG);
+      const uint2 hb = WRD2(dp + 8 * SG);
 #elif QTYPE == Q6_K
-      const uint4 hb4 = intel_sub_group_block_read4(dp + 8 * SG);
+      const uint4 hb4 = WRD4(dp + 8 * SG);
       const uint hb[4] = {hb4.s0, hb4.s1, hb4.s2, hb4.s3};
 #endif
 #pragma unroll

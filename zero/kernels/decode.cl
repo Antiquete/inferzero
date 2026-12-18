@@ -737,6 +737,126 @@ inline void decode32(const uchar* p, int ib, const uint* grid, const uint* aux, 
 #endif
 // row n, superblock sb of an expert matrix starting at b (its address read once per work-item: XBASE)
 #define XR(b, n, sb) ((b) + ((size_t)(n) * nsb + (sb)) * BBP)
+// One row's superblock p (its bytes in private memory) into the W8 layout: its 64 words at wqs (the superblock's first
+// word of group lane's column group, words GL apart) and its header at hd. decode_w8_sb writes global memory with it,
+// gemm.cl's -DW8_INLINE expert tile local memory (W8_AS __local): the same code, so the same words and headers
+#ifndef W8_AS
+#define W8_AS __global
+#endif
+inline void w8_decode_sb(const uchar* p, const uint* grid, const uint* aux, W8_AS uint* wqs, W8_AS uint* hd, int lane) {
+#if (QT == Q2_K || QT == Q4_K || QT == Q5_K) && !defined(W8_MINS)
+  // (-DW8_MINS, Flash Next's precise mode: these types too as their values, scales and mins below, for gemm.cl's
+  //  variants 102 / 103 with the activations' per-16 sums)
+  // Types with per-block mins (w = d*sc*q - dmin*m, q unsigned) are requantized to signed int8 so they can use
+  // the min-free GEMM: one float D per superblock, an int8 scale per 16 (equal halves for Q4_K/Q5_K) chosen from
+  // the analytic block range, q' = round(w / (D*sc')). The added error is ~1/16 of the original quantization step.
+#if QT == Q4_K
+  const float qmax = 15.0f;
+#elif QT == Q5_K
+  const float qmax = 31.0f;
+#else
+  const float qmax = 3.0f;
+#endif
+  // (Q5_K: every loop below unrolled, W8RQ_UNROLL, 2026-11-27, #101. The compiler kept its loops rolled (ocloc 26.40
+  //  bmg-g31: 17 branches against Q4_K's 7, 124 indirect register accesses against 83), so wv / fs / fm / am were
+  //  indexed at run time through the address register: a Pro B70's Q5_K decode_w8 7.26 ms a launch against Q4_K's
+  //  0.71. Unrolled: 0 indirect accesses, no spill on bmg / mtl / dg2 / tgllp. Q2_K and Q4_K as before: unrolled they
+  //  spill (8-16 registers) on several of those)
+#if QT == Q5_K || defined(W8_UNROLL)
+#define W8RQ_UNROLL _Pragma("unroll")
+#else
+#define W8RQ_UNROLL
+#endif
+  uint wv[8][8];
+  float fs[16], fm[16], am[16];
+  float D = 0.0f;
+  W8RQ_UNROLL
+  for (int ib = 0; ib < 8; ++ib) {
+    int sc0, sc1, mn0, mn1;
+    float d, dmin;
+    decode32(p, ib, grid, aux, wv[ib], &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+    fs[2 * ib] = d * sc0; fs[2 * ib + 1] = d * sc1;
+    fm[2 * ib] = dmin * mn0; fm[2 * ib + 1] = dmin * mn1;
+  }
+  W8RQ_UNROLL
+  for (int h = 0; h < 16; ++h) {
+    am[h] = fmax(fabs(fm[h]), fabs(fs[h] * qmax - fm[h]));
+    D = fmax(D, am[h]);
+  }
+  D /= 127.0f * 127.0f;
+  uint scw[4] = {0, 0, 0, 0};
+  W8RQ_UNROLL
+  for (int ib = 0; ib < 8; ++ib) {
+    float step[2];
+    W8RQ_UNROLL
+    for (int hh = 0; hh < 2; ++hh) {
+      const int h = 2 * ib + hh;
+      const int sq = D > 0.0f ? clamp((int)ceil(am[h] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+      scw[h / 4] |= (uint)sq << (8 * (h % 4));
+      step[hh] = D * sq;
+    }
+    W8_AS uint* dst = wqs + (ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+    W8RQ_UNROLL
+    for (int k = 0; k < 8; ++k) {
+      const int h = 2 * ib + k / 4;
+      const float inv = step[k / 4] > 0.0f ? 1.0f / step[k / 4] : 0.0f;
+      uint o = 0;
+      W8RQ_UNROLL
+      for (int b = 0; b < 4; ++b) {
+        const float v = fs[h] * (float)((wv[ib][k] >> (8 * b)) & 0xFF) - fm[h];
+        o |= (uint)(clamp(convert_int_rte(v * inv), -127, 127) & 0xFF) << (8 * b);
+      }
+      dst[k * GL] = o;
+    }
+  }
+  hd[0 * GL + lane] = as_uint(D);
+  hd[1 * GL + lane] = 0u;
+  for (int f = 0; f < 4; ++f) {
+    hd[(2 + f) * GL + lane] = scw[f];
+    hd[(6 + f) * GL + lane] = 0u;
+  }
+#else
+  uint scw[4] = {0, 0, 0, 0}, mnw[4] = {0, 0, 0, 0};
+  float d0 = 0.0f, dm0 = 0.0f;
+#ifdef W8_UNROLL
+#pragma unroll
+#endif
+  for (int ib = 0; ib < 8; ++ib) {
+    uint w[8];
+    int sc0, sc1, mn0, mn1;
+    float d, dmin;
+    decode32(p, ib, grid, aux, w, &sc0, &sc1, &mn0, &mn1, &d, &dmin);  // (IQ3T: the copy is superblock 0 of a pair)
+    W8_AS uint* dst = wqs + (ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) dst[k * GL] = w[k];
+#if defined(W8N16)
+    hd[(2 * ib) * GL + lane] = as_uint(d);
+    hd[(2 * ib + 1) * GL + lane] = as_uint(dmin);
+#elif PER32
+    hd[ib * GL + lane] = as_uint(d);
+#else
+    const int b0 = 2 * ib, b1 = 2 * ib + 1;
+    scw[b0 / 4] |= (uint)(uchar)(char)sc0 << (8 * (b0 % 4));
+    scw[b1 / 4] |= (uint)(uchar)(char)sc1 << (8 * (b1 % 4));
+    mnw[b0 / 4] |= (uint)(uchar)mn0 << (8 * (b0 % 4));
+    mnw[b1 / 4] |= (uint)(uchar)mn1 << (8 * (b1 % 4));
+    d0 = d;
+    dm0 = dmin;
+#endif
+  }
+#if !PER32
+  hd[0 * GL + lane] = as_uint(d0);
+  hd[1 * GL + lane] = as_uint(dm0);
+#pragma unroll
+  for (int f = 0; f < 4; ++f) {
+    hd[(2 + f) * GL + lane] = scw[f];
+    hd[(6 + f) * GL + lane] = mnw[f];
+  }
+#endif
+#endif  // requantized types
+}
+
+#ifndef W8_INLINE  // (its stores are W8_AS's, local memory there)
 // The conversion, one work-item per (row, superblock) with the codebooks staged in local memory once per
 // work-group. grid (N, K/256), local (LSZ, 1) with LSZ dividing N.
 __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
@@ -805,118 +925,9 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
   }
   const uchar* p = (const uchar*)sbu;
 #endif
-  __global uint* hd = wh + ((size_t)g * nsb + s) * HSTR * GL;
-#if (QT == Q2_K || QT == Q4_K || QT == Q5_K) && !defined(W8_MINS)
-  // (-DW8_MINS, Flash Next's precise mode: these types too as their values, scales and mins below, for gemm.cl's
-  //  variants 102 / 103 with the activations' per-16 sums)
-  // Types with per-block mins (w = d*sc*q - dmin*m, q unsigned) are requantized to signed int8 so they can use
-  // the min-free GEMM: one float D per superblock, an int8 scale per 16 (equal halves for Q4_K/Q5_K) chosen from
-  // the analytic block range, q' = round(w / (D*sc')). The added error is ~1/16 of the original quantization step.
-#if QT == Q4_K
-  const float qmax = 15.0f;
-#elif QT == Q5_K
-  const float qmax = 31.0f;
-#else
-  const float qmax = 3.0f;
-#endif
-  // (Q5_K: every loop below unrolled, W8RQ_UNROLL, 2026-11-27, #101. The compiler kept its loops rolled (ocloc 26.40
-  //  bmg-g31: 17 branches against Q4_K's 7, 124 indirect register accesses against 83), so wv / fs / fm / am were
-  //  indexed at run time through the address register: a Pro B70's Q5_K decode_w8 7.26 ms a launch against Q4_K's
-  //  0.71. Unrolled: 0 indirect accesses, no spill on bmg / mtl / dg2 / tgllp. Q2_K and Q4_K as before: unrolled they
-  //  spill (8-16 registers) on several of those)
-#if QT == Q5_K || defined(W8_UNROLL)
-#define W8RQ_UNROLL _Pragma("unroll")
-#else
-#define W8RQ_UNROLL
-#endif
-  uint wv[8][8];
-  float fs[16], fm[16], am[16];
-  float D = 0.0f;
-  W8RQ_UNROLL
-  for (int ib = 0; ib < 8; ++ib) {
-    int sc0, sc1, mn0, mn1;
-    float d, dmin;
-    decode32(p, ib, grid, aux, wv[ib], &sc0, &sc1, &mn0, &mn1, &d, &dmin);
-    fs[2 * ib] = d * sc0; fs[2 * ib + 1] = d * sc1;
-    fm[2 * ib] = dmin * mn0; fm[2 * ib + 1] = dmin * mn1;
-  }
-  W8RQ_UNROLL
-  for (int h = 0; h < 16; ++h) {
-    am[h] = fmax(fabs(fm[h]), fabs(fs[h] * qmax - fm[h]));
-    D = fmax(D, am[h]);
-  }
-  D /= 127.0f * 127.0f;
-  uint scw[4] = {0, 0, 0, 0};
-  W8RQ_UNROLL
-  for (int ib = 0; ib < 8; ++ib) {
-    float step[2];
-    W8RQ_UNROLL
-    for (int hh = 0; hh < 2; ++hh) {
-      const int h = 2 * ib + hh;
-      const int sq = D > 0.0f ? clamp((int)ceil(am[h] / (127.0f * D) - 1e-4f), 1, 127) : 1;
-      scw[h / 4] |= (uint)sq << (8 * (h % 4));
-      step[hh] = D * sq;
-    }
-    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
-    W8RQ_UNROLL
-    for (int k = 0; k < 8; ++k) {
-      const int h = 2 * ib + k / 4;
-      const float inv = step[k / 4] > 0.0f ? 1.0f / step[k / 4] : 0.0f;
-      uint o = 0;
-      W8RQ_UNROLL
-      for (int b = 0; b < 4; ++b) {
-        const float v = fs[h] * (float)((wv[ib][k] >> (8 * b)) & 0xFF) - fm[h];
-        o |= (uint)(clamp(convert_int_rte(v * inv), -127, 127) & 0xFF) << (8 * b);
-      }
-      dst[k * GL] = o;
-    }
-  }
-  hd[0 * GL + lane] = as_uint(D);
-  hd[1 * GL + lane] = 0u;
-  for (int f = 0; f < 4; ++f) {
-    hd[(2 + f) * GL + lane] = scw[f];
-    hd[(6 + f) * GL + lane] = 0u;
-  }
-#else
-  uint scw[4] = {0, 0, 0, 0}, mnw[4] = {0, 0, 0, 0};
-  float d0 = 0.0f, dm0 = 0.0f;
-#ifdef W8_UNROLL
-#pragma unroll
-#endif
-  for (int ib = 0; ib < 8; ++ib) {
-    uint w[8];
-    int sc0, sc1, mn0, mn1;
-    float d, dmin;
-    decode32(p, ib, grid, aux, w, &sc0, &sc1, &mn0, &mn1, &d, &dmin);  // (IQ3T: the copy is superblock 0 of a pair)
-    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
-#pragma unroll
-    for (int k = 0; k < 8; ++k) dst[k * GL] = w[k];
-#if defined(W8N16)
-    hd[(2 * ib) * GL + lane] = as_uint(d);
-    hd[(2 * ib + 1) * GL + lane] = as_uint(dmin);
-#elif PER32
-    hd[ib * GL + lane] = as_uint(d);
-#else
-    const int b0 = 2 * ib, b1 = 2 * ib + 1;
-    scw[b0 / 4] |= (uint)(uchar)(char)sc0 << (8 * (b0 % 4));
-    scw[b1 / 4] |= (uint)(uchar)(char)sc1 << (8 * (b1 % 4));
-    mnw[b0 / 4] |= (uint)(uchar)mn0 << (8 * (b0 % 4));
-    mnw[b1 / 4] |= (uint)(uchar)mn1 << (8 * (b1 % 4));
-    d0 = d;
-    dm0 = dmin;
-#endif
-  }
-#if !PER32
-  hd[0 * GL + lane] = as_uint(d0);
-  hd[1 * GL + lane] = as_uint(dm0);
-#pragma unroll
-  for (int f = 0; f < 4; ++f) {
-    hd[(2 + f) * GL + lane] = scw[f];
-    hd[(6 + f) * GL + lane] = mnw[f];
-  }
-#endif
-#endif  // requantized types
+  w8_decode_sb(p, grid, aux, wq + ((size_t)g * nsb + s) * 4 * 16 * GL, wh + ((size_t)g * nsb + s) * HSTR * GL, lane);
 }
+#endif  // !W8_INLINE
 
 #ifdef H8RDEC
 // ---- H8R straight from the raw rows (zero/engine_h8.h, ARC_H8=1; -DH8RDEC -DHB=<block> -DSRC=<W8 layout 100..103>):
