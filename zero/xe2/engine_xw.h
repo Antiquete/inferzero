@@ -1225,7 +1225,7 @@
     if (!first_for_device("h8p")) return;
     if (xw_)
       LOG_INF("inferzero: the larger dense prompt GEMMs in H8 on %d-lane XMX%s, chunks of %d+ tokens "
-              "(ARC_H8_DENSE)\n",
+              "(ARC_H8_DENSE=0 off)\n",
               xw_lanes(), xw_emu_ ? " (DPAS emulated: tests)" : "", p140_min(false));
     else
       LOG_WRN("inferzero: ARC_H8_DENSE: the XMX tile is not used on this GPU (above): the prompt GEMMs as before\n");

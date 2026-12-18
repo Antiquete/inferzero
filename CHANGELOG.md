@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Faster prompts on the B-series (B580, B570, Pro B50 / B60 / B65 / B70), three defaults from a Pro B70's runs:**
+  - the lean expert tile (`ARC_MOE_LEAN`): Qwen4's fast 4K prompt +7.7 %, the same results bit for bit;
+  - `ARC_H8_DENSE` for Inkling 2 (+3.5-3.9 %) and Qwen4's fast mode (+5.4-5.6 %). Fast mode is a little faster and a
+    little less exact (KL against f32 0.0148 -> 0.0182, inside its limit); Inkling 2 stays inside 0.015. Qwen4's precise
+    mode is unchanged;
+  - `ARC_MOE_GEMM_Q8=1` for Qwen4's fast mode with Q8_0 experts: +15.8 % on a 4K prompt.
+
+  Each turns off with `=0`. Other GPUs are unchanged.
+- **Inkling 2's experts take the lean tile too** (its 64-byte read, the form that applies to them), and
+  `ARC_MOE_LEAN=2` adds the down projection's 2D form for owners to time.
 - **Inkling 2 reads pictures** (with its `mmproj`: `--mmproj`, the web UI, the API's `image_url`): the encoder on
   the GPU, its rows into the prompt as Qwen's are. On the laptop its rows match the f32 reference at cosine >= 0.9994
   and the model's answers on a picture stay at the text's accuracy (docs/before-after.md). One GPU only for now, as

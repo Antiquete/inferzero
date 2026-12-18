@@ -81,6 +81,42 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, three B-series defaults from a Pro B70's runs: the lean expert tile, `ARC_H8_DENSE` for Inkling 2 and
+  Qwen4's fast mode, `ARC_MOE_GEMM_Q8=1` for Qwen4's fast mode** (`zero/gemm/kind_defaults.h` KindEntry::moe_lean /
+  h8_dense / moe_gemm_q8; each `=0` off). A Pro B70, release 2026.12.18.04, median of 3 runs in the order A B B A
+  (WitcherWanderer, #122):
+  - The lean tile (`ARC_MOE_LEAN`): Qwen4 UD-IQ4_XS fast pp4096 3,863 -> 4,163 tok/s (+7.7 %). The same bits as the
+    tile before (the start check compares every form and keeps the old tile on a difference). Inkling 2 +0.0 %: its
+    experts never took it, see the next row.
+  - `ARC_H8_DENSE`: Inkling 2 pp4096 / pp16384 +3.9 / +3.5 %; Qwen4 fast +5.4 / +5.6 % (16K 3,547 -> 3,745 tok/s).
+    H8's rounding, so other logits. Against f32 (the 2026-12-17 row below, the same sums on 16 lanes): Qwen4 fast over
+    all positions KL 0.0148 -> 0.0182, the same top token 0.8 points lower, inside the fast mode's ~0.05; Inkling 2
+    prose 0.0045 -> 0.0065 (98.4 -> 98.1 %), code 0.0044 -> 0.0045 (98.7 -> 98.8 %), inside 0.015. Not Qwen4's precise
+    mode, not Flash Next (not measured).
+  - `ARC_MOE_GEMM_Q8=1`: Qwen4 Q8_0 (all 40 expert layers Q8_0) fast pp4096 1,644 -> 1,903 tok/s (+15.8 %), GPU time
+    -48 %, moe_gateup 1,293 -> 275 ms (`moe_rg` on XMX instead of the per-tile DP4a kernels); `=2` +13.5 %. The
+    precise mode gains nothing (its two-pass layers stay on `moe_rg`), so the default is the fast mode's only. Not bit
+    for bit against `=0` (another order of sums); against f32 as the per-tile kernels (the 2026-12-18 row below: mean
+    KL 0.00109 -> 0.00107 and 0.00104 -> 0.00100 off -> on, the top token 98-99 % both).
+  - The laptop (Xe-LPG, none of the three by default): logits bit for bit against main (`runz --dump-logits`, the
+    golden prompt) for Qwen4 fast, precise, fast with `ARC_H8_DENSE=2` and with `ARC_MOE_GEMM_Q8=1`, Inkling 2 Mini
+    and the 27B.
+  - Memory: the lean tile none; `ARC_H8_DENSE` keeps the dense weights out of VRAM as W8 (decoded a chunk at a time),
+    less; `ARC_MOE_GEMM_Q8` the W8 area of 64 experts, ~78 MB with a 35B.
+- **2026-12-18, Inkling 2's experts take the lean tile's form a; the down projection's 2D form, opt-in:
+  `ARC_MOE_LEAN=2`** (`zero/gemm/strategies/expert.h` moe_lean_form, `zero/kernels/gemm.cl`).
+  - Why Inkling took no lean tile: its per-32 experts (IQ4_NL and the like, through `ARC_INK_MOE_GEMM`) run as the
+    native Q8_0 layout (QTYPE 8), and the lean forms were for layouts 100 / 101. Form b does not apply there (that
+    layout multiplies each 32-value sum by its scale in f32 already); form a, the 64-byte read, is the same load
+    code. Now layout 8 takes form a, with its own start check, at its own register file (128 on the B-series, where a
+    B70 measured it faster). ocloc 26.40 bmg-g21 / bmg-g31: 0 scratch messages, with and without situ. Not timed alone:
+    the owners' Inkling prompts with `ARC_MOE_LEAN=0` and unset decide.
+  - `ARC_MOE_LEAN=2`: the down projection's 8 slots in one 2D block read with the f32 scale (forms c + b; c alone for
+    experts from Q2_K), where the GPU has 2D block reads, not a two-pass model's down. The B580's kit (#123): down per
+    32 1.21x, per 16 1.57x at 128 registers against a + b. ocloc 26.40 bmg-g21 at 128 registers: 0 scratch messages on
+    layouts 100 / 101 (a + b spills 29 on 100 there). Its own start check; the owners time it.
+  - The laptop: never taken (no 16-lane XMX), logits bit for bit (the row above).
+
 - **2026-12-18, Inkling 2 reads pictures, and the image and audio encoders share one layer** (`zero/encoder.h`;
   Inkling's encoder `zero/vision_inkling2.h`, its f32 reference `tools/inkling2v_ref.cpp` on `tools/ref_vit.h`). The
   laptop, Inkling 2 Mini UD-IQ4_XS with `mmproj-F16`, `bench/small-text.png` (a page of small text):
