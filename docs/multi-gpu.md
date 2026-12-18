@@ -663,8 +663,8 @@ The 48 greedy tokens of a short answer are the same on 1 / 2 / 3 / 4 GPUs in run
 one GPU's answer word for word. Inkling on one GPU and the 27B, the 35B and Qwen4's splits give the same logits bit
 for bit as before.
 
-**Not yet:** DSpark drafting on a split (`--dspark` is refused with `--gpus`), pictures on a split (`vision_split`),
-and the speed, which needs several cards.
+**Not yet:** pictures on a split (`vision_split`) and the speed, which needs several cards. DSpark drafting runs on
+both splits since 2026-12-18 ([below](#dspark-on-a-split-2026-12-18)).
 
 ## Inkling 2 by layers (2026-12-18)
 
@@ -688,8 +688,31 @@ server's mirror runs the same schedule for every call that passes rows on).
 
 Checked under `ARC_TP_SIM=1`, Inkling-2-Mini-UD-IQ4_XS: on 2 / 3 / 4 GPUs and on 2 with `--tensor-split 1,1` (a cut
 inside the core, 5 hand-offs) the logits of a 1,052-token prompt in chunks of 512 and 16 generated tokens are one
-GPU's bit for bit, and `serverz --split layer` gives one GPU's answer word for word. DSpark (`--dspark`) is refused
-on a layer split as on the tensor split. `ARC_INK_RESIDENT=1` runs on one GPU.
+GPU's bit for bit, and `serverz --split layer` gives one GPU's answer word for word. `ARC_INK_RESIDENT=1` runs on one
+GPU.
+
+## DSpark on a split (2026-12-18)
+
+Inkling 2's DSpark drafter (`--dspark`) runs on both splits; on each GPU, `Engine::dsp_block_here` and its
+neighbours in `zero/engine_dspark.h` say which parts it holds.
+- **By layers:** the last GPU holds the head, so it holds the drafter whole and drafts as one GPU does. The drafter's
+  taps (the stream as listed visits start) are taken on the GPU that runs those visits and go along with the
+  hand-off (`ink_cut_at`'s `ntap`: a row of n_embd a token for each tap taken before the cut). Verification is the split's normal
+  8-row call; each GPU keeps its own layers' conv inputs and moves its states on by the accepted rows.
+- **By tensors:** the stream is whole on every GPU but the head is shared out by vocabulary rows. GPU 0 holds the
+  block, its context caches and the taps; it runs the block and sends the 7 mask rows and the feature row to the
+  others. Every GPU runs the head over its rows and the Markov chain's gates (the same inputs everywhere). The GPUs
+  then agree, through host memory, on each row's candidates (the K largest of their top-K lists) and on its draft
+  (each candidate scored by the GPU that holds its row, the best score taken). Each GPU keeps the correction table
+  for its own rows (F, fb) and none keeps `markov_w1` on the GPU (rows read from the mapped file).
+  `ARC_DSP_TOPK` must be 1-64 there.
+
+Checked under `ARC_TP_SIM=1` (Inkling-2-Mini-UD-IQ4_XS, dspark-Inkling-2-Mini-Q8_0, the golden prompt in chunks of
+512, 64 generated tokens): by layers on 2 / 3 / 4 GPUs and with a cut inside the loop core, one GPU's text, drafts
+and acceptance (102 drafts, 29 accepted), the logits bit for bit; by tensors on 2 / 3 / 4 GPUs, the split's own
+plain text word for word. The tensor split's logits are not one GPU's bit for bit, so its text can leave one GPU's
+at a near tie and the acceptance with it (27 / 27 / 28 of 108 / 108 / 105 here); where the text is one GPU's, the
+drafts are one GPU's. `serverz` gives the same answers.
 
 ## Experts in RAM (GPUs with memory of their own)
 
