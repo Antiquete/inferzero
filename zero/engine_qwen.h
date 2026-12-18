@@ -34,7 +34,10 @@
         zrt::group_check() && getenv("ARC_ZE_GROUP_H8_TEST") && atoi(getenv("ARC_ZE_GROUP_H8_TEST")) != 0;
     return on;
   }
-  bool qsa_ix_ready_ = false;  // (the QSA indexer's rows made with q / k / v, in their launch group: qsa_prepare)
+  // (the layer whose QSA indexer rows layer_attn made with q / k / v, in their launch group, null none: qsa_prepare
+  //  skips the indexer only for that layer. Cleared at the start of every layer_attn and by qsa_prepare, so a layer
+  //  that skips qsa_prepare cannot leave it for the next one, #230 review)
+  const Layer* qsa_ix_for_ = nullptr;
   void gdn_ab_input(Layer& L, int Mp, int act32, cl_mem out = nullptr) {
     if (!L.ab_f32) return gdn_ab(L, Mp, act32, out);
     // (the f32 strategy's gemv_bf16 at any rows, zero/gemm/strategies/f32.h; f32 rows: fn_ab32)
@@ -243,8 +246,8 @@
   bool qsa_prepare(Layer& L, int T, int Mp, int a_in) {
     if (hp.qsa_off) return false;  // (Flash Next with full attention: dense, see engine_setup.h)
     const int ldx = (1 + hp.qsa_heads) * hp.qsa_dim;
-    if (!qsa_ix_ready_) linear("qsa_ix", L.ix, Mp, qsa_ixo_, ldx, 0, 0, a_in);
-    qsa_ix_ready_ = false;
+    if (qsa_ix_for_ != &L) linear("qsa_ix", L.ix, Mp, qsa_ixo_, ldx, 0, 0, a_in);
+    qsa_ix_for_ = nullptr;
     if (spec_) CL_CHECK(clEnqueueCopyBuffer(cl_.queue, qsa_ixo_, L.ixsv, 0, 0, (size_t)T * ldx * 4, 0, nullptr, nullptr));
     return qsa_seq(L, 0, T, pos, rope_shift, use_rpos_);
   }
@@ -772,6 +775,7 @@
     return qrope_tab_;
   }
   void layer_attn(Layer& L, int T, int Mp) {
+    qsa_ix_for_ = nullptr;  // (no indexer rows carried in from another layer, qsa_prepare)
     if (hp.qwen3) return layer_qwen3_attn(L, T, Mp);
     const int E = hp.n_embd, nh = hp.n_head, nkv = hp.n_head_kv, hd = hp.head_dim;
     const int ldq = nh * hd * 2 + 2 * nkv * hd;
@@ -792,7 +796,7 @@
       linear("gemm_v", L.wv, Mp, big_, ldq, nh * hd * 2 + nkv * hd, false, a_in);
       if (lg && T <= 8 && zrt::unordered() && batch_.empty() && L.qr > 0 && !hp.qsa_off && group_w(L.ix)) {
         linear("qsa_ix", L.ix, Mp, qsa_ixo_, (1 + hp.qsa_heads) * hp.qsa_dim, 0, 0, a_in);
-        qsa_ix_ready_ = true;
+        qsa_ix_for_ = &L;
       }
     }
     if (!batch_.empty()) {  // a batched pass: each sequence's rows with its slot's caches and position (T <= 8)

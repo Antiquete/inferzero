@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The launch groups of ARC_ZE_UNORDERED=1 (#125, #135) on one model and one GPU, with ARC_ZE_GROUP_CHECK=1:
 #   bash tests/test_group_check.sh model.gguf [--mtp] [--keep DIR]
+#   (Windows: tests\test_group_check.ps1 -Model model.gguf [-Mtp], the same runs and verdicts)
 # 1. Greedy, 64 tokens of tests/draft_prompt_code.txt, as four runs: without the switch, with it, with it and the
 #    check, and without it again. The logits (--dump-logits) the same bit for bit in all four, and the check silent.
 #    --mtp: the same with the model's MTP head (--mtp --draft mtp), whose verification passes of 2-8 rows take the

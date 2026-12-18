@@ -30,7 +30,9 @@
     auto rt_open = [&] {
       if (rt_grp && !lg_rt) lg_rt.emplace(std::initializer_list<cl_mem>{hco_, aq_, asc_, absum_, tabs_});
     };
-    if (L.router_bf16) rt_open();
+    // (opened before the f32 router only on the HC models, whose block input (hco_, aq_) the mixer made: no norm
+    //  below then. A BF16 router with a plain norm would open after that norm, at rt_open below, #230 review)
+    if (L.router_bf16 && hp.hc) rt_open();
     if (ink) {
     } else if (g4) {  // (the router in f32: its input normed into gmoe_, free until the experts' sum)
       {
