@@ -266,6 +266,11 @@ struct KindEntry {
   // (one-pass MoE models with Q8_0 experts through moe_rg, expert.h moe_gemm_q8, ARC_MOE_GEMM_Q8's value. The
   //  B-series since 2026-12-18: a Pro B70, Qwen4 Q8_0 fast pp4096 1,644 -> 1,903 tok/s (+15.8 %, #122))
   int moe_gemm_q8 = 0;
+  // (the lean tile's Q8_0 form (8: Inkling's per-32 experts, IQ4_NL and the like), moe_lean_form; ARC_MOE_LEAN set by
+  //  hand takes it anyway. Off on every kind since 2026-12-18: Pro B70s on 2026.12.18.05, Inkling UD-IQ4_XS with
+  //  ARC_MOE_LEAN=0 +0.8 % / +1.9 % (WitcherWanderer, #122), ~0 on another B70 and a B60 (#122, #121); its layouts
+  //  100 / 101 keep the lean tile: Inkling GSQ IQ3_S on a B60 +5.5 % / +5.3 % with it (#121))
+  bool moe_lean_q8 = false;
 };
 
 // (one row a kind, in Kind's order)
@@ -343,7 +348,15 @@ struct GpuDefaults {
   bool moe_rg_xmx = false, moe_rg_fold = false, hc_w8 = false, hc_upmix = false, hc_cnorm = false;  // (KindEntry's)
   int gdn_ahead = 0;       // (KindEntry::gdn_ahead)
   bool vit_xmx = false, vit_attn_xmx = false;  // (KindEntry's)
-  bool moe_lean = false, h8_dense = false;      // (KindEntry's)
+  bool moe_lean = false, h8_dense = false, moe_lean_q8 = false;  // (KindEntry's)
+  // (ARC_H8_DENSE's default for Inkling 2 alone, zero/xe2/engine_xe2.h h8p_env: where h8_dense is on, and Alchemist
+  //  since 2026-12-18: an A770, Inkling 2 GSQ IQ3_S +10.3 % (skipzx-lab, #125; the tile checked bit for bit at the
+  //  start), KL inside 0.015 as on 2026-12-17. Qwen4's fast mode on 8 lanes stays opt-in: not measured as a default)
+  bool h8_dense_ink = false;
+  // (Inkling 2's streamed experts without the deep prefetch of a prompt chunk's experts, zero/xcache.h prefetch, as
+  //  ARC_XDEEP_MIN=1000000: Alchemist since 2026-12-18, an A770 on real text (82 % of the experts streamed): first
+  //  prompt +9.5 %, warm +6.0 %, generation +2.4 % (skipzx-lab, #125). Not measured on other kinds)
+  bool xdeep_off_ink = false;
   int moe_gemm_q8 = 0;                          // (KindEntry's)
   bool vit_attn_grf128 = true;  // (vit_attn_x in 128 registers at 16 lanes and heads of 64: defaults_for)
   // a two-pass model's long chunks' gate / up through decode + GEMM (expert.h q2gemm): Xe-LPG and
@@ -447,6 +460,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.gdn_ahead = e.gdn_ahead;
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
   d.moe_lean = e.moe_lean && dpas, d.h8_dense = e.h8_dense && dpas, d.moe_gemm_q8 = dpas ? e.moe_gemm_q8 : 0;
+  d.moe_lean_q8 = e.moe_lean_q8 && dpas;
+  d.h8_dense_ink = (e.h8_dense || k == Kind::XeHPG) && dpas;
+  d.xdeep_off_ink = k == Kind::XeHPG;
   // (the encoders' XMX attention, heads of 64, pp_kit vit, 2026-12-16, ms at 4,096 / 8,192 patches in 128 and in 256
   //  registers: a B580 (#123) 1.57 / 5.64 and 2.14 / 8.21, a Pro B60 (#121) 1.87 / 6.41 and 2.38 / 9.35, a Pro B50
   //  (1,024 threads, #124) 6.02 / 26.24 and 5.53 / 18.09. So 256 below 1,152 threads. A B70 (#122, packed as

@@ -1382,11 +1382,13 @@ struct XCache {
   }
   // (the staging half of X is free: the copies out of it were queued before the sync of the current layer)
   // tokens: how many go through X before the layer after it. A deep prefetch reads every missing expert of X, so it
-  // waits for enough of them (ARC_XDEEP_MIN, 2048) that nearly all get used: 808 tokens (8080 routes over 512
-  // experts) left about a quarter of the experts it read unused.
+  // waits for enough of them (ARC_XDEEP_MIN, else deep_min, the engine's choice: 2048 but where a GPU kind's default
+  // turns it off) that nearly all get used: 808 tokens (8080 routes over 512 experts) left about a quarter of the
+  // experts it read unused.
+  int deep_min = 2048;
   void prefetch(int X, int tokens) {
-    static const int deep_min = getenv("ARC_XDEEP_MIN") ? atoi(getenv("ARC_XDEEP_MIN")) : 2048;
-    if (deep_on() && last_l >= 0 && tokens >= deep_min) { prefetch_deep(X); return; }
+    static const int env = getenv("ARC_XDEEP_MIN") ? atoi(getenv("ARC_XDEEP_MIN")) : -1;
+    if (deep_on() && last_l >= 0 && tokens >= (env >= 0 ? env : deep_min)) { prefetch_deep(X); return; }
     join();
     if (X < 0 || X >= NL || pool_of[X] < 0) return;
     const int h = X % 2;

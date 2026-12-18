@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **From the owners' runs of 2026.12.18.05:**
+  - Alchemist (A770): Inkling 2's dense prompt products in H8 by default (`ARC_H8_DENSE`; +10.3 % on a GSQ IQ3_S
+    file, #125), and its streamed experts without the deep prefetch of a prompt chunk's experts (as
+    `ARC_XDEEP_MIN=1000000`: first prompt +9.5 %, warm +6.0 %, generation +2.4 % on real text). Qwen4's fast mode
+    stays as it was there.
+  - The B-series: the lean expert tile no longer takes the per-32 experts (Inkling's IQ4_NL and the like: a B70 0.8-1.9
+    % faster without it); its other forms stay. `ARC_MOE_LEAN=2` says at the start where its 2D form runs.
+  - `pp_kit iattn` no longer has the 8-lane "local, 64 keys, 20x8" form, which hung an A770 (#125); the engine never
+    used it.
+  - `serverz --help` lists `--trust-local-proxy`, and the first request a proxy's headers get refused logs a line
+    naming it (a llama-swap user met a bare 401, #122).
+- **A kernel build that fails says which one:** after the compiler's log, a line with the build's options and its
+  program's kernels, where before only `clrt.h`'s line was shown (a B60's compiler crash at the server's start with
+  `--chunk 8192`, #229; that crash itself is not fixed yet, the default chunk avoids it).
+
 - **Several GPUs: the tensor split's rules as data** (`zero/mgpu/tp_rules.h`): how each block kind's weights
   divide over the GPUs (DeltaNet by k-head, attention by kv-head, the FFN and the shared expert by columns) is a table
   the split reads, no longer a list of tensor names in its code, and a block's partial outputs are summed into any

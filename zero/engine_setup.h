@@ -1054,8 +1054,9 @@
       if (moe_lean_env() && !cl_.sg8 && !xmx_emulated() && mode == 0 && xmx_check_moe() && bad == bad_before_moe) {
         const std::string bad_before_lean = bad;
         bool situ_checked = false;
-        // (the Q8_0 form (8), Inkling's per-32 experts: form a alone, where its XMX tile passed above)
-        const bool q8_checked = moe_q8_xmx_ok_;
+        // (the Q8_0 form (8), Inkling's per-32 experts: form a alone, where its XMX tile passed above and the form is
+        //  wanted, moe_lean_q8_wanted)
+        const bool q8_checked = moe_q8_xmx_ok_ && moe_lean_q8_wanted();
         // (ARC_MOE_LEAN=2: the down's 2D form, c and c + b, its rows in slot order (use_map 0), where the GPU has 2D
         //  block reads)
         const bool d2_checked = moe_lean_level() == 2 && cl_.block2d;
@@ -1111,7 +1112,15 @@
         if (moe_lean_ok_)
           LOG_INF("inferzero: the lean MoE expert tiles on XMX: the same results as today's bit for bit "
                   "(ARC_MOE_LEAN=0 off)\n");
-        else
+        // (ARC_MOE_LEAN=2 said where it takes effect or why not: the owners on #121 / #122 asked, 2026-12-18. A 2D form
+        //  that fails its check turns every lean tile off, the line below)
+        if (moe_lean_ok_ && moe_lean_level() == 2)
+          zlog::eprintf("inferzero: ARC_MOE_LEAN=2: %s\n",
+                        moe_lean_2d_ok_
+                            ? "the down projections' lean tile with 2D block reads (form c, the same results bit for "
+                              "bit) in one-pass expert layers"
+                            : "this GPU has no 2D block reads: the lean tile without them");
+        if (!moe_lean_ok_)
           zlog::eprintf("inferzero: ARC_MOE_LEAN: the lean MoE expert tiles DIFFER on XMX (%s ): today's tiles kept "
                         "(please report)\n", bad.substr(bad_before_lean.size()).c_str());
         bad = bad_before_lean;

@@ -163,7 +163,8 @@
   //  2's prompt (#121). The same sums and rounding as on 8 lanes, so the same KL)
   // ARC_H8_DENSE=2: also on an 8-lane GPU without XMX, the DPAS emulated (tests; with ARC_GEMM_XW_LANES=16 the 16-lane
   //  tile). Unset: the GPU kind's default for Inkling 2 and Qwen4 (KindEntry::h8_dense: the B-series since 2026-12-18,
-  //  its fast mode only, as above; not Flash Next, not measured), else off
+  //  its fast mode only, as above; not Flash Next, not measured), for Inkling 2 alone (GpuDefaults::h8_dense_ink:
+  //  Alchemist too since 2026-12-18), else off
   bool h8p_ = false;
   static int h8p_set() {
     static const int e = getenv("ARC_H8_DENSE") ? atoi(getenv("ARC_H8_DENSE")) : -1;
@@ -171,7 +172,8 @@
   }
   int h8p_env() const {
     const int e = h8p_set();
-    return e >= 0 ? e : gemm_defaults().h8_dense && (hp.inkling || hp.qwen4) ? 1 : 0;
+    const gemm::GpuDefaults& d = gemm_defaults();
+    return e >= 0 ? e : (d.h8_dense && hp.qwen4) || (d.h8_dense_ink && hp.inkling) ? 1 : 0;
   }
   // (what plan_weights asks, before the rest is set up: this model and GPU take the switch, so the dense weights are
   //  planned just in time, without their W8 copies)

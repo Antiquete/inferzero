@@ -59,6 +59,9 @@
     }
     xc_->init(hp.n_layer + 1, hp.n_expert, getenv("ARC_XSTAGE") ? atoi(getenv("ARC_XSTAGE")) : 64, keep.empty() ? nullptr : &keep);
     if (tp_moe()) xc_->set_range((int)tpe_.first, (int)tpe_.second);  // (multi-GPU: this GPU's experts only)
+    // (the deep prefetch of a prompt chunk's experts off for Inkling 2 where the kind's default says so,
+    //  gemm::GpuDefaults::xdeep_off_ink; ARC_XDEEP_MIN still sets the threshold)
+    if (hp.inkling && gemm_defaults().xdeep_off_ink) xc_->deep_min = INT_MAX;
     if (xc_->st.built)
       zlog::eprintf("inferzero: expert file written in %.1f s\n", xc_->st.build_ms / 1000);
     // (--expert-ram-gb when given, else ARC_XRAM_GB, else automatic: the option wins since 2026-11-22, as --npu and
