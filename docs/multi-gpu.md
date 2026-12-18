@@ -631,6 +631,42 @@ Flash Next's activations after their int8 rounding, so it does not help here.)
 - **Not checked:** speed (it needs several GPUs), `serverz --gpus` with Flash Next (the same mirrored calls as the 35B),
   prompts past QSA's 2,048 keys over 2 GPUs (the attention divided there).
 
+## Inkling 2 (inkling2, 2026-12-18, the tensor split)
+
+Inkling 2 Mini splits by tensors when its experts are streamed (the default; `ARC_INK_RESIDENT=1` stays on one GPU).
+Nothing in the split's code names it but its rules and two sums:
+- **Attention by kv-head** (8 kv-heads of 3 q-heads each: up to 8 GPUs). Beside the usual q / k / v / output, its own
+  weights divide by the same heads, as rules of the block kind `InkAttention` in `zero/mgpu/tp_rules.h`: the output
+  gate, the relative-position buckets, the sink projection and the q / relative clips by q-head; the K / V convolution
+  projections (4 taps a kv-head) and the K / V convolutions' weights (a row a channel) by kv-head. The relative bias
+  is shared by the heads and stays whole. `attn_output`'s columns are cut in whole 32-value blocks (its BF16 weights
+  become Q8_0 on load), so a GPU's 384 columns pass the check that Qwen's 256-value quant blocks need.
+- **Experts by range**, as the 35B's: each GPU streams and caches its range of the 128 experts; Inkling has no shared
+  expert.
+- **Two sums.** The attention's output and the experts' output each go through a short convolution over the whole row
+  before they join the stream, so the GPUs' partial outputs are summed into `ink_ao_` / `ink_mo_` (`tp_sum_into`)
+  first, and the convolution then runs on every GPU (no longer in the output GEMV's epilogue there).
+- **Whole on every GPU:** the stream, the loop's blocks and bank, the mixes, the controllers, the router, the norms.
+  The head divides by vocabulary rows as for every model; the rows past the tokenizer's vocabulary are masked by
+  their global index.
+
+Checked under `ARC_TP_SIM=1`, Inkling-2-Mini-UD-IQ4_XS, 320 prose tokens against the f32 reference (`--kl-ref`):
+
+| GPUs | KL, prompt path | KL, token by token | max | same top token without near-ties |
+|---|---|---|---|---|
+| 1 | 0.00282 | - | 0.038 | 99.7 % |
+| 2 | 0.00345 | 0.00282 | 0.046 | 99.0 / 99.3 % |
+| 3 | 0.00321 | 0.00278 | 0.054 | 99.0 / 99.3 % |
+| 4 | 0.00280 | 0.00334 | 0.040 | 99.0 / 98.3 % |
+
+The 48 greedy tokens of a short answer are the same on 1 / 2 / 3 / 4 GPUs in runz, and `serverz --gpus 2 / 3` gives
+one GPU's answer word for word. Inkling on one GPU and the 27B, the 35B and Qwen4's splits give the same logits bit
+for bit as before.
+
+**Not yet:** the layer split (a token visits layers 6-17 three times, so a cut there passes the stream more often),
+DSpark drafting on a split (`--dspark` is refused with `--gpus`), pictures on a split (`vision_split`), and the speed,
+which needs several cards.
+
 ## Experts in RAM (GPUs with memory of their own)
 
 Experts are read from the SSD unbuffered (no Windows file cache), so a machine with a large RAM never used it for
@@ -800,8 +836,9 @@ session caches on disk, the warm-up.
 or, with `--split layer`, the last stage's, and `--ctx auto` keeps its room there. One picture is encoded there, once;
 its rows go into the prompt through host memory as on one GPU: on the tensor split every shard gets them, on the layer
 split the first stage. `--mmproj -` leaves the encoder out. Nothing in this is a model's own: an encoder that
-runs on one GPU runs on a split as soon as its text model does. Inkling 2's pictures therefore wait for its text
-split ("Not yet" above). `bin\vision_testz MODEL MMPROJ IMAGE --gpus N [--split layer] [--inline]` compares a split
+runs on one GPU runs on a split as soon as its text model does. Inkling 2's text splits by tensors since 2026-12-18;
+its pictures on a split are not checked yet.
+`bin\vision_testz MODEL MMPROJ IMAGE --gpus N [--split layer] [--inline]` compares a split
 with one GPU (`ARC_VIS_LM`, `ARC_VIS_LM_FORCE`, `ARC_VIS_LM_REF`; `ARC_TP_SIM=1` on one).
 
 Owners with several cards check pictures on their split with the kit (Linux: `bash bench/vision_split.sh` with the
