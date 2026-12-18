@@ -137,6 +137,12 @@ inline constexpr KindAttn kAttnXeHPC{true, true, 4, 4, 32, 2, true, 1, false, 0,
 inline bool moe_tiles_spill_ok(Kind k, int qtype, bool gu, bool inkling) {
   return k == Kind::Xe2HPG && ((qtype == 8 && inkling) || (qtype == 100 && gu));
 }
+// (the lean expert tile's register file, ARC_MOE_LEAN, 2026-12-18: 128 for the down projection and Inkling's up
+//  pass (situ), 256 for the gate and a plain up, both layouts. A B580, Windows, `pp_kit moe` (CNBFTSDE, #123): gate
+//  per 32 0.914 ms at 256 / 1.184 at 128, down per 32 1.217 / 1.181, gate per 16 1.204 / 1.241, up situ per 16 1.960 /
+//  1.559, down per 16 1.551 / 1.271 (spilling 896 B a thread at 128 and still faster). Measured on that chip alone (the
+//  B60's); the other kinds take the same rule until theirs is timed. ARC_MOE_GRF decides on any GPU)
+inline bool moe_lean_grf128(bool gu, bool situ) { return !gu || situ; }
 
 // A kind's one-token MoE layer keys (zero/gemm/moe_plan.h, ARC_MOE_PLAN; plan-b60-generation step 2, 2026-12-11)
 struct KindMoe {

@@ -9,8 +9,9 @@ If PowerShell refuses to run the scripts ("running scripts is disabled on this s
 
 ## Ready-to-use package (no compiler, no Python, no terminal)
 
-The package (`inferzero-<version>-win64.zip`, 18 MB, **download: https://github.com/rizagp/inferzero/releases/latest**)
-holds the programs already built. On a laptop with an Intel
+The package (`inferzero-<version>-win64.zip`, 9 MB, **download: https://github.com/rizagp/inferzero/releases/latest**)
+holds the programs already built (the test tools and the sources come in a second download, the kit,
+`inferzero-<version>-kit-win64.zip`, unpacked over the same folder: only needed to measure for us or to build). On a laptop with an Intel
 Core Ultra (Arc graphics) and Intel's graphics driver, nothing else is needed:
 
 1. Unpack the zip anywhere (right-click, "Extract All...", e.g. to `C:\inferzero`).
@@ -204,7 +205,7 @@ Optional tools (tests and benchmarks):
 .\build.ps1 bench\gemv_bench.cpp bench\attn_dec_bench.cpp bench\attn_bench.cpp bench\bw_bench.cpp
 ```
 
-`zero\vision_testz` times an image through a model's encoder (Gemma 4 or Qwen3-VL `mmproj`, `ARC_PROF=1` per kernel)
+(In a release, `vision_testz` and the other test tools are in the kit.) `zero\vision_testz` times an image through a model's encoder (Gemma 4 or Qwen3-VL `mmproj`, `ARC_PROF=1` per kernel)
 and with `ARC_VIS_LM=file` writes the model's log-probabilities for 32 tokens after the image, to compare two encoder
 builds or against `tools\gemma4v_ref` (the Gemma 4 encoder in f32 on the CPU). On a GPU with XMX,
 `bin\vision_testz MODEL MMPROJ bench\small-text.png --compare --steps 128` times the encoder's XMX forms against today's

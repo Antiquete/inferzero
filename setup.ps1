@@ -79,6 +79,14 @@ function Ok($m) { Write-Host "  ok    $m" }
 function Note($m) { Write-Host "  note  $m" -ForegroundColor Yellow }
 function Bad($m, $fix) { Write-Host "  FAIL  $m" -ForegroundColor Red; if ($fix) { Write-Host "        $fix" }; exit 1 }
 # (flash-ar4, Flash Next with Intel's AutoRound INT4 experts: AutoRound support removed 2026-12-10, less code to keep)
+# (the release's main package has no sources since 2026-12-18: they come in its kit, or from git; a build or the tests
+#  without them stop here, before anything is half done)
+$hasSources = (Test-Path (Join-Path $root "src")) -and (Test-Path (Join-Path $root "zero\engine.h"))
+if ((-not $prebuilt -or $Tests) -and -not $hasSources) {
+  $what = if ($Tests) { "the tests" } else { "a build" }
+  Bad "the sources are not in this folder: $what needs them" ("unpack the kit of this release over this folder " +
+    "(inferzero-<version>-kit-win64.zip), or git clone the repository")
+}
 function Test-Removed([string]$k) {
   if ($k -eq "flash-ar4") {
     Bad "flash-ar4 is no longer offered: AutoRound support was removed (2026-12-10)" ("use flash (Flash Next as a GGUF); an imported package in " +
@@ -141,9 +149,13 @@ function Build([string[]]$srcs) {
   }
   Ok "built $($srcs -join ', ')"
 }
-$newestHeader = (Get-ChildItem (Join-Path $root "src") -Filter *.h | Measure-Object LastWriteTime -Maximum).Maximum
-# (inferzero: zero\serverz.cpp is tools\server.cpp on zero\engine.h, so it depends on both and on zero\*.h)
-$newestZero = (Get-ChildItem (Join-Path $root "zero") -Filter *.h | Measure-Object LastWriteTime -Maximum).Maximum
+# (inferzero: zero\serverz.cpp is tools\server.cpp on zero\engine.h, so it depends on both and on zero\*.h; a
+#  ready-to-use package reads no sources here: its main download has none)
+$newestHeader = $newestZero = $null
+if (-not $prebuilt) {
+  $newestHeader = (Get-ChildItem (Join-Path $root "src") -Filter *.h | Measure-Object LastWriteTime -Maximum).Maximum
+  $newestZero = (Get-ChildItem (Join-Path $root "zero") -Filter *.h | Measure-Object LastWriteTime -Maximum).Maximum
+}
 $need = @()
 if ($prebuilt) { Ok "ready-to-use package: the exes as shipped ($((Get-Content -Encoding UTF8 $prebuiltFile -TotalCount 1).Trim()); setup -Rebuild builds them)" }
 foreach ($t in $(if ($prebuilt) { @() } else { "tools\clinfo", "zero\serverz", "zero\runz", "zero\transcribez", "tools\zero_recorder" })) {
