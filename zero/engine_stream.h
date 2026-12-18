@@ -708,7 +708,7 @@
   // (tl1: one token's tiles when the caller has read them already)
   // (host time of streamed MoE, printed by expert_stats: the routing read (waits for the GPU), ensure (expert reads
   //  and copies while the GPU waits), and Flash Next's PLE rows)
-  double hst_sync_ms_ = 0, hst_ensure_ms_ = 0, hst_ple_ms_ = 0;
+  double hst_sync_ms_ = 0, hst_ensure_ms_ = 0, hst_ple_ms_ = 0, hst_ple_max1_ms_ = 0;
   // (the same for one-token steps alone, plain decoding, and how many layers waited: per token and per wait,
   //  2026-11-17, for Flash Next's generation on a B70, ~25 ms a step outside its kernels)
   double gen_sync_ms_ = 0, gen_ensure_ms_ = 0;
@@ -1148,9 +1148,11 @@
         }
       }
     }
-    char h[160];
-    snprintf(h, sizeof h, "\nhost: routing reads %.0f ms (waiting for the GPU), ensure %.0f ms, PLE rows %.0f ms",
-             hst_sync_ms_, hst_ensure_ms_, hst_ple_ms_);
+    char h[200];
+    snprintf(h, sizeof h, "\nhost: routing reads %.0f ms (waiting for the GPU), ensure %.0f ms, PLE rows %.0f ms%s",
+             hst_sync_ms_, hst_ensure_ms_, hst_ple_ms_,
+             has_ple() ? (" (one token at most " + std::to_string((int)(hst_ple_max1_ms_ + 0.5)) + " ms)").c_str()
+                       : "");
     std::string out = r + h + xpredict_stats();
     if (const std::string xh = x.xhist_line(); !xh.empty()) out += "\n" + xh;  // (ARC_XHIST, zero/xcache.h)
     if (xcpu_n_) {  // (ARC_XCPU, zero/cpu/engine_xcpu.h)

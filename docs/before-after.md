@@ -98,6 +98,7 @@ That property is what every speed change is held to:
   - Unchanged on the laptop's Xe-LPG (none of the four applies there).
   - Not measured here: `ARC_MOE_LEAN=2` stays opt-in (B60 +0.6-3.3 %, B70 -1.0 to +0.6 %, #121 / #122); it now says at
     the start where its 2D form runs.
+
 - **2026-12-18, Inkling 2 on several GPUs by tensors** (`--gpus N`, its experts streamed; `zero/mgpu/tp_rules.h`
   InkAttention, two sums before the convolutions). Before: `--gpus` refused for Inkling. After, the laptop's Core
   Ultra 5 125H under `ARC_TP_SIM=1` (correctness only, not speed), Inkling-2-Mini-UD-IQ4_XS, 320 prose tokens against

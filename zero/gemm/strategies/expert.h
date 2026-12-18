@@ -1080,7 +1080,10 @@ int moe_lean_level() const {
 }
 bool moe_lean_env() const { return moe_lean_level() > 0; }
 // (the Q8_0 form (8) wanted: the kind's default, gemm::GpuDefaults::moe_lean_q8, or ARC_MOE_LEAN set by hand)
-bool moe_lean_q8_wanted() const { return moe_lean_env() && (getenv("ARC_MOE_LEAN") || gemm_defaults().moe_lean_q8); }
+bool moe_lean_q8_wanted() const {
+  static const bool set = getenv("ARC_MOE_LEAN") != nullptr;
+  return moe_lean_env() && (set || gemm_defaults().moe_lean_q8);
+}
 static bool xmx_emulated() {
   static const int t = getenv("ARC_XMX_TRY") ? atoi(getenv("ARC_XMX_TRY")) : 0;
   return t == 2 || t == 3;

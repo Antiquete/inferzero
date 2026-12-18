@@ -16,6 +16,9 @@
 - **A kernel build that fails says which one:** after the compiler's log, a line with the build's options and its
   program's kernels, where before only `clrt.h`'s line was shown (a B60's compiler crash at the server's start with
   `--chunk 8192`, #229; that crash itself is not fixed yet, the default chunk avoids it).
+- **The host line of Qwen4 and Flash Next adds the longest one-token PLE read** ("PLE rows N ms (one token at most
+  M ms)"), to tell whether a slow generation step waits on a row of the table read from the disk for the first time
+  (a B70's first 16K run, one step of 686 ms, #122).
 
 - **Several GPUs: the tensor split's rules as data** (`zero/mgpu/tp_rules.h`): how each block kind's weights
   divide over the GPUs (DeltaNet by k-head, attention by kv-head, the FFN and the shared expert by columns) is a table
