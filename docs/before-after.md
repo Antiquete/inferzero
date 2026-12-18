@@ -82,7 +82,7 @@ That property is what every speed change is held to:
 ## Changes, newest first
 
 - **2026-12-19, the HC mixers' prompt norms as 16-float vectors on Xe-LPG** (`zero/kernels/ops_flashnext.cl`
-  hc_norm_quant `-DHN_VEC`, `gemm::KindEntry::hc_cnorm_vec`; `ARC_HC_CNORM_VEC`; `-DHN_SLM`, `ARC_HC_CNORM_SLM`,
+  hc_norm_quant `-DHN_VEC`, `gemm::GpuDefaults::hc_cnorm_vec`; `ARC_HC_CNORM_VEC`; `-DHN_SLM`, `ARC_HC_CNORM_SLM`,
   off). Qwen4-35B-A3B UD-IQ4_XS, a 4,466-token prompt, `--ctx 8192`, 60 s pauses, defaults otherwise.
 
   | | old | vector | local memory |
