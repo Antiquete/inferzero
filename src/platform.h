@@ -39,6 +39,7 @@
 #include <sys/file.h>  // (flock: BuildLock)
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>  // (SYS_ioprio_set: io_background_this_thread)
 #include <unistd.h>
 #ifndef __stdcall
 #define __stdcall  // (the GPU runtimes' calling convention: the only one on x86-64 Linux)
@@ -595,6 +596,18 @@ inline void prefetch_rows(const std::vector<const uint8_t*>& rows, size_t n) {
   if (!e.empty()) PrefetchVirtualMemory(GetCurrentProcess(), e.size(), e.data(), 0);
 #else
   for (const uint8_t* r : rows) prefetch_mapped(r, n);
+#endif
+}
+// This thread's disk reads at the lowest priority, for a warm-up the program's own reads must pass (Windows: background
+// mode, which also lowers the pages' priority, set back to normal so what it reads stays cached as any read; Linux:
+// the idle I/O class). Only a hint: where it fails, the reads run at normal priority
+inline void io_background_this_thread() {
+#ifdef _WIN32
+  SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+  MEMORY_PRIORITY_INFORMATION mp{MEMORY_PRIORITY_NORMAL};
+  SetThreadInformation(GetCurrentThread(), ThreadMemoryPriority, &mp, sizeof mp);
+#else
+  syscall(SYS_ioprio_set, 1, 0, 3 << 13);  // (IOPRIO_WHO_PROCESS 0: this thread; IOPRIO_CLASS_IDLE)
 #endif
 }
 // [p, p + n) of a mapped file is read a few rows here and there: a fault reads its page alone (Linux; Windows' faults

@@ -488,6 +488,68 @@
   // The rows of the prompt's next T tokens (two tokens of the prompt before them) read in on a thread while the GPU
   // works on the tokens before: forward's next chunk or segment then finds them in memory
   std::future<void> ple_ahead_;
+  // ARC_PLE_WARM (2026-12-19, #122): the table read once, in order, into the page cache on a thread after the load.
+  // Its rows are 16 random reads a token over the whole table (Qwen4: 11.5 GB, IQ4_NL), so new text reads cold
+  // rows from the SSD at every step unless all of it is cached: the laptop's 125H, a token's 16 rows prefetched
+  // 0.55 ms cold against 3 us cached; a B70's --mtp run 1,566 ms of rows against 16 ms with the same text again.
+  // Read in order it takes ~5 s on the laptop (2.27 GB/s). Auto (unset): only where the RAM free after the load,
+  // less what is planned to grow (the RAM tier's part not filled yet, the prompt checkpoints), holds the table and
+  // 4 GiB more; =1 always, =0 never. The cost: one read of the table a load and standby memory (the page cache,
+  // which Windows / Linux take back under pressure), nothing committed. At background I/O priority; the engine's
+  // destructor stops it between 64 MB ranges (a model switch, unload or exit waits one range at most). One shard
+  // of a split warms the file; a table not mapped from the file is left alone
+  std::thread ple_warm_;
+  std::atomic<bool> ple_warm_stop_{false};
+  static int ple_warm_env() {
+    static const int v = getenv("ARC_PLE_WARM") ? (atoi(getenv("ARC_PLE_WARM")) != 0 ? 1 : 0) : -1;
+    return v;
+  }
+  void ple_warm_start() {
+    if (!has_ple() || !ple_table_ || ple_warm_env() == 0 || ple_warm_.joinable()) return;
+    if (tp_on() && opt.tp_rank != 0) return;
+    const uint8_t* p = ple_table_->data;
+    const uint64_t nb = ple_table_->nbytes;
+    if (!p || !nb || !f_.maps(p, nb)) return;
+    const uint64_t N = tp_on() ? (uint64_t)std::max(1, opt.tp_size) : 1;
+    const uint64_t cap = xc_ ? xc_->st.ram_cap() : 0, used = xc_ ? xc_->st.ram_bytes() : 0;
+    const uint64_t tier_left = (cap > used ? cap - used : 0) * N, ckpt = ckpt_cap_ * N;
+    const uint64_t avail = plat::ram_available(), plan = tier_left + ckpt, need = nb + (4ull << 30);
+    if (ple_warm_env() < 0 && (avail < plan || avail - plan < need)) {
+      constexpr double G = 1073741824.0;
+      zlog::eprintf("inferzero: PLE table not warmed: %.1f GiB of RAM free after the load less %.1f planned (the RAM "
+                    "tier's part not filled yet %.1f, prompt checkpoints %.1f), %.1f needed (the table and 4 for the "
+                    "system); its rows are read from the SSD as they are needed (ARC_PLE_WARM=1 warms it anyway)\n",
+                    avail / G, plan / G, tier_left / G, ckpt / G, need / G);
+      return;
+    }
+    ple_warm_stop_ = false;
+    try {
+      ple_warm_ = std::thread([this, p, nb] {
+        plat::io_background_this_thread();
+        const auto t0 = hclk::now();
+        constexpr uint64_t step = 64ull << 20, pg = 4096;
+        for (uint64_t o = 0; o < nb; o += step) {
+          if (ple_warm_stop_.load(std::memory_order_relaxed)) return;
+          const uint64_t n = std::min(step, nb - o);
+          plat::prefetch_mapped(p + o, n);
+          // (a byte a page: Linux's MADV_WILLNEED only starts the reads; a page that cannot be read ends the pass)
+          for (uint64_t q = o; q < o + n; q += pg) {
+            uint8_t b;
+            if (!plat::guarded_copy(&b, p + q, 1)) {
+              zlog::eprintf("inferzero: PLE table warm-up stopped: a page of the file could not be read\n");
+              return;
+            }
+          }
+        }
+        zlog::eprintf("inferzero: PLE table warmed: %.1f GB in %.1f s (ARC_PLE_WARM)\n", nb / 1e9, hms(t0) / 1e3);
+      });
+    } catch (const std::system_error&) {  // (no thread to be had: the rows are read as they are needed)
+    }
+  }
+  void ple_warm_join() {
+    ple_warm_stop_ = true;
+    if (ple_warm_.joinable()) ple_warm_.join();
+  }
   void ple_read_ahead(const int* tokens, int T) {
     if (!has_ple() || T <= 0) return;
     try {

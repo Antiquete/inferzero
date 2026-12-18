@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
+  for Qwen4) is read 16 random rows a token straight from the file, so new text read cold rows from the SSD at every
+  step (a Pro B70's --mtp run: 1,566 ms of rows against 16 ms with the same text repeated). After the load, a
+  background thread now reads the whole table once, in order, into the system's file cache, when the RAM free after
+  the load, less what the RAM tier and the prompt checkpoints may still take, holds it with 4 GB to spare; else one
+  line says why not. The cost: one read of the table per load (about 5 s on the laptop) and standby memory the system
+  takes back when it needs it, nothing reserved. `ARC_PLE_WARM=1` warms it anyway, `=0` never. Measurements to follow.
+
 - **An expert tile that decodes its own weights (opt-in, bit for bit):** `ARC_MOE_W8_INLINE=1` runs a long prompt's
   MoE experts through decode + GEMM without the separate `decode_w8` step: each work-group of the expert GEMM decodes
   its expert's 16 rows into local memory and multiplies from there, so the 8-bit copy is never written to and read
