@@ -98,7 +98,7 @@
       std::vector<uint8_t> bytes;
       if (!media.take(t, img_tok_, aud_tok_, image, bytes)) { append(t); continue; }
       MediaEmb m;
-      int placeholder = 0;
+      uint64_t hash = 0;  // (spans: the medium's, for its rows' placeholder ids)
       if (spans) {
         uint64_t h = 1469598103934665603ull;
         for (uint8_t b : bytes) h = (h ^ b) * 1099511628211ull;
@@ -115,15 +115,24 @@
         } else {
           m = it->second;
         }
-        placeholder = -1 - (int)((h ^ ((uint64_t)m.rows * 0x9e3779b97f4a7c15ull)) & 0x3fffffff);
+        hash = h;
       } else {
         m = prepare_medium(image, bytes, false);
       }
       const int beg = image ? img_beg_ : aud_beg_, end = image ? img_end_ : aud_end_;
       if (beg >= 0) append(beg);
+      // (Inkling 2: a picture's rows take positions like text's, no grid)
       if (spans)
-        spans->push_back({count, m.rows, m.e, !image || qvision_ != nullptr || eng_.hp.n_ple != 0, m.gw, m.gh});
-      append(placeholder, m.rows);
+        spans->push_back({count, m.rows, m.e, !image || qvision_ != nullptr || eng_.hp.n_ple != 0, ink_ ? 0 : m.gw,
+                          ink_ ? 0 : m.gh});
+      // placeholder ids: identical media (encoded to the same token count) match in the prefix cache. Each row takes
+      // other bits of the 64-bit hash, so two pictures do not match by chance in 30 bits
+      for (int r = 0; r < m.rows; ++r) {
+        if (!spans) { append(0); continue; }
+        uint64_t z = (hash ^ ((uint64_t)m.rows * 0x9e3779b97f4a7c15ull)) + (uint64_t)(r % 4) * 0x9e3779b97f4a7c15ull;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        append(-1 - (int)((z ^ (z >> 31)) & 0x3fffffff));
+      }
       if (end >= 0) append(end);
     }
     if (spans) ids.swap(expanded);

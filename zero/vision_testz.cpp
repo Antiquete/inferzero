@@ -32,21 +32,37 @@
 // usage: vision_testz model.gguf mmproj.gguf image.(png|jpg) [max_tokens] [--gpus N [--split layer]] [--inline]
 //                     [--ask "words"] [--steps N] [--compare]
 //        vision_testz model.gguf mmproj.gguf clip.(wav|mp3|...)
+// An Inkling 2 mmproj: the encoder, its files for tools/inkling2v_ref; ARC_VIS_LM with Inkling 2 itself: inkling_main.
 #include "engine.h"
 #include "mgpu/engine_pp.h"
 #include "mgpu/engine_tp.h"
 #include "audio_gemma4a.h"
+#include "audio_qwen3a.h"
 #include "vision_gemma4v.h"
+#include "vision_inkling2.h"
 #include "vision_qwen3vl.h"
 #include "encoder_bytes.h"
 #include "../src/audio.h"
+#include "../src/chat_inkling.h"
 #include "../src/tokenizer.h"
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
 static std::string g_ask = "Describe this image in detail";  // (--ask)
 static int g_steps = 32;                                    // (--steps)
 static bool g_compare = false;                              // (--compare)
+// (the prompt's start, set where the model run begins: lm_steps prints the prompt's time from it)
+static std::chrono::steady_clock::time_point g_prompt_t0 = std::chrono::steady_clock::now();
+static double ms_since(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+// The encoder's rows as one hash: a split, another build or a switch with equal rows prints the same
+static void print_rows_hash(const std::vector<float>& emb) {
+  uint64_t fnv = 1469598103934665603ull;
+  for (size_t i = 0; i < emb.size() * 4; ++i) fnv = (fnv ^ ((const uint8_t*)emb.data())[i]) * 1099511628211ull;
+  printf("rows' hash %016llx\n", (unsigned long long)fnv);
+}
 
 static std::vector<float> log_probs(const std::vector<float>& l) {
   const double mx = *std::max_element(l.begin(), l.end());
@@ -130,6 +146,54 @@ static int compare_forms(Engine& eng, const Tokenizer& tok, Encode encode, Answe
   return 0;
 }
 
+static ImageRGB read_image(const char* path) {
+  FILE* f = fopen(path, "rb");
+  if (!f) throw std::runtime_error("cannot open image");
+  fseek(f, 0, SEEK_END);
+  std::vector<uint8_t> b(ftell(f));
+  fseek(f, 0, SEEK_SET);
+  const bool ok = fread(b.data(), 1, b.size(), f) == b.size();
+  fclose(f);
+  if (!ok) throw std::runtime_error("cannot read image");
+  return img::decode(b);
+}
+// for the f32 references: <image>.g4v.bin the embeddings (header n_tok, n_out, 0), <image>.g4v.rgb the resized picture
+static void write_g4v(const std::string& image, const std::vector<float>& rows, int n_tok, int n_out,
+                      const ImageRGB& px) {
+  const int hdr[3] = {n_tok, n_out, 0}, dim[2] = {px.w, px.h};
+  FILE* fb = fopen((image + ".g4v.bin").c_str(), "wb");
+  FILE* fp = fopen((image + ".g4v.rgb").c_str(), "wb");
+  if (!fb || !fp) throw std::runtime_error("cannot write " + image + ".g4v.*");
+  fwrite(hdr, 4, 3, fb);
+  fwrite(rows.data(), 4, rows.size(), fb);
+  fwrite(dim, 4, 2, fp);
+  fwrite(px.px.data(), 1, px.px.size(), fp);
+  fclose(fb);
+  fclose(fp);
+}
+// for tools/ref_forward: <base>.bin the picture's rows (REF_EMB: header n_tok, n_out, the first row's position) and
+// <base>.ids the prompt and the steps' tokens
+static void write_ref(const std::string& base, const std::vector<float>& rows, int n_tok, int first,
+                      const std::vector<int>& ids) {
+  const int hd[3] = {n_tok, (int)(rows.size() / n_tok), first};
+  FILE* fb = fopen((base + ".bin").c_str(), "wb");
+  FILE* fi = fopen((base + ".ids").c_str(), "w");
+  if (!fb || !fi) throw std::runtime_error("cannot write " + base + ".*");
+  fwrite(hd, 4, 3, fb);
+  fwrite(rows.data(), 4, rows.size(), fb);
+  for (size_t j = 0; j < ids.size(); ++j) fprintf(fi, j ? ",%d" : "%d", ids[j]);  // (ref_forward's @file form)
+  fclose(fb);
+  fclose(fi);
+}
+// ARC_PROF=1: the GPU time per kernel
+static void print_profile(Engine& eng) {
+  double total = 0;
+  std::vector<std::pair<double, std::string>> rows;
+  for (auto& [n, ms] : eng.prof_ms) total += ms, rows.push_back({ms, n});
+  std::sort(rows.rbegin(), rows.rend());
+  for (auto& [ms, n] : rows)
+    printf("  %-14s %9.1f ms  %5.1f%%  (%d launches)\n", n.c_str(), ms, 100 * ms / total, eng.prof_n[n]);
+}
 // 32 greedy (or forced) steps from logits l, their log-probs to lm and the tokens to lm.tok; the text printed
 static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<float> l, const char* lm) {
   std::vector<int> steps;
@@ -140,9 +204,21 @@ static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<
     for (int t; fread(&t, 4, 1, f) == 1;) forced.push_back(t);
     fclose(f);
   }
+  const double prompt_ms = ms_since(g_prompt_t0);
+  // (ARC_VIS_LM_REF=file: another run's log-probs, e.g. one GPU's while this is a split, forced on the same tokens:
+  //  KL(ref || this) per step, and the top token, also without the reference's near-ties (top-2 margin < 0.08 nats))
+  FILE* fr = nullptr;
+  if (const char* rf = getenv("ARC_VIS_LM_REF")) {
+    fr = fopen(rf, "rb");
+    if (!fr) throw std::runtime_error("cannot open ARC_VIS_LM_REF");
+  }
+  double kl_sum = 0, kl_max = 0;
+  int same = 0, ties = 0, same_no_tie = 0, compared = 0;
+  std::vector<float> ref;
   FILE* fl = fopen(lm, "wb");
   FILE* ft = fopen((std::string(lm) + ".tok").c_str(), "wb");
   std::string text;
+  const auto t_gen = std::chrono::steady_clock::now();
   for (int step = 0; step < g_steps; ++step) {
     const double mx = *std::max_element(l.begin(), l.end());
     double z = 0;
@@ -150,6 +226,21 @@ static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<
     std::vector<float> lp(l.size());
     for (size_t i = 0; i < l.size(); ++i) lp[i] = (float)(l[i] - mx - std::log(z));
     fwrite(lp.data(), 4, lp.size(), fl);
+    ref.resize(lp.size());
+    if (fr && fread(ref.data(), 4, ref.size(), fr) == ref.size()) {
+      double kl = 0;
+      size_t rt = 0, mt = 0;
+      float r2 = -INFINITY;
+      for (size_t i = 0; i < lp.size(); ++i) {
+        if (ref[i] > -60) kl += std::exp((double)ref[i]) * ((double)ref[i] - lp[i]);
+        if (lp[i] > lp[mt]) mt = i;
+        if (ref[i] > ref[rt]) r2 = ref[rt], rt = i;
+        else if (ref[i] > r2) r2 = ref[i];
+      }
+      const bool tie = ref[rt] - r2 < 0.08f;
+      kl_sum += kl, kl_max = std::max(kl_max, kl), ++compared;
+      same += rt == mt, ties += tie, same_no_tie += !tie && rt == mt;
+    }
     const int t = step < (int)forced.size() ? forced[step] : (int)(std::max_element(l.begin(), l.end()) - l.begin());
     fwrite(&t, 4, 1, ft);
     steps.push_back(t);
@@ -159,6 +250,14 @@ static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<
   fclose(fl);
   fclose(ft);
   printf("model: %s\n", text.c_str());
+  printf("prompt %.1f ms, generation: %d steps in %.1f ms\n", prompt_ms, g_steps, ms_since(t_gen));
+  if (fr) {
+    fclose(fr);
+    if (compared == 0) throw std::runtime_error("ARC_VIS_LM_REF: no step of the same vocabulary in the file");
+    printf("against ARC_VIS_LM_REF: KL mean %.5f max %.5f; same top token %d / %d, without near-ties %d / %d "
+           "(%.1f %%)\n", kl_sum / compared, kl_max, same, compared, same_no_tie, compared - ties,
+           compared - ties > 0 ? 100.0 * same_no_tie / (compared - ties) : 100.0);
+  }
   return steps;
 }
 
@@ -192,21 +291,14 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
   eng.profile = getenv("ARC_PROF") != nullptr;
   emb = vis.encode(im, n_tok, gw, gh);  // (the second run: kernels built)
   printf("image %dx%d -> %d tokens (%d x %d), GPU encoder %.1f ms\n", im.w, im.h, n_tok, gw, gh, vis.encode_ms);
-  uint64_t fnv = 1469598103934665603ull;  // (two builds or switches with equal rows print the same)
-  for (size_t i = 0; i < emb.size() * 4; ++i) fnv = (fnv ^ ((const uint8_t*)emb.data())[i]) * 1099511628211ull;
-  printf("rows' hash %016llx\n", (unsigned long long)fnv);
-  if (eng.profile) {
-    std::vector<std::pair<double, std::string>> rows;
-    double total = 0;
-    for (auto& [n, ms] : eng.prof_ms) { total += ms; rows.push_back({ms, n}); }
-    std::sort(rows.rbegin(), rows.rend());
-    for (auto& [ms, n] : rows) printf("  %-14s %9.1f ms  %5.1f%%  (%d launches)\n", n.c_str(), ms, 100 * ms / total, eng.prof_n[n]);
-  }
+  print_rows_hash(emb);
+  if (eng.profile) print_profile(eng);
   eng.profile = false;
   const char* lm = getenv("ARC_VIS_LM");
   if (lm || g_compare) {
     Tokenizer tok(eng.gguf());
     eng.reset();
+    g_prompt_t0 = std::chrono::steady_clock::now();
     eng.rope_shift = 0;
     // (Qwen4: its template's system turn always comes first; reasoning off, as the closed <think> below)
     const std::string sys = eng.hp.qwen4 ? "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n" : "";
@@ -307,21 +399,80 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
         ps[3 * j + 1] = img ? rp[3 * (j - t) + 1] : (int)j + sh;
         ps[3 * j + 2] = img ? rp[3 * (j - t) + 2] : (int)j + sh;
       }
-      const int hd[3] = {n_tok, eng.hp.n_embd, t};
-      FILE* fb = fopen((base + ".bin").c_str(), "wb");
-      FILE* fi = fopen((base + ".ids").c_str(), "w");
+      write_ref(base, emb, n_tok, t, ids);
       FILE* fp = fopen((base + ".pos").c_str(), "wb");
-      if (!fb || !fi || !fp) throw std::runtime_error("cannot write " + base + ".*");
-      fwrite(hd, 4, 3, fb);
-      fwrite(emb.data(), 4, emb.size(), fb);
-      for (size_t j = 0; j < ids.size(); ++j) fprintf(fi, j ? ",%d" : "%d", ids[j]);  // (ref_forward's @file form)
+      if (!fp) throw std::runtime_error("cannot write " + base + ".pos");
       fwrite(ps.data(), 4, ps.size(), fp);
-      fclose(fb);
-      fclose(fi);
       fclose(fp);
       printf("%s.bin / .ids / .pos: %zu positions, the steps from REF_ALL_FROM=%zu\n", base.c_str(), ids.size(), n_prompt - 1);
     }
   }
+  return 0;
+}
+
+// An Inkling 2 mmproj: the encoder, timed, its files for tools/inkling2v_ref (any model that loads will do). With
+// ARC_VIS_LM and Inkling 2 itself the model run too, its prompt as the server renders it, and <image>.ink.bin / .ids
+// for tools/ref_forward (REF_EMB, REF_ALL_FROM as printed)
+static int inkling_main(Engine& eng, const char* mmproj, const ImageRGB& im, const std::string& image, int max_tokens,
+                        bool in_text) {
+  VisionInkling2 vis(mmproj, eng);
+  if (max_tokens > 0) vis.max_tokens = max_tokens;
+  int n_tok, gw, gh, W, H;
+  std::vector<float> rows = vis.encode(im, n_tok, gw, gh);
+  eng.profile = getenv("ARC_PROF") != nullptr;
+  rows = vis.encode(im, n_tok, gw, gh);  // (the second run: kernels built)
+  vis.plan(im.w, im.h, W, H, gw, gh);
+  printf("image %dx%d -> %dx%d, %d x %d = %d tokens, GPU encoder %.1f ms\n", im.w, im.h, W, H, gw, gh, n_tok,
+         vis.encode_ms);
+  print_rows_hash(rows);
+  if (eng.profile) print_profile(eng);
+  write_g4v(image, rows, n_tok, vis.n_out, W == im.w && H == im.h ? im : img::resize_bicubic(im, W, H));
+  const char* lm = getenv("ARC_VIS_LM");
+  if (!lm) return 0;
+  if (!eng.hp.inkling || vis.n_out != eng.hp.n_embd) throw std::runtime_error("ARC_VIS_LM: not this projector's model");
+  eng.profile = false;
+  if (const char* ef = getenv("ARC_VIS_EMB")) {  // (the rows of tools/inkling2v_ref's REF_VOUT instead)
+    FILE* f = fopen(ef, "rb");
+    int hd[3] = {0, 0, 0};
+    const bool ok = f && fread(hd, 4, 3, f) == 3 && hd[0] == n_tok && hd[1] == vis.n_out &&
+                    fread(rows.data(), 4, rows.size(), f) == rows.size();
+    if (f) fclose(f);
+    if (!ok) throw std::runtime_error("ARC_VIS_EMB: not this image's embeddings");
+  }
+  const Tokenizer tok(eng.gguf());
+  const Json msgs = Json::parse(R"([{"role":"user","content":[{"type":"image"},
+                                     {"type":"text","text":"Describe this image in detail."}]}])");
+  std::vector<int> ids;
+  std::vector<const float*> media;
+  int first = 0;
+  const int ph = tok.token(inkling::kImageToken);
+  for (int t : tok.encode(inkling::render(msgs, Json()), true)) {
+    const bool pic = t == ph;
+    if (pic) first = (int)ids.size();
+    for (int r = 0; r < (pic ? n_tok : 1); ++r) {
+      ids.push_back(t);
+      media.push_back(pic ? &rows[(size_t)r * vis.n_out] : nullptr);
+    }
+  }
+  eng.reset();
+  g_prompt_t0 = std::chrono::steady_clock::now();
+  std::vector<float> l;
+  if (in_text) {
+    eng.set_media(ids.data(), ids.size(), &media, nullptr);
+    l = eng.forward(ids.data(), (int)ids.size());
+    eng.clear_media();
+  } else {
+    eng.forward(ids.data(), first);
+    for (int o = 0; o < n_tok; o += eng.max_chunk)
+      eng.forward_embd(&rows[(size_t)o * vis.n_out], std::min(eng.max_chunk, n_tok - o), false, false);
+    l = eng.forward(&ids[first + n_tok], (int)ids.size() - first - n_tok);
+  }
+  const size_t n_prompt = ids.size();
+  const std::vector<int> steps = lm_steps(eng, tok, l, lm);
+  ids.insert(ids.end(), steps.begin(), steps.end() - 1);
+  write_ref(image + ".ink", rows, n_tok, first, ids);
+  printf("%s.ink.bin / .ids: %zu positions, the steps from REF_ALL_FROM=%zu\n", image.c_str(), ids.size(),
+         n_prompt - 1);
   return 0;
 }
 
@@ -382,6 +533,21 @@ struct AudioCase {
 };
 
 static int audio_main(Engine& eng, const char* mmproj, const std::string& clip) {
+  const GgufFile mf(mmproj);
+  if (mf.get_str("clip.audio.projector_type", mf.get_str("clip.projector_type", "")) == "qwen3a") {
+    // (Qwen3-ASR's encoder alone: its rows as tools/ref_qwen3a writes them, <clip>.q3a.bin)
+    AudioQwen3A enc(mmproj, eng);
+    const std::vector<float> s16 = audio::decode_16k_file(clip);
+    int n_tok = 0;
+    std::vector<float> rows = enc.encode(s16, n_tok);
+    rows = enc.encode(s16, n_tok);  // (the second run: kernels built)
+    printf("audio %.1f s -> %d tokens, GPU encoder %.1f ms\n", s16.size() / 16000.0, n_tok, enc.encode_ms);
+    FILE* fo = fopen((clip + ".q3a.bin").c_str(), "wb");
+    if (!fo) throw std::runtime_error("cannot write " + clip + ".q3a.bin");
+    fwrite(rows.data(), 4, rows.size(), fo);
+    fclose(fo);
+    return 0;
+  }
   std::unique_ptr<GemmaAudioEncoder> enc;
   if (GgufFile(mmproj).get_str("clip.audio.projector_type", "") == "gemma4a") enc = std::make_unique<AudioGemma4A>(mmproj, eng);
   else enc = std::make_unique<AudioGemma4>(mmproj);
@@ -424,16 +590,18 @@ static int audio_main(Engine& eng, const char* mmproj, const std::string& clip) 
 static void check_pair(const GgufFile& model, const GgufFile& proj, bool audio) {
   const std::string arch = model.get_str("general.architecture", "");
   const std::string image = proj.get_str("clip.vision.projector_type", proj.get_str("clip.projector_type", ""));
-  const std::string sound = proj.get_str("clip.audio.projector_type", "");
+  const std::string sound = proj.get_str("clip.audio.projector_type", proj.get_str("clip.projector_type", ""));
   const bool gemma = arch == "gemma4", qwen = arch.rfind("qwen", 0) == 0;
-  if (audio ? gemma && (sound == "gemma4a" || sound == "gemma4ua")
-            : (gemma && image == "gemma4v") || (qwen && VisionQwen3VL::usable(proj)))
+  if (audio ? (gemma && (sound == "gemma4a" || sound == "gemma4ua")) || (qwen && sound == "qwen3a")
+            : (gemma && image == "gemma4v") || (qwen && VisionQwen3VL::usable(proj)) ||
+                  VisionInkling2::usable(proj))  // (Inkling's encoder with any model that loads: inkling_main)
     return;
   const std::string have = audio ? sound : image;
   throw std::runtime_error("vision_testz has no " + std::string(audio ? "audio" : "image") + " test for this model (" +
                            arch + ") with a projector of type \"" + (have.empty() ? "none" : have) +
                            "\". It takes, for images: Gemma 4 with its gemma4v projector; Qwen3.5, 3.6, 3.8, Qwen4 and "
-                           "Flash Next with their qwen3vl_merger one; for audio: Gemma 4 with gemma4a or gemma4ua");
+                           "Flash Next with their qwen3vl_merger one; an inkling2v one with any model; for audio: "
+                           "Gemma 4 with gemma4a or gemma4ua, Qwen3-ASR with qwen3a");
 }
 
 int main(int argc, char** argv) {
@@ -482,30 +650,12 @@ int main(int argc, char** argv) {
     else one.reset(new Engine(argv[1], eo));
     Engine& eng = tp ? tp->shard(0) : pp ? pp->last() : *one;
     if (audio) return audio_main(eng, argv[2], argv[3]);
-    if (VisionQwen3VL::usable(GgufFile(argv[2]))) {
-      std::vector<uint8_t> b;
-      FILE* f = fopen(argv[3], "rb");
-      if (!f) throw std::runtime_error("cannot open image");
-      fseek(f, 0, SEEK_END);
-      b.resize(ftell(f));
-      fseek(f, 0, SEEK_SET);
-      if (fread(b.data(), 1, b.size(), f) != b.size()) throw std::runtime_error("cannot read image");
-      fclose(f);
-      return qwen_main(eng, argv[2], img::decode(b), argv[3], in_text, no_image, img_max);
-    }
+    const ImageRGB im = read_image(argv[3]);
+    if (VisionQwen3VL::usable(GgufFile(argv[2])))
+      return qwen_main(eng, argv[2], im, argv[3], in_text, no_image, img_max);
+    if (VisionInkling2::usable(GgufFile(argv[2]))) return inkling_main(eng, argv[2], im, argv[3], img_max, in_text);
     VisionGemma4V vis(argv[2], eng);
     if (img_max > 0) vis.min_tokens = vis.max_tokens = img_max;
-    std::vector<uint8_t> bytes;
-    {
-      FILE* f = fopen(argv[3], "rb");
-      if (!f) throw std::runtime_error("cannot open image");
-      fseek(f, 0, SEEK_END);
-      bytes.resize(ftell(f));
-      fseek(f, 0, SEEK_SET);
-      if (fread(bytes.data(), 1, bytes.size(), f) != bytes.size()) throw std::runtime_error("cannot read image");
-      fclose(f);
-    }
-    const ImageRGB im = img::decode(bytes);
     int n_tok, W, H;
     vis.plan(im.w, im.h, W, H);
     std::vector<float> gpu = vis.encode(im, n_tok);
@@ -513,23 +663,9 @@ int main(int argc, char** argv) {
     gpu = vis.encode(im, n_tok);  // (the second run: kernels built)
     printf("image %dx%d -> %dx%d, %d tokens, GPU encoder %.1f ms\n", im.w, im.h, W, H, n_tok, vis.encode_ms);
     if (eng.profile) {
-      double total = 0;
-      std::vector<std::pair<double, std::string>> rows;
-      for (auto& [n, ms] : eng.prof_ms) { total += ms; rows.push_back({ms, n}); }
-      std::sort(rows.rbegin(), rows.rend());
-      for (auto& [ms, n] : rows) printf("  %-14s %9.1f ms  %5.1f%%  (%d launches)\n", n.c_str(), ms, 100 * ms / total, eng.prof_n[n]);
+      print_profile(eng);
     }
-    const ImageRGB r = img::resize_bicubic(im, W, H);
-    FILE* fo = fopen((std::string(argv[3]) + ".g4v.bin").c_str(), "wb");
-    int hdr[3] = {n_tok, vis.n_out, 0};
-    fwrite(hdr, 4, 3, fo);
-    fwrite(gpu.data(), 4, gpu.size(), fo);
-    fclose(fo);
-    fo = fopen((std::string(argv[3]) + ".g4v.rgb").c_str(), "wb");
-    int dim[2] = {W, H};
-    fwrite(dim, 4, 2, fo);
-    fwrite(r.px.data(), 1, r.px.size(), fo);
-    fclose(fo);
+    write_g4v(argv[3], gpu, n_tok, vis.n_out, img::resize_bicubic(im, W, H));
     const char* lm = getenv("ARC_VIS_LM");
     if (lm || g_compare) {
       Tokenizer tok(eng.gguf());

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Inkling 2 reads pictures** (with its `mmproj`: `--mmproj`, the web UI, the API's `image_url`): the encoder on
+  the GPU, its rows into the prompt as Qwen's are. On the laptop its rows match the f32 reference at cosine >= 0.9994
+  and the model's answers on a picture stay at the text's accuracy (docs/before-after.md). One GPU only for now, as
+  Inkling's text. The image and audio encoders of Qwen, Gemma 4 and Inkling now share one layer (`zero/encoder.h`);
+  the others' rows are the same bits as before. `vision_testz` also runs Qwen3-ASR's encoder alone
+  (`<clip>.q3a.bin`, for its f32 reference).
+- **Pictures on split models, a check for owners with several cards:** `bench/vision_split.ps1` / `.sh` run one
+  GPU, each `--gpus N` as the tensor and the layer split, and one GPU again, all forced onto one answer, and write
+  a PASS / FAIL line a split (the encoder's rows the same bits, KL and the top token against one GPU;
+  docs/multi-gpu.md). `vision_testz` gains `ARC_VIS_LM_REF` (KL against another run's log-probs), the prompt's
+  and generation's times, and the rows' hash for Inkling 2. On the laptop under `ARC_TP_SIM=1`, Qwen4, Qwen3.6 35B
+  and the 27B pass on every split up to 4. Inkling 2 has no split yet, for text or pictures.
+
 ## 2026-12-18: released as 2026.12.18.04
 
 - **The release comes in two downloads: the package and the kit.** The package (Windows ~9 MB, Linux ~8 MB, half

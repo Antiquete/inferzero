@@ -476,9 +476,10 @@ static std::vector<ModelInfo> scan_models() {
           // (gemma4v: the head sizes the GPU encoder takes, 64 and 72 (26B-A4B))
           const int64_t ve = g.get_int("clip.vision.embedding_length", 0), vh = g.get_int("clip.vision.attention.head_count", 0);
           const bool g4v_ok = vh > 0 && ve % vh == 0 && VisionGemma4V::head_ok((int)(ve / vh));
+          const bool qwen = m.arch == "qwen35" || m.arch == "qwen35moe" || m.arch == "qwen4exp";
           mmproj = m.arch == "gemma4" ? pt == "gemma4uv" || (pt == "gemma4v" && g4v_ok)
-                                      : (m.arch == "qwen35" || m.arch == "qwen35moe" || m.arch == "qwen4exp") &&  // (qwen4exp:
-                                            VisionQwen3VL::usable(g);  //  Flash Next, its projector found since 2026-10-29)
+                   : m.arch == "inkling2" || m.arch == "inkling2_loop" ? VisionInkling2::usable(g)
+                                                                         : qwen && VisionQwen3VL::usable(g);
           if (mmproj) m.projector = mp.string();
           // (audio: the encoders load_model loads, AudioGemma4A for gemma4a, AudioGemma4 for gemma4ua)
           const std::string at = g.get_str("clip.audio.projector_type", "");
@@ -1593,7 +1594,7 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
       if (drafts == 7 && eo.dflash.empty() && !igpu && g_dev_xmx)
         drafts = g_dev_sg8 || (zrt::hw_threads() > 0 && zrt::hw_threads() <= 1280) ? 4 : 3;
       d.set("mtp_drafts", drafts);
-      d.set("image_min", !m.vision ? 0 : gemma ? 1120 : 256);
+      d.set("image_min", !m.vision || pt == "inkling2v" ? 0 : gemma ? 1120 : 256);
       d.set("image_max", !m.vision ? 0 : pt == "gemma4v" ? 1120 : 2048);
       d.set("think_budget", 8192);
       d.set("prefix_cache_gb", 8);

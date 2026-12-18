@@ -30,6 +30,7 @@
 #include "../src/vision_gemma4.h"
 #include "../zero/vision_gemma4v.h"
 #include "../zero/audio_gemma4a.h"
+#include "../zero/vision_inkling2.h"
 #include "../zero/vision_qwen3vl.h"
 #include "../zero/encoder_bytes.h"
 #include "../src/http.h"
@@ -577,10 +578,11 @@ class Server {
     img_end_ = tok_.token("<image|>");
   }
   // Qwen3-VL (Qwen3.5 / 3.6 / 3.8 mmproj): the template already writes <|vision_start|> ... <|vision_end|> around
-  // each <|image_pad|>, which becomes the image's embedding rows (causal, M-RoPE positions)
-  void set_qvision(std::unique_ptr<VisionQwen3VL> v) {
+  // each <|image_pad|>, which becomes the image's embedding rows (causal, M-RoPE positions). Inkling 2: its own
+  // placeholder, its rows causal at plain positions
+  void set_qvision(std::unique_ptr<ImageGridEncoder> v) {
     qvision_ = std::move(v);
-    img_tok_ = tok_.token("<|image_pad|>");
+    img_tok_ = tok_.token(ink_ ? inkling::kImageToken : "<|image_pad|>");
     img_beg_ = img_end_ = -1;
   }
   void set_audio(std::unique_ptr<GemmaAudioEncoder> a) {
@@ -594,7 +596,7 @@ class Server {
   std::unique_ptr<JinjaChat> jinja_;
   // vision (Gemma 4 mmproj): image token ids and an embedding cache keyed by the image bytes
   std::unique_ptr<GemmaImageEncoder> vision_;  // Gemma 4: 12B (gemma4uv, CPU) or E2B / E4B (gemma4v, GPU)
-  std::unique_ptr<VisionQwen3VL> qvision_;
+  std::unique_ptr<ImageGridEncoder> qvision_;  // (Qwen's, Inkling 2's)
   int img_tok_ = -1, img_beg_ = -1, img_end_ = -1;
   // audio (Gemma 4 mmproj with the unified audio projector): token ids; embeddings share the cache below
   std::unique_ptr<GemmaAudioEncoder> audio_;  // Gemma 4: 12B (gemma4ua, CPU) or E2B / E4B (gemma4a conformer, GPU)

@@ -11,10 +11,8 @@
 // As VisionQwen3VL: f16 weights, f32 activations and accumulation (zero/kernels/ops.cl vit_gemm_f16), f32 attention
 // (vit_attn_rows); the CPU only decodes, resizes and lays out the image. Weights are uploaded on the first image.
 #pragma once
-#include "engine.h"
-#include "../src/gguf.h"
+#include "encoder.h"
 #include "../src/image.h"
-#include "../src/quants.h"
 #include "../src/vision_gemma4.h"
 #include <chrono>
 #include <cfloat>
@@ -22,13 +20,14 @@
 #include <string>
 #include <vector>
 
-class VisionGemma4V : public GemmaImageEncoder {
+class VisionGemma4V : public GemmaImageEncoder, public Encoder {
  public:
-  int n_embd = 0, n_ff = 0, n_layer = 0, n_head = 0, patch = 16, pool = 3, n_out = 0, pos_size = 0;
-  float eps = 1e-6f;
+  int patch = 16, pool = 3, pos_size = 0;
   double encode_ms = 0;  // last image, GPU part
 
-  VisionGemma4V(const std::string& path, Engine& eng) : f_(path), e_(eng) {
+  VisionGemma4V(const std::string& path, Engine& eng)
+      : Encoder(path, eng, {"the vision encoder (Gemma 4)", "vit_gemm", "vit_attn", "g4v_norm", "vit_bias_act",
+                            "vit_add", 1, true}) {
     if (f_.get_str("clip.vision.projector_type") != "gemma4v")
       throw std::runtime_error("mmproj: not a Gemma 4 vision projector (gemma4v)");
     n_embd = (int)f_.get_int("clip.vision.embedding_length", 0);
@@ -134,52 +133,11 @@ class VisionGemma4V : public GemmaImageEncoder {
     CL_CHECK(clEnqueueWriteBuffer(q, bpos_, CL_FALSE, 0, pos.size() * 4, pos.data(), 0, nullptr, nullptr));
 
     gemm(bin_, K0, patch_w_, x_, E, 0, false, Mp, N);
-    add(x_, E, badd_, N);
-    const float log2_base = (float)std::log2(100.0);
-    for (const Layer& l : L_) {
-      // attention: norm, clamped q / k / v, per-head norms + rotary, unscaled attention, clamped output projection
-      norm(x_, E, l.ln1, l.q.in_lo, l.q.in_hi, hn_, E, N);
-      gemm(hn_, E, l.q.w, h_, 3 * E, 0, false, Mp, N);
-      gemm(hn_, E, l.k.w, h_, 3 * E, E, false, Mp, N);
-      gemm(hn_, E, l.v.w, h_, 3 * E, 2 * E, false, Mp, N);
-      {
-        cl_kernel k = hd_ == 64 ? kern("g4v_qkv", "") : kern("g4v_qkv_hd", "-DG4V_HD=" + std::to_string(hd_));
-        int nh = n_head, mp = Mp;
-        float ep = eps, lb = log2_base;
-        F8 cl = {{l.q.out_lo, l.q.out_hi, l.k.out_lo, l.k.out_hi, l.v.out_lo, l.v.out_hi, 0.0f, 0.0f}};
-        set_args(k, 0, h_, nh, l.qn, l.kn, bpos_, ep, cl, lb, mp, q_, k_, v_);
-        size_t g[2] = {(size_t)n_head * 16, (size_t)N}, lw[2] = {16, 1};
-        e_.run("g4v_qkv", k, 2, g, lw);
-      }
-      {
-        // (-DHD always: ops.cl has an earlier "#ifndef HD / #define HD 256" (the Qwen attention), so without it E2B / E4B
-        //  built this kernel for 256-dim heads over rows of 64: wrong rows, spilled, 50 s per image until 2026-10-24)
-        // (head 72, the 26B: tiles of 8 keys, the softmax's rescale and the loads spread over twice the keys: 1,064-token
-        //  image 4.48 -> 3.81 s (2: 4.63, 12: 3.90, 16: 3.90); not bit-identical to tiles of 4, the model's KL against an
-        //  exact encoder unchanged, see QUEUE 21.7. E2B / E4B keep 4: no faster with 8, 1.79 s either way)
-        gemm::VitAttnIn a;
-        a.q = q_, a.k = k_, a.v = v_, a.out = o_, a.n = N, a.Mp = Mp, a.nh = n_head, a.hd = hd_;
-        a.keys = hd_ == 72 ? 8 : 4;
-        e_.vit_attention("vit_attn", a);  // (the shared layer, zero/gemm/strategies/vit_attn.h)
-      }
-      clampc(o_, E, E, l.o.in_lo, l.o.in_hi, N);
-      gemm(o_, E, l.o.w, t_, E, 0, false, Mp, N);
-      norm_add(t_, l.post_attn, l.o.out_lo, l.o.out_hi, N);
-      // FFN: norm, clamped gate / up, gelu_tanh(gate) * up, clamped down projection
-      norm(x_, E, l.ln2, l.gate.in_lo, l.gate.in_hi, hn_, E, N);
-      gemm(hn_, E, l.gate.w, h_, 2 * n_ff, 0, false, Mp, N);
-      gemm(hn_, E, l.up.w, h_, 2 * n_ff, n_ff, false, Mp, N);
-      {
-        cl_kernel k = kern("g4v_geglu", "");
-        int F = n_ff;
-        F8 cl = {{l.gate.out_lo, l.gate.out_hi, l.up.out_lo, l.up.out_hi, l.down.in_lo, l.down.in_hi, 0.0f, 0.0f}};
-        set_args(k, 0, h_, F, cl, g_);
-        size_t g[2] = {(size_t)n_ff, (size_t)N};
-        e_.run("g4v_geglu", k, 2, g, nullptr);
-      }
-      gemm(g_, n_ff, l.down.w, t_, E, 0, false, Mp, N);
-      norm_add(t_, l.post_ffw, l.down.out_lo, l.down.out_hi, N);
-    }
+    add(x_, E, badd_, true, N);
+    // (heads of 72 dims, the 26B: the softmax over 8 keys a step, a 1,064-token image 4.48 -> 3.81 s (2: 4.63,
+    //  12: 3.90, 16: 3.90); not bit-identical to 4 keys, the model's KL against an exact encoder unchanged, see QUEUE
+    //  21.7. E2B / E4B keep 4: no faster with 8, 1.79 s either way)
+    run_layers(Mp, N, {{0, N}}, hd_ == 72 ? 8 : 4);
     // 3x3 average pooling times sqrt(E), RMS norm, projection
     const int Mq = (n_tok + 127) / 128 * 128;
     {
@@ -197,7 +155,7 @@ class VisionGemma4V : public GemmaImageEncoder {
       size_t g[2] = {(size_t)E, (size_t)n_tok};
       e_.run("g4v_pool", k, 2, g, nullptr);
     }
-    norm(t_, E, ones_, -FLT_MAX, FLT_MAX, hn_, E, n_tok);
+    rms(t_, ones_, -FLT_MAX, FLT_MAX, hn_, n_tok);
     gemm(hn_, E, proj_, o_, n_out, 0, false, Mq, n_tok);
     std::vector<float> out((size_t)n_tok * n_out);
     CL_CHECK(clEnqueueReadBuffer(q, o_, CL_TRUE, 0, out.size() * 4, out.data(), 0, nullptr, nullptr));
@@ -207,84 +165,28 @@ class VisionGemma4V : public GemmaImageEncoder {
   }
 
  private:
-  GgufFile f_;
-  Engine& e_;
   float mean_[3] = {0.0f, 0.0f, 0.0f}, std_[3] = {1.0f, 1.0f, 1.0f};
-  struct alignas(32) F8 {  // an OpenCL float8 kernel argument (clamp ranges)
-    float v[8];
-  };
-  struct FW {  // an f16 weight [N][K] on the GPU, or (i8_) Q8_0 rows with K padded to whole superblocks
-    cl_mem w = nullptr;
-    int N = 0, K = 0;
-    GpuWeight q8;
-  };
   // (the engine on two int8 passes (Gemma 4 26B / 12B): the matrix products on its int8 GEMM, Q8_0 weights from the
   //  file's values and the activations on two passes; the model's KL against an exact encoder (tools/gemma4v_ref
   //  REF_VW=q8 REF_VA=2, vision_testz ARC_VIS_LM, shapes.png) 0.0015 against 0.0008 for f16 weights and f32 products,
   //  32 / 32 tokens the same; on one pass 0.0118. E4B (one pass) keeps the f32 products. ARC_VIT_F32=1: f32 always)
-  bool i8_ = false;
-  struct CW {  // a clippable linear
-    FW w;
-    float in_lo = -FLT_MAX, in_hi = FLT_MAX, out_lo = -FLT_MAX, out_hi = FLT_MAX;
-  };
-  struct Layer {
-    cl_mem ln1, ln2, post_attn, post_ffw, qn, kn;
-    CW q, k, v, o, gate, up, down;
-  };
   bool loaded_ = false;
   int hd_ = 64;
   cl_mem std_bias_ = nullptr, std_scale_ = nullptr;
-  std::vector<Layer> L_;
   FW patch_w_, proj_;
   std::vector<float> pos_table_;
   int cap_ = 0, cap_tok_ = 0;
-  cl_mem bin_ = nullptr, badd_ = nullptr, bpos_ = nullptr, x_ = nullptr, hn_ = nullptr, h_ = nullptr, g_ = nullptr,
-         t_ = nullptr, o_ = nullptr, q_ = nullptr, k_ = nullptr, v_ = nullptr, ones_ = nullptr;
+  cl_mem bin_ = nullptr, badd_ = nullptr, bpos_ = nullptr, ones_ = nullptr;
 
-  std::vector<float> host(const std::string& name) const {
-    const GgufTensor& t = f_.get(name);
-    std::vector<float> v(t.nelements());
-    dequant_row(t.type, t.data, (int)v.size(), v.data());
-    return v;
-  }
-  float scalar(const std::string& name, float dflt) const {
-    if (!f_.find(name)) return dflt;
-    return host(name)[0];
-  }
-  cl_mem f32(const std::string& name) {
-    const std::vector<float> v = host(name);
-    return e_.buf(v.size() * 4, v.data());
-  }
-  FW f16(const std::vector<float>& v, int N, int K) {
-    if (i8_) {
-      const int Kp = (K + 255) / 256 * 256;
-      std::vector<float> p((size_t)N * Kp, 0.0f);
-      for (int n = 0; n < N; ++n) memcpy(&p[(size_t)n * Kp], &v[(size_t)n * K], (size_t)K * 4);
-      const auto q = quantize_rows_q8_0(p.data(), N, Kp);
-      FW w;
-      w.q8 = e_.make_weight(GGML_Q8_0, q.data(), q.size(), N, Kp);
-      w.N = N;
-      w.K = K;
-      return w;
-    }
-    FW w;
-    w.w = e_.f16_weight(v);
-    w.N = N;
-    w.K = K;
-    return w;
-  }
-  FW f16(const std::string& name) {
-    const GgufTensor& t = f_.get(name);
-    return f16(host(name), (int)t.dims[1], (int)t.dims[0]);
-  }
-  CW clw(const std::string& p) {  // p: "v.blk.N.attn_q"
-    CW c;
-    c.w = f16(p + ".weight");
-    c.in_lo = scalar(p + ".input_min", -FLT_MAX);
-    c.in_hi = scalar(p + ".input_max", FLT_MAX);
-    c.out_lo = scalar(p + ".output_min", -FLT_MAX);
-    c.out_hi = scalar(p + ".output_max", FLT_MAX);
-    return c;
+  // q / k / v clamped, the heads' norms, the rotary positions of the column and the row, f16 (the attention unscaled)
+  void heads(const Layer& l, int Mp, int N) override {
+    cl_kernel k = hd_ == 64 ? kern("g4v_qkv") : kern("g4v_qkv_hd", "-DG4V_HD=" + std::to_string(hd_));
+    int nh = n_head, mp = Mp;
+    float ep = eps, lb = (float)std::log2(100.0);
+    const F8 cl = {{l.q.out_lo, l.q.out_hi, l.k.out_lo, l.k.out_hi, l.v.out_lo, l.v.out_hi, 0.0f, 0.0f}};
+    set_args(k, 0, h_, nh, l.qn, l.kn, bpos_, ep, cl, lb, mp, q_, k_, v_);
+    size_t g[2] = {(size_t)n_head * 16, (size_t)N}, lw[2] = {16, 1};
+    e_.run("g4v_qkv", k, 2, g, lw);
   }
   // what encode() still has to put on the GPU for Mp patch rows
   size_t bytes_to_add(int Mp) const {
@@ -299,31 +201,10 @@ class VisionGemma4V : public GemmaImageEncoder {
     i8_ = int8();
     {  // conv weight [E][3][16][16] = rows of (channel, row, column)
       const GgufTensor& t = f_.get("v.patch_embd.weight");
-      patch_w_ = f16(host("v.patch_embd.weight"), (int)t.dims[3], 3 * patch * patch);
+      patch_w_ = f16(host("v.patch_embd.weight"), (int)t.dims[3], 3 * patch * patch, i8_);
     }
     pos_table_ = host("v.position_embd.weight");
-    for (int il = 0; il < n_layer; ++il) {
-      const std::string p = "v.blk." + std::to_string(il) + ".";
-      Layer l;
-      l.ln1 = f32(p + "ln1.weight");
-      l.ln2 = f32(p + "ln2.weight");
-      l.post_attn = f32(p + "attn_post_norm.weight");
-      l.post_ffw = f32(p + "ffn_post_norm.weight");
-      l.qn = f32(p + "attn_q_norm.weight");
-      l.kn = f32(p + "attn_k_norm.weight");
-      l.q = clw(p + "attn_q");
-      l.k = clw(p + "attn_k");
-      l.v = clw(p + "attn_v");
-      l.o = clw(p + "attn_out");
-      l.gate = clw(p + "ffn_gate");
-      l.up = clw(p + "ffn_up");
-      l.down = clw(p + "ffn_down");
-      // q / k / v share their input clamp (one normed copy), as do gate / up
-      if (l.k.in_lo != l.q.in_lo || l.k.in_hi != l.q.in_hi || l.v.in_lo != l.q.in_lo || l.v.in_hi != l.q.in_hi ||
-          l.up.in_lo != l.gate.in_lo || l.up.in_hi != l.gate.in_hi)
-        throw std::runtime_error("mmproj: Gemma 4 vision layer " + std::to_string(il) + " has differing input clamps");
-      L_.push_back(l);
-    }
+    for (int il = 0; il < n_layer; ++il) load_layer_clamped("v", il);
     {
       const std::vector<float> one(n_embd, 1.0f);  // (the weightless RMS norm before the projection)
       ones_ = e_.buf(one.size() * 4, one.data());
@@ -357,67 +238,5 @@ class VisionGemma4V : public GemmaImageEncoder {
     v_ = e_.buf(R * E * 2 + 64);
     cap_ = std::max(cap_, Mp);
     cap_tok_ = std::max(cap_tok_, Mq);
-  }
-  cl_kernel kern(const char* name, const std::string& defs) { return e_.kernel("ops", "-DVIT " + defs, name); }
-  bool path_said_ = false;  // (E0: the GEMM path's log line written)
-  void gemm(cl_mem A, int lda, const FW& w, cl_mem C, int ldc, int c_off, bool acc, int M, int n) {
-    if (!path_said_) {  // (E0, 2026-11-21: what this encoder's GEMMs run on, said once)
-      path_said_ = true;
-      const std::string path =
-          w.q8.raw ? std::string("int8 GEMMs on the prompt GEMM (") + e_.gemm_path_name(w.q8.gemm_qtype) + ")"
-                   : e_.f16_path_name();
-      zlog::eprintf("inferzero: the vision encoder (Gemma 4): %s\n", path.c_str());
-    }
-    if (w.q8.raw) {  // the engine's int8 GEMM, rows in equal chunks of at most its chunk size (its activation buffers)
-      const int nch = (n + e_.max_chunk - 1) / e_.max_chunk, rows = ((n + nch - 1) / nch + 127) / 128 * 128;
-      cl_kernel kq = kern("vit_quant_pad", "");
-      const int saved = e_.cur_T_;
-      for (int r0 = 0; r0 < n; r0 += rows) {
-        const int nv = std::min(rows, n - r0), Mp = std::min(rows, M - r0);
-        int ld = lda, kv = w.K, kp = w.q8.K, mm = Mp, mv = nv;
-        set_args(kq, 0, e_.from(A, (size_t)r0 * lda * 4), ld, kv, kp, mm, mv, e_.aq_, e_.asc_, e_.absum_);
-        size_t g[2] = {256, (size_t)Mp}, lw[2] = {256, 1};
-        e_.run("vit_gemm", kq, 2, g, lw);
-        e_.cur_T_ = nv;
-        e_.linear("vit_gemm", w.q8, Mp, e_.from(C, (size_t)r0 * ldc * 4), ldc, c_off, acc ? 1 : 0, true);
-      }
-      e_.cur_T_ = saved;
-      return;
-    }
-    gemm::F16In a;
-    a.A = A, a.lda = lda, a.w = w.w, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;
-    a.acc = acc, a.M = M, a.n = n;
-    e_.linear_f16("vit_gemm", a);  // (the shared layer's f16 strategy, zero/gemm/strategies/f16.h)
-  }
-  void norm(cl_mem x, int ldx, cl_mem w, float lo, float hi, cl_mem out, int ldo, int n) {
-    cl_kernel k = kern("g4v_norm", "");
-    int lx = ldx, E = n_embd, lo2 = ldo;
-    float ep = eps, l = lo, h = hi;
-    set_args(k, 0, x, lx, E, w, ep, l, h, out, lo2);
-    size_t g[2] = {256, (size_t)n}, lw[2] = {256, 1};
-    e_.run("g4v_norm", k, 2, g, lw);
-  }
-  void norm_add(cl_mem y, cl_mem w, float lo, float hi, int n) {
-    cl_kernel k = kern("g4v_norm_add", "");
-    int E = n_embd;
-    float ep = eps, l = lo, h = hi;
-    set_args(k, 0, y, E, w, ep, l, h, x_);
-    size_t g[2] = {256, (size_t)n}, lw[2] = {256, 1};
-    e_.run("g4v_norm", k, 2, g, lw);
-  }
-  void clampc(cl_mem x, int ld, int N, float lo, float hi, int n) {
-    cl_kernel k = kern("g4v_clamp", "");
-    int l = ld;
-    float a = lo, b = hi;
-    set_args(k, 0, x, l, a, b);
-    size_t g[2] = {(size_t)N, (size_t)n};
-    e_.run("g4v_clamp", k, 2, g, nullptr);
-  }
-  void add(cl_mem x, int N, cl_mem a, int n) {
-    cl_kernel k = kern("vit_add", "");
-    int nn = N, pr = 1;
-    set_args(k, 0, x, nn, a, pr);
-    size_t g[2] = {(size_t)N, (size_t)n};
-    e_.run("vit_add", k, 2, g, nullptr);
   }
 };

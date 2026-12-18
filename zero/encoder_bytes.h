@@ -4,6 +4,7 @@
 #pragma once
 #include "audio_gemma4a.h"
 #include "vision_gemma4v.h"
+#include "vision_inkling2.h"
 #include "vision_qwen3vl.h"
 
 // (arch: the text model's; g: its mmproj; img_max: the most tokens of a picture, 0: the encoder's own default. 0 when
@@ -15,6 +16,8 @@ inline size_t encoder_gpu_bytes(const std::string& arch, const GgufFile& g, int 
   //  after a saved conversation was switched in, a GPU hang in moe_gateup_q on the laptop's 125H, 2026-12-04)
   if ((arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp") && VisionQwen3VL::usable(g))
     b += VisionQwen3VL::gpu_bytes(g, img_max > 0 ? img_max : 2048);
+  if ((arch == "inkling2" || arch == "inkling2_loop") && VisionInkling2::usable(g))
+    b += VisionInkling2::gpu_bytes(g, img_max > 0 ? img_max : 2048);
   if (arch == "gemma4") {
     if (g.get_str("clip.vision.projector_type", "") == "gemma4v")
       b += VisionGemma4V::gpu_bytes(g, img_max > 0 ? img_max : 1120);

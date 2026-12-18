@@ -81,6 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, Inkling 2 reads pictures, and the image and audio encoders share one layer** (`zero/encoder.h`;
+  Inkling's encoder `zero/vision_inkling2.h`, its f32 reference `tools/inkling2v_ref.cpp` on `tools/ref_vit.h`). The
+  laptop, Inkling 2 Mini UD-IQ4_XS with `mmproj-F16`, `bench/small-text.png` (a page of small text):
+  - The encoder against f32 (`inkling2v_ref`), the worst row's cosine: 0.99939 at 300 picture tokens, 0.99969 at 690,
+    0.99940 at 966. Encoder time 420 / 1,073 / 1,727 ms (f16 GEMMs; no XMX here).
+  - The model on a picture of 690 rows, 256 greedy steps against `ref_forward` on the same rows: KL mean 0.00274, max
+    0.0811, the same top token 251 / 252 without near-ties (99.6 %). The same chat frame on 713 tokens of text, no
+    picture: 0.00411 / 0.0576, 247 / 253 (97.6 %; through the prompt path 97.6 %, one token at a time 98.0 %). On code,
+    690 tokens of `zero/runz.cpp`: 0.00274 / 0.0527, 249 / 250 (99.6 %). The picture adds no error to the text's;
+    the 12-17 rows (prose 98.4 %, code 98.7 % over 800 / 1,024 positions) are the same level.
+  - The server: one chat with the picture through `serverz` answers its title right (725 prompt tokens).
+  - The other encoders on the shared layer, rows against main (2026.12.18.04's sources), the same picture at 300 tokens
+    and a 5-second clip: the same bits for Qwen4, Qwen3.6 35B and the 27B (Qwen3-VL), Gemma 4 E4B (gemma4v) and
+    Qwen3-ASR (qwen3a). Their speed: unchanged by construction (the same kernels in the same order).
+  - On split models (`ARC_TP_SIM=1`, `bench/vision_split.ps1`): Qwen4, Qwen3.6 and the 27B PASS at 2, 3 (and the 27B
+    4) GPUs, tensor and layer. Inkling 2 has no split yet.
+  - Memory: Inkling's encoder takes the same 1.27-1.39 GiB `--ctx auto` keeps for any encoder.
+
 - **2026-12-18, the lean expert tile in the engine, opt-in: `ARC_MOE_LEAN=1`** (16-lane XMX: the B-series, Lunar Lake,
   Panther Lake; `zero/gemm/strategies/expert.h` moe_lean_form, the start check in `zero/engine_setup.h`). The
   `pp_kit moe` form a + b of 2026-12-18 below (gemm.cl `-DTILE_RD64 -DTILE_FSC`) for W8 layouts 100 and 101, a alone for

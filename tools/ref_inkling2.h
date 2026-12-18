@@ -453,7 +453,8 @@ static void inkling2_layers(const std::vector<int>& toks, std::vector<float>& x)
   const int E = M.E;
   {
     const auto tn = vecf("token_embd_norm.weight");
-    for (int t = 0; t < T; ++t) rmsnorm(&x[(size_t)t * E], E, tn.data(), M.eps);
+    for (int t = 0; t < T; ++t)  // (a picture's rows, REF_EMB, as they are: only tokens take the norm)
+      if (t < emb_first || t >= emb_first + emb_rows) rmsnorm(&x[(size_t)t * E], E, tn.data(), M.eps);
   }
   std::vector<std::vector<float>> blocks;
   for (int il = 0; il < M.start; ++il) {

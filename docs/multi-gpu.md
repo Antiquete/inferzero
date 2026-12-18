@@ -798,8 +798,24 @@ session caches on disk, the warm-up.
 or, with `--split layer`, the last stage's, and `--ctx auto` keeps its room there. One picture is encoded there, once;
 its rows go into the prompt through host memory as on one GPU: on the tensor split every shard gets them, on the layer
 split the first stage. `--mmproj -` leaves the encoder out. Nothing in this is a model's own: an encoder that
-runs on one GPU runs on a split as soon as its text model does. `bin\vision_testz MODEL MMPROJ IMAGE --gpus N
-[--split layer] [--inline]` compares a split with one GPU (`ARC_VIS_LM`, `ARC_VIS_LM_FORCE`; `ARC_TP_SIM=1` on one).
+runs on one GPU runs on a split as soon as its text model does. Inkling 2's pictures therefore wait for its text
+split ("Not yet" above). `bin\vision_testz MODEL MMPROJ IMAGE --gpus N [--split layer] [--inline]` compares a split
+with one GPU (`ARC_VIS_LM`, `ARC_VIS_LM_FORCE`, `ARC_VIS_LM_REF`; `ARC_TP_SIM=1` on one).
+
+Owners with several cards check pictures on their split with the kit (Linux: `bash bench/vision_split.sh` with the
+same options in `--model` form):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File bench\vision_split.ps1 -Model MODEL.gguf -Mmproj MMPROJ.gguf `
+  -Image bench\small-text.png -Gpus 2,3,4
+```
+
+It runs one GPU, each split as tensor and layer, and one GPU again, and writes one line a run (the rows' hash, the
+encoder's, prompt's and generation's times) and a PASS / FAIL verdict a split: the rows the same bits, KL mean <=
+0.015 and the same top token >= 98 % without near-ties against one GPU. The laptop, `ARC_TP_SIM=1`, 300 picture
+tokens, 32 forced steps (2026-12-18): Qwen4 35B-A3B and Qwen3.6 35B-A3B at 2 and 3, the 27B at 2, 3 and 4, all
+PASS. The rows were the same bits on every split, the layer splits' answers too, and the tensor splits' KL max was
+0.007-0.042 with every top token outside near-ties the same.
 
 **The sums in pieces by default (2026-11-12):** measured faster on every machine that ran it (27B 4K prompt: 2 Pro
 B60s 1,298.9 -> 1,368.8 tok/s, 4 Pro B60s 1,629.6 -> 1,734.0; a 27B IQ4_XS 32K prompt over two Arcs, the second
