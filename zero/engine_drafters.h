@@ -736,7 +736,12 @@
         if ((*ty)[i] == 3 || (*ty)[i] == 4) take(i);
     const std::vector<int> ranked = draft_vocab_file(V);
     if (ranked.empty()) {
-      LOG_WRN("ARC_MTP_VOCAB=%d: no scripts/draft-vocab/vocab-%d.txt for this vocabulary: the full head drafts\n", want, V);
+      // (a warning only when asked for: the GPU kind's default meets models of other vocabularies at every load)
+      if (opt.mtp_vocab >= 0 || mtp_vocab_var() >= 0)
+        LOG_WRN("ARC_MTP_VOCAB=%d: no scripts/draft-vocab/vocab-%d.txt for this vocabulary: the full head drafts\n", want, V);
+      else
+        LOG_INF("MTP drafts from the full head: no scripts/draft-vocab/vocab-%d.txt for this vocabulary (the GPU "
+                "kind's default ARC_MTP_VOCAB=%d applies to Qwen's)\n", V, want);
       return;
     }
     for (int id : ranked) take(id);
