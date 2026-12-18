@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026-12-18: released as 2026.12.18.05
+
 - **Faster prompts on the B-series (B580, B570, Pro B50 / B60 / B65 / B70), three defaults from a Pro B70's runs:**
   - the lean expert tile (`ARC_MOE_LEAN`): Qwen4's fast 4K prompt +7.7 %, the same results bit for bit;
   - `ARC_H8_DENSE` for Inkling 2 (+3.5-3.9 %) and Qwen4's fast mode (+5.4-5.6 %). Fast mode is a little faster and a
