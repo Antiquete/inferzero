@@ -9,7 +9,7 @@ If PowerShell refuses to run the scripts ("running scripts is disabled on this s
 
 ## Ready-to-use package (no compiler, no Python, no terminal)
 
-The package (`inferzero-<version>-win64.zip`, 18 MB, **download: https://github.com/rizagp/inferzero/releases/latest**)
+The package (`inferzero-<version>-win64.zip`, 9 MB, **download: https://github.com/rizagp/inferzero/releases/latest**)
 holds the programs already built (the test tools and the sources come in a second download, the kit,
 `inferzero-<version>-kit-win64.zip`, unpacked over the same folder: only needed to measure for us or to build). On a laptop with an Intel
 Core Ultra (Arc graphics) and Intel's graphics driver, nothing else is needed:

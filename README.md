@@ -63,7 +63,7 @@ on Unraid with an Arc B580 and with Arc Pro B50s) and a Kubernetes file (not tes
 
 On Windows:
 
-1. Download `inferzero-<version>-win64.zip` (18 MB) from the
+1. Download `inferzero-<version>-win64.zip` (9 MB) from the
    **[latest release](https://github.com/rizagp/inferzero/releases/latest)** and unpack it anywhere.
 2. Double-click `zero-launcher.cmd` (Windows may ask once: "More info", "Run anyway").
    Packages released before the rename (up to 2026.11.10.3) are named `arcinferzero-<version>-win64.zip` and start
