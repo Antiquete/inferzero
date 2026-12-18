@@ -257,8 +257,18 @@
     //  its attention has one kv-head, its Engram rows are read on the host; the MoE's sum goes to hco_, the block
     //  output its mixing adds to the streams, tp_moe_combine)
     const bool ds = hp.ds41 && moe;
-    if ((hp.arch != "qwen35" && !(hp.arch == "qwen35moe" && moe) && !fn && !ds) || (hp.hc && !fn) || hp.gemma || hp.qwen3)
-      throw std::runtime_error("multi-GPU (--gpus) runs Qwen3.5 / 3.6 / 3.8 models (dense, the 35B-A3B MoE, Flash Next) and DeepSeek-V4.1 only for now (this is " +
+    // (Inkling 2, 2026-12-18: its attention by kv-heads (InkAttention's rules beside Attention's), its streamed
+    //  experts as the 35B's, its attention and expert outputs summed before their convolutions (tp_sum_into into
+    //  ink_ao_ / ink_mo_); the mixes, the loop's controllers and the router whole on every shard, which holds the
+    //  whole stream and blocks)
+    const bool ink = hp.inkling && moe;
+    if (hp.inkling && !ink)
+      throw std::runtime_error("multi-GPU (--gpus): Inkling 2 splits with its experts streamed (the default); "
+                               "ARC_INK_RESIDENT=1 and ARC_ZERO_NO_STREAM run on one GPU");
+    if ((hp.arch != "qwen35" && !(hp.arch == "qwen35moe" && moe) && !fn && !ds && !ink) || (hp.hc && !fn) || hp.gemma ||
+        hp.qwen3)
+      throw std::runtime_error("multi-GPU (--gpus) runs Qwen3.5 / 3.6 / 3.8 models (dense, the 35B-A3B MoE, Flash "
+                               "Next), DeepSeek-V4.1 and Inkling 2 (its experts streamed) only for now (this is " +
                                hp.arch + ")");
     if (r < 0 || r >= N) throw std::runtime_error("tensor parallel: bad rank");
     tpg_ = {hp.ssm_nk, hp.ssm_nv, hp.n_head, hp.n_head_kv, hp.n_ff, hp.n_ff_shexp, hp.n_vocab};
@@ -268,7 +278,8 @@
                                  "); try " + (N > 2 ? "2" : "1"));
     };
     // (k-heads in pairs: a pair's 2 x 128 v-values are one 256-value block of ssm_out's columns)
-    if (!ds) need(hp.ssm_nk > 0 && hp.ssm_nk % 2 == 0 && hp.ssm_nk / 2 >= N && hp.ssm_nv % hp.ssm_nk == 0, "DeltaNet heads");
+    if (!ds && !ink)
+      need(hp.ssm_nk > 0 && hp.ssm_nk % 2 == 0 && hp.ssm_nk / 2 >= N && hp.ssm_nv % hp.ssm_nk == 0, "DeltaNet heads");
     // (MoE: fewer kv-heads than GPUs keeps the attention whole on every shard, it is a small part of the weights; or
     //  divides it by q-head where that splits evenly, see tp_att_qsplit_)
     tp_att_whole_ = moe && hp.n_head_kv < N;
@@ -315,8 +326,14 @@
         tp_att_idle_ = r >= nkv;
       }
     }
-    need(tp_att_whole_ || tp_att_qsplit_ || tp_att_kv_ || (hp.n_head_kv >= N && hp.n_head % hp.n_head_kv == 0 && (hp.n_head / hp.n_head_kv * hp.head_dim) % 256 == 0),
+    // (Inkling's dense matrices are BF16, Q8_0 on load: attn_output's columns cut in whole 32-value blocks, 3 q-heads
+    //  of 128 a kv-head; and its attention divided, never whole: the sums after it are its own)
+    const int ocols = ink ? 32 : 256;
+    need(tp_att_whole_ || tp_att_qsplit_ || tp_att_kv_ ||
+             (hp.n_head_kv >= N && hp.n_head % hp.n_head_kv == 0 &&
+              (hp.n_head / hp.n_head_kv * hp.head_dim) % ocols == 0),
          "attention heads");
+    if (ink) need(!tp_att_whole_ && !tp_att_qsplit_ && !tp_att_kv_, "Inkling 2's attention by kv-heads");
     if (moe) {
       need(hp.n_expert >= N && hp.n_expert_used > 0, "experts");
       if (!stream_experts_ok())
@@ -404,11 +421,14 @@
   void tp_moe_combine(int T) {
     const int E = hp.n_embd;
     if (!tp_part_) tp_part_ = buf((size_t)max_chunk * E * 4);
-    int N = E, nu = hp.n_expert_used, shared = tp_sh_split_ ? (hp.n_ff_shexp > 0 ? 1 : 0) : opt.tp_rank == 0 ? 1 : 0;
-    set_args(k_tp_moe_combine_, 0, tp_part_, msh_, sgate_, my_, minv_, N, nu, shared);
+    // (Inkling 2: no shared expert; the experts' sum alone into ink_mo_, which its FFN conv then reads whole)
+    int N = E, nu = hp.n_expert_used,
+        shared = hp.inkling ? 0 : tp_sh_split_ ? (hp.n_ff_shexp > 0 ? 1 : 0) : opt.tp_rank == 0 ? 1 : 0;
+    set_args(k_tp_moe_combine_, 0, tp_part_, hp.inkling ? ink_mo_ : msh_, sgate_, my_, minv_, N, nu, shared);
     size_t gws[2] = {((size_t)E + 255) / 256 * 256, (size_t)T}, lws[2] = {256, 1};
     run("moe_combine", k_tp_moe_combine_, 2, gws, lws);
-    if (hp.hc || hp.ds41) tp_reduce_hc(T);
+    if (hp.inkling) tp_sum_into(ink_mo_, T, true);
+    else if (hp.hc || hp.ds41) tp_reduce_hc(T);
     else tp_reduce(T);
   }
 
@@ -460,14 +480,17 @@
     using B = tp_rules::Block;
     int n = 0;
     if (il < hp.n_layer && !hp.ds41 && hp.recurrent(il)) out[n++] = B::DeltaNet;
-    else if (!tp_att_whole_ && (plan ? tpg_.nkv > 0 : il <= hp.n_layer)) out[n++] = B::Attention;
+    else if (!tp_att_whole_ && (plan ? tpg_.nkv > 0 : il <= hp.n_layer)) {
+      out[n++] = B::Attention;
+      if (hp.inkling) out[n++] = B::InkAttention;
+    }
     if (il < hp.n_layer && tp_sh_split_) out[n++] = B::SharedExpert;
     if (il <= hp.n_layer && !hp.moe) out[n++] = B::DenseFfn;
     return n;
   }
   // the rule layer il's tensor suffix s follows, or nullptr: whole on every shard
   const tp_rules::Rule* tp_rule(int il, const std::string& s, bool plan) const {
-    tp_rules::Block b[3];
+    tp_rules::Block b[4];
     const int n = tp_blocks(il, plan, b);
     for (int i = 0; i < n; ++i)
       if (const tp_rules::Rule* r = tp_rules::find(b[i], s)) return r;
@@ -477,7 +500,10 @@
   TpRuns tp_runs(const tp_rules::Rule& r, const GgufTensor& t) const {
     using U = tp_rules::Unit;
     using P = tp_rules::Per;
-    const int64_t per = r.per == P::State ? hp.ssm_d_state : r.per == P::Head ? hp.head_dim : 1;
+    const int64_t per = r.per == P::State  ? hp.ssm_d_state
+                        : r.per == P::Head ? hp.head_dim
+                        : r.per == P::Conv ? ink_.nc
+                                           : 1;
     const int64_t g0 = tpkv_.first, g1 = tpkv_.second, hpg = tpg_.nkv ? tpg_.nh / tpg_.nkv : 0;
     const int64_t q0 = tp_att_qsplit_ ? tpq_.first : g0 * hpg, q1 = tp_att_qsplit_ ? tpq_.second : g1 * hpg;
     switch (r.unit) {

@@ -22,6 +22,13 @@
   the split reads, no longer a list of tensor names in its code, and a block's partial outputs are summed into any
   buffer (`tp_sum_into`). The first step of Inkling 2 on several GPUs. The same logits bit for bit on one GPU and on
   every split.
+- **Inkling 2 on several GPUs, by tensors** (`--gpus N`, its experts streamed): its attention divides by kv-head with
+  its own weights beside it (the gate, the relative buckets, the sinks, the clips, the K / V convolutions: rules in
+  the same table), its experts by range as the 35B's, and the attention's and the experts' outputs are summed before
+  their convolutions. Under `ARC_TP_SIM` on 2 / 3 / 4 GPUs: KL 0.0028-0.0035 against f32 over 320 prose tokens (one
+  GPU: 0.0028), the same greedy text as one GPU in runz and serverz. One GPU and every other model's split: the same
+  logits bit for bit. Not yet: the layer split, DSpark drafting and pictures on a split, `ARC_INK_RESIDENT`; its
+  speed needs several cards.
 
 ## 2026-12-18: released as 2026.12.18.05
 

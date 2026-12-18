@@ -749,7 +749,7 @@
   }
   // a vector of n values (a norm's weights; the kernels read n of them)
   cl_mem load_vec(const std::string& name, int n) {
-    if (f_.get(name).nelements() != (uint64_t)n)
+    if (T(name).nelements() != (uint64_t)n)  // (this shard's part on a split, by its rules: zero/mgpu/tp_rules.h)
       throw std::runtime_error("unexpected tensor shape: " + name + " (" + std::to_string(n) + " values expected)");
     return load_f32(name);
   }

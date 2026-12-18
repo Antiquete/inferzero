@@ -14,6 +14,8 @@ namespace tp_rules {
 enum class Block {
   DeltaNet,      // Qwen3.5 / 3.6 / 3.8 recurrent layers
   Attention,     // full attention, split by kv-head groups (or by q-head: ARC_TP_ATT_QSPLIT)
+  InkAttention,  // Inkling 2's attention beside Attention's q / k / v / output: its gate, relative buckets, sinks,
+                 // clips and K / V convolutions, by the same heads
   SharedExpert,  // a MoE layer's shared expert, by its FFN columns where the split divides it
   DenseFfn,      // a dense model's FFN, by FFN columns
 };
@@ -29,8 +31,9 @@ enum class Unit {
   Ffn,      // the shard's FFN columns
 };
 
-// values a unit counts in a tensor (Unit::VHeads): DeltaNet's state size, one, or the head size
-enum class Per { One, State, Head };
+// values a unit counts in a tensor: DeltaNet's state size, one, the head size; Inkling 2's taps of its short
+// convolutions (a kv-head's rows of a conv projection)
+enum class Per { One, State, Head, Conv };
 
 struct Rule {
   Block block;
@@ -41,7 +44,7 @@ struct Rule {
   bool planned = true;  // counted in tp_weight_share (the memory plan's matrices; DeltaNet's 1-D ssm_a / dt never were)
 };
 
-// Qwen's rules, as the if-chain of Engine::T held them until 2026-12-18 (moved bit for bit)
+// Qwen's rules, as the if-chain of Engine::T held them until 2026-12-18 (moved bit for bit), and Inkling 2's
 inline constexpr Rule kRules[] = {
     {Block::DeltaNet, "attn_qkv.weight", false, Unit::KQkv, Per::State},
     {Block::DeltaNet, "ssm_conv1d.weight", false, Unit::KQkv, Per::State},
@@ -55,6 +58,18 @@ inline constexpr Rule kRules[] = {
     {Block::Attention, "attn_k.weight", false, Unit::KvHeads, Per::Head},
     {Block::Attention, "attn_v.weight", false, Unit::KvHeads, Per::Head},
     {Block::Attention, "attn_output.weight", true, Unit::QCols, Per::Head},
+    // (Inkling 2, 2026-12-18: rows by q-head, QHeads taking a head's rows from the tensor: attn_gate's head_dim,
+    //  attn_rel's buckets, attn_sink_proj's and the clips' one ([128, 24], [16, 24]); the K / V conv projections'
+    //  taps by kv-head, h NC + lag; the convs' weights ([taps, channels]) a row a channel, c = h head_dim + d)
+    {Block::InkAttention, "attn_gate.weight", false, Unit::QHeads, Per::One},
+    {Block::InkAttention, "attn_rel.weight", false, Unit::QHeads, Per::One},
+    {Block::InkAttention, "attn_sink_proj.weight", false, Unit::QHeads, Per::One},
+    {Block::InkAttention, "attn_k_conv_proj.weight", false, Unit::KvHeads, Per::Conv},
+    {Block::InkAttention, "attn_v_conv_proj.weight", false, Unit::KvHeads, Per::Conv},
+    {Block::InkAttention, "attn_k_conv.weight", false, Unit::KvHeads, Per::Head},
+    {Block::InkAttention, "attn_v_conv.weight", false, Unit::KvHeads, Per::Head},
+    {Block::InkAttention, "attn_q_clip.weight", false, Unit::QHeads, Per::One},
+    {Block::InkAttention, "attn_rel_clip.weight", false, Unit::QHeads, Per::One},
     {Block::SharedExpert, "ffn_gate_shexp.weight", false, Unit::ShFfn, Per::One},
     {Block::SharedExpert, "ffn_up_shexp.weight", false, Unit::ShFfn, Per::One},
     {Block::SharedExpert, "ffn_down_shexp.weight", true, Unit::ShFfn, Per::One},
