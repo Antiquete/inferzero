@@ -663,9 +663,33 @@ The 48 greedy tokens of a short answer are the same on 1 / 2 / 3 / 4 GPUs in run
 one GPU's answer word for word. Inkling on one GPU and the 27B, the 35B and Qwen4's splits give the same logits bit
 for bit as before.
 
-**Not yet:** the layer split (a token visits layers 6-17 three times, so a cut there passes the stream more often),
-DSpark drafting on a split (`--dspark` is refused with `--gpus`), pictures on a split (`vision_split`), and the speed,
-which needs several cards.
+**Not yet:** DSpark drafting on a split (`--dspark` is refused with `--gpus`), pictures on a split (`vision_split`),
+and the speed, which needs several cards.
+
+## Inkling 2 by layers (2026-12-18)
+
+`--split layer` gives each GPU whole layers of Inkling 2, its experts streamed as by tensors. A token does not visit
+the layers once in order: Inkling 2 Mini runs layers 0-5, then its loop core, layers 6-17, three times, then
+18-23 (48 visits of 24 layers). So the split runs a token's visits in segments, each a call on the GPU that holds
+their layers, and a GPU may get several segments of one call (`PpEngine`'s schedule, `zero/mgpu/engine_pp.h`; the
+server's mirror runs the same schedule for every call that passes rows on).
+- **The hand-off.** Between two segments goes what the next visits read, a row a token: the stream, the residual
+  blocks pushed so far, the prelude while a later pass still starts from it, and inside a later pass the bank (the
+  previous pass's blocks) and its output (`ink_pp_width`, `ink_cut_at` in `zero/engine_inkling.h`). On a split the
+  loop takes its copies form, which gives the same words as its buffer swaps.
+- **The cuts.** A cut at the core's ends costs one hand-off, as any model's cut. The automatic shares (no
+  `--tensor-split`) move a cut inside the core to its nearer end, the later one on a tie, so the last GPU (GPU 0,
+  with the head) holds the fewer layers: 2 GPUs 0-17 | 18-23, 3 GPUs 0-5 | 6-17 | 18-23. A cut left inside the core
+  (4 GPUs, or given shares) works and prints its cost, for 4 GPUs: "a cut inside the loop core (layers 6-17, visited
+  3 times a token) passes the stream between GPUs 7 times a token instead of 3; cuts at layers 6 / 18 (3 GPUs) avoid
+  that". Whether a 4th card ever wins is for the owners' runs.
+- **What a GPU holds:** its layers' weights, their cache slots (the loop's later passes' slots too, with their
+  layer), its layers' experts in its cache; the first GPU the token norm, the last the output mix and the head.
+
+Checked under `ARC_TP_SIM=1`, Inkling-2-Mini-UD-IQ4_XS: on 2 / 3 / 4 GPUs and on 2 with `--tensor-split 1,1` (a cut
+inside the core, 5 hand-offs) the logits of a 1,052-token prompt in chunks of 512 and 16 generated tokens are one
+GPU's bit for bit, and `serverz --split layer` gives one GPU's answer word for word. DSpark (`--dspark`) is refused
+on a layer split as on the tensor split. `ARC_INK_RESIDENT=1` runs on one GPU.
 
 ## Experts in RAM (GPUs with memory of their own)
 

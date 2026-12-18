@@ -621,9 +621,9 @@ with all experts cached it is the resident path, with smaller Q8_0 records for t
   ~7.7 ms token at 130 tok/s, and drafting touches more experts. A ~3-bit file (~11 GiB) fits whole and reads ~1.1 GB a
   token, raising the ceiling from ~112 to ~140. Requantizing NVFP4 lower may well break KL 0.015, so the KL decides;
   the RAM tier stays the default.
-- **Multi-GPU:** Inkling splits by tensors since 2026-12-18
-  ([multi-gpu.md](multi-gpu.md#inkling-2-inkling2-2026-12-18-the-tensor-split)); its layer split is refused today
-  (I1.7). The 2 x A770 and B60 rows need it: whole cache slots
+- **Multi-GPU:** Inkling splits by tensors and by layers since 2026-12-18
+  ([multi-gpu.md](multi-gpu.md#inkling-2-inkling2-2026-12-18-the-tensor-split),
+  [by layers](multi-gpu.md#inkling-2-by-layers-2026-12-18)). The 2 x A770 and B60 rows need it: whole cache slots
   move with their physical layer's experts, and the loop's three passes over layers 6-17 stay on the card that holds
   them.
 

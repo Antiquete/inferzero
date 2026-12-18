@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Inkling 2 on several GPUs, by layers** (`--split layer`, its experts streamed): each GPU holds whole layers, and
+  a token's visits (layers 0-5, the loop core 6-17 three times, 18-23) run in segments, each on the GPU that holds
+  them, with the stream, the residual blocks and the loop's bank passed between them. The automatic cuts sit at the
+  core's ends (2 GPUs: 0-17 | 18-23; 3: 0-5 | 6-17 | 18-23); a cut left inside the core (4 GPUs, or given
+  `--tensor-split` shares) works and says how many more hand-offs a token it costs. Under `ARC_TP_SIM` on 2 / 3 / 4
+  GPUs: the same logits bit for bit as one GPU, and `serverz` gives one GPU's answer word for word. Every other
+  model's layer split: unchanged bit for bit. Not yet: DSpark drafting and pictures on a split; its speed needs
+  several cards.
+
 ## 2026-12-18: released as 2026.12.18.06
 
 - **From the owners' runs of 2026.12.18.05:**
