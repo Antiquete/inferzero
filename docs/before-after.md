@@ -81,6 +81,25 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, a verification pass's expert down rows by GPU kind, 8 on Xe-LPG in one pass**
+  (`zero/gemm/strategies/expert.h` plan_experts, `gemm::GpuDefaults::moe_gr_dn_rows` and `moe_gr_dn_rows_q2f`;
+  `ARC_MOE_GR_DN_S` now -1..8, -1 or unset the kind's). Before: `moe_down_q` with 2-8 rows took 4 rows a sub-group
+  on every kind (`-DGROWS=4`, set 2026-10-27 on Flash Next). After: 8 on Xe-LPG in the one-pass form, 4 in the
+  two-pass form (`-DQ2F`, Qwen4's precise mode) and on the other kinds. The laptop's Core Ultra 5 125H,
+  Qwen4-35B-A3B UD-IQ4_XS fast, `--mtp`, the code prompt, 256 tokens, `--prof-gen`, in the order 4 8 2 8 2 4:
+
+  | `ARC_MOE_GR_DN_S` | 4 | 8 | 2 | 8 | 2 | 4 |
+  |---|---|---|---|---|---|---|
+  | tok/s | 28.90 | 29.59 | 28.12 | 29.40 | 27.84 | 28.79 |
+  | Q4_K moe_down, ms | 850 | 720 | 1,052 | 723 | 1,051 | 852 |
+  | GB/s | 41.1 | 48.6 | 33.3 | 48.4 | 33.3 | 41.1 |
+
+  8 against 4: moe_down -15 %, +2.2 % tok/s. The logits of every run the same (E34069E7ADC8): a row's sums do not
+  depend on how many rows a sub-group holds; the new build's default gave E34069E7ADC8 too (29.59 tok/s, moe_down
+  720 ms). The precise mode, in the order 4 8 8 4: the same logits (579A47F3BE66), but moe_down 998 / 1,112 / 1,108 /
+  1,002 ms and 21.56 / 21.50 / 21.75 / 21.90 tok/s, so it keeps 4. Not measured on another kind (the 140T, Alchemist
+  and the B-series keep 4), nor on Flash Next (whose files do not fit on the laptop).
+
 - **2026-12-19, tried and dropped: the HC mixers' 1 / rms applied after hc_down1's sums (`ARC_HC_FAC`).** Over a
   slice, dot(W, x * rinv * nw) = rinv * dot(W, x * nw): hc_down1 wrote its partial sums without the stream's 1 / rms
   and each slice's sum of squares; hc_up1 built 1 / rms from them and scaled each partial sum. This removed

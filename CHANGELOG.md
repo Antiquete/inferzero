@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Faster drafted generation of MoE models on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification
+  pass (2-8 tokens with MTP or DFlash2) now runs the experts' down projection with 8 rows a sub-group instead of 4,
+  in its one-pass form (Qwen4's fast mode, and the other MoE models). On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B
+  fast with `--mtp`: `moe_down` -15 %, generation +2.2 %. Qwen4's precise mode keeps 4 (8 was slower there). The
+  other GPU kinds keep 4 until measured; `ARC_MOE_GR_DN_S=1..8` sets it on any card (`-1` or unset: the kind's).
+
 - **`ARC_HC_UP_RT=1` / `=2` (opt-in, bit for bit):** Qwen4's and Flash Next's verification passes (2-8 tokens with
   MTP or DFlash2) can run the up-mixer `hc_up1` in the single-token forms: every stream's sums first, and with `=2`
   the shape as build constants. Slower on the laptop's Core Ultra 5 125H (hc_up1 18-20 %), so it is off everywhere

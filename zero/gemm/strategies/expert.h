@@ -111,8 +111,11 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   //  projection's 512-wide rows: 4 per sub-group in generation, 5.1 -> 4.0 ms per token, 1 for prompts)
   static const int gr_gu_e = getenv("ARC_MOE_GR_GU") ? std::clamp(atoi(getenv("ARC_MOE_GR_GU")), 1, 8) : 0,
                    gr_dn_e = getenv("ARC_MOE_GR_DN") ? std::clamp(atoi(getenv("ARC_MOE_GR_DN")), 1, 8) : 0;
-  // (2..8 rows: 4 rows per sub-group too, Flash Next 2 slots down 27.5 -> 20.7 ms per step; ARC_MOE_GR_DN_S=n)
-  static const int gr_dn_s = getenv("ARC_MOE_GR_DN_S") ? std::clamp(atoi(getenv("ARC_MOE_GR_DN_S")), 1, 8) : 4;
+  // (2..8 rows: the kind's rows per sub-group, GpuDefaults::moe_gr_dn_rows, the two-pass form's (-DQ2F, Qwen4's
+  //  precise mode) moe_gr_dn_rows_q2f (4: Flash Next 2 slots down 27.5 -> 20.7 ms per step; 8 on Xe-LPG in one pass);
+  //  ARC_MOE_GR_DN_S=1..8 both, -1 or unset the kind's; every value the same bits)
+  static const int gr_dn_s_e = getenv("ARC_MOE_GR_DN_S") ? std::clamp(atoi(getenv("ARC_MOE_GR_DN_S")), -1, 8) : -1;
+  const int gr_dn_s = gr_dn_s_e >= 1 ? gr_dn_s_e : q2f ? gd.moe_gr_dn_rows_q2f : gd.moe_gr_dn_rows;
   // (the HC models' one token in two passes, the precise mode: the kind's own rows, GpuDefaults::moe_hc_gr_gu_2p)
   const bool hc1 = hp.hc && tm == 1;
   x.gu_rows = gr_gu_e ? gr_gu_e : hc1 && q2_ && gd.moe_hc_gr_gu_2p ? gd.moe_hc_gr_gu_2p : gd.moe_gr_gu;
