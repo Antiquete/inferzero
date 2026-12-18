@@ -331,6 +331,7 @@ else {
     [string[]]$tools = @("tools\tok_test.cpp", "tools\chat_render.cpp", "tools\ref_forward.cpp", "tools\tool_stream_test.cpp",
                          "tests\test_http.cpp", "tests\test_api_compat.cpp", "tests\test_xcache_pools.cpp",
                          "tests\test_xram_plan.cpp", "tests\test_prompt_plan.cpp", "tests\test_draft_guard.cpp",
+                         "tests\test_tp_rules.cpp",
                          "tests\test_hang_probe.cpp", "tests\test_sampler.cpp", "tests\test_logits_scan.cpp",
                          "tests\test_find_dir.cpp", "tests\test_app_dir.cpp", "tests\test_mtp_generation.cpp",
                          "tests\test_chat_input.cpp",

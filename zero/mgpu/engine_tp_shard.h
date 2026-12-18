@@ -453,7 +453,53 @@
     for (int64_t r = 0; r < tpg_.nv / tpg_.nk; ++r) v.push_back({(k0 + r * nk) * unit, (k1 + r * nk) * unit});
     return v;
   }
-  // The tensor `name` as this shard holds it (the whole one when the model is not split or the tensor is not).
+  // The split rules (zero/mgpu/tp_rules.h): the block kinds whose rules layer il's tensors follow. One mixer (DeltaNet
+  // on a recurrent layer, else the attention unless it is whole on every shard), then the FFN kinds the split divides.
+  // plan: tp_weight_share's conditions (its attention also needs kv-heads)
+  int tp_blocks(int il, bool plan, tp_rules::Block* out) const {
+    using B = tp_rules::Block;
+    int n = 0;
+    if (il < hp.n_layer && !hp.ds41 && hp.recurrent(il)) out[n++] = B::DeltaNet;
+    else if (!tp_att_whole_ && (plan ? tpg_.nkv > 0 : il <= hp.n_layer)) out[n++] = B::Attention;
+    if (il < hp.n_layer && tp_sh_split_) out[n++] = B::SharedExpert;
+    if (il <= hp.n_layer && !hp.moe) out[n++] = B::DenseFfn;
+    return n;
+  }
+  // the rule layer il's tensor suffix s follows, or nullptr: whole on every shard
+  const tp_rules::Rule* tp_rule(int il, const std::string& s, bool plan) const {
+    tp_rules::Block b[3];
+    const int n = tp_blocks(il, plan, b);
+    for (int i = 0; i < n; ++i)
+      if (const tp_rules::Rule* r = tp_rules::find(b[i], s)) return r;
+    return nullptr;
+  }
+  // a rule's ranges on this shard (rows or columns of tensor t, by the rule's axis)
+  TpRuns tp_runs(const tp_rules::Rule& r, const GgufTensor& t) const {
+    using U = tp_rules::Unit;
+    using P = tp_rules::Per;
+    const int64_t per = r.per == P::State ? hp.ssm_d_state : r.per == P::Head ? hp.head_dim : 1;
+    const int64_t g0 = tpkv_.first, g1 = tpkv_.second, hpg = tpg_.nkv ? tpg_.nh / tpg_.nkv : 0;
+    const int64_t q0 = tp_att_qsplit_ ? tpq_.first : g0 * hpg, q1 = tp_att_qsplit_ ? tpq_.second : g1 * hpg;
+    switch (r.unit) {
+      case U::KQkv: {  // (channels [q | k | v])
+        const int64_t nk = tpg_.nk, k0 = tpk_.first, k1 = tpk_.second;
+        TpRuns rows{{k0 * per, k1 * per}, {(nk + k0) * per, (nk + k1) * per}};
+        for (auto [a, b] : tp_vheads(per)) rows.push_back({2 * nk * per + a, 2 * nk * per + b});
+        return rows;
+      }
+      case U::VHeads: return tp_vheads(per);
+      case U::QHeads: {  // (each head's rows: query then gate, 2 * head_dim)
+        const int64_t pq = (int64_t)t.dims[1] / tpg_.nh;
+        return {{q0 * pq, q1 * pq}};
+      }
+      case U::KvHeads: return {{g0 * per, g1 * per}};
+      case U::QCols: return {{q0 * per, q1 * per}};
+      case U::ShFfn: return {{tpf_sh_.first, tpf_sh_.second}};
+      case U::Ffn: return {{tpf_.first, tpf_.second}};
+    }
+    throw std::logic_error("tp_runs: a unit without ranges");
+  }
+  // The tensor `name` as this shard holds it (the whole one when the model is not split or no rule names it).
   const GgufTensor& T(const std::string& name) {
     const GgufTensor& t = f_.get(name);
     if (!tp_on() || name.rfind("blk.", 0) != 0) return t;
@@ -461,40 +507,10 @@
     const size_t dot = name.find('.', 4);
     const int il = atoi(name.c_str() + 4);
     if (dot == std::string::npos || il < 0 || il >= hp.n_layer) return t;  // MTP layer stays whole on every shard
-    const std::string s = name.substr(dot + 1);
-    const int64_t D = hp.ssm_d_state, hd = hp.head_dim;
-    if (il < hp.n_layer && !hp.ds41 && hp.recurrent(il)) {
-      const int64_t nk = tpg_.nk, k0 = tpk_.first, k1 = tpk_.second;
-      if (s == "attn_qkv.weight" || s == "ssm_conv1d.weight") {  // channels [q | k | v]
-        TpRuns rows{{k0 * D, k1 * D}, {(nk + k0) * D, (nk + k1) * D}};
-        for (auto [a, b] : tp_vheads(D)) rows.push_back({2 * nk * D + a, 2 * nk * D + b});
-        return tp_slice(t, rows, {});
-      }
-      if (s == "attn_gate.weight") return tp_slice(t, tp_vheads(D), {});
-      if (s == "ssm_alpha.weight" || s == "ssm_beta.weight") return tp_slice(t, tp_vheads(1), {});
-      if (s == "ssm_a" || s == "ssm_dt.bias") return tp_slice(t, {}, tp_vheads(1));
-      if (s == "ssm_out.weight") return tp_slice(t, {}, tp_vheads(D));
-    } else if (il <= hp.n_layer && !tp_att_whole_) {
-      const int64_t hpg = tpg_.nh / tpg_.nkv, g0 = tpkv_.first, g1 = tpkv_.second;
-      const int64_t q0 = tp_att_qsplit_ ? tpq_.first : g0 * hpg, q1 = tp_att_qsplit_ ? tpq_.second : g1 * hpg;
-      if (s == "attn_q.weight") {  // (each head's rows: query then gate, 2 * head_dim)
-        const int64_t per = (int64_t)t.dims[1] / tpg_.nh;
-        return tp_slice(t, {{q0 * per, q1 * per}}, {});
-      }
-      if (s == "attn_k.weight" || s == "attn_v.weight") return tp_slice(t, {{g0 * hd, g1 * hd}}, {});
-      if (s == "attn_output.weight") return tp_slice(t, {}, {{q0 * hd, q1 * hd}});
-    }
-    if (il < hp.n_layer && tp_sh_split_) {
-      if (s == "ffn_gate_shexp.weight" || s == "ffn_up_shexp.weight")
-        return tp_slice(t, {{tpf_sh_.first, tpf_sh_.second}}, {});
-      if (s == "ffn_down_shexp.weight") return tp_slice(t, {}, {{tpf_sh_.first, tpf_sh_.second}});
-    }
-    if (il <= hp.n_layer && !hp.moe) {
-      const int64_t f0 = tpf_.first, f1 = tpf_.second;
-      if (s == "ffn_gate.weight" || s == "ffn_up.weight") return tp_slice(t, {{f0, f1}}, {});
-      if (s == "ffn_down.weight") return tp_slice(t, {}, {{f0, f1}});
-    }
-    return t;
+    const tp_rules::Rule* r = tp_rule(il, name.substr(dot + 1), false);
+    if (!r) return t;
+    const TpRuns runs = tp_runs(*r, t);
+    return r->cols ? tp_slice(t, {}, runs) : tp_slice(t, runs, {});
   }
   // The share of layer matrix `name` this shard holds, by T()'s rules (1: the model is not split, or the matrix is
   // whole on every shard). For plan_weights (engine_setup.h): it summed the whole model's matrices, so a split 27B
@@ -523,29 +539,30 @@
       }
       return (double)largest / (double)total;
     };
-    if (il < hp.n_layer && !hp.ds41 && hp.recurrent(il)) {  // (rows or columns by k-head, and the v-heads that read them: all in the k-heads' share)
-      if (s == "attn_qkv.weight" || s == "ssm_conv1d.weight" || s == "attn_gate.weight" || s == "ssm_alpha.weight" ||
-          s == "ssm_beta.weight" || s == "ssm_out.weight")
-        return part(tpg_.nk, 2);
-      // (Qwen4's fused attn_qkv_gate / ssm_beta_alpha, as the file lists them: both halves split by k-head, the
-      //  views gguf.h adds are the names above. runz's report only: the plan's share, rank -1, stays as it was)
-      if (rank >= 0 && (s == "attn_qkv_gate.weight" || s == "ssm_beta_alpha.weight")) return part(tpg_.nk, 2);
-    } else if (!tp_att_whole_ && tpg_.nkv > 0) {
-      // (tp_att_qsplit_ is MoE only, which plan_weights does not reach: q / output follow the kv-heads)
-      if (s == "attn_q.weight" || s == "attn_output.weight" || s == "attn_k.weight" || s == "attn_v.weight") {
-        // (fewer kv-heads than GPUs: the layout is tpkv_'s, not tp_range's, and tp_range with ARC_TP_WEIGHTS refuses
-        //  fewer units than GPUs. KV split: every GPU holds one kv-head, the idle ones too. Q split: one kv-head each,
-        //  1/N of the q-heads.)
-        if (tp_att_kv_) return 1.0 / (double)tpg_.nkv;
-        if (tp_att_qsplit_)
-          return (s == "attn_k.weight" || s == "attn_v.weight") ? 1.0 / (double)tpg_.nkv : 1.0 / (double)N;
-        return part(tpg_.nkv, 1);
+    // (the split rules' share, tp_rules.h, by their units: DeltaNet's rows or columns by k-head and the v-heads that
+    //  read them, all in the k-heads' share)
+    using U = tp_rules::Unit;
+    if (const tp_rules::Rule* r = tp_rule(il, s, true); r && r->planned) switch (r->unit) {
+        case U::KQkv:
+        case U::VHeads: return part(tpg_.nk, 2);
+        case U::QHeads:
+        case U::KvHeads:
+        case U::QCols:
+          // (tp_att_qsplit_ is MoE only, which plan_weights does not reach: q / output follow the kv-heads. Fewer
+          //  kv-heads than GPUs: the layout is tpkv_'s, not tp_range's, and tp_range with ARC_TP_WEIGHTS refuses
+          //  fewer units than GPUs. KV split: every GPU holds one kv-head, the idle ones too. Q split: one kv-head
+          //  each, 1/N of the q-heads.)
+          if (tp_att_kv_) return 1.0 / (double)tpg_.nkv;
+          if (tp_att_qsplit_) return r->unit == U::KvHeads ? 1.0 / (double)tpg_.nkv : 1.0 / (double)N;
+          return part(tpg_.nkv, 1);
+        case U::ShFfn: return part(tpg_.ffs, 256);
+        case U::Ffn: return part(tpg_.ff, 256);
       }
-    }
-    if (tp_sh_split_ && il < hp.n_layer &&
-        (s == "ffn_gate_shexp.weight" || s == "ffn_up_shexp.weight" || s == "ffn_down_shexp.weight"))
-      return part(tpg_.ffs, 256);
-    if (!hp.moe && (s == "ffn_gate.weight" || s == "ffn_up.weight" || s == "ffn_down.weight")) return part(tpg_.ff, 256);
+    // (Qwen4's fused attn_qkv_gate / ssm_beta_alpha, as the file lists them: both halves split by k-head, the views
+    //  gguf.h adds are the names the rules hold. runz's report only: the plan's share, rank -1, stays as it was)
+    if (rank >= 0 && il < hp.n_layer && !hp.ds41 && hp.recurrent(il) &&
+        (s == "attn_qkv_gate.weight" || s == "ssm_beta_alpha.weight"))
+      return part(tpg_.nk, 2);
     // (a rank's routed experts, tpe_'s range: runz's report only. plan_weights sizes a MoE model's experts by its own
     //  rules, so the plan's share, rank -1, stays 1 for them as before)
     if (rank >= 0 && hp.moe && (s == "ffn_gate_exps.weight" || s == "ffn_up_exps.weight" || s == "ffn_down_exps.weight" ||
@@ -558,16 +575,20 @@
     if (!tp_on()) return t;
     return tp_slice(t, {tpv_}, {});
   }
-  // An output projection into the residual stream: x_ += act * W^T, the shards' partial sums added (tp_reduce in
-  // zero/engine_tp.h) when the model is split.
-  void tp_out(const char* name, const GpuWeight& w, int Mp, int act32) {
+  // An output projection into dst (rows of n_embd): dst += act * W^T (add) or dst = act * W^T, the shards' partial
+  // sums added over the shards (tp_sum_into) when the model is split. A block's sum point: the residual stream
+  // (tp_out), Flash Next's block output (tp_out_hc), or any buffer a block reads the whole output from
+  void tp_out_to(const char* name, const GpuWeight& w, int Mp, int act32, cl_mem dst, bool add) {
     // (attention kept whole on every shard: its output is the same everywhere, added as in one piece)
-    if (!tp_on() || (tp_att_whole_ && !strcmp(name, "gemm_o"))) return linear(name, w, Mp, x_, hp.n_embd, 0, 1, act32);
-    if (tpo_ && tpo_out(name, w, Mp, act32)) return;  // (ARC_TP_OVERLAP: the sum on the sum thread)
+    if (!tp_on() || (tp_att_whole_ && !strcmp(name, "gemm_o")))
+      return linear(name, w, Mp, dst, hp.n_embd, 0, add ? 1 : 0, act32);
+    if (dst == x_ && add && tpo_ && tpo_out(name, w, Mp, act32)) return;  // (ARC_TP_OVERLAP: the sum on the sum thread)
     if (!tp_part_) tp_part_ = buf((size_t)max_chunk * hp.n_embd * 4);
     linear(name, w, Mp, tp_part_, hp.n_embd, 0, 0, act32);
-    tp_reduce(cur_T_);
+    tp_sum_into(dst, cur_T_, !add);
   }
+  // An output projection into the residual stream: x_ += act * W^T
+  void tp_out(const char* name, const GpuWeight& w, int Mp, int act32) { tp_out_to(name, w, Mp, act32, x_, true); }
   // An attention layer on a shard without kv-heads (tp_att_idle_): no part of its own, the other shards' summed
   // into x_ as everywhere
   void tp_attn_idle() {
@@ -579,14 +600,14 @@
   // Flash Next's block output (ssm_out, attn_output): into hco_, which hc_combine then adds to the residual streams;
   // split, the shards' partial outputs summed into hco_ (cleared first: the same sums as tp_out's, another destination)
   void tp_out_hc(const char* name, const GpuWeight& w, int Mp, int act32) {
-    if (!tp_on() || (tp_att_whole_ && !strcmp(name, "gemm_o"))) return linear(name, w, Mp, hco_, hp.n_embd, 0, 0, act32);
-    if (!tp_part_) tp_part_ = buf((size_t)max_chunk * hp.n_embd * 4);
-    linear(name, w, Mp, tp_part_, hp.n_embd, 0, 0, act32);
-    tp_reduce_hc(cur_T_);
+    tp_out_to(name, w, Mp, act32, hco_, false);
   }
-  void tp_reduce_hc(int rows) {
-    fill(hco_, (size_t)rows * hp.n_embd * 4);
-    tp_reduce_at(rows, TpSum{hco_, tp_part_, false});
+  void tp_reduce_hc(int rows) { tp_sum_into(hco_, rows, true); }
+  // The split's sum: the shards' partial outputs (tp_part_, rows of n_embd) added over the shards into dst, cleared
+  // first (clear: dst = the sum) or not (dst += the sum, the residual stream's form)
+  void tp_sum_into(cl_mem dst, int rows, bool clear) {
+    if (clear) fill(dst, (size_t)rows * hp.n_embd * 4);
+    tp_reduce_at(rows, TpSum{dst, tp_part_, false});
   }
   bool tp_served() const;  // (zero/engine_tp.h: the server drives this split model)
   bool tp_cancelled();
@@ -597,7 +618,7 @@
     bool bg = false;
   };
   struct TpKs { cl_kernel add, half, rs_sum, rs_add, rs_add_r; };
-  void tp_reduce(int rows) { tp_reduce_at(rows, TpSum{x_, tp_part_, false}); }  // (zero/engine_tp.h)
+  void tp_reduce(int rows) { tp_sum_into(x_, rows, false); }  // (zero/engine_tp.h)
   void tp_reduce_at(int rows, const TpSum& a);
   void tp_reduce_rs(int rows, const TpSum& a);
   void tp_reduce_rs_pipe(int rows, const TpSum& a);

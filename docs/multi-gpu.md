@@ -150,10 +150,12 @@ between two GPUs per chunk or token.
 
 ## How it is split
 
-Code, apart from the one-GPU engine: `zero/mgpu/engine_tp_shard.h` (what one shard holds), `zero/mgpu/engine_tp.h`
+Code, apart from the one-GPU engine: `zero/mgpu/engine_tp_shard.h` (what one shard holds), `zero/mgpu/tp_rules.h`
+(the split rules: each block kind's tensors by suffix, the axis they are cut on and the unit their ranges follow, read
+by `T`; a tensor no rule names is whole on every shard), `zero/mgpu/engine_tp.h`
 (`TpEngine`: the shards on their threads and the sums), `zero/mgpu/engine_tp_draft.h` (its MTP draft step), `zero/mgpu/tp_mirror.h` (the server's
 calls mirrored on every shard), kernels in `zero/kernels/tp.cl`. The one-GPU code only calls
-hooks (`T`, `tp_head`, `tp_out`, `tp_out_hc`, `gdn_ab`, `tp_conv_lws`, `tp_loaded`) that do what it did before when the model is
+hooks (`T`, `tp_head`, `tp_out`, `tp_out_hc`, `tp_out_to` / `tp_sum_into` (a block's sum into any buffer), `gdn_ab`, `tp_conv_lws`, `tp_loaded`) that do what it did before when the model is
 not split.
 
 Every GPU keeps the whole residual stream and computes the norms itself. The heads and FFN columns are divided:

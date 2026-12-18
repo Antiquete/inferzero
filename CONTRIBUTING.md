@@ -231,8 +231,9 @@ don't have it (3.5):
 
 #### One model over several GPUs
 
-- **Tensor parallel** (`--gpus N`, same cards): N = 2, 3 and 4. Every new tensor of the model is split or replicated
-  in `zero/mgpu/` (`engine_tp_shard.h`), and its sums go through the existing ones (`tp.cl`).
+- **Tensor parallel** (`--gpus N`, same cards): N = 2, 3 and 4. Every new tensor of the model is split by a rule of
+  its block kind in `zero/mgpu/tp_rules.h` or stays whole on every shard; no if-chain of names in the model's file.
+  Its sums go through `tp_sum_into` (`tp.cl`), into whatever buffer the block reads the whole output from.
 - **Layer split** (`--gpus N --split layer`): whole layers per GPU, including **unlike cards** (a B60 next to a B70, an
   A770 next to a B580), where tensor parallel is refused.
 - **Without several GPUs:** `ARC_TP_SIM=1` runs every shard on one GPU, for correctness. It's how a contributor with
@@ -325,7 +326,7 @@ attention kernels are its own; for a new model's attention, follow `zero/engine_
   - `ctx_bytes` (`zero/engine_slots.h`).
 
   Nothing else in those files changes.
-- **Several GPUs:** the shard's tensors in `zero/mgpu/engine_tp_shard.h`, its server calls in `tp_mirror.h`, the
+- **Several GPUs:** the shard's tensors by the rules in `zero/mgpu/tp_rules.h`, its server calls in `tp_mirror.h`, the
   layer split's stage boundaries where the model needs them.
 - **Kernels: reuse first.**
   - **Matrix products** go through the shared GEMM layer (`zero/gemm/`): `linear`, `linear_f32`, and `layer_moe` for
