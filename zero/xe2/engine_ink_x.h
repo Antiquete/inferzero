@@ -8,14 +8,26 @@
 // layer). q, r, the bias and P are rounded to f16: KL-checked, not bit for bit. ARC_ATTN_XEMU=1: the DPAS emulated,
 // on any GPU (tests). For each kind of layer (a window of keys, every key) the first chunk's first rows are computed
 // by both forms; where they differ, or the kernel does not build, that kind keeps ink_attn_pt, with a line.
+//
+// On 8-lane XMX (Alchemist, the Arc 140T; 2026-12-18, #125) the same tile=3 runs ink_attn_x8 (ink_attn_x8.cl), whose
+// work-group is one KV head: its 3 query heads x 10 groups of 8 rows, and 2 sub-groups that lay the next 32 keys out
+// in local memory (two buffers of 16 KB by turns) from the cache's plain rows; no 2D block reads there, no extra VRAM.
+// 256 registers (it spills at 128). skipzx-lab's A770 in pp_kit iattn on 2026.12.18.05: 6.22 against ink_attn_pt's
+// 9.17 ms a layer of 4,096 rows with the 1,024-key window, 106.3 against 135.8 with every key at 16K. By hand until
+// the A770 has timed whole prompts (ARC_ATTN_PLAN=tile=3); ARC_ATTN_XEMU=8 emulates it on any GPU (tests). Its
+// fallback is ink_attn_pt at tile 1. Its 64-key form hung an A770 and is not offered.
 
   static constexpr int kInkXGroups = 4;  // (groups of 8 rows a work-group, the kernel's IAX_NT)
+  // (8 lanes: groups of 8 rows a work-group, its loading sub-groups, keys a buffer: IA8_NT, IA8_LD, IA8_KEYS)
+  static constexpr int kInkX8Groups = 10, kInkX8Loaders = 2, kInkX8Keys = 32;
   int ink_x_state_[2] = {0, 0};          // (layers with a window, with every key: 0 not checked, 1 passed, -1 off)
 
   bool ink_x_planned() const {
+    const int G = hp.n_head / hp.n_head_kv;
     return attn_plan().ink_tile == 3 && hp.head_dim == 128 && ink_.nrel == 16 &&
-           hp.n_head / hp.n_head_kv * kInkXGroups <= 32;
+           (attn_plan().ink_x8 ? G * kInkX8Groups + kInkX8Loaders <= 32 : G * kInkXGroups <= 32);
   }
+  const char* ink_x_name() const { return attn_plan().ink_x8 ? "ink_attn_x8" : "ink_attn_x"; }
   static int ink_x_ldb(int ext) { return ext + 48; }  // (words a row of the bias operand)
   // A layer's relative bias as B operands: word x of row p the terms 2 p, 2 p + 1 of distance ext + 15 - x, else zeros
   cl_mem ink_x_bias(const std::string& name, int ext) {
@@ -33,15 +45,23 @@
     return buf(w.size() * 4, w.data());
   }
   cl_kernel ink_x_kernel() {
-    return kernel("inkx", "-cl-intel-256-GRF-per-thread -DIAX_PF -DIAX_NT=" + std::to_string(kInkXGroups) +
-                              (attn_xemu() ? " -DTILE_EMU" : ""), "ink_attn_x");
+    const std::string emu = attn_xemu() ? " -DTILE_EMU" : "";
+    if (attn_plan().ink_x8)
+      return kernel("inkx8", "-cl-intel-256-GRF-per-thread -DIA8_NT=" + std::to_string(kInkX8Groups) + " -DIA8_LD=" +
+                                 std::to_string(kInkX8Loaders) + " -DIA8_KEYS=" + std::to_string(kInkX8Keys) + emu,
+                    "ink_attn_x8");
+    return kernel("inkx", "-cl-intel-256-GRF-per-thread -DIAX_PF -DIAX_NT=" + std::to_string(kInkXGroups) + emu,
+                  "ink_attn_x");
   }
   void ink_x_run(const char* name, const InkLayer& L, const InkSlot& S, int T, int p0, int win, int cap) {
     cl_kernel k = ink_x_kernel();
     int H = hp.n_head, HKV = hp.n_head_kv, ext = L.ext, ldb = ink_x_ldb(L.ext);
     set_args(k, 0, ink_q_, ink_r_, ink_s_, ink_g_, S.kc, S.vc, L.bias_x, ext, ldb, ink_att_, H, HKV, p0, win, cap, T);
-    const int rows = 8 * kInkXGroups;
-    ink_rung(name, k, (size_t)HKV * ((T + rows - 1) / rows), (size_t)16 * (H / HKV) * kInkXGroups);
+    const bool x8 = attn_plan().ink_x8;
+    const int rows = 8 * (x8 ? kInkX8Groups : kInkXGroups);
+    const size_t ls =
+        x8 ? (size_t)8 * ((H / HKV) * kInkX8Groups + kInkX8Loaders) : (size_t)16 * (H / HKV) * kInkXGroups;
+    ink_rung(name, k, (size_t)HKV * ((T + rows - 1) / rows), ls);
   }
   // Whether this chunk takes the form. old(name, rows) launches the plan's other form on the chunk's first rows: the
   // engine's first chunk compares the two in each kind's first layer, and the chunk's own launch then
@@ -74,16 +94,17 @@
       const double rel = top > 0 ? worst / top : 1e30;
       state = rel <= tol ? 1 : -1;
       if (state > 0)
-        zlog::eprintf("inferzero: Inkling 2: the prompt attention of %s on XMX%s (ink_attn_x, %d x 8 rows a "
+        zlog::eprintf("inferzero: Inkling 2: the prompt attention of %s on XMX%s (%s, %d x 8 rows a "
                       "work-group; against ink_attn_pt: max difference %.1e of the output range)\n",
-                      kind, attn_xemu() ? " (DPAS emulated: tests)" : "", kInkXGroups, rel);
+                      kind, attn_xemu() ? " (DPAS emulated: tests)" : "", ink_x_name(),
+                      attn_plan().ink_x8 ? kInkX8Groups : kInkXGroups, rel);
       else
-        zlog::eprintf("inferzero: ink_attn_x differs from ink_attn_pt by %.2e of the output range (more than %.0e) in "
-                      "%s: ink_attn_pt there (please report)\n", rel, tol, kind);
+        zlog::eprintf("inferzero: %s differs from ink_attn_pt by %.2e of the output range (more than %.0e) in "
+                      "%s: ink_attn_pt there (please report)\n", ink_x_name(), rel, tol, kind);
     } catch (const zrt::GpuWaitError&) {
       throw;
     } catch (const std::exception& e) {
-      zlog::eprintf("inferzero: ink_attn_x does not run in %s here (%s): ink_attn_pt\n", kind, e.what());
+      zlog::eprintf("inferzero: %s does not run in %s here (%s): ink_attn_pt\n", ink_x_name(), kind, e.what());
       state = -1;
     }
     return state > 0;

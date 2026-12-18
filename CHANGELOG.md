@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist (A770) and the Arc
+  140T.** The engine now runs `ink_attn_x8` there: flash attention on f16 DPAS with the keys and values in local
+  memory, 10 groups of 8 rows a work-group. On skipzx-lab's A770, `pp_kit iattn` timed it 1.47 times as fast as
+  today's kernel at 4K and 1.28 times at 16K. It is checked at start against today's kernel on both kinds of layer and
+  falls back to it with a line if it differs. KL against f32 on the laptop (DPAS emulated as on 8 lanes,
+  `ARC_ATTN_XEMU=8`): code 0.00444 -> 0.00380, prose 0.00450 -> 0.00474. It becomes Alchemist's default once an A770
+  has timed whole prompts with it. Every other GPU: unchanged bit for bit.
+
 - **`pp_kit moe`: the experts' work-group tiles, and 8-lane XMX** (testers' kit). Two new forms share their operands
   in local memory, laid out for the DPAS: 64 slots x 64 columns (A) and 16 slots x 128 columns (B), each beside
   today's tile and the lean one. Two measures of A split a card's time into loads, the steps after the DPAS and the
