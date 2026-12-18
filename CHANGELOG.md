@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Pictures on split models, a check for owners with several cards:** `bench/vision_split.ps1` / `.sh` run one
+  GPU, each `--gpus N` as the tensor and the layer split, and one GPU again, all forced onto one answer, and write
+  a PASS / FAIL line a split (the encoder's rows the same bits, KL and the top token against one GPU;
+  docs/multi-gpu.md). `vision_testz` gains `ARC_VIS_LM_REF` (KL against another run's log-probs), the prompt's
+  and generation's times, and the rows' hash for Inkling 2. On the laptop under `ARC_TP_SIM=1`, Qwen4, Qwen3.6 35B
+  and the 27B pass on every split up to 4. Inkling 2 has no split yet, for text or pictures.
+
 ## 2026-12-18: released as 2026.12.18.04
 
 - **The release comes in two downloads: the package and the kit.** The package (Windows ~9 MB, Linux ~8 MB, half

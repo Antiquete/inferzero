@@ -45,12 +45,24 @@
 #include "../src/audio.h"
 #include "../src/chat_inkling.h"
 #include "../src/tokenizer.h"
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
 static std::string g_ask = "Describe this image in detail";  // (--ask)
 static int g_steps = 32;                                    // (--steps)
 static bool g_compare = false;                              // (--compare)
+// (the prompt's start, set where the model run begins: lm_steps prints the prompt's time from it)
+static std::chrono::steady_clock::time_point g_prompt_t0 = std::chrono::steady_clock::now();
+static double ms_since(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+// The encoder's rows as one hash: a split, another build or a switch with equal rows prints the same
+static void print_rows_hash(const std::vector<float>& emb) {
+  uint64_t fnv = 1469598103934665603ull;
+  for (size_t i = 0; i < emb.size() * 4; ++i) fnv = (fnv ^ ((const uint8_t*)emb.data())[i]) * 1099511628211ull;
+  printf("rows' hash %016llx\n", (unsigned long long)fnv);
+}
 
 static std::vector<float> log_probs(const std::vector<float>& l) {
   const double mx = *std::max_element(l.begin(), l.end());
@@ -192,9 +204,21 @@ static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<
     for (int t; fread(&t, 4, 1, f) == 1;) forced.push_back(t);
     fclose(f);
   }
+  const double prompt_ms = ms_since(g_prompt_t0);
+  // (ARC_VIS_LM_REF=file: another run's log-probs, e.g. one GPU's while this is a split, forced on the same tokens:
+  //  KL(ref || this) per step, and the top token, also without the reference's near-ties (top-2 margin < 0.08 nats))
+  FILE* fr = nullptr;
+  if (const char* rf = getenv("ARC_VIS_LM_REF")) {
+    fr = fopen(rf, "rb");
+    if (!fr) throw std::runtime_error("cannot open ARC_VIS_LM_REF");
+  }
+  double kl_sum = 0, kl_max = 0;
+  int same = 0, ties = 0, same_no_tie = 0, compared = 0;
+  std::vector<float> ref;
   FILE* fl = fopen(lm, "wb");
   FILE* ft = fopen((std::string(lm) + ".tok").c_str(), "wb");
   std::string text;
+  const auto t_gen = std::chrono::steady_clock::now();
   for (int step = 0; step < g_steps; ++step) {
     const double mx = *std::max_element(l.begin(), l.end());
     double z = 0;
@@ -202,6 +226,21 @@ static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<
     std::vector<float> lp(l.size());
     for (size_t i = 0; i < l.size(); ++i) lp[i] = (float)(l[i] - mx - std::log(z));
     fwrite(lp.data(), 4, lp.size(), fl);
+    ref.resize(lp.size());
+    if (fr && fread(ref.data(), 4, ref.size(), fr) == ref.size()) {
+      double kl = 0;
+      size_t rt = 0, mt = 0;
+      float r2 = -INFINITY;
+      for (size_t i = 0; i < lp.size(); ++i) {
+        if (ref[i] > -60) kl += std::exp((double)ref[i]) * ((double)ref[i] - lp[i]);
+        if (lp[i] > lp[mt]) mt = i;
+        if (ref[i] > ref[rt]) r2 = ref[rt], rt = i;
+        else if (ref[i] > r2) r2 = ref[i];
+      }
+      const bool tie = ref[rt] - r2 < 0.08f;
+      kl_sum += kl, kl_max = std::max(kl_max, kl), ++compared;
+      same += rt == mt, ties += tie, same_no_tie += !tie && rt == mt;
+    }
     const int t = step < (int)forced.size() ? forced[step] : (int)(std::max_element(l.begin(), l.end()) - l.begin());
     fwrite(&t, 4, 1, ft);
     steps.push_back(t);
@@ -211,6 +250,14 @@ static std::vector<int> lm_steps(Engine& eng, const Tokenizer& tok, std::vector<
   fclose(fl);
   fclose(ft);
   printf("model: %s\n", text.c_str());
+  printf("prompt %.1f ms, generation: %d steps in %.1f ms\n", prompt_ms, g_steps, ms_since(t_gen));
+  if (fr) {
+    fclose(fr);
+    if (compared == 0) throw std::runtime_error("ARC_VIS_LM_REF: no step of the same vocabulary in the file");
+    printf("against ARC_VIS_LM_REF: KL mean %.5f max %.5f; same top token %d / %d, without near-ties %d / %d "
+           "(%.1f %%)\n", kl_sum / compared, kl_max, same, compared, same_no_tie, compared - ties,
+           compared - ties > 0 ? 100.0 * same_no_tie / (compared - ties) : 100.0);
+  }
   return steps;
 }
 
@@ -244,15 +291,14 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
   eng.profile = getenv("ARC_PROF") != nullptr;
   emb = vis.encode(im, n_tok, gw, gh);  // (the second run: kernels built)
   printf("image %dx%d -> %d tokens (%d x %d), GPU encoder %.1f ms\n", im.w, im.h, n_tok, gw, gh, vis.encode_ms);
-  uint64_t fnv = 1469598103934665603ull;  // (two builds or switches with equal rows print the same)
-  for (size_t i = 0; i < emb.size() * 4; ++i) fnv = (fnv ^ ((const uint8_t*)emb.data())[i]) * 1099511628211ull;
-  printf("rows' hash %016llx\n", (unsigned long long)fnv);
+  print_rows_hash(emb);
   if (eng.profile) print_profile(eng);
   eng.profile = false;
   const char* lm = getenv("ARC_VIS_LM");
   if (lm || g_compare) {
     Tokenizer tok(eng.gguf());
     eng.reset();
+    g_prompt_t0 = std::chrono::steady_clock::now();
     eng.rope_shift = 0;
     // (Qwen4: its template's system turn always comes first; reasoning off, as the closed <think> below)
     const std::string sys = eng.hp.qwen4 ? "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n" : "";
@@ -378,6 +424,7 @@ static int inkling_main(Engine& eng, const char* mmproj, const ImageRGB& im, con
   vis.plan(im.w, im.h, W, H, gw, gh);
   printf("image %dx%d -> %dx%d, %d x %d = %d tokens, GPU encoder %.1f ms\n", im.w, im.h, W, H, gw, gh, n_tok,
          vis.encode_ms);
+  print_rows_hash(rows);
   if (eng.profile) print_profile(eng);
   write_g4v(image, rows, n_tok, vis.n_out, W == im.w && H == im.h ? im : img::resize_bicubic(im, W, H));
   const char* lm = getenv("ARC_VIS_LM");
@@ -408,6 +455,7 @@ static int inkling_main(Engine& eng, const char* mmproj, const ImageRGB& im, con
     }
   }
   eng.reset();
+  g_prompt_t0 = std::chrono::steady_clock::now();
   std::vector<float> l;
   if (in_text) {
     eng.set_media(ids.data(), ids.size(), &media, nullptr);
