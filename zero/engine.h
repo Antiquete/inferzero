@@ -2156,6 +2156,14 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   int aq_max_k() const {
     return std::max({hp.n_embd, 2 * hp.n_embd, std::max(hp.n_ff, mtp_g_ff_), hp.ssm_d_inner, std::max(hp.n_head, mtp_g_nh_) * hp.head_dim, hp.hce(), hp.n_ff_exp_pad, hp.n_ff_shexp});
   }
+  // (ARC_ZE_UNORDERED=1 launch groups, #135: a dense product of T rows is one GEMV launch, plan_dense's Gemv or GemvMt
+  //  route: one token, or 2-8 rows with the one-pass activations. With two passes at 2-8 rows matmul runs a second
+  //  launch that adds into the first's output, an order a group would drop. One token takes both passes in one launch,
+  //  -DQ2F. Not the output head, its softcap or ARC_OUTCH: the callers' own tests)
+  bool one_gemv(int T) const { return T == 1 || (T <= 8 && !(q2mm_ && !q2_off_)); }
+  // (and a weight such a group may hold: not one in host memory, whose GEMV runs in row pieces so that no launch reads
+  //  over PCIe for long (#99), nor one with ARC_OUTCH's column, whose add reads the product's output)
+  static bool group_w(const GpuWeight& w) { return !w.host && !w.outch; }
   void matmul(const char* name, const GpuWeight& w, int Mp, cl_mem C, int ldc, int c_off, int acc, bool act32,
               const std::source_location plan_loc = std::source_location::current()) {
     const PlanScope plan_scope(this, &w, plan_loc);  // (ARC_GEMM_PLAN=1: this weight's type and memory, and its caller)

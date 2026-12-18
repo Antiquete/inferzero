@@ -14,6 +14,23 @@
     // (Inkling 2, I1.7 step 4: ink_layer has quantized the MoE input into aq_ / asc_ and computed the f32 router into
     //  ink_rl_ (stride NE); no shared expert; the combine goes into ink_mo_. engine_inkling.h)
     const bool ink = hp.inkling;
+    // (ARC_ZE_UNORDERED=1, #135: the router and the shared expert's gate / up in one launch group, zrt::LaunchGroup:
+    //  each reads rows finished before the group (hco_ for the precise mode's f32 router, aq_ for the GEMVs) and writes
+    //  its own buffer, or its own columns of big_ (gate and up, rows 2 * Fs apart). One token: the f32 router with the
+    //  stacked router / gate / up GEMV (rgu), or the router, gate and up GEMVs apart; 2-8 rows (the MTP verify): the
+    //  three apart. Each a single GEMV launch (one_gemv) of a weight a group may hold (group_w: not in host memory, no
+    //  ARC_OUTCH column); not DeepSeek-V4.1 or a split's empty shared-expert shards; one GPU only (grouping()); without
+    //  ARC_ZE_UNORDERED nothing changes. Opened before the f32 router, else after the router's input norm below, which
+    //  writes aq_. Ended after gate / up)
+    const bool rt_stack = T == 1 && L.rgu.raw;
+    const bool rt_grp = T <= 8 && T == cur_T_ && !ink && !g4 && !hp.ds41 && Fs > 0 && one_gemv(T) &&
+                        (rt_stack ? L.router_bf16 && group_w(L.rgu)
+                                  : group_w(L.gate_sh) && group_w(L.up_sh) && (L.router_bf16 || group_w(L.router)));
+    std::optional<zrt::LaunchGroup> lg_rt;
+    auto rt_open = [&] {
+      if (rt_grp && !lg_rt) lg_rt.emplace(std::initializer_list<cl_mem>{hco_, aq_, asc_, absum_, tabs_});
+    };
+    if (L.router_bf16) rt_open();
     if (ink) {
     } else if (g4) {  // (the router in f32: its input normed into gmoe_, free until the experts' sum)
       {
@@ -52,6 +69,7 @@
     } else if (!hp.hc && !hp.ds41) {  // (DeepSeek-V4.1: ds_collapse wrote the input, f32 in hco_ and int8 in aq_)
       rmsnorm_quant(x_, 0, L.post_norm, E, Mp, T, 1);
     }
+    rt_open();  // (the router's group, above: after its input norm)
     // router + shared expert gate/up (prompt chunks fuse silu(gate) * up into the up GEMM); one token: one GEMV
     // over the stacked rows when the layer has them (router logits at rgu_out_[0], gate / up in rgu_gu_)
     // (two passes: no fused epilogue; DeepSeek-V4.1: none either, its SwiGLU is clamped in swiglu_quant)
@@ -75,6 +93,7 @@
       linear("gemm_gate_sh", L.gate_sh, Mp, big_, 2 * Fs, 0, 0, true);
       linear("gemm_up_sh", L.up_sh, Mp, big_, 2 * Fs, Fs, 0, true);
     }
+    lg_rt.reset();  // (the router's group, above)
     if (gc_rl_) gc_route_set(rl, T, ldl);  // (tools/gemm_check.cpp: routings of its own, zero/gemm_check.h; null otherwise)
     // (ARC_XPREDICT: the next layer's router on this layer's input, engine_stream.h xpredict_*. The queue is in
     //  order, so the routing read below waits for it wherever it sits before that read: ~25 us a layer on the laptop)
@@ -452,6 +471,7 @@
       }
     });
     if (xgpu) quant_h();
+    std::optional<zrt::LaunchGroup> lg_dn;  // (the two downs' group, below)
     // shared expert down: its quantized input replaces the FFN input in aq_ (the expert GEMM above has read it)
     if (!g4 && !ink && Fs > 0) {  // (Inkling: no shared expert; empty shared-expert shards skip the whole path)
       int a32 = 1, gelu = 0;
@@ -459,6 +479,16 @@
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
       if (wide_rows(T)) run_rows_wide("swiglu_quant", k_swiglu_, Fs, T);
       else run("swiglu_quant", k_swiglu_, 2, gws, lws);
+      // (ARC_ZE_UNORDERED=1, #135: the shared expert's down (aq_ -> msh_) and the routed experts' down (mh_ / mhq_
+      //  -> my_) in one launch group: both inputs are written above (swiglu_quant, moe_quant), and the down routes
+      //  taken here launch one kernel (ExpertSmall, ExpertTile; moe_rg / moe_gemm stay out). Up to 8 rows: a prompt
+      //  chunk's down may rotate big_ for H8 (h8_swi_ok). The shared down a single GEMV launch (one_gemv: with the
+      //  two-pass activations at 2-8 rows its second pass adds into msh_ after the first, an order the group would
+      //  drop; ARC_ZE_GROUP_CHECK found it on Qwen4's MTP verify). Ended after moe_down)
+      const bool dn_one = ex.dn == gemm::Route::ExpertSmall ? xgpu : ex.dn == gemm::Route::ExpertTile;
+      if (T <= 8 && T == cur_T_ && dn_one && one_gemv(T) && group_w(L.down_sh))
+        lg_dn.emplace(std::initializer_list<cl_mem>{aq_, asc_, absum_, mh_, mhq_, mhsc_, msum_, swt_, tiles, mtiles_,
+                                                    tabs_, xtab_l});
       linear("gemm_down_sh", L.down_sh, Mp, msh_, E, 0, 0, true);
     }
     experts("moe_down", ep, ex.dn, [&] {
@@ -472,6 +502,7 @@
         mm_expert_tile_dn(L, ex, defs);
       }
     });
+    lg_dn.reset();
     // (ARC_XCPU_Q2=0: one pass on the CPU; the CPU's slots copied into my_ ahead of moe_combine)
     if (!xmiss.empty()) experts("moe_cpu", gemm::Route::ExpertCpu, [&] { xcpu_run(L, xmiss, Mp, q2f && xcpu_q2()); });
     if (tp_moe()) {

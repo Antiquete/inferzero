@@ -739,23 +739,49 @@ inline std::vector<WhySnap> why_snap() {
 // their own lists from other threads) every launch keeps its barrier. Measured on Inkling 2 Mini's one-token
 // attention inputs: A770 45.91 -> 47.35 tok/s, Pro B60 55.40 -> 57.36 (ARC_BATCH=0 both sides; #125)
 //
-// ARC_ZE_GROUP_CHECK=1, a test mode (with or without ARC_ZE_UNORDERED): a group refuses a launch whose buffer
-// arguments, other than the group's declared inputs, include one that an earlier launch of the group had; and the
-// declared inputs are read at the group's start and end and must not change. Either stops the run with the kernels'
-// names. Only a wrong group can fail it; slow (a GPU wait and a copy of every input at each group's ends)
+// ARC_ZE_GROUP_CHECK=1, a test mode (with or without ARC_ZE_UNORDERED): each launch of a group is recorded as the
+// byte ranges its buffer arguments touch, by address (a view and its buffer overlap where their bytes do), and a
+// range that overlaps an earlier launch's in the group stops the run unless both only read. A buffer argument is
+// taken as a write of the whole buffer unless the code that set the launch said which bytes it reads or writes,
+// group_note (the GEMVs: the weight read, the output rows written, by offset and row stride): so launches that write
+// disjoint parts of one buffer (gate and up in big_) may share a group, and a launch whose offsets the check cannot see
+// counts as touching all of it. The group's declared inputs are read by its launches: a write into one stops the run,
+// and their bytes are read at the group's start and end and must not change. Each stop names the kernels, the layer
+// and its rows. Only a wrong group can fail it; slow (a GPU wait and a copy of every input at each group's ends)
 inline bool group_check() {
   static const bool c = getenv("ARC_ZE_GROUP_CHECK") && atoi(getenv("ARC_ZE_GROUP_CHECK")) != 0;
   return c;
 }
+struct GroupUse {
+  uint64_t lo, hi;  // (device addresses, [lo, hi))
+  bool write;
+};
 struct GroupCheck {
-  std::vector<ZMem*> in;                             // (the declared inputs)
-  std::vector<std::vector<char>> snap;               // (their bytes at the start)
-  std::vector<std::pair<uint64_t, std::string>> out;  // (the earlier launches' other buffers, by kernel)
+  struct Used {
+    GroupUse u;
+    std::string k;  // (the kernel)
+    int arg;
+  };
+  std::vector<ZMem*> in;                // (the declared inputs)
+  std::vector<std::vector<char>> snap;  // (their bytes at the start)
+  std::vector<Used> used;               // (the earlier launches' ranges)
 };
 inline thread_local int grp_depth = 0;
 inline thread_local bool grp_first = false;
 inline thread_local GroupCheck* grp_chk = nullptr;
 inline bool grouping() { return grp_depth > 0 && devs.size() <= 1; }
+// (group_note's ranges for the next launch, by the argument's address)
+inline thread_local std::vector<std::pair<uint64_t, GroupUse>> grp_notes;
+// For ARC_ZE_GROUP_CHECK: the next launch reads (write false) or writes the bytes [off, off + bytes) of m, and with
+// count > 1 the same at off + stride, off + 2 * stride, ... (rows of a matrix). Nothing outside a checked group
+inline void group_note(cl_mem m, size_t off, size_t bytes, bool write, size_t stride = 0, int count = 1) {
+  if (!grp_chk || !grouping() || !m) return;
+  const uint64_t p = (uint64_t)(uintptr_t)((ZMem*)m)->ptr;
+  for (int i = 0; i < count; ++i) {
+    const uint64_t lo = p + off + (uint64_t)i * stride;
+    grp_notes.push_back({p, {lo, lo + bytes, write}});
+  }
+}
 inline void order_barrier(Dev& d, bool kernel) {
   if (!unordered()) return;
   if (kernel && grouping() && !grp_first) return;
@@ -779,7 +805,7 @@ struct LaunchGroup {
     }
   }
   ~LaunchGroup() {
-    if (checking) group_verify(chk), grp_chk = nullptr;
+    if (checking) group_verify(chk), grp_chk = nullptr, grp_notes.clear();
     --grp_depth;
   }
   LaunchGroup(const LaunchGroup&) = delete;
@@ -1772,7 +1798,8 @@ inline void group_verify(GroupCheck& c) {
     clEnqueueReadBuffer(nullptr, (cl_mem)c.in[i], 1, 0, c.in[i]->size, now.data(), 0, nullptr, nullptr);
     if (memcmp(now.data(), c.snap[i].data(), now.size()) != 0) {
       std::string ks;
-      for (auto& o : c.out) ks += (ks.empty() ? "" : ", ") + o.second;
+      for (auto& o : c.used)
+        if (ks.find(o.k) == std::string::npos) ks += (ks.empty() ? "" : ", ") + o.k;
       LOG_ERR("ARC_ZE_GROUP_CHECK: a launch group's declared input %zu of %zu changed inside the group; "
               "its launches: %s\n",
               i + 1, c.in.size(), ks.c_str());
@@ -1780,36 +1807,57 @@ inline void group_verify(GroupCheck& c) {
     }
   }
 }
-// a launch inside a checked group: its buffer arguments other than the declared inputs must be new to the group
+// a launch inside a checked group: the byte ranges of its buffer arguments (group_note's where the caller gave them,
+// else the whole buffer as written) must not overlap an earlier launch's in the group unless both read, nor write
+// into a declared input
 inline void group_launch(const ZKernel* k) {
   GroupCheck& c = *grp_chk;
+  auto in_input = [&](uint64_t lo, uint64_t hi) {
+    for (ZMem* m : c.in) {
+      const uint64_t a = (uint64_t)(uintptr_t)m->ptr;
+      if (lo < a + m->size && a < hi) return true;
+    }
+    return false;
+  };
+  auto where = [&](int arg) {
+    return " (argument " + std::to_string(arg) + "; layer " + std::to_string(note_layer) + ", " +
+           std::to_string(note_T) + " rows)";
+  };
+  std::vector<GroupCheck::Used> mine;
   for (size_t i = 0; i < k->args.size(); ++i) {
     const ZKernel::Arg& a = k->args[i];
     if (!a.set || a.sz != sizeof(void*)) continue;
     uint64_t p = 0;
     memcpy(&p, a.v, sizeof p);
     if (!p) continue;
-    bool input = false;
-    for (ZMem* m : c.in) input |= (uint64_t)(uintptr_t)m->ptr == p;
+    bool noted = false;
+    for (auto& n : grp_notes)
+      if (n.first == p) mine.push_back({n.second, k->name, (int)i}), noted = true;
+    if (noted) continue;
+    bool input = false;  // (an argument at a declared input's start or inside it: a read)
+    for (ZMem* m : c.in) {
+      const uint64_t b = (uint64_t)(uintptr_t)m->ptr;
+      input |= p >= b && p < b + m->size;
+    }
     if (input) continue;
-    for (auto& o : c.out)
-      if (o.first == p) {
-        size_t bytes = 0;  // (the buffer's size, to name it)
-        for (ZMem* m : D().mems)
-          if ((uint64_t)(uintptr_t)m->ptr == p) bytes = m->size;
-        throw std::runtime_error("ARC_ZE_GROUP_CHECK: " + k->name + " (argument " + std::to_string(i) + ") and " +
-                                 o.second + ", in one launch group, both take a buffer that is not one of the group's "
-                                 "declared inputs (" + std::to_string(bytes) + " bytes)");
-      }
+    size_t bytes = 1;  // (the largest buffer at this address: a view at a buffer's start is smaller than it)
+    for (ZMem* m : D().mems)
+      if ((uint64_t)(uintptr_t)m->ptr == p) bytes = std::max(bytes, m->size);
+    mine.push_back({{p, p + bytes, true}, k->name, (int)i});
   }
-  for (const ZKernel::Arg& a : k->args) {
-    if (!a.set || a.sz != sizeof(void*)) continue;
-    uint64_t p = 0;
-    memcpy(&p, a.v, sizeof p);
-    bool input = !p;
-    for (ZMem* m : c.in) input |= (uint64_t)(uintptr_t)m->ptr == p;
-    if (!input) c.out.push_back({p, k->name});
+  grp_notes.clear();
+  for (const GroupCheck::Used& u : mine) {
+    if (u.u.write && in_input(u.u.lo, u.u.hi))
+      throw std::runtime_error("ARC_ZE_GROUP_CHECK: " + k->name + " writes into one of its launch group's declared "
+                               "inputs" + where(u.arg));
+    for (const GroupCheck::Used& o : c.used)
+      if (u.u.lo < o.u.hi && o.u.lo < u.u.hi && (u.u.write || o.u.write))
+        throw std::runtime_error("ARC_ZE_GROUP_CHECK: " + k->name + " and " + o.k + ", in one launch group, touch the "
+                                 "same bytes and one of them writes them (" + std::to_string(u.u.hi - u.u.lo) +
+                                 " and " + std::to_string(o.u.hi - o.u.lo) + " bytes at offset " +
+                                 std::to_string(u.u.lo > o.u.lo ? u.u.lo - o.u.lo : 0) + ")" + where(u.arg));
   }
+  c.used.insert(c.used.end(), mine.begin(), mine.end());
 }
 }  // namespace zrt
 inline cl_int clEnqueueWriteBuffer(cl_command_queue, cl_mem b, cl_bool, size_t off, size_t n, const void* host, cl_uint,

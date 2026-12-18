@@ -10,6 +10,31 @@
     static const bool on = getenv("ARC_GDN_SPEC_FUSE") && atoi(getenv("ARC_GDN_SPEC_FUSE")) != 0;
     return on;
   }
+  // (ARC_ZE_UNORDERED=1 launch groups, #135: the products of one layer input, normed and quantized before them, run
+  //  side by side in a zrt::LaunchGroup when each is a single GEMV launch (one_gemv: one token, or 2-8 rows with the
+  //  one-pass activations) of a weight a group may hold (group_w: not in host memory, no ARC_OUTCH column), and each
+  //  writes its own buffer or its own columns of one (big_). One sequence (not a batched pass), one GPU (grouping();
+  //  not a split's shards, the second PR); without ARC_ZE_UNORDERED nothing changes. The declared inputs: the quantized
+  //  rows, their table, and hco_, the f32 products' input on Flash Next / Qwen4)
+  bool dense_group_ok(int T, std::initializer_list<const GpuWeight*> ws) const {
+    if (T > 8 || T != cur_T_ || !batch_.empty() || tp_on() || !one_gemv(T)) return false;
+    for (const GpuWeight* w : ws)
+      if (!group_w(*w)) return false;
+    return true;
+  }
+  void dense_group(std::optional<zrt::LaunchGroup>& lg) {
+    lg.emplace(std::initializer_list<cl_mem>{aq_, asc_, absum_, tabs_, hco_});
+  }
+  // (ARC_ZE_GROUP_CHECK's H8 case, a test: ARC_ZE_GROUP_H8_TEST=1 with the check on groups a prompt chunk's q / k / v,
+  //  whose H8 GEMMs rotate their input lazily at the first of them (h8_act; ARC_H8_NORM=0, else the norm rotates it
+  //  before), so the check must stop the run: an H8Share's rotation has to finish before a group starts
+  //  (tests/test_group_check.sh). No group without the check)
+  static bool group_h8_test() {
+    static const bool on =
+        zrt::group_check() && getenv("ARC_ZE_GROUP_H8_TEST") && atoi(getenv("ARC_ZE_GROUP_H8_TEST")) != 0;
+    return on;
+  }
+  bool qsa_ix_ready_ = false;  // (the QSA indexer's rows made with q / k / v, in their launch group: qsa_prepare)
   void gdn_ab_input(Layer& L, int Mp, int act32, cl_mem out = nullptr) {
     if (!L.ab_f32) return gdn_ab(L, Mp, act32, out);
     // (the f32 strategy's gemv_bf16 at any rows, zero/gemm/strategies/f32.h; f32 rows: fn_ab32)
@@ -63,6 +88,8 @@
     };
     if (cur_T_ == 1 && L.qz.raw) {
       if (!hp.hc) rmsnorm_quant(x_, 0, L.attn_norm, E, Mp, T, a_in);
+      std::optional<zrt::LaunchGroup> lg;  // (#135: the stacked qkvz and the ab gates, dense_group_ok)
+      if (!L.qz_ab && dense_group_ok(T, {&L.qz, &L.ab})) dense_group(lg);
       qkv_gemv("gemm_qkvz", L.qz, qz_out_, 0);
       bigc = qz_out_;
       zc = qz_z_;
@@ -70,14 +97,17 @@
       else gdn_ab_input(L, Mp, a_in);
     } else {
       bool npu = false;
+      std::optional<zrt::LaunchGroup> lg;  // (#135: qkv, z and the ab gates, dense_group_ok; after the norm)
       {
         H8Share sh(this);  // (one rotation of the input for both, engine_h8.h; with ARC_H8_NORM made by the norm)
         if (!hp.hc) rmsnorm_h8(x_, 0, L.attn_norm, E, Mp, T, a_in, L.qkv);
         npu = npu_qkv_start(L, T, Mp);  // (ARC_NPU=1: the NPU's share of attn_qkv, zero/npu/engine_npu.h)
+        if (!npu && dense_group_ok(T, {&L.qkv, &L.z, &L.ab})) dense_group(lg);
         if (!npu) qkv_gemv("gemm_qkv", L.qkv, bigc, C);
         linear("gemm_z", L.z, Mp, zc, Di, 0, false, a_in);
       }
       gdn_ab_input(L, Mp, a_in, gbc);
+      lg.reset();
       if (npu) npu_qkv_finish(L, Mp);
     }
     // (ARC_GDN_SPEC_FUSE=1: the gates fused in a verification pass too — gdn_recur makes them from the raw ab rows
@@ -213,7 +243,8 @@
   bool qsa_prepare(Layer& L, int T, int Mp, int a_in) {
     if (hp.qsa_off) return false;  // (Flash Next with full attention: dense, see engine_setup.h)
     const int ldx = (1 + hp.qsa_heads) * hp.qsa_dim;
-    linear("qsa_ix", L.ix, Mp, qsa_ixo_, ldx, 0, 0, a_in);
+    if (!qsa_ix_ready_) linear("qsa_ix", L.ix, Mp, qsa_ixo_, ldx, 0, 0, a_in);
+    qsa_ix_ready_ = false;
     if (spec_) CL_CHECK(clEnqueueCopyBuffer(cl_.queue, qsa_ixo_, L.ixsv, 0, 0, (size_t)T * ldx * 4, 0, nullptr, nullptr));
     return qsa_seq(L, 0, T, pos, rope_shift, use_rpos_);
   }
@@ -443,6 +474,8 @@
     } else {
       H8Share sh(this);  // (one rotation of the input for the three, engine_h8.h; with ARC_H8_NORM made by the norm)
       rmsnorm_h8(x_, 0, L.attn_norm, E, Mp, T, a_in, L.wq);
+      std::optional<zrt::LaunchGroup> lg;  // (#135: q, k and v, their columns of big_'s rows, dense_group_ok)
+      if (dense_group_ok(T, {&L.wq, &L.wk, &L.wv})) dense_group(lg);
       linear("gemm_q", L.wq, Mp, big_, ldq, 0, false, a_in);
       linear("gemm_k", L.wk, Mp, big_, ldq, nh * hd, false, a_in);
       linear("gemm_v", L.wv, Mp, big_, ldq, (nh + nkv) * hd, false, a_in);
@@ -749,9 +782,18 @@
     } else {
       H8Share sh(this);  // (one rotation of the input for the three, engine_h8.h; with ARC_H8_NORM made by the norm)
       if (!hp.hc) rmsnorm_h8(x_, 0, L.attn_norm, E, Mp, T, a_in, L.wq);
+      // (#135: q, k and v, their columns of big_'s rows, in one launch group (dense_group_ok), and with them Flash Next
+      //  / Qwen4's QSA indexer, which reads the same rows: made here, qsa_prepare then skips it. The indexer moves only
+      //  with ARC_ZE_UNORDERED=1, so the launch order without it is as before)
+      std::optional<zrt::LaunchGroup> lg;
+      if (dense_group_ok(T, {&L.wq, &L.wk, &L.wv}) || (T > 8 && group_h8_test())) dense_group(lg);
       linear("gemm_q", L.wq, Mp, big_, ldq, 0, false, a_in);
       linear("gemm_k", L.wk, Mp, big_, ldq, nh * hd * 2, false, a_in);
       linear("gemm_v", L.wv, Mp, big_, ldq, nh * hd * 2 + nkv * hd, false, a_in);
+      if (lg && T <= 8 && zrt::unordered() && batch_.empty() && L.qr > 0 && !hp.qsa_off && group_w(L.ix)) {
+        linear("qsa_ix", L.ix, Mp, qsa_ixo_, (1 + hp.qsa_heads) * hp.qsa_dim, 0, 0, a_in);
+        qsa_ix_ready_ = true;
+      }
     }
     if (!batch_.empty()) {  // a batched pass: each sequence's rows with its slot's caches and position (T <= 8)
       // (attn_prep computes its own angles here, ARC_ROPE_TAB or not: the table holds one run of positions)
@@ -895,6 +937,8 @@
     } else if (linear_gu(L.gate, L.up, Mp, big_, 2 * F, a_in, false)) {  // (one token, ARC_GEMV_GU=1: both in one launch, the same rows)
     } else {
       H8Share sh(this);
+      std::optional<zrt::LaunchGroup> lg;  // (#135: gate and up, their columns of big_'s rows, dense_group_ok)
+      if (dense_group_ok(T, {&L.gate, &L.up})) dense_group(lg);
       linear("gemm_gate", L.gate, Mp, big_, 2 * F, 0, 0, a_in);
       linear("gemm_up", L.up, Mp, big_, 2 * F, F, 0, a_in);
     }

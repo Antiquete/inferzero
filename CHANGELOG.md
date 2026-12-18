@@ -28,6 +28,17 @@
   `--tensor-split` shares) works and says how many more hand-offs a token it costs. Under `ARC_TP_SIM` on 2 / 3 / 4
   GPUs: the same logits bit for bit as one GPU, and `serverz` gives one GPU's answer word for word. Every other
   model's layer split: unchanged bit for bit. Not yet: pictures on a split; its speed needs several cards.
+- **`ARC_ZE_UNORDERED=1` (off by default) now has launch groups for Qwen3.5 / 3.6 / 3.8, Qwen4 and Flash Next**
+  (catduckgnaf, #135): the products that read one layer input run side by side, the same output bit for bit. Up to 8
+  rows (a token, or an MTP verification pass): attention's q / k / v (and Qwen4's and Flash Next's QSA indexer),
+  DeltaNet's qkv(z) / z / gates, the dense FFN's gate / up, and in a MoE layer the router with the shared expert's
+  gate / up and the two down projections. On one Pro B50 the gain is small: +1.3 % on a Qwen3.5 9B (Ornith 1.5),
+  +1.5 % on a 35B-A3B with MTP, Qwen4 flat (its two-pass activations keep the 2-8 row groups out); with MTP Qwen4 is
+  1.6 % slower with the switch, groups or not. Split models are unchanged.
+- **`ARC_ZE_GROUP_CHECK=1` checks byte ranges:** two launches of a group may write different parts of one buffer (gate
+  and up in their columns); a launch the check cannot see into counts as touching all of its buffers. It found a real
+  missed order in the first version of these groups (Qwen4's two-pass shared expert at 2-8 rows). New test:
+  `tests/test_group_check.sh`, which also forces an H8 rotation into a group and expects the check to stop it.
 
 ## 2026-12-18: released as 2026.12.18.06
 
