@@ -214,10 +214,6 @@
       throw std::runtime_error("inkling2: invalid loop core");
     if (opt.mtp || !opt.dflash.empty())
       throw std::runtime_error("Inkling 2: the MTP / DFlash2 drafters are not supported (--slots: one slot, engine.h)");
-    // (the tensor split, 2026-12-18: its experts streamed (tp_setup), DSpark not yet on a split)
-    if ((opt.tp_size > 1 || opt.pp_size > 1) && !opt.dspark.empty())
-      throw std::runtime_error("Inkling 2: DSpark drafting on several GPUs is not supported yet (run without "
-                               "--dspark)");
     for (const GgufTensor& t : f_.tensors)
       if (t.name.size() > 12 && t.name.compare(t.name.size() - 12, 12, ".input_scale") == 0)
         throw std::runtime_error("Inkling 2: activation scales (" + t.name + ") are not supported");
@@ -722,7 +718,7 @@
     const size_t cb = ink_conv_bytes(), fb = (size_t)hp.n_embd * 4;
     if (s.conv.empty()) s.conv = {buf(cb), buf(fb)};
     CL_CHECK(clEnqueueCopyBuffer(cl_.queue, ink_conv_arena_, s.conv[0], 0, 0, cb, 0, nullptr, nullptr));
-    if (dsp_) CL_CHECK(clEnqueueCopyBuffer(cl_.queue, dsp_feat_, s.conv[1], 0, 0, fb, 0, nullptr, nullptr));
+    if (dsp_feat_) CL_CHECK(clEnqueueCopyBuffer(cl_.queue, dsp_feat_, s.conv[1], 0, 0, fb, 0, nullptr, nullptr));
     s.pos = pos;
     s.ink_dcn = dsp_cn_;
     s.ring.clear();
@@ -740,7 +736,7 @@
     }
     const size_t cb = ink_conv_bytes(), fb = (size_t)hp.n_embd * 4;
     CL_CHECK(clEnqueueCopyBuffer(cl_.queue, s.conv[0], ink_conv_arena_, 0, 0, cb, 0, nullptr, nullptr));
-    if (dsp_) CL_CHECK(clEnqueueCopyBuffer(cl_.queue, s.conv[1], dsp_feat_, 0, 0, fb, 0, nullptr, nullptr));
+    if (dsp_feat_) CL_CHECK(clEnqueueCopyBuffer(cl_.queue, s.conv[1], dsp_feat_, 0, 0, fb, 0, nullptr, nullptr));
     pos = s.pos;
     dsp_cn_ = s.ink_dcn;
     last_drafts_.clear();
@@ -750,7 +746,7 @@
   void ink_snapshot_host() {
     hsnap_ = HostSnap();
     hsnap_.S = {read_buf(ink_conv_arena_, ink_conv_bytes())};
-    if (dsp_) hsnap_.S.push_back(read_buf(dsp_feat_, (size_t)hp.n_embd * 4));
+    if (dsp_feat_) hsnap_.S.push_back(read_buf(dsp_feat_, (size_t)hp.n_embd * 4));
     hsnap_.ring.clear();
     if (!ink_ring_intact(pos)) return;  // (no window to copy: no host snapshot)
     ink_ring_read(pos, hsnap_.ring);
@@ -758,11 +754,11 @@
     hsnap_.pos = pos;
   }
   bool ink_restore_host() {
-    if (hsnap_.S.size() != (dsp_ ? 2u : 1u) || !ink_ring_write(hsnap_.pos, hsnap_.ring)) return false;
+    if (hsnap_.S.size() != (dsp_feat_ ? 2u : 1u) || !ink_ring_write(hsnap_.pos, hsnap_.ring)) return false;
     written_hi_ = hsnap_.pos;
     swa_lo_ = ink_ring_lo(hsnap_.pos);  // (as ink_restore)
     CL_CHECK(clEnqueueWriteBuffer(cl_.queue, ink_conv_arena_, CL_TRUE, 0, hsnap_.S[0].size(), hsnap_.S[0].data(), 0, nullptr, nullptr));
-    if (dsp_)
+    if (dsp_feat_)
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dsp_feat_, CL_TRUE, 0, hsnap_.S[1].size(), hsnap_.S[1].data(), 0, nullptr, nullptr));
     pos = hsnap_.pos;
     dsp_cn_ = hsnap_.ink_dcn;
@@ -1597,9 +1593,9 @@
  private:
   bool ink_holds(int il) const { return il >= pp_lo() && il < pp_hi(); }
   struct InkCut {
-    int nb = 0, nbank = 0;
+    int nb = 0, nbank = 0, ntap = 0;  // (ntap: DSpark's taps already taken, its first ntap, for the last stage)
     bool prelude = false, bank = false;
-    int parts() const { return 1 + nb + (prelude ? 1 : 0) + (bank ? 1 + nbank : 0); }
+    int parts() const { return 1 + nb + (prelude ? 1 : 0) + (bank ? 1 + nbank : 0) + ntap; }
   };
   // what is live before visit v (v = the visit count: after the last), by ink_forward's copies form
   InkCut ink_cut_at(int v) const {
@@ -1619,6 +1615,7 @@
     c.prelude = loop && v > k.start && v <= k.start + (k.passes - 1) * L;
     c.bank = loop && v > k.start + L && v < ve && (v - k.start) % L != 0;
     c.nbank = c.bank ? cb - 1 : 0;
+    for (int t : dsp_taps_) c.ntap += t < v;  // (ascending: the stream as visit t starts, engine_dspark.h)
     return c;
   }
   // the hand-off's parts before visit v, in a row's order: (buffer, the byte offset of its row 0)
@@ -1629,6 +1626,7 @@
     if (c.bank) p.push_back({ink_bank_out_, 0});
     for (int b = 0; b < c.nb; ++b) p.push_back({ink_blocks_, (size_t)b * blockB});
     for (int b = 0; b < c.nbank; ++b) p.push_back({ink_bank_, (size_t)b * blockB});
+    for (int j = 0; j < c.ntap; ++j) p.push_back({dsp_tapsub_[j], 0});
     return p;
   }
   // rows [t0, t0 + T) of the call's hand-off before visit v: from pp_in_ into the buffers (load) or out to pp_out_

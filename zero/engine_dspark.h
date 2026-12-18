@@ -22,6 +22,8 @@
 // Verification is an 8-row chunk of ink_forward; Inkling's short-conv states (4 per visit) are kept as they were and
 // their inputs saved, then ink_conv_commit moves them on by the accepted rows only.
 // Drafter weights: as the file has them (Q8_0), the head's small matrices f32: no KL rule applies to drafts.
+// On several GPUs (2026-12-18): which GPU holds which part, dsp_block_here; a layer split's last stage drafts as one
+// GPU (the taps come with the stream's hand-off), a tensor split's shards draft together (zero/mgpu/engine_tp_draft.h).
 
  public:
   bool dsp_on() const { return dsp_; }
@@ -67,6 +69,7 @@
   // (the chain on the GPU: F = lm_head hidden_out [V][R] f16, fb = lm_head b_h [V], markov_w1 [V][R] f16; the top-K
   //  candidates and values of the rows, the drafts' ids)
   cl_mem dsp_Fh_ = nullptr, dsp_fb_ = nullptr, dsp_w1g_ = nullptr, dsp_cidx_ = nullptr, dsp_cval_ = nullptr, dsp_ids_ = nullptr;
+  cl_mem dsp_score_ = nullptr;  // (a tensor split: a row's candidates scored on this GPU, dsp_draft_split)
   std::vector<float> dsp_lg_, dsp_hrow_host_, dsp_u_host_, dsp_w1_host_;
   std::vector<int> dsp_idx_;
   // (the second layout, 2026-11-24, #45/#96: unsloth's re-export through llama.cpp's convert (conversion/inkling2.py of
@@ -94,6 +97,15 @@
     const InkHp& k = ink_;
     return k.start + (k.start < k.end ? k.passes * (k.end - k.start) : 0) + (hp.n_layer - k.end);
   }
+  // Its parts on a split (2026-12-18, docs/multi-gpu.md "DSpark on a split"). The block, its context caches and the
+  // anchor where the stream ends whole: GPU 0 of a tensor split, a layer split's last stage. The taps where their
+  // visits run: a tensor split's GPU 0 (the stream is whole on every shard), every stage of a layer split (an earlier
+  // one hands its taps on with the stream). The head's pass, the candidates and the Markov chain on every GPU with
+  // head rows: each shard of a tensor split over its vocabulary share. The verification's conv saves on every GPU.
+  bool dsp_block_here() const { return opt.tp_rank == 0 && pp_last(); }
+  bool dsp_taps_here() const { return opt.tp_rank == 0; }
+  bool dsp_head_here() const { return pp_last(); }
+  int dsp_vs() const { return opt.tp_size > 1 ? (int)tpv_.first : 0; }  // (this GPU's first vocabulary row)
 
   void load_dspark(const std::string& path) {
     dsp_f_ = std::make_unique<GgufFile>(path);
@@ -133,6 +145,7 @@
       throw std::runtime_error("DSpark: " + path + " does not match this model (its width, vocabulary, taps over " +
                                std::to_string(dsp_nvis_) + " layer visits, or a shape)");
     for (int64_t t : *tl) dsp_taps_.push_back((int)t);
+    if (!dsp_head_here()) return dsp_load_split_check();  // (a layer split's earlier stage: its taps, the conv saves)
     {  // (the fuse rows softmaxed once, as ollama does at load)
       std::vector<float> f(fz.nelements());
       dequant_row(fz.type, fz.data, (int)f.size(), f.data());
@@ -155,12 +168,22 @@
     dsp_hout_b_ = f32_from(d, "dspark_hidden_out.bias");
     dsp_w1_ = &w1;
     dsp_head_t_ = f_.find("output.weight") ? &f_.get("output.weight") : &f_.get("token_embd.weight");
-    dsp_load_layers(path, nl, *pat, "dflare_norm.weight");
-    has_mtp = dsp_ = true;
+    if (dsp_block_here()) dsp_load_layers(path, nl, *pat, "dflare_norm.weight");
+    dsp_load_split_check();
     clFinish(cl_.queue);
     dsp_log_loaded(path, nl, "");
   }
+  // (on every GPU: the drafter on, and a tensor split's limits)
+  void dsp_load_split_check() {
+    has_mtp = dsp_ = true;
+    // (a tensor split runs the GPU chain's form over the shards' candidates: the exact chain, ARC_DSP_TOPK=0, and lists
+    //  over 64 read every logit of a row, one GPU's form only)
+    if (opt.tp_size > 1 && (dsp_topk() < 1 || dsp_topk() > 64))
+      throw std::runtime_error("Inkling 2: DSpark on a tensor split takes ARC_DSP_TOPK 1-64 (0 and larger lists run on "
+                               "one GPU or the layer split)");
+  }
   void dsp_log_loaded(const std::string& path, int nl, const char* layout) {
+    if (!dsp_block_here()) return;  // (a split: said once, by the GPU holding the block)
     LOG_INF("DSpark drafter%s: %d layers, block %d, Markov rank %d, taps %s of %d visits, %d drafts a step, top-%d "
             "candidates (%s)\n", layout, nl, dsp_B_, dsp_R_,
             [&] { std::string s; for (int t : dsp_taps_) s += (s.empty() ? "" : ",") + std::to_string(t); return s; }().c_str(),
@@ -225,6 +248,7 @@
       throw std::runtime_error("DSpark: " + path + " does not match this model (its width, vocabulary, taps over " +
                                std::to_string(dsp_nvis_) + " layer visits, or a shape)");
     for (int64_t t : *tl) dsp_taps_.push_back((int)t);
+    if (!dsp_head_here()) return dsp_load_split_check();  // (as the first layout)
     // (the mixes as the file has them: softmaxed at export; the last one the Markov head's feature row)
     for (int il = 0; il < nl; ++il) dsp_fuse_.push_back(f32_from(d, "blk." + std::to_string(il) + ".ctx_mix.weight"));
     dsp_fuse_.push_back(f32_from(d, "markov_ctx_mix.weight"));
@@ -239,8 +263,8 @@
     dsp_w2b_host_.assign((size_t)Vd, 0.0f);
     if (w2b) dequant_row(w2b->type, w2b->data, Vd, dsp_w2b_host_.data());
     dsp_head_t_ = f_.find("output.weight") ? &f_.get("output.weight") : &f_.get("token_embd.weight");
-    dsp_load_layers(path, nl, *pat, "ctx_norm.weight");
-    has_mtp = dsp_ = true;
+    if (dsp_block_here()) dsp_load_layers(path, nl, *pat, "ctx_norm.weight");
+    dsp_load_split_check();
     clFinish(cl_.queue);
     dsp_log_loaded(path, nl, " (ctx_mix layout)");
   }
@@ -275,12 +299,17 @@
     }
   }
 
-  // the chunk's and the block's buffers, the drafter's caches, the conv inputs' save arena (alloc_inkling)
+  // the chunk's and the block's buffers, the drafter's caches, the conv inputs' save arena (alloc_inkling; on a split
+  // each GPU its parts, dsp_block_here)
   void dsp_alloc() {
     const int E = hp.n_embd, D = hp.head_dim, QW = dsp_H_ * D, KG = dsp_HKV_ * D, B = dsp_B_, nt = (int)dsp_taps_.size();
     const size_t tapB = (size_t)max_chunk * E * 4;
-    dsp_tap_ = buf(tapB * nt);
-    for (int t = 0; t < nt; ++t) dsp_tapsub_.push_back(ink_sub(dsp_tap_, t * tapB, tapB));
+    if (dsp_taps_here()) {
+      dsp_tap_ = buf(tapB * nt);
+      for (int t = 0; t < nt; ++t) dsp_tapsub_.push_back(ink_sub(dsp_tap_, t * tapB, tapB));
+    }
+    dsp_alloc_saves();
+    if (!dsp_head_here()) return;  // (a layer split's earlier stage: the taps and the saves only)
     dsp_x_ = buf((size_t)B * E * 4);
     dsp_xn_ = buf((size_t)B * E * 4);
     dsp_q_ = buf((size_t)B * QW * 4);
@@ -309,7 +338,17 @@
       L.kc = buf((size_t)L.cap * KG * 2);
       L.vc = buf((size_t)L.cap * KG * 2);
     }
-    // (the save arena: per slot and conv, B rows of its channels; the table for ink_conv_commit, in floats)
+    dsp_lg_.resize((size_t)(B - 1) * n_logits());
+    dsp_logits_ = buf((size_t)8 * n_logits() * 4);  // (7 rows of the block's head; 8 for the fold's passes)
+    dsp_hrow_host_.resize(E);
+    dsp_u_host_.resize(E);
+    dsp_w1_host_.resize(dsp_R_);
+    dsp_idx_.resize(std::max(1, dsp_topk()));
+    if (dsp_topk() > 0 && dsp_topk() <= 64 && !opt.dry) dsp_fold();
+  }
+  // the save arena: per slot and conv, B rows of its channels; the table for ink_conv_commit, in floats
+  void dsp_alloc_saves() {
+    const int E = hp.n_embd, D = hp.head_dim, B = dsp_B_;
     const InkHp& k = ink_;
     const int tkg = hp.n_head_kv * D, ch[4] = {tkg, tkg, E, E};  // (the target's conv channels: K, V, attn out, ffn out)
     std::vector<int> tab;
@@ -330,13 +369,6 @@
         inks_[s].save[c] = ink_sub(dsp_save_arena_, soff[(size_t)s * 4 + c], (size_t)B * ch[c] * 4);
     dsp_ntab_ = (int)tab.size() / 3;
     dsp_tab_ = buf(tab.size() * 4, tab.data());
-    dsp_lg_.resize((size_t)(B - 1) * n_logits());
-    dsp_logits_ = buf((size_t)8 * n_logits() * 4);  // (7 rows of the block's head; 8 for the fold's passes)
-    dsp_hrow_host_.resize(E);
-    dsp_u_host_.resize(E);
-    dsp_w1_host_.resize(dsp_R_);
-    dsp_idx_.resize(std::max(1, dsp_topk()));
-    if (dsp_topk() > 0 && dsp_topk() <= 64 && !opt.dry) dsp_fold();
   }
   // (the chain on the GPU, 2026-11-24) F = lm_head hidden_out, a row of R per token (f16), as ollama folds it at load,
   // through the head itself: hidden_out's R columns as 8 "token" rows a pass (R / 8 head passes, the head's softcap left
@@ -344,31 +376,38 @@
   // is R multiply-adds. ~2 V R bytes + 2 V R bytes (Inkling: ~206 MB, with --dspark only)
   void dsp_fold() {
     const int E = hp.n_embd, R = dsp_R_, V = n_logits(), saved = cur_T_;
+    // (a tensor split: F and fb of this GPU's vocabulary rows, V = n_logits() of them from dsp_vs() on: the fold below
+    //  through its share of the head, the second layout's rows of the file; markov_w1's rows read from the mapped file
+    //  as the chain needs them, dsp_draft_split)
+    const bool tp = opt.tp_size > 1;
     dsp_Fh_ = buf((size_t)V * R * 2);
     dsp_fb_ = buf((size_t)V * 4);
-    dsp_w1g_ = buf((size_t)V * R * 2);
+    if (!tp) dsp_w1g_ = buf((size_t)V * R * 2);
     dsp_cidx_ = buf((size_t)8 * 64 * 4);
     dsp_cval_ = buf((size_t)8 * 64 * 4);
     dsp_ids_ = buf(8 * 4);
+    if (tp) dsp_score_ = buf((size_t)64 * 4);
     if (dsp_v2_) {
       // (the second layout: F and fb are the file's markov_w2 and its bias, folded at export in fp64; rows past its
       //  vocabulary zero, never a candidate: dsp_topk picks among the tokenizer's ink_.nv)
       fill(dsp_Fh_, (size_t)V * R * 2);
       fill(dsp_fb_, (size_t)V * 4);
-      const int Vd = (int)dsp_w2_->dims[1];
+      const int Vd = (int)dsp_w2_->dims[1], vs = dsp_vs(), nr = std::clamp(Vd - vs, 0, V);
       const size_t rb = dsp_w2_->nbytes / (size_t)Vd;
       std::vector<float> f((size_t)R);
       std::vector<uint16_t> h((size_t)4096 * R);
-      for (int c0 = 0; c0 < Vd; c0 += 4096) {
-        const int n = std::min(4096, Vd - c0);
+      for (int c0 = 0; c0 < nr; c0 += 4096) {
+        const int n = std::min(4096, nr - c0);
         for (int c = 0; c < n; ++c) {
-          dequant_row(dsp_w2_->type, dsp_w2_->data + (size_t)(c0 + c) * rb, R, f.data());
+          dequant_row(dsp_w2_->type, dsp_w2_->data + (size_t)(vs + c0 + c) * rb, R, f.data());
           for (int r = 0; r < R; ++r) h[(size_t)c * R + r] = f32_to_fp16(f[r]);
         }
         CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dsp_Fh_, CL_TRUE, (size_t)c0 * R * 2, (size_t)n * R * 2, h.data(), 0, nullptr, nullptr));
       }
-      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dsp_fb_, CL_TRUE, 0, (size_t)Vd * 4, dsp_w2b_host_.data(), 0, nullptr, nullptr));
-      dsp_w1_f16();
+      if (nr > 0)
+        CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dsp_fb_, CL_TRUE, 0, (size_t)nr * 4, dsp_w2b_host_.data() + vs, 0,
+                                      nullptr, nullptr));
+      if (!tp) dsp_w1_f16();
       clFinish(cl_.queue);
       return;
     }
@@ -398,7 +437,7 @@
     linear("dsp_fold_bias", head, 16, dsp_fb_, V, 0, 0, true);
     cur_T_ = saved;
     free_buf(rows);
-    dsp_w1_f16();
+    if (!tp) dsp_w1_f16();
     clFinish(cl_.queue);
   }
   // markov_w1 to f16, in row blocks (its rows: the first layout's hp.n_vocab, the second's the tokenizer's)
@@ -424,6 +463,7 @@
   cl_mem dsp_save(const InkSlot& S, int c) const { return dsp_ && spec_ ? S.save[c] : nullptr; }
   // the stream as visit v starts, a tap's rows
   void dsp_tap(int v, int T) {
+    if (!dsp_taps_here()) return;  // (a tensor split's GPU 1..: GPU 0 holds the taps)
     for (size_t j = 0; j < dsp_taps_.size(); ++j)
       if (dsp_taps_[j] == v)
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, ink_cur_, dsp_tapsub_[j], 0, 0, (size_t)T * hp.n_embd * 4, 0, nullptr, nullptr));
@@ -431,6 +471,7 @@
   // after ink_forward: the last tap, the head's input (output_norm of x_); outside verification the chunk's rows join
   // the drafter's context (verification commits its accepted rows in dsp_verify_done)
   void dsp_after_forward(int T) {
+    if (!dsp_block_here()) return;  // (a tensor split's GPU 1..: no taps, no context)
     if (dsp_taps_.back() == dsp_nvis_) ink_rmsnorm(x_, hp.n_embd, out_norm_, dsp_tapsub_.back(), T);
     if (!spec_) dsp_commit(0, T, pos);
   }
@@ -474,11 +515,9 @@
     });
   }
 
-  // one draft step: the block, the base logits of its 7 mask rows, then the Markov chain (greedy)
-  std::vector<int> dsp_draft(int tok, int max_drafts) {
-    const int E = hp.n_embd, D = hp.head_dim, B = dsp_B_, QW = dsp_H_ * D, KG = dsp_HKV_ * D, F = dsp_F_, R = dsp_R_;
-    const int saved = cur_T_, nl = n_logits(), nv = ink_.nv, nd = B - 1;
-    max_drafts = std::clamp(max_drafts, 1, std::min(nd, std::max(1, ctx - pos - 1)));
+  // the block over the anchor `tok` and the masks: its output rows, output_norm'ed, into dsp_h_
+  void dsp_block(int tok) {
+    const int E = hp.n_embd, D = hp.head_dim, B = dsp_B_, QW = dsp_H_ * D, KG = dsp_HKV_ * D, F = dsp_F_;
     float eps = dsp_eps_, base = dsp_base_;
     {  // the anchor as the target embeds it (one row from the mapped file), then the masks
       const size_t rb = tok_embd_->nbytes / hp.n_vocab;
@@ -531,6 +570,14 @@
       ink_add(dsp_x_, dsp_t_, dsp_x_, B * E);
     }
     ink_rmsnorm(dsp_x_, E, dsp_onorm_, dsp_h_, B);
+  }
+  // one draft step: the block, the base logits of its 7 mask rows, then the Markov chain (greedy)
+  std::vector<int> dsp_draft(int tok, int max_drafts) {
+    const int E = hp.n_embd, B = dsp_B_, R = dsp_R_;
+    const int saved = cur_T_, nl = n_logits(), nv = ink_.nv, nd = B - 1;
+    max_drafts = std::clamp(max_drafts, 1, std::min(nd, std::max(1, ctx - pos - 1)));
+    if (opt.tp_size > 1) return dsp_draft_split(tok, max_drafts);  // (zero/mgpu/engine_tp_draft.h)
+    dsp_block(tok);
     // the 7 mask rows' base logits, one head pass (capped by the head's epilogue: un-capped on the host)
     cur_T_ = nd;
     quant_rows(dsp_hmask_, E, 16, nd, 1);
@@ -744,16 +791,28 @@
     std::vector<int> toks{tok};
     toks.insert(toks.end(), drafts.begin(), drafts.end());
     last_drafts_ = drafts;
-    embed(toks.data(), T, 16);
+    // (a layer split, as forward: a segment after the first reads the hand-off, one before the last saves its own and
+    //  leaves the position where it was; a tensor split's GPU its share of the head's rows)
+    if (!pp_end()) pp_out_->assign((size_t)T * pp_w_out(), 0.0f);
+    struct SegPos { Engine& e; int p0; ~SegPos() { if (!e.pp_seg_final_) e.pos = p0; } } seg_pos{*this, pos};
+    if (pp_emb()) embed(toks.data(), T, 16);
+    else pp_load(0, T, 16, x_);
     spec_ = true;
     struct Off { bool& s; ~Off() { s = false; } } off{spec_};
     for (auto& L : layers_) run_layer(L, T, 16);
     spec_ = false;
     pos += T;
+    if (!pp_end()) {
+      pp_save(0, T, x_);
+      if (pos > written_hi_) written_hi_ = pos;
+      collect_profile();
+      static const std::vector<float> none;
+      return none;
+    }
     head_rows(0, T, out_norm_, nullptr);
     if (!skip_logits_read())  // (engine_compact.h)
-      CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_TRUE, 0, (size_t)hp.n_vocab * T * 4, spec_logits_host_.data(), 0,
-                                   nullptr, nullptr));
+      CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_TRUE, 0, (size_t)n_logits() * T * 4, spec_logits_host_.data(),
+                                   0, nullptr, nullptr));
     if (pos > written_hi_) written_hi_ = pos;
     collect_profile();
     return host_rows(spec_logits_host_);
@@ -781,7 +840,7 @@
     }
     if (check) dsp_check_commit(rows);
     pos -= nd - accepted;
-    dsp_commit(0, rows, pos - rows);
+    if (dsp_block_here()) dsp_commit(0, rows, pos - rows);  // (a split: the GPU holding the drafter's context)
     ++dsp_steps_;
     dsp_drafted_ += nd;
     dsp_accepted_ += accepted;

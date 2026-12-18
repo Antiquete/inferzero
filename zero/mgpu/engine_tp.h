@@ -62,6 +62,10 @@ struct TpComm {
   std::vector<double> mtp_den;
   std::vector<float> mtp_row;
   int mtp_ctl = 0;
+  // (Inkling 2's DSpark draft step, Engine::dsp_draft_split: a part a shard, dsp_part floats, for GPU 0's rows to every
+  //  shard and every shard's candidates and scores to all; with --dspark only)
+  std::vector<float> dsp_x;
+  size_t dsp_part = 0;
   bool mtp_on = false;  // (GPU 0 loaded the MTP layer: set once after the load; false = copy drafting only)
   std::atomic<int> arrived{0}, gen{0};
   // GPU-side sums (ARC_TP_DEVSYNC=1, 2026-11-18; direct sums of a generated token, tp_reduce_at): no host wait and no
@@ -873,6 +877,26 @@ inline void Engine::mtp_row_exchange(bool publish) {
   if (!publish) memcpy(mtp_row_scratch_.data(), c.mtp_row.data(), (size_t)hp.n_embd * 4);
   c.barrier(r);  // (GPU 0 writes the next row only after every shard copied this one)
 }
+// (DSpark's split draft step) GPU 0's n floats in v to every shard's v, through TpComm's host memory
+inline void Engine::tp_bcast0(float* v, int n) {
+  TpComm& c = *tp_;
+  const int r = opt.tp_rank;
+  if ((size_t)n > c.dsp_part) throw std::logic_error("tp_bcast0: more floats than a part");
+  if (r == 0) memcpy(c.dsp_x.data(), v, (size_t)n * 4);
+  c.barrier(r);
+  if (r != 0) memcpy(v, c.dsp_x.data(), (size_t)n * 4);
+  c.barrier(r);  // (GPU 0 writes again only after every shard read)
+}
+// (DSpark's split draft step) every shard's n floats to all: all[k * n ..] shard k's
+inline void Engine::tp_allgather(const float* mine, int n, float* all) {
+  TpComm& c = *tp_;
+  const int r = opt.tp_rank;
+  if ((size_t)n > c.dsp_part) throw std::logic_error("tp_allgather: more floats than a part");
+  memcpy(c.dsp_x.data() + (size_t)r * c.dsp_part, mine, (size_t)n * 4);
+  c.barrier(r);
+  for (int k = 0; k < c.n; ++k) memcpy(all + (size_t)k * n, c.dsp_x.data() + (size_t)k * c.dsp_part, (size_t)n * 4);
+  c.barrier(r);
+}
 // Called right after mtp_global_argmax (c.mtp_max[r] is this slice's max). Every shard publishes its slice's sum of
 // exponentials; GPU 0 combines them into the chosen token's global probability and publishes stop (1) or continue (0).
 inline bool Engine::mtp_stop_agree(float local_max, double local_den) {
@@ -1298,10 +1322,15 @@ class TpEngine {
                                  std::to_string(shards_[r]->max_chunk) + ", ctx " + std::to_string(shards_[r]->ctx) +
                                  "): give --budget, --chunk and --ctx");
     for (int r = 1; r < n; ++r) comm_.vocab_start[r] = comm_.vocab_start[r - 1] + shards_[r - 1]->n_logits();
-    comm_.mtp_on = e0.mtp_placed();
+    comm_.mtp_on = e0.mtp_placed() || e0.dsp_on();
     for (int r = 0; r < n; ++r) shards_[r]->mtp_split_on_ = comm_.mtp_on;
     comm_.mtp_row.assign((size_t)e0.hp.n_embd, 0.0f);
     if (o.mtp) zlog::eprintf("inferzero: MTP drafting on the split: %s\n", comm_.mtp_on ? "on (the MTP layer is on GPU 0)" : "off (copy drafting only)");
+    if (e0.dsp_on()) {  // (8 rows of n_embd from GPU 0, or up to 7 rows x 64 candidates' ids and values a shard)
+      comm_.dsp_part = std::max((size_t)8 * e0.hp.n_embd, (size_t)2 * 7 * 64);
+      comm_.dsp_x.assign((size_t)n * comm_.dsp_part, 0.0f);
+      zlog::eprintf("inferzero: DSpark drafting on the split: the block on GPU 0, the candidates on every GPU\n");
+    }
     comm_.slot_floats = (size_t)e0.max_chunk * e0.hp.n_embd;
     zrt::oom_throws = true;
     try {

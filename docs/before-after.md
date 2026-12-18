@@ -81,6 +81,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18 (later), Inkling 2's DSpark on several GPUs** (`zero/engine_dspark.h` dsp_block_here and the split
+  verification, `zero/engine_inkling.h` the taps in the layer split's hand-off, `zero/mgpu/engine_tp_draft.h`
+  dsp_draft_split, `ops_inkling.cl` dsp_score). Before: `--dspark` refused with `--gpus`. After, the laptop's Core
+  Ultra 5 125H under `ARC_TP_SIM=1` (correctness only, not speed), Inkling-2-Mini-UD-IQ4_XS with
+  dspark-Inkling-2-Mini-Q8_0, the golden prompt (1,052 tokens in chunks of 512) and 64 generated tokens:
+  - one GPU: 102 drafts, 29 accepted (28.4 %), the plain text; its logits and drafts as before bit for bit.
+  - by layers, `--gpus 2`, `3`, `4` and `--gpus 2 --tensor-split 1,1`: one GPU's text, its drafts one by one, 102
+    drafts and 29 accepted, the verification rows' logits bit for bit.
+  - by tensors, `--gpus 2` / `3` / `4`: the split's own plain text word for word (the tensor split's logits are not
+    one GPU's bit for bit, so its text may leave one GPU's: here from the first token on 2 and 4 GPUs, the fourth on
+    3); 108 / 108 / 105 drafts, 27 / 27 / 28 accepted. Where the text is one GPU's (3 GPUs, positions 1,052 and
+    1,054), the drafts are one GPU's.
+  - plain decoding by tensors on 2 GPUs: unchanged bit for bit. Speed: needs several cards (#131).
+
 - **2026-12-18 (later), Inkling 2 on several GPUs by layers** (`--split layer`; `zero/mgpu/engine_pp.h` the
   segments' schedule, `zero/engine_inkling.h` the hand-off). Before: `--split layer` refused for Inkling. After, the
   laptop's Core Ultra 5 125H under `ARC_TP_SIM=1` (correctness only, not speed), Inkling-2-Mini-UD-IQ4_XS, the golden

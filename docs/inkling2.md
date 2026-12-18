@@ -623,7 +623,8 @@ with all experts cached it is the resident path, with smaller Q8_0 records for t
   the RAM tier stays the default.
 - **Multi-GPU:** Inkling splits by tensors and by layers since 2026-12-18
   ([multi-gpu.md](multi-gpu.md#inkling-2-inkling2-2026-12-18-the-tensor-split),
-  [by layers](multi-gpu.md#inkling-2-by-layers-2026-12-18)). The 2 x A770 and B60 rows need it: whole cache slots
+  [by layers](multi-gpu.md#inkling-2-by-layers-2026-12-18)), with DSpark on both
+  ([DSpark on a split](multi-gpu.md#dspark-on-a-split-2026-12-18)). The 2 x A770 and B60 rows need it: whole cache slots
   move with their physical layer's experts, and the loop's three passes over layers 6-17 stay on the card that holds
   them.
 
@@ -752,7 +753,7 @@ the engine follows that file's structure closely, NOTICE gets an ollama credit.
    `scripts\dspark.ps1` for `zero-server` and the window, `find_dspark` in `zero-launcher.sh`): next to the model,
    any snapshot of its Hugging Face repository, or a drafter for the same model in another repository.
 
-**On a split model** (Inkling splits by tensors since 2026-12-18; DSpark is refused there until this is built):
+**On a split model** (the plan; built on 2026-12-18 on both splits, [multi-gpu.md](multi-gpu.md#dspark-on-a-split-2026-12-18)):
 - The drafter is small (0.36 GB) and runs on the stage that holds the head, the last one: it needs `lm_head`, and the
   embedding is on the host.
 - Taps from visits on earlier stages travel with the stage's activations: 4 x 2304 floats a row, copied to the last

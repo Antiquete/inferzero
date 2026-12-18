@@ -943,7 +943,7 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
   const uint64_t b0 = read_bytes();
   const auto [w0, n0] = syncs();
   const auto t1 = std::chrono::steady_clock::now();
-  if (eo.mtp && tp.mtp_drafting() && bench_pp <= 0) {
+  if ((eo.mtp || !eo.dspark.empty()) && tp.mtp_drafting() && bench_pp <= 0) {  // (MTP, or Inkling 2's DSpark)
     // Speculative decoding with GPU 0's MTP block, verified by one pass of every shard.
     std::vector<int> hist(prompt.begin(), prompt.end());
     const int nd = std::max(1, tp.shard(0).opt.mtp_drafts);  // (--mtp-drafts, or the count GPU 0 chose for the model)

@@ -1618,6 +1618,21 @@ __kernel void dsp_select(__global const int* idx, __global const float* val, int
   if (k == 0) ids[row] = best;
   for (int r = k; r < R; r += 64) w1row[r] = vload_half((size_t)best * R + r, w1);
 }
+// a tensor split's row `row` (Engine::dsp_draft_split): each of the K candidates' corrected logit as dsp_select scores
+// it, on the GPU holding its vocabulary row (idx: that row here, -1 another GPU's: -INFINITY); the host picks the best
+__kernel void dsp_score(__global const int* idx, __global const float* val, int row, int K, __global const half* F,
+                        int R, __global const float* fb, __global const float* lat, __global float* score) {
+  const int k = get_global_id(0);
+  if (k >= K) return;
+  const int c = idx[(size_t)row * K + k];
+  float v = -INFINITY;
+  if (c >= 0) {
+    float s = val[(size_t)row * K + k] + fb[c];
+    for (int r = 0; r < R; ++r) s += vload_half((size_t)c * R + r, F) * lat[r];
+    v = s;
+  }
+  score[k] = v;
+}
 
 // u = u + b (+ h where has_h): the correction's vector, hidden_out lat + its bias (+ the row's own h: the exact chain)
 __kernel void dsp_addb(__global float* u, __global const float* b, __global const float* h, int has_h, int E) {
