@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- **The release comes in two downloads: the package and the kit.** The package (Windows ~8 MB, Linux ~7 MB, half
-  of today's) has everything to run the server, the launcher, Pi, speech and meetings. The kit
+## 2026-12-18: released as 2026.12.18.04
+
+- **The release comes in two downloads: the package and the kit.** The package (Windows ~9 MB, Linux ~8 MB, half
+  of the single package before) has everything to run the server, the launcher, Pi, speech and meetings. The kit
   (`inferzero-<version>-kit-win64.zip`, `-kit-linux-x64.tar.gz`) holds the testers' tools (`pp_kit`, `vision_testz`,
   `order_probe`, `task_gen`, `task_run` and the others), `bench/`, `tests/` and the sources: unpack it over the
   package's folder to measure a card for us or to build. The package now also holds `docs/` (the help of `serverz`,
