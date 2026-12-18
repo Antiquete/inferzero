@@ -69,6 +69,16 @@
   // ARC_HC_DOWN_WAVE=1 / 0, else the kind's (gemm::GpuDefaults::hc_down_wave): one token's hc_down1
   // without its last work-group a slice, whose 16 rows (Qwen4: 4 inject rows and 12 of padding) go to the other groups
   // (-DHC_TAIL, bit for bit): 2,048 sub-groups instead of 2,176, a B70's 2,048 hardware threads. Needs 16 other groups
+  // ARC_HC_UP_RT=0 / 1 / 2, -1 or unset: the kind's (gemm::GpuDefaults::hc_up_rt, 0 on every kind until measured;
+  // 2026-12-18): the 2-8 rows of a verification pass's hc_up1 in one token's forms. 1: every stream's dots before the
+  // reductions (-DHC_UPN), 2: that and the shape as build constants (-DHC_SHAPE). Both were left to one token because
+  // they spilled on the laptop's driver with rows (60 scratch messages at 8 rows with HC_UPN; 1,056-4,224 bytes a
+  // thread with HC_SHAPE); a spill decides nothing by itself (docs/spills.md), the time does. The same sums in the same
+  // order: bit for bit. A 4-row pass's hc_up1 on the laptop read 30 GB/s against one token's 47
+  int hc_up_rt(int T) const {
+    static const int env = getenv("ARC_HC_UP_RT") ? std::clamp(atoi(getenv("ARC_HC_UP_RT")), -1, 2) : -1;
+    return T > 1 && T <= 8 ? (env >= 0 ? env : gemm_defaults().hc_up_rt) : 0;
+  }
   bool hc_tail_ok(int T, int N) const {
     static const int env = getenv("ARC_HC_DOWN_WAVE") ? (atoi(getenv("ARC_HC_DOWN_WAVE")) != 0 ? 1 : 0) : -1;
     return (env >= 0 ? env == 1 : gemm_defaults().hc_down_wave) && T == 1 && hc_flat_on() && N % 16 == 0 && N >= 272;
@@ -133,10 +143,13 @@
       //  26.24); the verification passes keep the other form, the same sums. On by default since 2026-12-07 with
       //  ARC_HC_RINV (faster on the laptop's Xe-LPG, a B580 and a B390, see hc_combine); =0 off)
       static const bool upn_env = !getenv("ARC_HC_UPN") || atoi(getenv("ARC_HC_UPN")) != 0;
-      const std::string upn = upn_env && HC <= 8 && T == 1 ? " -DHC_UPN=" + std::to_string(HC) : std::string();
+      const int urt = hc_up_rt(T);  // (ARC_HC_UP_RT: the rows' forms, above)
+      const std::string upn =
+          upn_env && HC <= 8 && (T == 1 || urt >= 1) ? " -DHC_UPN=" + std::to_string(HC) : std::string();
       // (hc_up1 with the shape for one row only: built so for 3-8 rows it spilled on the laptop's driver, 1,056-4,224
       //  bytes a thread, F32 and Q8S alike; hc_down1 did not at any row count)
-      cl_kernel k2 = kernel("ops", rt + hc_weight_defs(up) + upn + (T == 1 ? shp : std::string()) + cmbd, "hc_up1");
+      cl_kernel k2 =
+          kernel("ops", rt + hc_weight_defs(up) + upn + (T == 1 || urt == 2 ? shp : std::string()) + cmbd, "hc_up1");
       set_args(k2, 0, x_, rr, normw, hc_rinv_, hc_xn_, n, hc_lo_, lr, kp, e, hc, up.raw, hco_);
       if (cmb) set_args(k2, 13, hc_cw_);  // (the streams' combine weights, hc_down1 wrote them)
       size_t g2 = (size_t)256 * ((E + 15) / 16), l2 = 256;

@@ -81,6 +81,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18 (later), a verification pass's hc_up1 in the single-token forms, opt-in: `ARC_HC_UP_RT`**
+  (`zero/engine_flashnext.h` hc_up_rt, `gemm::GpuDefaults::hc_up_rt` 0 on every kind). Before: the 2-8 rows of a
+  verification pass built hc_up1 without `-DHC_UPN` and `-DHC_SHAPE`, which spilled there on the laptop's driver.
+  After: `=1` adds `-DHC_UPN`, `=2` also `-DHC_SHAPE`. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS
+  fast, `--mtp`, the code prompt, 256 tokens, `--prof-gen`, in the order 0 1 2 0 1 2:
+
+  | `ARC_HC_UP_RT` | hc_up1 in the verification passes, ms a pass |
+  |---|---|
+  | 0 (today's) | 7.89, 8.00 |
+  | 1 | 9.46, 9.76 |
+  | 2 | 9.59, 9.32 |
+
+  The same 256 tokens and 183 of 211 drafts accepted in all six. The rows' forms spilled at 128 registers (128-2,880
+  bytes a thread) and ran rebuilt at 256. Stays off everywhere until a B-series card measures it (64-byte registers).
+
 - **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
   the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:
   tile 3 needed 16-lane XMX; Alchemist ran `ink_attn_pt` (tile 1). After: tile 3 there runs `ink_attn_x8`, the keys
