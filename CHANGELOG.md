@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-18: released as 2026.12.18.07
 
 - **Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist (A770) and the Arc
   140T.** The engine now runs `ink_attn_x8` there: flash attention on f16 DPAS with the keys and values in local
