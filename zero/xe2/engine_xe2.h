@@ -150,7 +150,7 @@
     return !(e && atoi(e) == 0) && cl_.xmx && cl_.sg8 && w8_resident && !p140_res_ && !hp.moe && !hp.gemma && !hp.hc && !hp.qwen3 &&
            h8_row();
   }
-  // ---- ARC_H8_DENSE=1 (2026-12-16, opt-in; QUEUE, Qwen4 and Inkling 2 on the A770 and the B390, A1): the larger dense
+  // ---- ARC_H8_DENSE=1 (2026-12-16; QUEUE, Qwen4 and Inkling 2 on the A770 and the B390, A1): the larger dense
   // products of a Qwen4 / Flash Next fast-mode or an Inkling 2 prompt in H8 on the 8-lane wide tile (gemm_xw8), on
   // Alchemist and the Arc 140T. These models run every prompt GEMM on DP4a there: the start's speed check times
   // gemm_x8, and the preset above leaves them out. Chosen per product, so xmx_ stays as the check left it and the
@@ -162,11 +162,16 @@
   //  models' H8. There these products are on gemm.cl's 16-lane XMX today, 19-22 % of a Pro B60's XMX peak in Inkling
   //  2's prompt (#121). The same sums and rounding as on 8 lanes, so the same KL)
   // ARC_H8_DENSE=2: also on an 8-lane GPU without XMX, the DPAS emulated (tests; with ARC_GEMM_XW_LANES=16 the 16-lane
-  //  tile)
+  //  tile). Unset: the GPU kind's default for Inkling 2 and Qwen4 (KindEntry::h8_dense: the B-series since 2026-12-18,
+  //  its fast mode only, as above; not Flash Next, not measured), else off
   bool h8p_ = false;
-  static int h8p_env() {
-    static const int e = getenv("ARC_H8_DENSE") ? atoi(getenv("ARC_H8_DENSE")) : 0;
+  static int h8p_set() {
+    static const int e = getenv("ARC_H8_DENSE") ? atoi(getenv("ARC_H8_DENSE")) : -1;
     return e;
+  }
+  int h8p_env() const {
+    const int e = h8p_set();
+    return e >= 0 ? e : gemm_defaults().h8_dense && (hp.inkling || hp.qwen4) ? 1 : 0;
   }
   // (what plan_weights asks, before the rest is set up: this model and GPU take the switch, so the dense weights are
   //  planned just in time, without their W8 copies)
@@ -185,7 +190,8 @@
                      : opt.tp_size > 1                      ? "not for a split model"
                      : w8_resident                          ? "not with resident weights (ARC_W8_RESIDENT=1)"
                                                             : nullptr;
-    if (no && !opt.dry && first_for_device("h8p_no")) LOG_INF("inferzero: ARC_H8_DENSE not used: %s\n", no);
+    if (no && h8p_set() > 0 && !opt.dry && first_for_device("h8p_no"))
+      LOG_INF("inferzero: ARC_H8_DENSE not used: %s\n", no);
     return !no;
   }
   // (the attention's and the DeltaNet's projections, roles 0-6; from 1,024 columns and rows of 2,048 values, so the

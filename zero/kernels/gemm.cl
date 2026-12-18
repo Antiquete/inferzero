@@ -202,8 +202,9 @@ inline float gemm_situ(float g, float u) {
 #if defined(MOE_TILES) && HAS_MIN && defined(XMX)
 #error "MOE_TILES with mins: DP4a only"
 #endif
-// (the XMX expert tile with fewer instructions around its DPAS, 2026-12-18, W8 layouts 100 / 101; timed in
-//  bench/pp_kit_moe.h only, no engine path sets them. Each alone or together, the same results bit for bit:
+// (the XMX expert tile with fewer instructions around its DPAS, 2026-12-18, W8 layouts 100 / 101 (and -DTILE_RD64
+//  for the Q8_0 form); timed in bench/pp_kit_moe.h, set by the engine's ARC_MOE_LEAN (zero/gemm/strategies/expert.h
+//  moe_lean_form). Each alone or together, the same results bit for bit:
 //  -DTILE_RD64: a slot's 64 bytes of a chunk in one read instead of two of 32
 //  -DTILE_2D:   8 slots' 64 bytes in one 2D block read (cl_intel_subgroup_2d_block_io): only where the activation rows
 //               lie in slot order (use_map 0); rows past the tile's end are its neighbours', computed and not stored
@@ -211,9 +212,12 @@ inline float gemm_situ(float g, float u) {
 //               101 rounds the one product once either way. 100: the first product has to be exact, |sum x scale| <=
 //               2^24 with |sum| <= 16 * 127 * max |q|: always for scales up to 65, and for every type that takes this
 //               layout but Q2_K, whose requantized values and scales both reach 127)
-#if (defined(TILE_RD64) || defined(TILE_2D) || defined(TILE_FSC)) && \
-    !(defined(MOE_TILES) && defined(XMX) && (QTYPE == 100 || QTYPE == 101))
-#error "TILE_RD64 / TILE_2D / TILE_FSC: the XMX expert tile of layouts 100 / 101"
+#if (defined(TILE_2D) || defined(TILE_FSC)) && !(defined(MOE_TILES) && defined(XMX) && (QTYPE == 100 || QTYPE == 101))
+#error "TILE_2D / TILE_FSC: the XMX expert tile of layouts 100 / 101"
+#endif
+// (-DTILE_RD64 also for the native Q8_0 form (QTYPE 8, Inkling's per-32 experts), whose load is the same; 2026-12-18)
+#if defined(TILE_RD64) && !(defined(MOE_TILES) && defined(XMX) && (QTYPE == 100 || QTYPE == 101 || QTYPE == Q8_0))
+#error "TILE_RD64: the XMX expert tile of layouts 100 / 101 / 8"
 #endif
 
 __attribute__((intel_reqd_sub_group_size(SG)))

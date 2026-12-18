@@ -755,6 +755,8 @@
   // (ARC_MOE_LEAN's tiles: the start check passed them on this GPU, zero/gemm/strategies/expert.h moe_lean_form)
   bool moe_lean_ok_ = false;
   bool moe_lean_situ_ok_ = false;  // (the same for Inkling's up pass, its situ tiles: their own check)
+  bool moe_lean_q8_ok_ = false;    // (the Q8_0 form's (8) lean tile, form a: checked where its XMX tile passed)
+  bool moe_lean_2d_ok_ = false;    // (ARC_MOE_LEAN=2: the down's form c (+ b), 2D block reads: its own check)
   // ARC_MOE_DPASW=1 (2026-11-24, opt-in): the split DPAS (dpasw, a fused EU pair) in the 8-lane expert kernels, gemm_x8's
   // tiles (-DX8_DPASW) and moe_rg's 8-lane form (-DRG_DPASW): a work-group's two sub-groups share the token operand, each
   // reading half. Discrete 8-lane cards only (Alchemist; the big tile's ARC_GEMM_XW_DPASW gained 3.6 % on an A770, #45).
@@ -1043,18 +1045,25 @@
                         "them, XMX for the rest (please report)\n", bad.substr(bad_before_situ.size()).c_str());
         bad = bad_before_situ;
       }
-      // (ARC_MOE_LEAN=1, 16 lanes: the lean tiles, a (-DTILE_RD64) and a + b (with -DTILE_FSC), for both layouts, the
-      //  down's and gate / up's builds, and Inkling's situ. A difference or a build failure keeps today's tile for
-      //  every expert GEMM and XMX for the rest, moe_lean_ok_. b is exact in layout 100 while a 16-value sum times its
-      //  scale stays within 2^24: the check's random values keep 6 standard deviations below that)
-      if (mode == 0) moe_lean_ok_ = moe_lean_situ_ok_ = false;
+      // (ARC_MOE_LEAN (the B-series by default, moe_lean_env), 16 lanes: the lean tiles, a (-DTILE_RD64) and a + b
+      //  (with -DTILE_FSC), for both layouts, the down's and gate / up's builds, and Inkling's situ. A difference or a
+      //  build failure keeps today's tile for every expert GEMM and XMX for the rest, moe_lean_ok_. b is exact in
+      //  layout 100 while a 16-value sum times its scale stays within 2^24: the check's random values keep 6 standard
+      //  deviations below that)
+      if (mode == 0) moe_lean_ok_ = moe_lean_situ_ok_ = moe_lean_q8_ok_ = moe_lean_2d_ok_ = false;
       if (moe_lean_env() && !cl_.sg8 && !xmx_emulated() && mode == 0 && xmx_check_moe() && bad == bad_before_moe) {
         const std::string bad_before_lean = bad;
         bool situ_checked = false;
+        // (the Q8_0 form (8), Inkling's per-32 experts: form a alone, where its XMX tile passed above)
+        const bool q8_checked = moe_q8_xmx_ok_;
+        // (ARC_MOE_LEAN=2: the down's 2D form, c and c + b, its rows in slot order (use_map 0), where the GPU has 2D
+        //  block reads)
+        const bool d2_checked = moe_lean_level() == 2 && cl_.block2d;
         try {
-          for (int q : {100, 101})
+          for (int q : {100, 101, (int)GGML_Q8_0})
             for (int lean : {1, 3})
               for (int acc : {0, 2}) {
+                if (q == (int)GGML_Q8_0 && (lean != 1 || !q8_checked)) continue;
                 auto make = [&](int x) { return moe_gemm_kernel(q, x, false, acc != 0, x ? lean : 0); };
                 check(std::to_string(q) + "/moe/lean" + std::to_string(lean) + (acc ? "/swiglu" : ""), make,
                       [&](cl_kernel k) {
@@ -1065,12 +1074,24 @@
                         run("xmx_check", k, 2, gws, lws);
                       });
               }
+          if (d2_checked)
+            for (int q : {100, 101})
+              for (int lean : {4, 6}) {
+                auto make = [&](int x) { return moe_gemm_kernel(q, x, false, false, x ? lean : 0); };
+                check(std::to_string(q) + "/moe/lean" + std::to_string(lean), make, [&](cl_kernel k) {
+                  int MM = M, NN = N, KK = K, ldc = N, ac = 0, e0 = 0, e1 = 2, um = 0, us = 1;
+                  set_args(k, 0, bq, bh, ba, bs, bb, bc, MM, NN, KK, ldc, ac, bt, bts, e0, e1, bm, um, bw, us);
+                  size_t gws[2] = {(size_t)N, 2}, lws[2] = {32, 2};  // (as the down's cases above)
+                  run("xmx_check", k, 2, gws, lws);
+                });
+              }
           // (Inkling's up pass with situ, where its own tiles passed above: the lean form of the same; its own flag,
           //  so a skipped check keeps today's situ tiles)
           situ_checked = hp.inkling && moe_situ_xmx_ok_ && be;
           if (situ_checked)
-            for (int q : {100, 101})
+            for (int q : {100, 101, (int)GGML_Q8_0})
               for (int lean : {1, 3}) {
+                if (q == (int)GGML_Q8_0 && (lean != 1 || !q8_checked)) continue;
                 auto make = [&](int x) { return moe_gemm_kernel(q, x, true, false, x ? lean : 0); };
                 check(std::to_string(q) + "/moe/situ/lean" + std::to_string(lean), make, [&](cl_kernel k) {
                   int MM = M, NN = N, KK = K, ldc = N, ac = 2, e0 = 0, e1 = 2, um = 1, us = 0;
@@ -1085,11 +1106,13 @@
         }
         moe_lean_ok_ = bad == bad_before_lean;
         moe_lean_situ_ok_ = moe_lean_ok_ && situ_checked;
+        moe_lean_q8_ok_ = moe_lean_ok_ && q8_checked;
+        moe_lean_2d_ok_ = moe_lean_ok_ && d2_checked;
         if (moe_lean_ok_)
-          LOG_INF("inferzero: the lean MoE expert tiles on XMX (ARC_MOE_LEAN=1): the same results as today's bit for "
-                  "bit\n");
+          LOG_INF("inferzero: the lean MoE expert tiles on XMX: the same results as today's bit for bit "
+                  "(ARC_MOE_LEAN=0 off)\n");
         else
-          zlog::eprintf("inferzero: ARC_MOE_LEAN=1: the lean MoE expert tiles DIFFER on XMX (%s ): today's tiles kept "
+          zlog::eprintf("inferzero: ARC_MOE_LEAN: the lean MoE expert tiles DIFFER on XMX (%s ): today's tiles kept "
                         "(please report)\n", bad.substr(bad_before_lean.size()).c_str());
         bad = bad_before_lean;
       }

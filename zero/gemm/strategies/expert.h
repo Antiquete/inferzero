@@ -614,21 +614,24 @@ void mm_expert_tile_dn(const Layer& L, const gemm::ExpertParams& x, const std::s
 }
 
 // ---- the routes' type rules and moe_rg / moe_gemm, moved from zero/engine_moe.h; moe_gemm_kernel from zero/engine_setup.h
-// ARC_MOE_GEMM_Q8=1 (2026-12-18, opt-in until a card measures it): decode + GEMM for experts of these types too, in
+// ARC_MOE_GEMM_Q8=1 (2026-12-18): decode + GEMM for experts of these types too, in
 // the GEMM's native Q8_0 form (QTYPE 8), which decode_w8 writes exactly for them. One layer with such experts kept
 // the whole model off decode + GEMM (moe_gemm_ok asks every layer): a B70's 35B with Q8_0 experts read a prompt at
 // half the speed of a Q6_K file (#122). Not NVFP4 (folded per 32 there) nor the types with mins (Q4_1, Q5_1). Inkling
 // has its own rule (ink_gemm_part_ok), on by default.
 // =1: a layer with Q8_0 gate / up through moe_rg at every chunk size: its rows are int8 already, so the decode pass
 // only copies them (the laptop's 125H, 4 layers of Q8_0 experts, pp4096: decode_w8 409 ms for 135 ms of products;
-// moe_rg 236 in all). =2: decode + GEMM for those too, for XMX cards to compare
-static int moe_gemm_q8() {
-  static const int v = getenv("ARC_MOE_GEMM_Q8") ? atoi(getenv("ARC_MOE_GEMM_Q8")) : 0;
-  return v;
+// moe_rg 236 in all). =2: decode + GEMM for those too, for XMX cards to compare. Unset: the GPU kind's value
+// (KindEntry::moe_gemm_q8: 1 on the B-series since 2026-12-18) for the one-pass models of this MoE layer (Qwen3.5 /
+// 3.6, Qwen4's and Flash Next's fast mode), 0 for the two-pass ones (the precise modes gain nothing: their layers stay
+// on moe_rg), Inkling 2 (its own rule), DeepSeek-V4.1 and Gemma 4 (not measured)
+int moe_gemm_q8() const {
+  static const int v = getenv("ARC_MOE_GEMM_Q8") ? atoi(getenv("ARC_MOE_GEMM_Q8")) : -1;
+  return v >= 0 ? v : !q2_ && !hp.inkling && !hp.ds41 && !hp.gemma ? gemm_defaults().moe_gemm_q8 : 0;
 }
 // (the types: zero/gemm/expert_types.h)
-static bool moe_gemm_part_ok(const Layer& L, int i) { return gemm::moe_gemm_type(L.ex_type[i], moe_gemm_q8()); }
-static bool moe_gemm_layer_ok(const Layer& L) {
+bool moe_gemm_part_ok(const Layer& L, int i) const { return gemm::moe_gemm_type(L.ex_type[i], moe_gemm_q8()); }
+bool moe_gemm_layer_ok(const Layer& L) const {
   return moe_gemm_part_ok(L, 0) && moe_gemm_part_ok(L, 1) && moe_gemm_part_ok(L, 2);
 }
 // ARC_MOE_GEMM_PAD=1 (2026-11-17, opt-in): decode + GEMM for the gate / up of experts whose width is padded (Flash
@@ -708,7 +711,7 @@ std::string moe_per_tile_line() const {
 //  QTYPE 8 (moe_gemm_qtype). ocloc 26.40, gemm.cl -DMOE_TILES -DQTYPE=8 at 256 registers, with and without situ: 0
 //  scratch messages on mtl and bmg-g21; arl-h 4 and dg2-g10 50 without situ (other GPUs: Sunday). Inkling only, so
 //  the other models' decode + GEMM choices are as before)
-static bool ink_gemm_part_ok(const Layer& L, int i) {
+bool ink_gemm_part_ok(const Layer& L, int i) const {
   return moe_gemm_part_ok(L, i) || (is_w8_type(L.ex_type[i]) && w8_variant(L.ex_type[i]) == 4);
 }
 static int moe_gemm_qtype(uint32_t t) { return w8_variant(t) == 4 ? (int)GGML_Q8_0 : 100 + w8_variant(t); }
@@ -933,7 +936,8 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     //  side by side)
     int xnc = 0, xwg = 0;
     const bool xw8 = !ink_up && moe_xw8_shape(gqt, N, xnc, xwg, gxmx);
-    const int lean = xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], gxmx < 0 ? xmx_ : gxmx != 0, ink_up);
+    const bool on_xmx = gxmx < 0 ? xmx_ : gxmx != 0;
+    const int lean = xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
     cl_kernel k = xw8 ? moe_xw8_kernel(gqt, xnc, xwg) : moe_gemm_kernel(gqt, gxmx, ink_up, i < 2, lean);
     // tile work-groups per launch: about the average tile count of a group (more loop over the tiles)
     // (the plan's column groups (ARC_MOE_CG, the kind's entry) where they divide this matrix's rows, else 1; its tile
@@ -997,11 +1001,13 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
 //  zero/gemm/layer.h, the tiles 14 and 100, but for the forms measured faster with the spill,
 //  gemm::moe_tiles_spill_ok; gu: gate / up's kernel. -1 / false: the kind's choice alone)
 // (lean: ARC_MOE_LEAN's tile, its own rule, gemm::moe_lean_grf128, on every GPU kind that runs it (16-lane XMX only,
-//  so no xe2_ test), ARC_MOE_GRF before it; situ: Inkling's up pass)
+//  so no xe2_ test), ARC_MOE_GRF before it; situ: Inkling's up pass. Not the Q8_0 form's (8): its lean tile is form a
+//  alone, which keeps that layout's rule below, 128 on the B-series for Inkling, measured faster there)
 std::string moe_gemm_grf(int qtype = -1, bool xmx16 = false, bool gu = false, bool lean = false,
                          bool situ = false) const {
   static const char* e = getenv("ARC_MOE_GRF");  // (read once)
-  if (lean) return (e ? std::string(e) == "128" : gemm::moe_lean_grf128(gu, situ)) ? std::string() : kGrf256;
+  if (lean && qtype != (int)GGML_Q8_0)
+    return (e ? std::string(e) == "128" : gemm::moe_lean_grf128(gu, situ)) ? std::string() : kGrf256;
   const bool fits = !xmx16 || qtype < 0 || xmx_fits128(qtype, true, true) ||
                     gemm::moe_tiles_spill_ok(gemm_kind(), qtype, gu, hp.inkling);
   const bool grf128 = e ? std::string(e) == "128" : gemm_defaults().moe_grf128 && fits;
@@ -1033,10 +1039,13 @@ cl_kernel moe_xw8_kernel(int qtype, int nc, int wgx) {
 // (8-lane GPUs, Alchemist and the 140T: gemm_x8.cl -DMOE_TILES with ARC_MOE_X8=1, where XMX is on and its tile
 //  checks passed (moe_x8_ok_, xmx_check); ARC_XMX_TRY=2 / 3 its DP4a stand-ins, as gemm_kernel's)
 // (gu: gate / up's kernel, whose register file may differ from the down projection's, moe_gemm_grf)
-// (lean: 0 today's tile, 1 -DTILE_RD64, 3 -DTILE_RD64 -DTILE_FSC; moe_lean_form)
+// (lean: 0 today's tile, 1 -DTILE_RD64, 3 -DTILE_RD64 -DTILE_FSC, 4 -DTILE_2D, 6 -DTILE_2D -DTILE_FSC; moe_lean_form)
 cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = false, int lean = 0) {
-  if (lean && (cl_.sg8 || !(xmx < 0 ? xmx_ : xmx != 0) || (qtype != 100 && qtype != 101) || xmx_emulated()))
-    throw std::logic_error("moe_gemm_kernel: the lean tile asked for outside 16-lane XMX's layouts 100 / 101");
+  if (lean && (cl_.sg8 || !(xmx < 0 ? xmx_ : xmx != 0) || xmx_emulated() ||
+               !((qtype == 100 || qtype == 101) ? lean == 1 || lean == 3 || ((lean == 4 || lean == 6) && cl_.block2d)
+                                                : qtype == (int)GGML_Q8_0 && lean == 1)))
+    throw std::logic_error("moe_gemm_kernel: the lean tile asked for outside 16-lane XMX's layouts 100 / 101 "
+                           "(a, a + b, c, c + b) and 8 (a)");
   // (Q8_16, NVFP4 exact per 16 (QTYPE 9), has no XMX tile form and no XMX check: never on XMX (engine_moe.h asks
   //  for it with xmx 0); asked for there, a bug: stop rather than run an unchecked tile)
   if (qtype == 9 && (xmx < 0 ? xmx_ : xmx != 0))
@@ -1052,26 +1061,39 @@ cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = 
                             "-DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qtype) +
                             ((xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8 ? xmx_defs() : "") +  // (8-lane GPUs: DP4a, gemm_x8 has no tiles)
                             (situ ? ink_situ_defs() : std::string()) + (lean & 1 ? " -DTILE_RD64" : "") +
-                            (lean & 2 ? " -DTILE_FSC" : ""),
+                            (lean & 2 ? " -DTILE_FSC" : "") + (lean & 4 ? " -DTILE_2D" : ""),
                 "gemm");
 }
-// ARC_MOE_LEAN=1 (2026-12-18, opt-in; bench/pp_kit_moe.h's form a + b): the 16-lane XMX expert tile with fewer
+// ARC_MOE_LEAN (2026-12-18; bench/pp_kit_moe.h's form a + b): the 16-lane XMX expert tile with fewer
 // instructions around its DPAS, a slot's 64 bytes in one read (a) and the sum times its weight scale in f32 (b), the
 // same results bit for bit. A B580 (CNBFTSDE, #123, the kit) timed it faster on every matrix: 1.13-1.54x. Not b for
 // experts from Q2_K, whose requantized values and scales can pass f32's exact integers (gemm.cl TILE_FSC): a alone.
-// Real XMX only (the test stand-ins of ARC_XMX_TRY=2 / 3 have no such tile), where the start check passed it
-static bool moe_lean_env() {
-  static const bool on = getenv("ARC_MOE_LEAN") && atoi(getenv("ARC_MOE_LEAN")) != 0;
-  return on;
+// Real XMX only (the test stand-ins of ARC_XMX_TRY=2 / 3 have no such tile), where the start check passed it. =1 on,
+// =0 off, unset the GPU kind's default (KindEntry::moe_lean: the B-series since 2026-12-18). =2 (2026-12-18, opt-in):
+// also the down projection's 8 slots in one 2D block read (form c, -DTILE_2D) with b, where the GPU has 2D block
+// reads; the down's rows lie in slot order already. The B580's kit (#123): down per 32 1.21x, per 16 1.57x at 128
+// registers against a + b's. Its own start check (moe_lean_2d_ok_); not a two-pass model's down (its second pass
+// reads at an offset), not experts from Q2_K for b (c alone)
+int moe_lean_level() const {
+  static const int e = getenv("ARC_MOE_LEAN") ? atoi(getenv("ARC_MOE_LEAN")) : -1;
+  return e >= 0 ? e : gemm_defaults().moe_lean ? 1 : 0;
 }
+bool moe_lean_env() const { return moe_lean_level() > 0; }
 static bool xmx_emulated() {
   static const int t = getenv("ARC_XMX_TRY") ? atoi(getenv("ARC_XMX_TRY")) : 0;
   return t == 2 || t == 3;
 }
 // (situ: Inkling's up pass, whose lean tiles have a check of their own, moe_lean_situ_ok_)
-int moe_lean_form(int qtype, int src_type, bool on_xmx, bool situ = false) const {
+// (the Q8_0 form (8), Inkling's per-32 experts through ARC_INK_MOE_GEMM, 2026-12-18: form a alone, the 64-byte read;
+//  b does not apply, that layout multiplies each 32-value sum by its scale in f32 already. Where its XMX tile passed
+//  the start check (moe_q8_xmx_ok_) and its lean form too (moe_lean_q8_ok_). Not timed alone: the owners' Inkling
+//  prompts with ARC_MOE_LEAN=0 and unset decide)
+// (down: the down projection of a one-pass layer, which form c may take, ARC_MOE_LEAN=2)
+int moe_lean_form(int qtype, int src_type, bool on_xmx, bool situ = false, bool down = false) const {
   if (!moe_lean_env() || !(situ ? moe_lean_situ_ok_ : moe_lean_ok_) || cl_.sg8 || !on_xmx || xmx_emulated())
     return 0;
+  if (qtype == (int)GGML_Q8_0) return moe_q8_xmx_ok_ && moe_lean_q8_ok_ ? 1 : 0;
   if (qtype != 100 && qtype != 101) return 0;
+  if (down && !situ && moe_lean_level() == 2 && moe_lean_2d_ok_) return src_type == GGML_Q2_K ? 4 : 6;
   return src_type == GGML_Q2_K ? 1 : 3;
 }
