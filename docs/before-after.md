@@ -94,6 +94,13 @@ That property is what every speed change is held to:
     3); 108 / 108 / 105 drafts, 27 / 27 / 28 accepted. Where the text is one GPU's (3 GPUs, positions 1,052 and
     1,054), the drafts are one GPU's.
   - plain decoding by tensors on 2 GPUs: unchanged bit for bit. Speed: needs several cards (#131).
+- **2026-12-18 (later), `ARC_XCPU`: a CPU kernel for Q5_0 experts** (#220; `zero/cpu/cpu_experts.h` dot_q5_0 and its
+  `kern()` entry: the GGUF layout in both forms, 176 bytes a superblock). Before: Unsloth's Flash Next UD-IQ4_XS took
+  `ARC_XCPU` on 15 of its 48 expert layers ("no CPU kernel for Q5_0", MaineTim's B60 log). After: the CPU takes Q5_0
+  rows too; the B60 log named no other missing type, so all 48 layers should take it (to confirm on the owner's run).
+  `tests/test_cpu_kquants.cpp`: Q5_0 and Q5_1 rows of 1-64 blocks (Flash Next's K = 640 included) with d of both
+  signs, against `dequant_row` in double, within 1e-5 of the sum of magnitudes; the GPU raw form the same bit for
+  bit. No laptop file has Q5_0 experts, so no model run here; speed: the owner's A B B A (#220). Nothing else changes.
 
 - **2026-12-18 (later), Inkling 2 on several GPUs by layers** (`--split layer`; `zero/mgpu/engine_pp.h` the
   segments' schedule, `zero/engine_inkling.h` the hand-off). Before: `--split layer` refused for Inkling. After, the

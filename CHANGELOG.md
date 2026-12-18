@@ -9,6 +9,10 @@
   layers on 2 / 3 / 4 GPUs (and a cut inside the loop core) the text, every draft and the acceptance are one GPU's,
   the logits bit for bit; by tensors on 2 / 3 / 4 GPUs the text is the split's plain decoding word for word, and
   where that text is one GPU's the drafts are too. `serverz` likewise. Its speed needs several cards.
+- **`ARC_XCPU` takes Q5_0 experts** (#220): the CPU's share of a token's experts had no kernel for Q5_0, so on
+  Unsloth's Flash Next UD-IQ4_XS (Q5_0 down projections in 33 of its 48 expert layers) it ran on 15 layers only
+  ("off for 33 of 48 layers: no CPU kernel for Q5_0"). Q5_0 has its kernel now, as Q5_1 has. Checked against a
+  reference on random rows, scales of both signs included; on a model it waits for an owner's run.
 - **Inkling 2 on several GPUs, by layers** (`--split layer`, its experts streamed): each GPU holds whole layers, and
   a token's visits (layers 0-5, the loop core 6-17 three times, 18-23) run in segments, each on the GPU that holds
   them, with the stream, the residual blocks and the loop's bank passed between them. The automatic cuts sit at the
