@@ -263,7 +263,7 @@ struct KindEntry {
   //  zero/xe2/engine_xe2.h h8p_mode, ARC_H8_DENSE; H8's rounding, KL-checked. The B-series since 2026-12-18: a Pro
   //  B70, Inkling 2 pp4096 / 16K +3.9 / +3.5 %, Qwen4 fast +5.4 / +5.6 % (#122))
   bool h8_dense = false;
-  // (Qwen4's fast mode with Q8_0 experts through decode + GEMM, expert.h moe_gemm_q8, ARC_MOE_GEMM_Q8's value. The
+  // (one-pass MoE models with Q8_0 experts through moe_rg, expert.h moe_gemm_q8, ARC_MOE_GEMM_Q8's value. The
   //  B-series since 2026-12-18: a Pro B70, Qwen4 Q8_0 fast pp4096 1,644 -> 1,903 tok/s (+15.8 %, #122))
   int moe_gemm_q8 = 0;
 };

@@ -7,7 +7,8 @@
   - `ARC_H8_DENSE` for Inkling 2 (+3.5-3.9 %) and Qwen4's fast mode (+5.4-5.6 %). Fast mode is a little faster and a
     little less exact (KL against f32 0.0148 -> 0.0182, inside its limit); Inkling 2 stays inside 0.015. Qwen4's precise
     mode is unchanged;
-  - `ARC_MOE_GEMM_Q8=1` for Qwen4's fast mode with Q8_0 experts: +15.8 % on a 4K prompt.
+  - `ARC_MOE_GEMM_Q8=1` for files with Q8_0 experts (Qwen3.5 / 3.6, Qwen4's and Flash Next's fast mode): +15.8 % on
+    a Qwen4 4K prompt; such files read prompts at about half the speed of others before.
 
   Each turns off with `=0`. Other GPUs are unchanged.
 - **Inkling 2's experts take the lean tile too** (its 64-byte read, the form that applies to them), and

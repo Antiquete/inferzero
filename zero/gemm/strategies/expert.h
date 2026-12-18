@@ -621,12 +621,13 @@ void mm_expert_tile_dn(const Layer& L, const gemm::ExpertParams& x, const std::s
 // has its own rule (ink_gemm_part_ok), on by default.
 // =1: a layer with Q8_0 gate / up through moe_rg at every chunk size: its rows are int8 already, so the decode pass
 // only copies them (the laptop's 125H, 4 layers of Q8_0 experts, pp4096: decode_w8 409 ms for 135 ms of products;
-// moe_rg 236 in all). =2: decode + GEMM for those too, for XMX cards to compare. Unset: the GPU kind's value for
-// Qwen4's fast mode (KindEntry::moe_gemm_q8: 1 on the B-series since 2026-12-18), 0 for the other models and the
-// precise mode
+// moe_rg 236 in all). =2: decode + GEMM for those too, for XMX cards to compare. Unset: the GPU kind's value
+// (KindEntry::moe_gemm_q8: 1 on the B-series since 2026-12-18) for the one-pass models of this MoE layer (Qwen3.5 /
+// 3.6, Qwen4's and Flash Next's fast mode), 0 for the two-pass ones (the precise modes gain nothing: their layers stay
+// on moe_rg), Inkling 2 (its own rule), DeepSeek-V4.1 and Gemma 4 (not measured)
 int moe_gemm_q8() const {
   static const int v = getenv("ARC_MOE_GEMM_Q8") ? atoi(getenv("ARC_MOE_GEMM_Q8")) : -1;
-  return v >= 0 ? v : hp.qwen4 && !fn_precise() ? gemm_defaults().moe_gemm_q8 : 0;
+  return v >= 0 ? v : !q2_ && !hp.inkling && !hp.ds41 && !hp.gemma ? gemm_defaults().moe_gemm_q8 : 0;
 }
 // (the types: zero/gemm/expert_types.h)
 bool moe_gemm_part_ok(const Layer& L, int i) const { return gemm::moe_gemm_type(L.ex_type[i], moe_gemm_q8()); }

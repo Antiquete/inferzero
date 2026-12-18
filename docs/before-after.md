@@ -82,7 +82,7 @@ That property is what every speed change is held to:
 ## Changes, newest first
 
 - **2026-12-18, three B-series defaults from a Pro B70's runs: the lean expert tile, `ARC_H8_DENSE` for Inkling 2 and
-  Qwen4's fast mode, `ARC_MOE_GEMM_Q8=1` for Qwen4's fast mode** (`zero/gemm/kind_defaults.h` KindEntry::moe_lean /
+  Qwen4's fast mode, `ARC_MOE_GEMM_Q8=1` for one-pass MoE models** (`zero/gemm/kind_defaults.h` KindEntry::moe_lean /
   h8_dense / moe_gemm_q8; each `=0` off). A Pro B70, release 2026.12.18.04, median of 3 runs in the order A B B A
   (WitcherWanderer, #122):
   - The lean tile (`ARC_MOE_LEAN`): Qwen4 UD-IQ4_XS fast pp4096 3,863 -> 4,163 tok/s (+7.7 %). The same bits as the
@@ -95,9 +95,12 @@ That property is what every speed change is held to:
     mode, not Flash Next (not measured).
   - `ARC_MOE_GEMM_Q8=1`: Qwen4 Q8_0 (all 40 expert layers Q8_0) fast pp4096 1,644 -> 1,903 tok/s (+15.8 %), GPU time
     -48 %, moe_gateup 1,293 -> 275 ms (`moe_rg` on XMX instead of the per-tile DP4a kernels); `=2` +13.5 %. The
-    precise mode gains nothing (its two-pass layers stay on `moe_rg`), so the default is the fast mode's only. Not bit
-    for bit against `=0` (another order of sums); against f32 as the per-tile kernels (the 2026-12-18 row below: mean
-    KL 0.00109 -> 0.00107 and 0.00104 -> 0.00100 off -> on, the top token 98-99 % both).
+    precise mode gains nothing (its two-pass layers stay on `moe_rg`). The default covers every one-pass model of
+    this MoE layer: Qwen3.5 / 3.6, Qwen4's and Flash Next's fast mode. A B70 read a Qwen3.6 35B UD-Q6_K (Q8_0
+    experts) at ~2,090 tok/s against 4,301 with a Q6_K file without them (Chief-Parrott, #122): the case this switch
+    was made for. Not Inkling 2 (its own rule), DeepSeek-V4.1 or Gemma 4 (not measured). Not bit for bit against
+    `=0` (another order of sums); against f32 as the per-tile kernels (the 2026-12-18 row below, Qwen3.6 35B files
+    with Q8_0 experts: mean KL 0.00109 -> 0.00107 and 0.00104 -> 0.00100 off -> on, the top token 98-99 % both).
   - The laptop (Xe-LPG, none of the three by default): logits bit for bit against main (`runz --dump-logits`, the
     golden prompt) for Qwen4 fast, precise, fast with `ARC_H8_DENSE=2` and with `ARC_MOE_GEMM_Q8=1`, Inkling 2 Mini
     and the 27B.
