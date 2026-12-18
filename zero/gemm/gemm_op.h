@@ -233,6 +233,10 @@ struct ExpertParams {
   bool rg_imul = false;      // moe_rg -DRG_IMUL (ARC_RG_IMUL)
   int cg = 1;                // moe_gemm: 16-column groups a work-group (ARC_MOE_CG) ...
   int wy = 1;                // ... and tile rows a work-group (ARC_MOE_WY)
+  // moe_gemm's tiles decode their weights themselves, no decode_w8 (gemm.cl -DW8_INLINE, ARC_MOE_W8_INLINE), with
+  // that many sub-groups a work-group (ARC_MOE_W8I_WY), where moe_gemm_w8i_ok takes the matrix
+  bool w8_inline = false;
+  int w8i_wy = 8;
 };
 
 // The planner's pick for one product (design 3.5): the route, the shape class it was chosen for, why, and the route's

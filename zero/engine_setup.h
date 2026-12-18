@@ -610,7 +610,10 @@
       if (ax.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_x.cl");
       attnx_src_ = tile_src() + ax + "\n" + ops_.for_kernel("attn_q8");
     }
+    if (which == "gemmw8i" && gemmw8i_src_.empty())  // (the expert tile that decodes its weights, gemm.cl -DW8_INLINE)
+      gemmw8i_src_ = dec_.for_kernel("decode_w8_sb") + "\n" + gemm_src_;
     const std::string& src = which == "gemm" ? gemm_src_ : which == "decode" ? dec_.for_kernel(name) : which == "moe" ? moe_src_
+                             : which == "gemmw8i" ? gemmw8i_src_
                              : which == "asr" ? asr_src_ : which == "x16" ? x16_src_ : which == "h8" ? h8_src_ : which == "x8" ? x8_src_
                              : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
                              : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_

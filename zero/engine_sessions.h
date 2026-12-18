@@ -477,7 +477,7 @@
   GgufFile f_;
   std::string path_;
   ClRt cl_;
-  std::string gemm_src_, asr_src_;
+  std::string gemm_src_, asr_src_, gemmw8i_src_;  // (gemmw8i: decode.cl in front of gemm.cl, ARC_MOE_W8_INLINE)
   KernelParts ops_, dec_;  // (zero/kernels/ops*.cl, decode*.cl: a kernel built from its part and the ones before it)
   std::map<std::string, cl_kernel> kcache_;
   std::vector<cl_program> progs_;  // released with the engine

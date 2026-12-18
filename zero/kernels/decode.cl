@@ -737,6 +737,19 @@ inline void decode32(const uchar* p, int ib, const uint* grid, const uint* aux, 
 #endif
 // row n, superblock sb of an expert matrix starting at b (its address read once per work-item: XBASE)
 #define XR(b, n, sb) ((b) + ((size_t)(n) * nsb + (sb)) * BBP)
+// The decoding of one row's superblock p (its bytes in private memory) into the W8 layout, written once and opened
+// two ways: as the kernel decode_w8_sb (global memory) or, in gemm.cl's -DW8_INLINE expert tile, as w8_decode_sb
+// (W8_AS __local: its words at wqs, the superblock's first word of lane's column group, its header at hd), so both
+// write the same words and headers. The kernel stays one function with its own addresses (W8_DST, hd): as a call
+// with the addresses offset by the caller, the driver's compiler (32.0.101.9175) built it otherwise (other
+// address arithmetic; Q4_K at SIMD16 instead of 8) and the 27B's launch budget lost the GPU, 2026-12-19, twice.
+#ifndef W8_AS
+#define W8_AS __global
+#endif
+#ifdef W8_INLINE  // (the tile: its stores W8_AS's, local memory there)
+inline void w8_decode_sb(const uchar* p, const uint* grid, const uint* aux, W8_AS uint* wqs, W8_AS uint* hd, int lane) {
+#define W8_DST(ib) (wqs + ((ib) / 2) * 16 * GL + ((ib) % 2) * 8 * GL + lane)
+#else
 // The conversion, one work-item per (row, superblock) with the codebooks staged in local memory once per
 // work-group. grid (N, K/256), local (LSZ, 1) with LSZ dividing N.
 __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
@@ -806,6 +819,8 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
   const uchar* p = (const uchar*)sbu;
 #endif
   __global uint* hd = wh + ((size_t)g * nsb + s) * HSTR * GL;
+#define W8_DST(ib) (wq + (((size_t)g * nsb + s) * 4 + (ib) / 2) * 16 * GL + ((ib) % 2) * 8 * GL + lane)
+#endif
 #if (QT == Q2_K || QT == Q4_K || QT == Q5_K) && !defined(W8_MINS)
   // (-DW8_MINS, Flash Next's precise mode: these types too as their values, scales and mins below, for gemm.cl's
   //  variants 102 / 103 with the activations' per-16 sums)
@@ -857,7 +872,7 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
       scw[h / 4] |= (uint)sq << (8 * (h % 4));
       step[hh] = D * sq;
     }
-    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+    W8_AS uint* dst = W8_DST(ib);
     W8RQ_UNROLL
     for (int k = 0; k < 8; ++k) {
       const int h = 2 * ib + k / 4;
@@ -888,7 +903,7 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
     int sc0, sc1, mn0, mn1;
     float d, dmin;
     decode32(p, ib, grid, aux, w, &sc0, &sc1, &mn0, &mn1, &d, &dmin);  // (IQ3T: the copy is superblock 0 of a pair)
-    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+    W8_AS uint* dst = W8_DST(ib);
 #pragma unroll
     for (int k = 0; k < 8; ++k) dst[k * GL] = w[k];
 #if defined(W8N16)
@@ -917,6 +932,7 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
 #endif
 #endif  // requantized types
 }
+#undef W8_DST
 
 #ifdef H8RDEC
 // ---- H8R straight from the raw rows (zero/engine_h8.h, ARC_H8=1; -DH8RDEC -DHB=<block> -DSRC=<W8 layout 100..103>):

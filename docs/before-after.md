@@ -81,6 +81,36 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, the expert tile that decodes its own weights, opt-in** (`zero/kernels/gemm.cl` -DW8_INLINE with
+  `decode.cl`'s `w8_decode_sb` in front, the program "gemmw8i"; `zero/gemm/strategies/expert.h`
+  moe_gemm_w8i_ok / moe_gemm_w8i_kernel; `gemm::GpuDefaults::moe_w8_inline`, off on every kind; `ARC_MOE_W8_INLINE`,
+  `ARC_MOE_W8I_WY`). Before: decode + GEMM ran `decode_w8` (the experts' rows to the W8 form in memory), then the
+  tile. After, with =1: a work-group per (16 rows, expert) decodes the rows into local memory once, one barrier, then
+  its sub-groups take the expert's slot tiles; experts with no slots leave before any barrier. The laptop's Core Ultra
+  5 125H, decode + GEMM forced (`ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`), logits of 16 tokens, =0 against =1: the same
+  bits for Qwen4-35B-A3B UD-IQ4_XS fast and precise at 256-token chunks and on a 4,466-token prompt, and for
+  Qwen3.6-35B-A3B UD-IQ4_XS (IQ3_S / IQ4_XS / Q6_K experts) at 256-token chunks; `gemm_check --stage experts` equal
+  on three routings; the same bits again with the local block reads (cl_intel_subgroup_local_block_io, the word a lane
+  form where a driver lacks it) at `ARC_MOE_W8I_WY` 4 / 8 / 16. Speed, Qwen4 fast, the 4,466-token prompt, time to
+  first token, no `--prof`; first with lane reads at WY 8, then with block reads:
+
+  | `ARC_MOE_W8_INLINE` | 0 | 1 | 1 | 0 |
+  |---|---|---|---|---|
+  | prompt tok/s, lane reads | 437.0 | 278.0 | 289.7 | 463.1 |
+
+  | Block reads: =, WY | 0 | 1, 4 | 1, 8 | 1, 16 | 1, 16 | 1, 8 | 1, 4 | 0 |
+  |---|---|---|---|---|---|---|---|---|
+  | prompt tok/s | 464.7 | 219.9 | 295.4 | 329.2 | 328.7 | 295.5 | 218.1 | 468.0 |
+
+  The block reads changed little; more sub-groups helped. Its likely limit: a work-group decodes its 16 rows with
+  only K / 256 x 16 work-items (one a row and superblock: 8 sub-groups' worth at K 2,048, 2 for the down projection's
+  K 512) while the rest wait at the barrier, and 37 KiB of local memory a group (the int8 words alone 32 KiB at K
+  2,048; splitting K would change the order of the sums). Precise mode at 256-token chunks, which decodes once a
+  pass: 140.0 against 57.1 tok/s.
+
+  `decode_w8` was 28 % of the profiled prompt time there (fast), 9 % precise, 62 % at 256-token chunks on Qwen3.6:
+  the share the tile takes over. Slower on the DP4a tile; the B-series to measure on their XMX tiles.
+
 - **2026-12-19, a verification pass's short dense GEMVs at 2 rows a sub-group on Xe-LPG**
   (`zero/gemm/strategies/gemv.h` plan_gemv_mt, `gemm::GpuDefaults::gemv_mt_rows`; `ARC_GEMV_MT_ROWS`, a test switch).
   Before: `gemv_mt` (2-8 rows, not `gemv_mt_v`) took 1 row a sub-group for matrices of 4,096 rows or fewer. After:
