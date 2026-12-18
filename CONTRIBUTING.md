@@ -28,7 +28,9 @@ The open work, in order, is in [QUEUE.md](QUEUE.md) ("Open now" at the top) and
 This is the most useful thing most people can do: we can only tune for a card someone has measured.
 
 1. Download the latest release ([Windows zip or Linux tar.gz](https://github.com/rizagp/inferzero/releases/latest))
-   and a model with the launcher (or `setup.cmd`). Close the server or anything else using the GPU.
+   **and its kit** (`inferzero-<version>-kit-win64.zip` or `-kit-linux-x64.tar.gz`, from the release after 2026.12.18.03): unpack the
+   kit over the release's folder. It holds the test tools, the contributor kit's scripts and the sources. Then get a
+   model with the launcher (or `setup.cmd`). Close the server or anything else using the GPU.
 2. Run the contributor kit. On Windows, open the release folder, type `powershell` in File Explorer's address bar and
    press Enter, then run (with your model's path):
    ```

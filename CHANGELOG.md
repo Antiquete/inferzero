@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The release comes in two downloads: the package and the kit.** The package (Windows ~8 MB, Linux ~7 MB, half
+  of today's) has everything to run the server, the launcher, Pi, speech and meetings. The kit
+  (`inferzero-<version>-kit-win64.zip`, `-kit-linux-x64.tar.gz`) holds the testers' tools (`pp_kit`, `vision_testz`,
+  `order_probe`, `task_gen`, `task_run` and the others), `bench/`, `tests/` and the sources: unpack it over the
+  package's folder to measure a card for us or to build. The package now also holds `docs/` (the help of `serverz`,
+  `zero-server` and `zero-pi` points there; a release had none of it before). `make-package` checks that every file
+  is in exactly one of the two. `setup -Tests` and `setup -Rebuild` without the kit stop with a line that says to
+  unpack it.
 - **Faster expert step for Inkling 2 and Qwen4's fast mode on Arc B-series cards, a switch to measure:
   `ARC_MOE_LEAN=1`** (off by default). The experts' prompt kernel does the same work with fewer instructions around its
   XMX ones, and gives the same output bit for bit.

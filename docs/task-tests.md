@@ -5,7 +5,9 @@
 builds or runs any code the model wrote**, and no compiler is needed. The tasks are generated:
 nothing of yours is in them.
 
-Use a release that has both programs in `bin` (2026.12.14.02 or newer), and run the commands in its folder.
+Use a release that has both programs in `bin` (2026.12.14.02 or newer), and run the commands in its folder. From
+the release after 2026.12.18.03 on, they come in the release's kit (`inferzero-<version>-kit-win64.zip` or
+`-kit-linux-x64.tar.gz`): unpack it over the release's folder first.
 
 **1. Write the tasks** (a second or two, the same files on every computer):
 
