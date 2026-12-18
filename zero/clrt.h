@@ -2936,6 +2936,22 @@ struct ClRt {
   // The native binary for (source, options): from the shared kernel cache, else compiled by OpenCL and saved there.
   // grf_raw: opts' register file as given (ARC_GRF's per-kernel builds, kernel()); else ARC_GRF's all= applies.
   // soft_in: a failure throws (as soft_fail), for the rebuild on spill, whose failure keeps the build it had
+  // the kernels a program's source defines, for a failed build's line (the first 8, then how many more)
+  static std::string kernel_names(const std::string& src) {
+    std::string out;
+    int n = 0;
+    for (size_t at = src.find("__kernel"); at != std::string::npos; at = src.find("__kernel", at + 8)) {
+      const size_t open = src.find('(', at);
+      if (open == std::string::npos) break;
+      size_t e = open;
+      while (e > at && (src[e - 1] == ' ' || src[e - 1] == '\n')) --e;
+      size_t b = e;
+      while (b > at && (isalnum((unsigned char)src[b - 1]) || src[b - 1] == '_')) --b;
+      if (n++ < 8) out += (out.empty() ? "" : ", ") + src.substr(b, e - b);
+    }
+    if (n > 8) out += " and " + std::to_string(n - 8) + " more";
+    return out.empty() ? "(none found)" : out;
+  }
   cl_program build(const std::string& src, const std::string& opts_in, bool grf_raw = false, bool soft_in = false) {
     const bool soft = soft_in || soft_fail;
     const zrt::GrfSpec& grf = zrt::grf_spec();
@@ -2976,7 +2992,12 @@ struct ClRt {
         zrt::rcl::getProgramBuildInfo(prog, cldev, 0x1183, ln, log.data(), nullptr);
         zrt::rcl::releaseProgram(prog);
         if (soft) throw std::runtime_error("kernel build failed: " + log.substr(0, 200));
+        // (which build failed: its options and the program's kernels, so a compiler crash can be built alone with
+        //  ocloc; until 2026-12-18 only the build log and clrt.h's line, #229)
         zlog::eprintf("build log:\n%s\n", log.c_str());
+        zlog::eprintf("inferzero: the kernel build that failed: options \"%s\", kernels %s (source %zu bytes, "
+                      "%016llx)\n",
+                      opts.c_str(), kernel_names(src).c_str(), src.size(), (unsigned long long)fnv1a(src));
         CL_CHECK(err);
       }
       size_t bn = 0;

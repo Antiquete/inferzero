@@ -526,13 +526,31 @@ f.addEventListener("submit", async (e) => {
       if (!rq.header(k).empty()) return true;
     return false;
   }
+  // (a refused proxied request: once a run, a line naming --trust-local-proxy and whether it would apply; the
+  //  response stays as it is. Chief-Parrott's llama-swap met a bare 401, #122, 2026-12-18)
+  std::atomic<bool> proxy_said_{false};
+  void proxy_refused_line(const HttpRequest& rq) {
+    if (proxy_said_.exchange(true)) return;
+    if (!rq.local_peer)
+      LOG_WRN("inferzero-server: a request with proxy headers (X-Forwarded-For, Forwarded, ...) from another machine "
+              "refused; --trust-local-proxy covers a proxy on this machine only (later ones not logged)\n");
+    else if (trust_local_proxy.load())
+      LOG_WRN("inferzero-server: a request with proxy headers refused: --trust-local-proxy does not apply while remote "
+              "access is on (Settings > Remote access; later ones not logged)\n");
+    else
+      LOG_WRN("inferzero-server: a request with proxy headers (X-Forwarded-For, Forwarded, ...) refused; a proxy on "
+              "this machine, such as llama-swap, needs serverz --trust-local-proxy (later ones not logged)\n");
+  }
   // Before the body is read (HttpServer::head_gate): a remote request without a session may only fetch a page (the
   // sign-in page) or send a small sign-in; anything else is refused at once, so the internet cannot fill the
   // connections or the memory with bodies before the password. "" = go on.
   std::string head_gate(const HttpRequest& rq) {
     // (through a tunnel but no remote host, or access turned off: gate refuses it anyway, and its body is not read first)
-    if (!is_remote_host(rq.header("host")))
-      return proxied(rq) && !trusted_proxy(rq) && rq.method != "GET" && rq.method != "HEAD" ? "not available" : "";
+    if (!is_remote_host(rq.header("host"))) {
+      if (!proxied(rq) || trusted_proxy(rq) || rq.method == "GET" || rq.method == "HEAD") return "";
+      proxy_refused_line(rq);
+      return "not available";
+    }
     if (session_ok(rq)) return "";
     if (rq.method == "GET" || rq.method == "HEAD") return rq.header("content-length").empty() && rq.header("transfer-encoding").empty() ? "" : "no body";
     if (rq.method == "POST" && (rq.path == "/v1/remote/login" || rq.path == "/v1/remote/logout")) {

@@ -1492,6 +1492,7 @@ static int server_main(int argc, char** argv) {
             "  --think-budget N      at most N reasoning tokens a reply\n"
             "  --alias NAME          the model's id in the API (default: the file name)\n"
             "  --list-models         the models it can load, as JSON, each with its automatic context\n"
+            "  --trust-local-proxy   accept a proxy on this machine (llama-swap: X-Forwarded-For); not with a tunnel\n"
             "\n"
             "examples:\n"
             "  serverz -m Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf --ctx auto --mtp\n"

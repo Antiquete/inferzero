@@ -81,6 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18 (later), four defaults from the owners' runs of 2026.12.18.05** (`zero/gemm/kind_defaults.h`
+  GpuDefaults::moe_lean_q8 / h8_dense_ink / xdeep_off_ink). Each owner's A B B A runs of the switch against the
+  release's default, real text where the expert cache matters:
+  - The lean tile's Q8_0 form (layout 8, Inkling's per-32 experts) off on the B-series: Inkling 2 UD-IQ4_XS with
+    `ARC_MOE_LEAN=0` +0.8 % / +1.9 % on a Pro B70 (WitcherWanderer, #122), ~0 on another B70 (Chief-Parrott) and a B60
+    (metalchef1, #121). Its layouts 100 / 101 keep the lean tile: Inkling GSQ IQ3_S on a B60 +5.5 % / +5.3 % with it
+    (skipzx-lab, #121). The same results bit for bit either way (the tiles are checked at the start).
+  - `ARC_H8_DENSE` for Inkling 2 on Alchemist: an A770, GSQ IQ3_S +10.3 % (skipzx-lab, #125), the tile checked bit for
+    bit against DP4a at the start; H8's rounding, KL inside 0.015 as on 2026-12-17 (the same sums on 8 lanes). Qwen4's
+    fast mode there stays opt-in (not measured as a default).
+  - Inkling 2's deep expert prefetch off on Alchemist (as `ARC_XDEEP_MIN=1000000`): an A770, real text, 82 % of the
+    experts streamed, first prompt +9.5 %, warm prompt +6.0 %, generation +2.4 % (skipzx-lab, #125). The same results
+    bit for bit (which experts are read ahead, not what they compute). The iGPUs and the B-series not measured: they
+    keep 2,048.
+  - Unchanged on the laptop's Xe-LPG (none of the four applies there).
+  - Not measured here: `ARC_MOE_LEAN=2` stays opt-in (B60 +0.6-3.3 %, B70 -1.0 to +0.6 %, #121 / #122); it now says at
+    the start where its 2D form runs.
+
 - **2026-12-18, Inkling 2 on several GPUs by tensors** (`--gpus N`, its experts streamed; `zero/mgpu/tp_rules.h`
   InkAttention, two sums before the convolutions). Before: `--gpus` refused for Inkling. After, the laptop's Core
   Ultra 5 125H under `ARC_TP_SIM=1` (correctness only, not speed), Inkling-2-Mini-UD-IQ4_XS, 320 prose tokens against

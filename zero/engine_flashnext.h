@@ -386,7 +386,18 @@
     if (!has_ple()) return;
     const int pl = ple_local();
     const auto h0 = hclk::now();
-    struct Acc { double& t; hclk::time_point a; ~Acc() { t += hms(a); } } acc{hst_ple_ms_, h0};
+    // (and the longest one-token read, hst_ple_max1_ms_: is a slow generation step a cold row of the table? #122)
+    struct Acc {
+      double& t;
+      double& mx;
+      bool one;
+      hclk::time_point a;
+      ~Acc() {
+        const double d = hms(a);
+        t += d;
+        if (one) mx = std::max(mx, d);
+      }
+    } acc{hst_ple_ms_, hst_ple_max1_ms_, T == 1, h0};
     if (!batch_.empty()) {  // a batched pass: each sequence's rows after its slot's token ids, into its slot's state
       for (const BatchSeq& q : batch_) {
         SlotHost& h = slot_host_[q.slot];

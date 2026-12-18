@@ -222,5 +222,6 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 - **Cost:** none.
 - **Output:** the same, bit for bit.
 - **Measured:** -.
-- **Note:** only when no tunnel (cloudflared) points at this port: a tunnel connects from 127.0.0.1 too.
+- **Note:** only when no tunnel (cloudflared) points at this port: a tunnel connects from 127.0.0.1 too. Without
+  it, the first refused request with proxy headers logs a line naming the option (since 2026-12-18 (later)).
 - **More:** [docs/remote-access.md](remote-access.md), stable.
