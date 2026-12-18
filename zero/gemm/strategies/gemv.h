@@ -519,6 +519,15 @@ void plan_gemv_mt(const GpuWeight& w, int acc, gemm::GemvMtParams& m) const {
     if (w.type == GGML_Q6_K) gr = 1;
     else if (cur_T_ < 6 && (m.vk || w.type == GGML_Q4_K)) gr = w.K >= 8192 || cb ? 4 : 2;
     else gr = w.type == GGML_IQ3_S ? 2 : m.vk ? (w.N >= 8192 ? 4 : 2) : std::min(gr, 2);
+    // (the kind's floor for gemv_mt's rows, GpuDefaults::gemv_mt_rows: Xe-LPG 2, so the short rows of N <= 4,096
+    //  take 2 instead of 1; not Q6_K (its 1 row as measured) nor gemv_mt_v)
+    if (const int kr = gemm_defaults().gemv_mt_rows; !m.vk && w.type != GGML_Q6_K && kr > gr) gr = kr;
+  }
+  // (ARC_GEMV_MT_ROWS=1..8, a test: gemv_mt's rows a sub-group, the rule above off; not gemv_mt_v (vk) or its fused
+  //  form, nor one token. -1 or unset: the rule. Bit for bit, a row's sums do not depend on its sub-group)
+  {
+    static const int mt_rows = getenv("ARC_GEMV_MT_ROWS") ? std::clamp(atoi(getenv("ARC_GEMV_MT_ROWS")), -1, 8) : -1;
+    if (mt_rows >= 1 && !m.vk) gr = mt_rows;
   }
   // (two-pass mode, 2-4 tokens: gemv_mt_v with the residuals as TB further slots, -DQ2F, both passes in one launch)
   m.fused = q2_fuse_ && m.vk && acc <= 1;

@@ -81,6 +81,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, a verification pass's short dense GEMVs at 2 rows a sub-group on Xe-LPG**
+  (`zero/gemm/strategies/gemv.h` plan_gemv_mt, `gemm::GpuDefaults::gemv_mt_rows`; `ARC_GEMV_MT_ROWS`, a test switch).
+  Before: `gemv_mt` (2-8 rows, not `gemv_mt_v`) took 1 row a sub-group for matrices of 4,096 rows or fewer. After:
+  at least 2 on Xe-LPG (not Q6_K), the rule elsewhere. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS,
+  `--mtp`, the code prompt, 256 tokens, `--prof-gen`, ms a verification pass:
+
+  | Fast mode, `ARC_GEMV_MT_ROWS` | rule | 2 | 4 | 2 | 4 | rule |
+  |---|---|---|---|---|---|---|
+  | tok/s | 29.27 | 29.44 | 26.76 | 29.80 | 26.98 | 29.03 |
+  | gemm_z (Q5_K, 4,096 rows) | 4.69 | 3.45 | 4.25 | 3.44 | 4.30 | 4.68 |
+  | the shared expert's gate + up + down (Q8_0) | 3.91 | 3.63 | 5.85 | 3.60 | 5.91 | 3.92 |
+  | gemm_ssm_out (Q8_0, 2,048 rows) | 4.19 | 4.12 | 6.76 | 4.06 | 6.83 | 4.19 |
+
+  `ARC_GEMV_WAVE=1` (rows by thread count): 28.46 tok/s, gemm_z 3.73, gemm_ssm_out 6.89. The precise mode, the
+  new default against `=1` (which also puts gemm_qkv's 8,192 rows at 1; the rule gives them 2), in the order 1 new
+  new 1: 20.94 / 21.85 / 21.97 / 21.23 tok/s (+3.9 %), gemm_z 8.45 / 6.48 / 6.46 / 8.46 ms. The logits the same
+  bit for bit in each mode (fast E34069E7ADC8, precise 579A47F3BE66), and one token's (plain decoding, no `--mtp`)
+  with `=4` equal to the default's (5E364036FD38). The new build's fast default: 30.41 tok/s, gemm_z 3.40 ms. Not
+  measured on dense models' verification passes (the same bits), nor on another kind (the rule there).
+
 - **2026-12-19, a verification pass's expert down rows by GPU kind, 8 on Xe-LPG in one pass**
   (`zero/gemm/strategies/expert.h` plan_experts, `gemm::GpuDefaults::moe_gr_dn_rows` and `moe_gr_dn_rows_q2f`;
   `ARC_MOE_GR_DN_S` now -1..8, -1 or unset the kind's). Before: `moe_down_q` with 2-8 rows took 4 rows a sub-group
