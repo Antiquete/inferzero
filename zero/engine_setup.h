@@ -754,6 +754,7 @@
   bool moe_situ_xmx_ok_ = false;
   // (ARC_MOE_LEAN's tiles: the start check passed them on this GPU, zero/gemm/strategies/expert.h moe_lean_form)
   bool moe_lean_ok_ = false;
+  bool moe_lean_situ_ok_ = false;  // (the same for Inkling's up pass, its situ tiles: their own check)
   // ARC_MOE_DPASW=1 (2026-11-24, opt-in): the split DPAS (dpasw, a fused EU pair) in the 8-lane expert kernels, gemm_x8's
   // tiles (-DX8_DPASW) and moe_rg's 8-lane form (-DRG_DPASW): a work-group's two sub-groups share the token operand, each
   // reading half. Discrete 8-lane cards only (Alchemist; the big tile's ARC_GEMM_XW_DPASW gained 3.6 % on an A770, #45).
@@ -1046,9 +1047,10 @@
       //  down's and gate / up's builds, and Inkling's situ. A difference or a build failure keeps today's tile for
       //  every expert GEMM and XMX for the rest, moe_lean_ok_. b is exact in layout 100 while a 16-value sum times its
       //  scale stays within 2^24: the check's random values keep 6 standard deviations below that)
-      if (mode == 0) moe_lean_ok_ = false;
+      if (mode == 0) moe_lean_ok_ = moe_lean_situ_ok_ = false;
       if (moe_lean_env() && !cl_.sg8 && !xmx_emulated() && mode == 0 && xmx_check_moe() && bad == bad_before_moe) {
         const std::string bad_before_lean = bad;
+        bool situ_checked = false;
         try {
           for (int q : {100, 101})
             for (int lean : {1, 3})
@@ -1063,8 +1065,10 @@
                         run("xmx_check", k, 2, gws, lws);
                       });
               }
-          // (Inkling's up pass with situ, where its own tiles passed above: the lean form of the same)
-          if (hp.inkling && moe_situ_xmx_ok_ && be)
+          // (Inkling's up pass with situ, where its own tiles passed above: the lean form of the same; its own flag,
+          //  so a skipped check keeps today's situ tiles)
+          situ_checked = hp.inkling && moe_situ_xmx_ok_ && be;
+          if (situ_checked)
             for (int q : {100, 101})
               for (int lean : {1, 3}) {
                 auto make = [&](int x) { return moe_gemm_kernel(q, x, true, false, x ? lean : 0); };
@@ -1080,6 +1084,7 @@
           bad += std::string(" moe/lean does not build (") + e.what() + ")";
         }
         moe_lean_ok_ = bad == bad_before_lean;
+        moe_lean_situ_ok_ = moe_lean_ok_ && situ_checked;
         if (moe_lean_ok_)
           LOG_INF("inferzero: the lean MoE expert tiles on XMX (ARC_MOE_LEAN=1): the same results as today's bit for "
                   "bit\n");
