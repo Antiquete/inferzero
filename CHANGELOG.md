@@ -10,7 +10,8 @@
   line says why not. The cost: one read of the table per load (about 5 s on the laptop) and standby memory the system
   takes back when it needs it, nothing reserved. On iGPUs it usually skips, since their weights take the same RAM;
   `ARC_PLE_WARM=1` warms it anyway, `=0` never. The benchmark scripts (`bench/website_bench`, `bench/gpu_sweep`) run
-  with `=0` unless you set it. Measurements to follow.
+  with `=0` unless you set it. On the laptop the pass read the table in 16 s beside a GPU run, with no measurable
+  change in speed (its RAM cannot keep the table); a discrete card's numbers to follow.
 
 - **An expert tile that decodes its own weights (opt-in, bit for bit):** `ARC_MOE_W8_INLINE=1` runs a long prompt's
   MoE experts through decode + GEMM without the separate `decode_w8` step: each work-group of the expert GEMM decodes

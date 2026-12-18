@@ -529,7 +529,11 @@
         const auto t0 = hclk::now();
         constexpr uint64_t step = 64ull << 20, pg = 4096;
         for (uint64_t o = 0; o < nb; o += step) {
-          if (ple_warm_stop_.load(std::memory_order_relaxed)) return;
+          if (ple_warm_stop_.load(std::memory_order_relaxed)) {  // (the engine closes: unload, model switch, exit)
+            zlog::eprintf("inferzero: PLE table warm-up stopped as the model closed: %.1f of %.1f GB in %.1f s\n",
+                          o / 1e9, nb / 1e9, hms(t0) / 1e3);
+            return;
+          }
           const uint64_t n = std::min(step, nb - o);
           plat::prefetch_mapped(p + o, n);
           // (a byte a page: Linux's MADV_WILLNEED only starts the reads; a page that cannot be read ends the pass)
