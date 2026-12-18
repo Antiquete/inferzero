@@ -136,6 +136,11 @@ That property is what every speed change is held to:
     default). The logits the same bit for bit (E34069E7ADC8). tok/s 28.77 / 28.37 / 27.76 / 28.67 / 28.99; IQ4_XS
     moe_gateup 1,149 / 1,306 / 1,345 / 1,304 / 1,156 ms (+13-16 %), moe_down 848 / 879 / 877 / 876 / 852 ms (+3 %):
     the larger tiles share each weight read between their slots.
+  - Also measured the same day, kept at 1: a verification pass's gate / up rows a sub-group (`ARC_MOE_GR_GU=2` / `4`,
+    which also sets one token's and the prompt tiles' rows; the same run, in the order 1 2 4 2 4 1). The logits the
+    same bit for bit (E34069E7ADC8). IQ4_XS moe_gateup 1,211 / 1,220 / 1,389 / 1,161 / 1,347 / 1,155 ms: 2 rows even
+    with 1, 4 rows +17 % (each sub-group holds gate and up sums for every row and slot). tok/s 28.14 / 29.42 / 28.25 /
+    28.62 / 27.98 / 29.11, inside the drift. Unlike the down rows (above, 8 on Xe-LPG), no 2-8-row field was added.
 
 - **2026-12-18 (later), a verification pass's hc_up1 in the single-token forms, opt-in: `ARC_HC_UP_RT`**
   (`zero/engine_flashnext.h` hc_up_rt, `gemm::GpuDefaults::hc_up_rt` 0 on every kind). Before: the 2-8 rows of a
