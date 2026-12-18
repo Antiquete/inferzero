@@ -1079,6 +1079,11 @@ int moe_lean_level() const {
   return e >= 0 ? e : gemm_defaults().moe_lean ? 1 : 0;
 }
 bool moe_lean_env() const { return moe_lean_level() > 0; }
+// (the Q8_0 form (8) wanted: the kind's default, gemm::GpuDefaults::moe_lean_q8, or ARC_MOE_LEAN set by hand)
+bool moe_lean_q8_wanted() const {
+  static const bool set = getenv("ARC_MOE_LEAN") != nullptr;
+  return moe_lean_env() && (set || gemm_defaults().moe_lean_q8);
+}
 static bool xmx_emulated() {
   static const int t = getenv("ARC_XMX_TRY") ? atoi(getenv("ARC_XMX_TRY")) : 0;
   return t == 2 || t == 3;
@@ -1092,7 +1097,7 @@ static bool xmx_emulated() {
 int moe_lean_form(int qtype, int src_type, bool on_xmx, bool situ = false, bool down = false) const {
   if (!moe_lean_env() || !(situ ? moe_lean_situ_ok_ : moe_lean_ok_) || cl_.sg8 || !on_xmx || xmx_emulated())
     return 0;
-  if (qtype == (int)GGML_Q8_0) return moe_q8_xmx_ok_ && moe_lean_q8_ok_ ? 1 : 0;
+  if (qtype == (int)GGML_Q8_0) return moe_q8_xmx_ok_ && moe_lean_q8_ok_ && moe_lean_q8_wanted() ? 1 : 0;
   if (qtype != 100 && qtype != 101) return 0;
   if (down && !situ && moe_lean_level() == 2 && moe_lean_2d_ok_) return src_type == GGML_Q2_K ? 4 : 6;
   return src_type == GGML_Q2_K ? 1 : 3;

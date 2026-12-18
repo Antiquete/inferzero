@@ -120,7 +120,8 @@ static bool iattn_part(ClRt& cl, bool emu, bool sg8) {
     std::swap(forms[0], forms[1]);
     forms.push_back({"XMX, local, 32 keys, 10x8", Local, false, true, nullptr, 10, 32, 2});
     forms.push_back({"XMX, local, 32 keys, 5x8", Local, false, true, nullptr, 5, 32, 1});
-    forms.push_back({"XMX, local, 64 keys, 20x8", Local, false, true, nullptr, 20, 64, 4});
+    // (no 64 keys, 20x8 form: a work-group of 64 sub-groups at 256 registers fills a whole Xe-core, and on an A770 it
+    //  never finished at T 5, p0 333, window 64, cap 128; the card reset its engine (#125, 2026-12-18))
     forms.push_back({"XMX, packed", Packed, false, true, nullptr});
     forms.push_back({"XMX, always in L1", Ceiling, false, true, nullptr});
   } else {
