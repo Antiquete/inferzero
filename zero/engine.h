@@ -796,7 +796,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     batch_for_model();
     if (opt.no_weights && (hp.moe || hp.n_expert > 0)) opt.no_weights = false;  // (gemm_check's expert checks read the layers' own router and shared expert)
     // Flash Next precision includes attention: per-row int8 Q/K/V can amplify small errors through routing.
-    if (hp.hc && (fn_precise() || fn_kv16())) opt.attn_int8 = false;
+    // (ARC_KV8_PRECISE=1, opt-in: Qwen4 precise mode keeps the int8 KV cache; its fast mode already uses it. Halves
+    //  the KV memory (64K: 1.25 -> 0.64 GiB); changes the logits, so opt-in.)
+    static const bool kv8_precise = getenv("ARC_KV8_PRECISE") && atoi(getenv("ARC_KV8_PRECISE")) != 0;
+    if (hp.hc && ((fn_precise() && !(kv8_precise && hp.qwen4)) || fn_kv16())) opt.attn_int8 = false;
     // (Flash Next only: a qwen35 head borrowed from the base model, PR #68, has no QSA)
     // (mtp_own_: the model's own metadata already gave layer n_layer its ratio, load_hparams)
     if (mtp_ext_ && !mtp_own_ && mtp_file_->get_str("general.architecture") == "qwen4exp") {  // (its layer, il = n_layer: full attention, QSA with the file's compress ratio)
