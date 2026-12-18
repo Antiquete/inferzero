@@ -578,12 +578,17 @@ That property is what every speed change is held to:
   The same 256 tokens and 183 of 211 drafts accepted in all six. The rows' forms spilled at 128 registers (128-2,880
   bytes a thread) and ran rebuilt at 256. Stays off everywhere until a B-series card measures it (64-byte registers).
 
+- **2026-12-18, expert cache: skip the unused MTP block without a drafter** (`zero/engine_stream.h`,
+  `tests/test_xcache_pools.cpp`)
+  - Before: the cache planned all n_layer + 1 layers, including the MTP block when no `--mtp` was loaded. After:
+    `keep[hp.n_layer] = 0` when `!opt.mtp`; its record leaves the pool plan, RAM tier and SSD fill.
+  - A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB VRAM: 39.06 -> 39.71 tok/s.
+
 - **2026-12-18, expert cache pools chosen by usable slots per layer** (`zero/xcache.h`,
   `tests/test_xcache_pools.cpp`)
   - Before: the grouping with the most total slots won; single-layer pools could starve the many-layer pool. After:
     score by usable slots per layer (up to 32), then total slots, bytes and pool count.
   - A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB VRAM: 29.62 -> 39.08 tok/s. Bit for bit.
-
 
 - **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
   the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:

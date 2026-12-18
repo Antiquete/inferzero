@@ -188,6 +188,22 @@ int main() {
     CHECK(P.n[P.pool_of[0]] >= 700);
   }
 
+  // Qwen4 35B A3B: layers 0-23 1.02 MB, 24-39 1.15 MB, the in-file MTP block (layer 40) 1.77 MB. With no
+  // drafter the MTP layer is not loaded, so its record is 0: at 0.84 GiB the two sizes fit with no padding (841 slots);
+  // including it made a 1.77 MB pool for the 16 medium layers (padding, 653 slots).
+  {
+    std::vector<uint64_t> q2(41, 1020000);
+    for (int l = 24; l < 40; ++l) q2[l] = 1150000;
+    q2[40] = 0;
+    const xpools::Plan P = xpools::choose(q2, 256, (uint64_t)(0.84 * GiB));
+    CHECK(P.rec.size() == 2 && P.rec[0] == 1020000 && P.rec[1] == 1150000);
+    CHECK(P.pool_of[40] == -1 && P.slots > 820);
+    std::vector<uint64_t> with_mtp = q2;
+    with_mtp[40] = 1770000;
+    const xpools::Plan Q = xpools::choose(with_mtp, 256, (uint64_t)(0.84 * GiB));
+    CHECK(Q.slots < P.slots);
+  }
+
   // one or two sizes: one pool per size, split by their share of the bytes
   {
     std::vector<uint64_t> two(41, 1409024);
