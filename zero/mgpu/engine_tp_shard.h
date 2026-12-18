@@ -262,8 +262,11 @@
     //  ink_ao_ / ink_mo_); the mixes, the loop's controllers and the router whole on every shard, which holds the
     //  whole stream and blocks)
     const bool ink = hp.inkling && moe;
+    if (hp.inkling && !ink)
+      throw std::runtime_error("multi-GPU (--gpus): Inkling 2 splits with its experts streamed (the default); "
+                               "ARC_INK_RESIDENT=1 and ARC_ZERO_NO_STREAM run on one GPU");
     if ((hp.arch != "qwen35" && !(hp.arch == "qwen35moe" && moe) && !fn && !ds && !ink) || (hp.hc && !fn) || hp.gemma ||
-        hp.qwen3 || (hp.inkling && !ink))
+        hp.qwen3)
       throw std::runtime_error("multi-GPU (--gpus) runs Qwen3.5 / 3.6 / 3.8 models (dense, the 35B-A3B MoE, Flash "
                                "Next), DeepSeek-V4.1 and Inkling 2 (its experts streamed) only for now (this is " +
                                hp.arch + ")");

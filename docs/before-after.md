@@ -81,6 +81,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-18, Inkling 2 on several GPUs by tensors** (`--gpus N`, its experts streamed; `zero/mgpu/tp_rules.h`
+  InkAttention, two sums before the convolutions). Before: `--gpus` refused for Inkling. After, the laptop's Core
+  Ultra 5 125H under `ARC_TP_SIM=1` (correctness only, not speed), Inkling-2-Mini-UD-IQ4_XS, 320 prose tokens against
+  the f32 reference (`runz --kl-ref`):
+
+  | GPUs | KL, prompt path | KL, token by token | max | same top token without near-ties |
+  |---|---|---|---|---|
+  | 1 | 0.00282 | - | 0.038 | 99.7 % |
+  | 2 | 0.00345 | 0.00282 | 0.046 | 99.0 / 99.3 % |
+  | 3 | 0.00321 | 0.00278 | 0.054 | 99.0 / 99.3 % |
+  | 4 | 0.00280 | 0.00334 | 0.040 | 99.0 / 98.3 % |
+
+  The same 48 greedy tokens on 1-4 GPUs; `serverz --gpus 2 / 3` gives one GPU's answer word for word. Unchanged bit
+  for bit against main 4c36e9b0: Inkling, the 27B, the 35B and Qwen4 (fast, precise) on one GPU, the 35B's and
+  Qwen4's splits on 2 / 3 / 4 GPUs by tensors and by layers. Speed: needs several cards (#131).
+
 - **2026-12-18, three B-series defaults from a Pro B70's runs: the lean expert tile, `ARC_H8_DENSE` for Inkling 2 and
   Qwen4's fast mode, `ARC_MOE_GEMM_Q8=1` for one-pass MoE models** (`zero/gemm/kind_defaults.h` KindEntry::moe_lean /
   h8_dense / moe_gemm_q8; each `=0` off). A Pro B70, release 2026.12.18.04, median of 3 runs in the order A B B A
