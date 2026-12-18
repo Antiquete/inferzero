@@ -38,10 +38,10 @@ progs=(runz serverz mgpu_probe ref_forward gpu_bench xw_peak gemm_check membw_pr
 kit_progs=" mgpu_probe ref_forward xw_peak gemm_check membw_probe gemv_grid task_gen task_run pp_kit vision_testz"
 kit_progs+=" order_probe "
 # a tracked file the kit takes: the sources (zero/ but its kernels, compiled at run time; src/, tools/, third_party/),
-# tests/, bench/, docker/ and the task tests' how-to; none of them is opened by the launcher or the main programs
+# tests/, bench/ and docker/; none of them is opened by the launcher or the main programs
 kit_file() {
   case "$1" in zero/kernels/*) return 1 ;; zero/*|src/*|tools/*|third_party/*|tests/*|bench/*|docker/*) return 0 ;; esac
-  [ "$1" = docs/task-tests.md ]
+  return 1
 }
 [ $build -eq 1 ] && ./build.sh "${progs[@]}"
 commit=$(git rev-parse --short HEAD)
@@ -59,8 +59,8 @@ git ls-files -z | while IFS= read -r -d '' f; do
   case "$f" in *.py) continue ;; esac
   # (Markdown: only CHANGELOG.md, README.md and USAGE.md, as make-package.ps1: the benchmarks read USAGE.md, the
   #  tests README.md; the other notes stay on GitHub, 2026-11-17)
-  # (and docs/task-tests.md, the how-to of task_gen / task_run)
-  case "$f" in CHANGELOG.md|README.md|USAGE.md|docs/task-tests.md) ;; *.md) continue ;; esac
+  # (and every file of docs/, 2026-12-18: the help of serverz, the launcher and zero-pi sends users there)
+  case "$f" in CHANGELOG.md|README.md|USAGE.md|docs/*) ;; *.md) continue ;; esac
   case "$f" in tests/data/*.pdf) continue ;; esac  # (only tests/test_doc_read.cpp reads them, and skips without them)
   to="$stage"; kit_file "$f" && to="$kit_stage"
   mkdir -p "$to/$(dirname "$f")"
@@ -85,7 +85,7 @@ printf 'inferzero %s kit (built %s, commit %s)\nUnpack over the inferzero %s fol
 want=$( { git ls-files | while IFS= read -r f; do
             [ -f "$f" ] || continue
             case "$f" in *.py|tests/data/*.pdf) continue ;; esac
-            case "$f" in CHANGELOG.md|README.md|USAGE.md|docs/task-tests.md) ;; *.md) continue ;; esac
+            case "$f" in CHANGELOG.md|README.md|USAGE.md|docs/*) ;; *.md) continue ;; esac
             echo "$f"
           done
           for p in "${progs[@]}"; do echo "bin/$p"; done; echo bin/PREBUILT.txt; echo bin/KIT.txt; } | sort)

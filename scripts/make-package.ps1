@@ -31,7 +31,7 @@ $exes = @("zero\serverz", "zero\runz", "zero\transcribez", "tools\zero_recorder"
 $kitExes = @("vision_testz", "pp_kit", "order_probe", "task_gen", "task_run", "gemm_check", "xw_peak", "replay_probe",
              "membw_probe", "gemv_grid", "event_probe", "mgpu_probe", "ref_forward", "gguf_dump")
 # a tracked file the kit takes: the sources (zero\ but its kernels, which the programs compile at run time; src\,
-# tools\, third_party\), tests\, bench\, docker\ (a build from the sources) and the task tests' how-to. Nothing in
+# tools\, third_party\), tests\, bench\ and docker\ (a build from the sources). Nothing in
 # them is opened by setup, the launchers, zero-server, zero-pi or the programs of the main package (checked by grep,
 # 2026-12-18)
 function Test-KitFile([string]$f) {
@@ -39,7 +39,7 @@ function Test-KitFile([string]$f) {
   foreach ($d in "zero/", "src/", "tools/", "third_party/", "tests/", "bench/", "docker/") {
     if ($f.StartsWith($d)) { return $true }
   }
-  return $f -eq "docs/task-tests.md"
+  return $false
 }
 if (-not $NoBuild) {
   $srcs = @($exes | ForEach-Object { "$_.cpp" })  # (splatted from a variable: @(...) inline is one argument)
@@ -67,10 +67,12 @@ foreach ($d in $stage, $kitStage) {
 # (and of the Markdown files only CHANGELOG.md, README.md and USAGE.md, 2026-11-17: the benchmark scripts and the KL
 #  commands read USAGE.md as their text, the tests and runs README.md; docs/, QUEUE.md, BUGS.md, AGENTS.md and the
 #  other notes stay on GitHub, ~0.85 MB of 1.5 MB of Markdown out of the package)
-# (and docs/task-tests.md, the how-to of task_gen / task_run, 2026-12-14)
-$keepMd = @("CHANGELOG.md", "README.md", "USAGE.md", "docs/task-tests.md")
+# (and every file of docs/, 2026-12-18: the help of serverz, zero-server and zero-pi sends users there; ~0.7 MB zipped)
+$keepMd = @("CHANGELOG.md", "README.md", "USAGE.md")
 # (nor the test PDFs, tests/data/*.pdf (0.55 MB): only tests/test_doc_read.cpp reads them, and skips without them)
-$files = @(git ls-files | Where-Object { $_ -notlike "*.py" -and ($_ -notlike "*.md" -or $keepMd -contains $_) -and $_ -notlike "tests/data/*.pdf" })
+$files = @(git ls-files | Where-Object {
+  $_ -notlike "*.py" -and ($_ -notlike "*.md" -or $keepMd -contains $_ -or $_ -like "docs/*") -and
+  $_ -notlike "tests/data/*.pdf" })
 foreach ($f in $files) {
   $src = Join-Path $root $f
   if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { continue }  # (deleted, not yet committed)

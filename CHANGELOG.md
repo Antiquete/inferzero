@@ -6,8 +6,10 @@
   of today's) has everything to run the server, the launcher, Pi, speech and meetings. The kit
   (`inferzero-<version>-kit-win64.zip`, `-kit-linux-x64.tar.gz`) holds the testers' tools (`pp_kit`, `vision_testz`,
   `order_probe`, `task_gen`, `task_run` and the others), `bench/`, `tests/` and the sources: unpack it over the
-  package's folder to measure a card for us or to build. `make-package` checks that every file is in exactly one of
-  the two. `setup -Tests` and `setup -Rebuild` without the kit stop with a line that says to unpack it.
+  package's folder to measure a card for us or to build. The package now also holds `docs/` (the help of `serverz`,
+  `zero-server` and `zero-pi` points there; a release had none of it before). `make-package` checks that every file
+  is in exactly one of the two. `setup -Tests` and `setup -Rebuild` without the kit stop with a line that says to
+  unpack it.
 
 - **Fixed: a first start that compiles kernels for longer than 10 minutes is no longer stopped** (#226, an A770 with
   Qwen4). `zero-server` and the Windows launcher gave up 10 minutes after the start. Now they give up only after 10
