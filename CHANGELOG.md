@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Muse Glimmer keeps its weights on a discrete card at long contexts.** The memory plan for a model that nearly
+  fills the card counted the keys of Glimmer's sliding-window layers at the whole context, not at their rings (the
+  window and a chunk). On one 24 GiB B60 at `--ctx auto`'s 1,048,576 tokens it put 7.92 GiB of the weights in RAM
+  (as much as the RAM allowed), read over PCIe on every token; now none (22.75 of 24 GiB). A 48 GiB card takes
+  4,096-token chunks instead of 1,024, a 16 GiB card 1,024 instead of 512 at the same 24,576 tokens. 8 and 12 GiB
+  cards get 4,096 tokens instead of 12,288 and keep 0.26 GiB fewer weights in RAM, as the 27B's plan there. The other
+  models' plans are the same line for line.
+
 - **Muse Glimmer 1.5 splits over 2 GPUs** (`--gpus 2`, the tensor split). Each GPU holds one of its 2 kv-heads with
   its 16 q-heads (their rows of the output gate too), half the FFN's columns and half the vocabulary. The attention's
   and the FFN's outputs are summed over the GPUs before the norms Glimmer applies to them, and each GPU keeps its own
