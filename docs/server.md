@@ -10,6 +10,8 @@
 .\bin\serverz.exe --list-models    # the models it can load (Hugging Face cache, %USERPROFILE%\.inferzero\models, model-dirs.txt), as JSON
                                    # (--speech-reserve BYTES: each context as a running server with speech to text would size it,
                                    #  its /props speech_reserve_bytes; zero-server passes it for Pi's model list)
+.\bin\serverz.exe -m C:\path\to\model.gguf --plan-for 8,12,16,24 --kind b70
+                                   # what --ctx auto would load on cards of those sizes, nothing loaded (docs/plan-for.md)
 ```
 
 - **`--fit auto|speed|context|weights`** (with `--ctx auto`): what comes first when the GPU's memory is short.

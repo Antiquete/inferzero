@@ -98,8 +98,9 @@
   bool by_chunk_ = false;  // (no segments)
   bool lm_off_ = false;    // (and their buffer is not made, which left the experts their room)
   // the buffer waits for the expert cache's size (size_expert_cache): above the limit none is made
+  // (the plan calculator's dry load, opt.plan: as the load, on the cache it only plans, plan_expert_cache)
   bool lm_late() const {
-    return opt.prompt_layers == 2 && prompt_order_choice() && xc_ != nullptr && !opt.dry;
+    return opt.prompt_layers == 2 && prompt_order_choice() && (opt.dry ? opt.plan && stream_ : xc_ != nullptr);
   }
   // the residual stream of a layer-major segment (+ one chunk of padding rows) and its per-chunk views
   void alloc_lm_stream() {

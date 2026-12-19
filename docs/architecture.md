@@ -100,7 +100,7 @@ zero/       the engine: engine.h (the forward passes, dispatch) with its parts, 
             memory, expert streaming), engine_slots.h, engine_sessions.h, engine_prompt.h (slots, batched
             decoding, saved conversations, the server's long prompts), engine_gemma.h, engine_qwen.h, engine_flashnext.h, engine_moe.h, engine_drafters.h,
             engine_ds41.h (DeepSeek-V4.1), engine_h8.h (the H8 prompt GEMMs), clrt.h (OpenCL-style calls on Level
-            Zero) + ze_min.h, xcache.h + expert_store.h + io_beat.h (MoE experts on the SSD, in RAM, GPU cache),
+            Zero) + ze_min.h, xcache.h + expert_store.h + io_beat.h (MoE experts on the SSD, in RAM, GPU cache; xtrace_replay.h replays a route trace through the cache),
             gguf_pack.h (MoE model packages), serverz.cpp / runz.cpp / transcribez.cpp, vision_gemma4v.h /
             vision_qwen3vl.h / audio_gemma4a.h / audio_qwen3a.h (encoders; encoder.h: their layers), asr_qwen3.h + whisper_engine.h (speech
             to text), kernels/ (gemm.cl DP4a / int8 XMX GEMM, gemm_x8.cl its 8-lane XMX form, gemm_xw.cl /

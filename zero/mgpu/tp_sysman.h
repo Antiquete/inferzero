@@ -33,7 +33,8 @@
     (void)log;
     return UINT64_MAX;
 #else
-    if (zrt::integrated() || !sysman_vram::enabled() || n < 2 || (int)zrt::devs.size() < n) return UINT64_MAX;
+    if (zrt::integrated() || !sysman_vram::enabled() || n < 2 || (int)zrt::devs.size() < n || zrt::plan_as.on)
+      return UINT64_MAX;  // (a plan: the planned cards' memory, zrt::PlanAs)
     std::vector<sysman_vram::Sample> xs((size_t)n);
     for (int r = 0; r < n; ++r) {
       xs[(size_t)r].gpu = r;

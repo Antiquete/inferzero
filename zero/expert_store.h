@@ -386,6 +386,32 @@ struct ExpertStore {
   std::string fp_extra;
   static bool is_float_type(uint32_t t) { return t == GGML_BF16 || t == GGML_F16 || t == GGML_F32; }
   uint32_t rec_type(uint32_t t) const { return float_to_q8 && is_float_type(t) ? (uint32_t)GGML_Q8_0 : t; }
+  // The expert file's layout for a GGUF's MoE layers (n_expert set): each layer's record (its three matrices' rows in
+  // the record's type, padded, rounded to kAlign) and place, and the file's size. Nothing is read or written:
+  // open_or_build and the plan calculator (Engine::plan_expert_cache) take the same sizes
+  void layout(const GgufFile& f, const std::vector<std::string>& prefixes) {
+    layers.assign(prefixes.size(), LayerInfo{});
+    uint64_t off = kAlign * ((64 + prefixes.size() * 80 + kAlign - 1) / kAlign);  // after the header
+    for (size_t l = 0; l < prefixes.size(); ++l) {
+      if (prefixes[l].empty()) continue;
+      LayerInfo& L = layers[l];
+      uint64_t sum = 0;
+      for (int i = 0; i < 3; ++i) {
+        const Src m = src(f, prefixes[l], i);
+        const GgufTensor& t = *m.t;
+        L.type[i] = rec_type(t.type);  // (the record's type: the source's, or Q8_0 for a float one, float_to_q8)
+        // (a 32-value block type whose rows are not whole superblocks, Flash Next's K = 640 and Gemma 4 26B's 704
+        // down rows, is padded with zero blocks to padded_k: quants.h pad_small_block_rows)
+        const uint64_t rows = m.rows, nsb = (uint64_t)padded_k((int)t.dims[0]) / 256;
+        L.part[i] = rows * nsb * (uint64_t)raw_padded_sb_bytes(L.type[i]);
+        sum += L.part[i];
+      }
+      L.rec = (sum + kAlign - 1) / kAlign * kAlign;
+      L.off = off;
+      off += L.rec * n_expert;
+    }
+    file_bytes = off;
+  }
   void open_or_build(const GgufFile& f, const std::string& gguf_path, const std::vector<std::string>& prefixes, int n_exp,
                      const std::string& fixed_path = "") {
     n_expert = n_exp;
@@ -418,28 +444,7 @@ struct ExpertStore {
       path = (fs::path(gguf_path).parent_path() / xf).string();
     }
 
-    // layout
-    layers.assign(prefixes.size(), LayerInfo{});
-    uint64_t off = kAlign * ((64 + prefixes.size() * 80 + kAlign - 1) / kAlign);  // after the header
-    for (size_t l = 0; l < prefixes.size(); ++l) {
-      if (prefixes[l].empty()) continue;
-      LayerInfo& L = layers[l];
-      uint64_t sum = 0;
-      for (int i = 0; i < 3; ++i) {
-        const Src m = src(f, prefixes[l], i);
-        const GgufTensor& t = *m.t;
-        L.type[i] = rec_type(t.type);  // (the record's type: the source's, or Q8_0 for a float one, float_to_q8)
-        // (a 32-value block type whose rows are not whole superblocks, Flash Next's K = 640 and Gemma 4 26B's 704
-        // down rows, is padded with zero blocks to padded_k: quants.h pad_small_block_rows)
-        const uint64_t rows = m.rows, nsb = (uint64_t)padded_k((int)t.dims[0]) / 256;
-        L.part[i] = rows * nsb * (uint64_t)raw_padded_sb_bytes(L.type[i]);
-        sum += L.part[i];
-      }
-      L.rec = (sum + kAlign - 1) / kAlign * kAlign;
-      L.off = off;
-      off += L.rec * n_expert;
-    }
-    file_bytes = off;
+    layout(f, prefixes);
 
     // a package being made from a GGUF whose expert file the engine already wrote: that file moves into the package
     // (a rename on the same drive) instead of being written a second time (Flash Next: 52 GiB), with its .lru state

@@ -787,9 +787,19 @@ inline unsigned long last_error() {
 #endif
 }
 
+// The plan calculator's RAM (serverz --plan-for, tools/server_plan.h): when set, the RAM in all and free at load that
+// ram_total() and ram_available() give, in place of this machine's. 0: this machine's
+struct RamPlan {
+  uint64_t total = 0, avail = 0;
+};
+inline RamPlan& ram_planned() {
+  static RamPlan v;
+  return v;
+}
 // The physical memory free now, in bytes (GlobalMemoryStatusEx's ullAvailPhys; Linux: /proc/meminfo's MemAvailable,
 // which counts the file cache that can be dropped, as Windows' standby list is counted). 0 when unknown.
 inline uint64_t ram_available() {
+  if (ram_planned().total) return ram_planned().avail;
 #ifdef _WIN32
   MEMORYSTATUSEX ms{sizeof ms};
   GlobalMemoryStatusEx(&ms);
@@ -807,6 +817,7 @@ inline uint64_t ram_available() {
 }
 // The physical memory in all, in bytes (ullTotalPhys; Linux: sysconf's pages)
 inline uint64_t ram_total() {
+  if (ram_planned().total) return ram_planned().total;
 #ifdef _WIN32
   MEMORYSTATUSEX ms{sizeof ms};
   GlobalMemoryStatusEx(&ms);

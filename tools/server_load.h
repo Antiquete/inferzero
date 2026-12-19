@@ -27,6 +27,8 @@ static std::string own_mmproj(const std::string& model) {
 struct ServeOpts {
   EngineOptions eo;
   bool ctx_auto = false;
+  bool plan_only = false;  // (serverz --plan-for: load_model plans the load, prints it and returns null: server_plan.h)
+  std::string plan_trace;  // (--plan-for --trace FILE: an expert trace replayed through each size's cache)
   bool warm_prompt = true;  // (the server's start: also a long warm-up prompt; a switch for a request skips it)
   std::string webui, mmproj, sess_dir;
   int think_budget = -1;
@@ -145,6 +147,9 @@ static std::string gguf_arch_peek(const std::string& path) {
   return "";
 }
 
+namespace plan {
+static void report(const std::string& model, const EngineOptions& eo, const ServeOpts& so);  // (server_plan.h)
+}
 static std::unique_ptr<Loaded> load_model(const std::string& model, const std::string& alias, ServeOpts so) {
   auto L = std::make_unique<Loaded>();
   L->alias = alias;
@@ -370,6 +375,10 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
     }
   }
   eo.stream_reserve = encoder_reserve(model, so.mmproj, so.img_max) + so.whisper_bytes;  // (streamed experts' cache)
+  if (so.plan_only) {  // (serverz --plan-for: the options chosen, planned by one more dry load; nothing loaded)
+    plan::report(model, eo, so);
+    return nullptr;
+  }
   if (so.gpus > 1) {
     // (failsafe: a model that cannot be split (Gemma 4 for transcripts) or a split that fails to load
     //  (memory, the GPUs' layouts) loads on one GPU instead, with every feature, rather than failing the server)

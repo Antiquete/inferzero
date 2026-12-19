@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **`serverz --plan-for 8,12,16,24 [--kind b70] [--ram GB] [--trace FILE]`: what the automatic setup would load on
+  GPUs of other sizes, nothing loaded.** For each size the server's own `--ctx auto` runs with that GPU kind, its memory
+  and the RAM, then one more dry load sizes the expert cache the way the load does: the context and chunk, the GPU's
+  memory part by part, the weights kept in RAM, the expert cache with each pool's slots, the RAM tier and the staging.
+  `--trace` replays an expert trace (`ARC_XTRACE`) through each size's cache: the hits, and a token's reads from RAM
+  and from the SSD. Nothing is allocated on the GPU, launched or built. On the laptop the plan at its own size gives
+  what a real Qwen4 35B-A3B load gives (131,072 tokens, an 11.34 GiB cache of 7,074 slots). The expert cache's trace
+  replay moved from `bench/xtrace_sim.cpp` to `zero/xtrace_replay.h` for it; the load's expert sizing is now in
+  functions both use (the logits and the cache's lines unchanged, 8 models). `tests\test_plan_for.ps1` plans every model
+  at every size. [docs/plan-for.md](docs/plan-for.md)
+
 ## 2026-12-19: released as 2026.12.19.05
 
 - **Opt-in: Qwen4 / Flash Next long prompts decode a MoE layer's experts once per segment, bit for bit:**

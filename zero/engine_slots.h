@@ -110,7 +110,7 @@
     }
     if (opt.pp_size > 1) return;
 #ifndef _WIN32
-    if (zrt::integrated() || tp_on() || !sysman_vram::enabled()) return;
+    if (zrt::integrated() || tp_on() || !sysman_vram::enabled() || zrt::plan_as.on) return;  // (a plan: its own memory)
     std::vector<sysman_vram::Sample> xs(1);
     xs[0].gpu = 0;
     xs[0].pci = plan_dev_ ? plan_dev_->pci : "";
@@ -141,7 +141,7 @@
     // (a layer split's stage: its GPU's cross-process free VRAM through Sysman, read once a load (the auto VRAM
     //  shares' own figure, issue #163), not the card's whole memory, which counts what another server holds there.
     //  Not under ARC_TP_SIM (every stage on GPU 0); where Sysman says nothing the card's memory stands)
-    if (opt.pp_size > 1 && !(getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0)) {
+    if (opt.pp_size > 1 && !(getenv("ARC_TP_SIM") && atoi(getenv("ARC_TP_SIM")) != 0) && !zrt::plan_as.on) {
       if (!sysman_read_) {
         sysman_read_ = true;
         uint64_t fb = 0, tb = 0;
