@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Opt-in for the B-series: Qwen4's prompt mixers read the streams earlier, bit for bit:** `ARC_HC_UPMIX_AHEAD=1`
+  makes `hc_upmix` (the HC mixers' up projection and mean of a prompt chunk) read each stream's rows before its
+  products instead of after them, so their memory latency hides behind the XMX work. On a Pro B70 `hc_upmix` ran at
+  43 % of its bandwidth on a 4K prompt, 172 MB a call, most of it those rows (#122); the owners' runs decide the
+  default. The results are the same bits, checked at the form's first use.
+
 - **Opt-in for the B-series: the prompt's DeltaNet state at 4 rows a sub-group, bit for bit:** `ARC_GDN_ROWS=4`
   runs `gdn_state` (the DeltaNet with its products made ahead, the B-series' default) with 4 state rows a sub-group
   instead of 8: two work-groups a head, twice the sub-groups (Qwen4: 1,024 instead of 512), each row's sums as

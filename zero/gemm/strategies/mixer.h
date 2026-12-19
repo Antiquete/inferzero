@@ -24,6 +24,7 @@ static int hc_upmix_env() {
 struct HcUpmixPlan {
   int tm = 0;
   bool xmx = false, g256 = true, res = false;  // (res: xn from the streams, -DHX_RES, ARC_HC_CNORM)
+  bool ahead = false;  // (each stream's rows read before its products, -DHX_AHEAD, ARC_HC_UPMIX_AHEAD)
 };
 HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
   HcUpmixPlan p;
@@ -44,13 +45,17 @@ HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
   while (tm > 8 && Mp % tm) tm /= 2;
   p.tm = tm;
   p.g256 = !xelp && tm > 8;
+  // (ARC_HC_UPMIX_AHEAD=1 / 0, else the kind's (gemm::GpuDefaults::hc_upmix_ahead); bit for bit, checked at its first
+  //  use as every form: its own key)
+  static const int ah = getenv("ARC_HC_UPMIX_AHEAD") ? (atoi(getenv("ARC_HC_UPMIX_AHEAD")) != 0 ? 1 : 0) : -1;
+  p.ahead = ah >= 0 ? ah == 1 : gemm_defaults().hc_upmix_ahead;
   return p;
 }
 
 // each form's first-use check: 1 the same bits, -1 it differed or did not build (the separate launches kept)
 std::unordered_map<int, int> hc_upmix_state_;
 int hc_upmix_key(const GpuWeight& up, const HcUpmixPlan& p, bool res) const {
-  return (res ? 256 : 0) + p.tm * 4 + (up.type == kHcQ8S ? 2 : 0) + (p.xmx ? 1 : 0);
+  return (p.ahead ? 512 : 0) + (res ? 256 : 0) + p.tm * 4 + (up.type == kHcQ8S ? 2 : 0) + (p.xmx ? 1 : 0);
 }
 
 cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
@@ -58,7 +63,7 @@ cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
   const std::string grf = p.g256 ? "-cl-intel-256-GRF-per-thread " : "";
   const std::string defs = grf + "-DHX_TM=" + std::to_string(p.tm) +
                            (p.xmx ? " -DHX_XMX" : "") + (q8s ? " -DHX_Q8S" : "") + (q8s && q2mm_ ? " -DHX_CHAIN" : "") +
-                           (p.res ? " -DHX_RES" : "");
+                           (p.res ? " -DHX_RES" : "") + (p.ahead ? " -DHX_AHEAD" : "");
   struct Soft { bool& f; bool was; ~Soft() { f = was; } } soft{cl_.soft_fail, cl_.soft_fail};
   cl_.soft_fail = true;
   try {
@@ -117,10 +122,10 @@ void hc_upmix_first_use(int key, int Mp, int act32, const Old& run_old) {
   const auto b = results();
   const bool same = a == b;
   hc_upmix_state_[key] = same ? 1 : -1;
-  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows%s): "
-                "%s\n",
+  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows"
+                "%s%s): %s\n",
                 key % 256 / 4, key & 1 ? "XMX" : "DP4a", key & 2 ? "Q8S" : "Q8_0",
-                key >= 256 ? ", from the streams" : "",
+                key % 512 >= 256 ? ", from the streams" : "", key >= 512 ? ", rows read ahead" : "",
                 same ? "the separate launches' results bit for bit"
                      : "DIFFERS: the separate launches kept (please report)");
 }
