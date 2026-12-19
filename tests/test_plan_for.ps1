@@ -7,9 +7,12 @@
 # nothing is allocated, launched or built). Each size must give a plan:
 #   FAIL  no plan for a size, a refusal after a smaller size planned or one that is not "does not fit", every size
 #         refused, a MoE model without its expert cache's line, a pool with fewer slots than one layer's experts, or
-#         a kernel built during the plans (the kernel cache's file count)
+#         a kernel built during the plans (the kernel cache's file count), a plan over the GPU's memory (the load's
+#         own count, which the plan repeats)
 #   note  a size too small for the model (it does not fit, as a real load would say, below the first size that
-#         plans), over the GPU's memory (the load's own count, which the plan repeats)
+#         plans)
+# (A plan over the GPU's memory was a note until 2026-12-20: since then no model on the laptop's C: plans past the
+#  card at any size, b70 and xe-lpg, so one that does is a step back.)
 # An integrated kind's sizes are the RAM (-IgpuSizes). The runs see the defaults: the shell's ARC_* and INFERZERO_*
 # variables are cleared for them and put back after. Windows PowerShell 5.1 and 7.
 param(
@@ -87,9 +90,7 @@ try {
         if ($l -like "  context *") { $planned = $true }
         if ($l -like "  warning:*fewer slots*") { $bad += "$cur" + ":" + $l.Substring(10) }
         if ($l -like "  expert cache *") { $moe = $true; $cache++ }
-        if ($l -like "  warning:*over the GPU*") {
-          "  note: " + [IO.Path]::GetFileName($m) + " $k $cur" + ":" + $l.Substring(10)
-        }
+        if ($l -like "  warning:*over the GPU*") { $bad += "$cur" + ":" + $l.Substring(10) }
       }
       if ($small -eq $n) { $bad += "every size refused" }
       if ($moe -and $cache -ne $n - $small) { $bad += "$cache expert cache lines of $($n - $small) sizes planned" }
