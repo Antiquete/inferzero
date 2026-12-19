@@ -81,6 +81,19 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, opt-in: a MoE layer's gate / up decoded once per layer-major segment (`ARC_MOE_SEG=1`)**
+  (`zero/engine_moe_seg.h`; `zero/engine.h` forward_layer_major, run_layer; `zero/engine_moe.h`;
+  `zero/gemm/strategies/expert.h` moe_gemm; `zero/xcache.h` real_row). Measured on the laptop (Core Ultra 5 125H),
+  Qwen4 35B-A3B UD-IQ2_XXS (every expert in the expert cache), a 10,540-token prompt (a segment of two 4,096-token
+  chunks, then one of 2,348), `--budget 0`, the same build with the switch off / on:
+  - logits bit for bit: off = on = main, fast 361BF40A9AB52F2B, precise BA34952856ADDA3E, two runs each.
+  - --prof, fast: decode_w8 1,846 -> 1,526 launches, 2,354 -> 1,931 ms (-18 %); moe_gateup unchanged (2,449 /
+    2,446 ms).
+  - time to the first token, A B B A: off 27,473 / 27,482 ms, on 27,061 / 27,085 ms (383.6 -> 389.4 tok/s, +1.5 %).
+  - memory: 95 MiB fast, 168 MiB precise (one set of MoE rows per chunk of a segment but its last).
+  - not taken with a partial expert cache (the IQ4_XS model's 88 %): a later chunk's experts can take an earlier
+    chunk's slots before its decode. The B70's 8K / 16K prompts (#122) are for its owner to measure.
+
 - **2026-12-19, two Arc 140T defaults from its owner's runs (pengsolaris, #127)** (`zero/gemm/kind_defaults.h`
   `hc_down_grf128`, `h8_dense_ink`; `zero/gemm/strategies/tile.h` hc_down_grf128), measured on the owner's 140T:
   - `ARC_HC_DOWN_GRF=128` now the 140T's default, bit for bit: Qwen4 35B-A3B fast pp4096 622 / 637 -> 653.6 / 653.5

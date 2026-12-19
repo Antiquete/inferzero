@@ -14,7 +14,10 @@
     // (Inkling 2, I1.7 step 4: ink_layer has quantized the MoE input into aq_ / asc_ and computed the f32 router into
     //  ink_rl_ (stride NE); no shared expert; the combine goes into ink_mo_. engine_inkling.h)
     const bool ink = hp.inkling;
-    if (ink) {
+    // (ARC_MOE_SEG's third step: the launches up to the experts' gate / up ran in its first step, and the gate / up
+    //  in its second; only the plan and the kernels' options are made again here, zero/engine_moe_seg.h)
+    const bool pre = moe_seg_part_ != 2;
+    if (ink || !pre) {
     } else if (g4) {  // (the router in f32: its input normed into gmoe_, free until the experts' sum)
       {
         float eps = hp.eps;
@@ -56,10 +59,11 @@
     // over the stacked rows when the layer has them (router logits at rgu_out_[0], gate / up in rgu_gu_)
     // (two passes: no fused epilogue; DeepSeek-V4.1: none either, its SwiGLU is clamped in swiglu_quant)
     const int fused = cur_T_ > 8 && !q2mm_ && !h8_q2() && !hp.ds41 ? 1 : 0;  // (ARC_H8_Q2: two passes, no fused epilogue)
-    cl_mem rl = ink ? ink_rl_ : rl_, gu = big_;
+    // (the shared expert's gate / up: a kept chunk's in its set in ARC_MOE_SEG's third step)
+    cl_mem rl = ink ? ink_rl_ : rl_, gu = !pre && moe_set_ ? moe_set_->big : big_;
     const int ldl = ink ? hp.n_expert : NR;  // (the router rows' stride: Inkling's f32 logits have no gate column)
-    if (g4 || ink) {
-      // (done above; Inkling: by ink_layer)
+    if (g4 || ink || !pre) {
+      // (done above; Inkling: by ink_layer; ARC_MOE_SEG's third step: in its first)
     } else if (tp_sh_split_ && Fs == 0) {
       if (!L.router_bf16) linear("gemm_router", L.router, Mp, rl_, NR, 0, 0, true);
     } else if (T == 1 && L.rgu.raw) {
@@ -96,7 +100,8 @@
                              (Fp != F ? " -DFV=" + std::to_string(F) : std::string()) + (g4 ? " -DESCALE" : "") +
                              (hp.ds41 ? " -DROUTE_DS -DRSCALE=" + flt_def(ds_.wscale) : std::string()) +
                              (ink ? ink_route_defs() : std::string());
-    if (T == 1 && !q2g) {  // one token: its NU experts are the tiles
+    if (!pre) {
+    } else if (T == 1 && !q2g) {  // one token: its NU experts are the tiles
       cl_kernel k = kernel("moe", defs, "moe_route1");
       set_args(k, 0, rl, sgate_, mtiles_, stok_, swt_, minv_);
       if (g4) set_args(k, 6, L.escale);
@@ -137,8 +142,8 @@
     // (--prof only: each expert's slots in this chunk, from moe_scan's offsets (it clears the counts), for the expert
     //  kernels' bytes and operations (prof_x, expert.h). One read a layer in profiled runs; nothing else reads it.
     //  Not on a split model, whose masked experts' slots the last offset would count)
-    prof_cnt_.clear();
-    if (profile && !(T == 1 && !q2g) && !tp_moe()) {
+    if (pre) prof_cnt_.clear();  // (ARC_MOE_SEG's third step: the chunk's own, put back by MoeUse)
+    if (pre && profile && !(T == 1 && !q2g) && !tp_moe()) {
       std::vector<int> off(hp.n_expert);
       CL_CHECK(clEnqueueReadBuffer(cl_.queue, moffs_, CL_TRUE, 0, off.size() * 4, off.data(), 0, nullptr, nullptr));
       prof_cnt_.resize(hp.n_expert);
@@ -147,7 +152,7 @@
     // (ARC_DUMP_ROUTES=file: append the experts every token chose in this layer, for expert-cache studies:
     //  int32 layer, int32 tokens, then tokens x NU int32 expert ids)
     static FILE* routes = getenv("ARC_DUMP_ROUTES") ? fopen(getenv("ARC_DUMP_ROUTES"), "ab") : nullptr;
-    if (routes) {
+    if (routes && pre) {
       std::vector<int> ids((size_t)T * NU);
       if (T == 1) {
         std::vector<int> tl(1 + 3 * NU);
@@ -167,7 +172,7 @@
     //  One wait per check; the results unchanged)
     static const bool check_routes = getenv("ARC_CHECK_ROUTES") && atoi(getenv("ARC_CHECK_ROUTES")) != 0;
     std::vector<int> chk_ids;
-    if (check_routes && !tp_moe()) {
+    if (check_routes && !tp_moe() && pre) {
       std::vector<float> w((size_t)T * NU);
       chk_ids.resize((size_t)T * NU);
       if (T == 1 && !q2g) {
@@ -370,7 +375,7 @@
       for (const auto* v : {&xt_hit_h_, &xt_miss_h_})
         for (int t = 0; t < (*v)[0]; ++t) ids.push_back((*v)[1 + 3 * t]);
       if (!ids.empty()) xc_->ensure(L.il, ids.data(), ids.size(), false, false);
-    } else if (xc_ && !skip_x) {
+    } else if (xc_ && !skip_x && pre) {  // (ARC_MOE_SEG: every expert cached, ensured in its first step)
       stream_layer(L, T, ex.use_gemm_gu, tl1.empty() ? nullptr : tl1.data());
     }
     // ---- (2026-11-19, issue #56) a split token's missed experts read their table from the GPU. Their entries are
@@ -439,8 +444,15 @@
     if (gap_on_) gap_end(xt_miss_h_[0] == 0 && xmiss.empty() ? 1 : 2);
     // (the experts the launches below cover: the split's misses or hits alone, else the whole layer)
     const gemm::ExpertParams& exs = ex_for(tiles == xt_miss_ ? xt_miss_h_[0] : tiles == xt_hit_ ? xt_hit_h_[0] : NU);
+    // (ARC_MOE_SEG's first step ends here: the chunk's MoE rows kept for its gate / up in the second step)
+    if (moe_seg_part_ == 1) {
+      if (ex.gu != gemm::Route::ExpertGemm)
+        throw std::logic_error("layer_moe: ARC_MOE_SEG's chunk not on decode + GEMM");
+      moe_seg_keep(L, Mp, fused);
+      return;
+    }
     // (the experts' gate / up and down through the shared layer, on the plan's routes: zero/gemm/strategies/expert.h)
-    experts("moe_gateup", ep, ex.gu, [&] {
+    if (pre) experts("moe_gateup", ep, ex.gu, [&] {
       if (ex.gu == gemm::Route::ExpertRg) {
         moe_rg(L, 0, Mp, ex);
       } else if (ex.gu == gemm::Route::ExpertGemm) {
