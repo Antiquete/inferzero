@@ -92,6 +92,7 @@ Their speed can only be measured by users who have those cards (GitHub issue #4)
 | `src/log.h`, `src/platform*.h` | the log ([docs/logging.md](docs/logging.md)); files, sockets and child processes on Windows and Linux |
 | `src/logits_scan.h` | one pass over a logits row on the CPU, in AVX2: the first maximum, the sum of exponentials, the k largest |
 | `tools/ref_forward.cpp` | the f32 CPU reference used for KL |
+| `tools/server_plan.h` | `serverz --plan-for`: what `--ctx auto` would load on GPUs of other sizes and kinds, nothing loaded ([docs/plan-for.md](docs/plan-for.md)) |
 | `docs/before-after.md` | every change with its numbers; `docs/speed-progress.md`, `docs/lessons-intel-arc-igpu.md` for history and what did not work |
 | `docs/multi-gpu.md`, `docs/xe2-tuning.md` | split models and GPUs with XMX (B-series, B390, Arc 140T, Alchemist): design, failsafes, switches and their defaults per GPU kind, what users measured |
 | `docs/architecture.md`, `docs/linux-port.md` | how the engine works and the source layout; the Linux port |

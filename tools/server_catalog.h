@@ -733,6 +733,14 @@ static uint64_t device_global_mem() {
     const double cap = getenv("ARC_GPU_MEM_GB") ? atof(getenv("ARC_GPU_MEM_GB")) : 0;
     if (cap > 0) dev = std::min<uint64_t>(dev, (uint64_t)(cap * 1073741824.0));
   }
+  // (the plan calculator's card or iGPU share, zrt::PlanAs (serverz --plan-for): as Engine::device_mem counts it)
+  if (zrt::plan_as.on) {
+    g_dev_sg8 = zrt::plan_as.sg8, g_dev_xmx = zrt::plan_as.xmx;
+    uint64_t v = zrt::plan_as.mem;
+    static const double cap = getenv("ARC_GPU_MEM_GB") ? atof(getenv("ARC_GPU_MEM_GB")) : 0;
+    if (cap > 0) v = std::min<uint64_t>(v, (uint64_t)(cap * 1073741824.0));
+    return zrt::plan_as.integrated ? Engine::igpu_share(v) : v;
+  }
   // (an iGPU's RAM floor, as device_mem, #127: each call, not kept, since on Linux it counts the RAM available at the
   //  load (Engine::note_ram_available, before each model's): the same figure the engine counts in that load)
   return dev && zrt::integrated() ? Engine::igpu_share(dev) : dev;
@@ -740,6 +748,7 @@ static uint64_t device_global_mem() {
 // whether GPU 0 is an integrated GPU (after device_global_mem's start of the runtime), for the catalog's copy of the
 // engine's chunk rules
 static bool device_integrated() {
+  if (zrt::plan_as.on) return zrt::plan_as.integrated;  // (the plan calculator's GPU kind)
   static const int v = [] {
     device_global_mem();
     return zrt::integrated() ? 1 : 0;
@@ -967,7 +976,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
   const bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
 #else
   bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
-  if (!dyn_vram && !device_integrated() && sysman_vram::enabled()) {
+  if (!dyn_vram && !device_integrated() && sysman_vram::enabled() && !zrt::plan_as.on) {
     uint64_t free_bytes = 0, total_bytes = 0;
     const bool queried = ze_sysman_mem(zrt::D().dev, free_bytes, total_bytes);
     const uint64_t self_bytes = zrt::D().device_bytes.load();
@@ -975,7 +984,8 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
     dyn_vram = cap < zrt::D().global_mem && zrt::D().global_mem - cap > sysman_vram::kCtxCacheMargin;
   }
 #endif
-  if (!dyn_vram && cached_ctx(key, eo, r)) return r;
+  // (the plan calculator's GPU: never a remembered row, and none written, serverz --plan-for)
+  if (!dyn_vram && !zrt::plan_as.on && cached_ctx(key, eo, r)) return r;
   // (the model list's figures kept for the process too, the ones ctx-auto.txt does not remember included (a model
   //  that nearly fills the card): a rescan, run by a request naming a model the list does not have, repeated their dry
   //  loads each time, and the request waited for them; a benchmark saw tens of seconds of "prompt" now and then,
@@ -1235,7 +1245,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
   const bool tight_row = host || tight;
   const std::string row_key = tight_row ? tight_key(key, eo) : key;
   // (not remembered: dyn_vram, the free VRAM moves; a tight plan short of RAM, or set by hand)
-  if (dyn_vram || row_key.empty() || (tight_row && ram_short)) return r;
+  if (dyn_vram || zrt::plan_as.on || row_key.empty() || (tight_row && ram_short)) return r;
   std::error_code ec;
   fs::create_directories(fs::path(ctx_cache_file()).parent_path(), ec);
   {

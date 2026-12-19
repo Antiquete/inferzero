@@ -461,25 +461,15 @@ struct XCache {
     return true;
   }
 
-  // The tables and the staging area; the cache itself comes with set_cache once the rest of the model is loaded.
-  // (keep: a layer split's stage, the layers whose experts it runs; the others get no record, so the pools, the warm
-  //  fill, min_bytes and all_bytes count only its own. The expert file stays the whole model's, one file for all the
-  //  stages)
-  void init(int n_layers, int n_expert, int stage_records, const std::vector<char>* keep = nullptr) {
-    comp_reset();  // (set up once per XCache today, engine_stream.h; a second init must not keep the old tier's list)
+  // The record sizes from the store's layout (st.layers), the pools until set_cache and the staging's size, with
+  // nothing allocated: init's first part, and all the plan calculator needs (Engine::plan_expert_cache, with a cache
+  // that is never initialized). keep: as init's
+  void plan(int n_layers, int n_expert, int stage_records, const std::vector<char>* keep = nullptr) {
     NL = n_layers;
     NE = n_expert;
     lo_ = 0, hi_ = n_expert;
     S = std::max(16, stage_records);
     pool_of.assign(NL, -1);
-    where.assign((size_t)NL * NE, -1);
-    fresh_.assign((size_t)NL * NE, 0);
-    seg.in.assign((size_t)NL * NE, 0);
-    // (+ one row: an expert id of NE, which the routing kernel leaves when a row's logits are NaN, reads the next
-    // row's entry; every entry always holds a valid address, see set_cache)
-    xaddr = (uint64_t*)zrt::host_alloc((size_t)(NL + 1) * NE * 8);
-    memset(xaddr, 0, (size_t)(NL + 1) * NE * 8);
-    for (int l = 0; l < NL; ++l) xtab.push_back(zrt::wrap(xaddr + (size_t)l * NE, (size_t)NE * 8));
     lrec.assign(NL, 0);
     for (int l = 0; l < NL; ++l) {
       lrec[l] = l < (int)st.layers.size() && (!keep || (l < (int)keep->size() && (*keep)[l])) ? st.layers[l].rec : 0;
@@ -490,6 +480,22 @@ struct XCache {
     const auto d = xpools::sizes(lrec);
     use(xpools::group(lrec, d.size() <= 2 ? d : std::vector<uint64_t>(1, stage_rec)));
     stage_bytes = 2 * stage_rec * S;
+  }
+  // The tables and the staging area; the cache itself comes with set_cache once the rest of the model is loaded.
+  // (keep: a layer split's stage, the layers whose experts it runs; the others get no record, so the pools, the warm
+  //  fill, min_bytes and all_bytes count only its own. The expert file stays the whole model's, one file for all the
+  //  stages)
+  void init(int n_layers, int n_expert, int stage_records, const std::vector<char>* keep = nullptr) {
+    comp_reset();  // (set up once per XCache today, engine_stream.h; a second init must not keep the old tier's list)
+    plan(n_layers, n_expert, stage_records, keep);
+    where.assign((size_t)NL * NE, -1);
+    fresh_.assign((size_t)NL * NE, 0);
+    seg.in.assign((size_t)NL * NE, 0);
+    // (+ one row: an expert id of NE, which the routing kernel leaves when a row's logits are NaN, reads the next
+    // row's entry; every entry always holds a valid address, see set_cache)
+    xaddr = (uint64_t*)zrt::host_alloc((size_t)(NL + 1) * NE * 8);
+    memset(xaddr, 0, (size_t)(NL + 1) * NE * 8);
+    for (int l = 0; l < NL; ++l) xtab.push_back(zrt::wrap(xaddr + (size_t)l * NE, (size_t)NE * 8));
     for (int h = 0; h < 2; ++h) {
       stage[h] = (char*)zrt::host_alloc(stage_rec * S);
       stage_e[h].clear();

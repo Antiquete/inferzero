@@ -153,6 +153,7 @@ struct EngineOptions {
                               // dflash); true = both, picked per step by how many DFlash2 drafts were taken
   std::string kernel_dir = "zero/kernels";  // (inferzero: its own copy, with the -DXCACHE kernels)
   bool dry = false;  // only add up the GPU memory a load takes (no allocations, uploads or kernels): --ctx auto
+  bool plan = false;  // (with dry: the plan calculator's load, serverz --plan-for: also the expert cache's plan, plan_)
   // gemm_check's load (tools/gemm_check.cpp): the model's matrices are not uploaded, the rest as any load (buffers,
   // kernels, the memory plan's choices). Its checks run on matrices of their own, so a 16 GB card's room is not taken
   // by 11 GiB of the 27B (#117). A matrix left out is a buffer with no memory behind it: any kernel, copy or view
@@ -1072,14 +1073,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (opt.slots > 1) add_slots(opt.slots);  // (before the expert cache takes what is left)
     w8_part_auto();  // (ARC_W8_PARTIAL_GB=auto: resident W8 in the room the context left, engine_load.h)
     if (xc_) {
-      if (lm_late()) {  // (the segments' buffer, where the cache without it holds few enough of the experts)
-        lm_share_ = expert_cache_share();
-        by_chunk_ = lm_off_ = lm_share_ > kLayersShare;
-        const size_t g0 = gpu_bytes;
-        if (!lm_off_) alloc_lm_stream();
-        mem_bufs_ += gpu_bytes - g0;
-      }
+      lm_late_step(*xc_);
       size_expert_cache();
+    } else if (stream_ && opt.dry && opt.plan) {
+      plan_expert_cache();  // (the plan calculator: the same steps on a cache that is only planned, engine_stream.h)
     }
     note_load_memory();
     buffers_placement_check();  // (the model's own large buffers in system memory? #93, engine_stream.h)
