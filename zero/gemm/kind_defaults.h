@@ -621,8 +621,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  29K: 68.3 -> 30.7 ms / 64 tokens, generation +1.7 %. On every kind: the same mask, one work-group anywhere)
   d.qsa_scan = true;
   // (2026-12-19, bit for bit: hc_up1 writes a token's int8 rows itself, one launch fewer a mixer (81 a Qwen4 token).
-  //  A B70 spent 17.6 us a mixer in 3 launches, a near-empty kernel ~3.8 us there (#122). Off until measured)
-  d.hc_up1_quant = false;
+  //  A B70 spent 17.6 us a mixer in 3 launches, a near-empty kernel ~3.8 us there (#122). On on Xe-LPG: the laptop's
+  //  125H hc_up1 + quant -6.4 %, generation +1.8 %; the other kinds until measured)
+  d.hc_up1_quant = k == Kind::XeLPG;
   return d;
 }
 

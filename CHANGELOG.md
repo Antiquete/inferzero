@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Qwen4 and Flash Next: one launch fewer per mixer in generation, bit for bit (Xe-LPG by default):**
+  `ARC_HC_UP1_QUANT` lets `hc_up1` (the hyper-connection mixer's up projection for one token) quantize its own
+  output for the next product, instead of a separate `quant` launch after it: 81 launches fewer a Qwen4 token. The
+  same int8 rows, scales and sums, in fast and precise mode. On the laptop's 125H, 128 tokens after a 4K prompt:
+  `hc_up1` + `quant` 684 -> 640 ms, generation 17.01 -> 17.31 tok/s (+1.8 %), so it is on by default on Meteor
+  Lake's Xe-LPG; `=1` elsewhere to try (a Pro B70 spent ~3.8 us on a near-empty launch, #122), `=0` off.
+
 - **A token's expert products read their weights earlier, bit for bit (Xe-LPG by default):** `ARC_MOE_T1_AHEAD` builds a
   token's expert gate / up for the row's length with its loop unrolled, so the later steps' weights are read
   before the first step's sums, and puts Q4_K / Q5_K experts on the decoders that read each block straight into

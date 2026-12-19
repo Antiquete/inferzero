@@ -212,7 +212,7 @@ ARC_HC_LFUSE	a model's own path: Flash Next	yes	kind	the default since 2026-12-0
 ARC_HC_Q8EXACT	a model's own path: Flash Next	yes	kind	registry row
 ARC_HC_RINV	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_UPN (bit for bit; Xe-LPG, a B580 and a B390 faster); =0 off
 ARC_HC_UP_RT	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit): a verification pass's 2-8-row hc_up1 in one token's forms, =1 HC_UPN, =2 also HC_SHAPE; the owners to measure, then the default where it wins
-ARC_HC_UP1_QUANT	a model's own path: Flash Next	yes	none	opt-in everywhere (bit for bit, hc_up1 writes a token's int8 rows itself, one launch fewer a mixer): the laptop and the B70 / A770 to measure, then the default where it wins
+ARC_HC_UP1_QUANT	a model's own path: Flash Next	yes	docs	the default on Xe-LPG since 2026-12-19 (bit for bit: hc_up1 writes a token's int8 rows itself, one launch fewer a mixer; the laptop +1.8 % tg), =0 off; =1 elsewhere to try (the B70 / A770 to measure), then the default where it wins
 ARC_HC_UPMIX	a model's own path: Flash Next	yes	kind	the default on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, on Xe3-LPG since 2026-12-16 (bit for bit; the laptop +6.8 % fast pp4096, with ARC_HC_CNORM a B390 +25 %, a 140T +14.6 %, a B580 +10.8 %, an A770 +4.1 %), =0 off; =1 elsewhere to try, then the default where it wins
 ARC_HC_UPMIX_AHEAD	a model's own path: Flash Next	yes	docs	opt-in everywhere (bit for bit, hc_upmix's stream rows read before its products): the B70 / B60 to measure, then the default where it wins
 ARC_HC_UPN	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_RINV (bit for bit, single tokens; Xe-LPG, a B580 and a B390 faster); =0 off
