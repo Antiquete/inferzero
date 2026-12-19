@@ -917,6 +917,10 @@
   void block_out(const char* name, const GpuWeight& wt, int Mp, int act32, cl_mem w, int T) {
     if (!hp.post_norms) return tp_out(name, wt, Mp, act32);
     tp_out_to(name, wt, Mp, act32, big_, false);
+    post_norm_add(w, T);
+  }
+  // x_ += rmsnorm(big_) * w at post_eps, T rows (block_out, and a split's shard without attention heads)
+  void post_norm_add(cl_mem w, int T) {
     if (!k_post_norm_) k_post_norm_ = kernel("ops", "", "post_norm_add");
     int E = hp.n_embd;
     float eps = hp.post_eps;

@@ -30,6 +30,10 @@ int main() {
   CHECK(r && r->cols && r->unit == Unit::ShFfn);
   r = tp_rules::find(Block::DenseFfn, "ffn_gate.weight");
   CHECK(r && !r->cols && r->unit == Unit::Ffn);
+  // Muse Glimmer's output gate of its own: rows by q-head, planned; not in Attention's rules (Qwen's gate is in q)
+  r = tp_rules::find(Block::AttnGate, "attn_gate.weight");
+  CHECK(r && !r->cols && r->unit == Unit::QHeads && r->per == tp_rules::Per::One && r->planned);
+  CHECK(!tp_rules::find(Block::Attention, "attn_gate.weight"));
   // a tensor in another block kind's rules, or in none, is whole
   CHECK(!tp_rules::find(Block::Attention, "attn_qkv.weight"));
   CHECK(!tp_rules::find(Block::DeltaNet, "attn_q.weight"));
