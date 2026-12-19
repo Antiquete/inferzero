@@ -326,6 +326,12 @@ struct GpuDefaults {
   bool moe_hc_rl_gu_any = false;  // moe_hc_rl_gu_1p for every expert type, not only the codebook ones (by threads)
   int gemv_v_rows = 0;      // dense models, one token: gemv_v's rows a sub-group, as ARC_GVROWS (0: by type)
   int gemv_mt_rows = 0;     // 2-8 rows: gemv_mt's (not gemv_mt_v's) rows a sub-group at least (0: by the rule)
+  // the MTP drafts' output head rows, the most common tokens (ARC_MTP_VOCAB's default; 0: the full head; the text
+  // is the same either way, drafts only): 65536 on the B-series since 2026-12-19 (a B70, #122, Qwen4 UD-Q4_K_XL fast
+  // --mtp, warm, A B C C B A: a 53-token code prompt 139.9 -> 153.1-153.7 tok/s, +9.6 %, drafting 4.4 -> 2.1 ms a
+  // pass, acceptance 72.3 -> 70.0 %; a 16,951-token one 121.0 -> 132.0, +9 %; 32768 about as fast, 65536 keeps
+  // more drafts in prose and other languages); 0 elsewhere until measured (set in defaults_for)
+  int mtp_vocab = 0;
   bool gemv_grf256 = false;  // the one-token GEMV in 256 registers, as ARC_GEMV_GRF=256
   bool rope_tab = false;     // the Qwen attention's rotary angles from one table a pass, as ARC_ROPE_TAB=1
   bool hc_down_wave = false;  // the HC models' one-token hc_down1 without its last work-group, as ARC_HC_DOWN_WAVE=1
@@ -533,6 +539,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  4.25 / 3.44 / 4.30 / 4.68 ms a pass, the shared expert's gate / up / down (Q8_0) 6-9 % faster, 29.27 / 29.44 /
   //  26.76 / 29.80 / 26.98 / 29.03 tok/s; the same logits, one token's too. The other kinds unmeasured: the rule)
   d.gemv_mt_rows = k == Kind::XeLPG ? 2 : 0;
+  // (the MTP drafts from the output head's 65,536 most common rows, 2026-12-19: a Pro B70 +9-10 % (#122); the laptop's
+  //  125H, Qwen4 UD-IQ4_XS fast, --mtp, 256 tokens, unset 65536 65536 unset: code 31.30 / 37.75 / 37.78 / 33.08 tok/s,
+  //  story 19.23 / 22.09 / 22.21 / 20.40; the same text in every run. The other kinds unmeasured: the full head)
+  d.mtp_vocab = k == Kind::Xe2HPG || k == Kind::XeLPG ? 65536 : 0;
   // (the 140T / 130T, 2026-12-12, A B B A, #127: Qwen4 fast UD-Q4_K_XL 18.38 -> 18.90 tok/s (pengsolaris, Linux),
   //  UD-IQ4_XS about +9.7 % and the 27B GSQ IQ3_S about +5 % (tof06, Windows). Slower on the B-series and a Max)
   d.gemv_grf256 = k == Kind::XeLPGPlus;

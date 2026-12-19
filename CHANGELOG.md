@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Faster drafted generation on the B-series (Arc B580 / B60 / B70) and Core Ultra 1st-gen iGPUs, the same text:**
+  with `--mtp`, the drafts now
+  read only the output head's 65,536 most common tokens by default instead of all 248,320 (the verification still
+  checks every draft against the whole vocabulary). On a Pro B70 (#122), Qwen4-35B-A3B fast mode: +9.6 % on a short
+  code prompt (139.9 -> 153.4 tok/s), +9 % after a 17K-token one; drafting 4.4 -> 2.1 ms a pass, acceptance 72.3 ->
+  70.0 %. On the laptop's Core Ultra 5 125H: +17 % on the code prompt (31.3 / 33.1 -> 37.8 tok/s), +11 % on a story
+  (19.2 / 20.4 -> 22.1 / 22.2). `ARC_MTP_VOCAB=0` drafts from the full head as before, `=N` sets another size; the
+  other GPU kinds keep the full head until measured.
+
 - **Faster long prompts for Qwen4 on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** the HC mixers' norms of a
   prompt chunk (`hc_cnorm`, `hc_norm`) now read and write a lane's 16 values as one vector. On the laptop's Core
   Ultra 5 125H, Qwen4-35B-A3B fast mode on a 4,466-token prompt: +8.6 % (493 -> 535 tok/s), `hc_cnorm` 36 % faster;
