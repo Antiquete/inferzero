@@ -12,6 +12,12 @@
   experts. On the laptop, a 10.5K prompt: decode_w8 -18 %, the prompt +1.5 %; the B70's gain is for its owner to
   measure.
 
+- **A drafted pass's stacked matrices in one launch (`ARC_MT_STACK`, on by default on the A770):** a pass of 2-8 rows
+  (MTP, DFlash2, copy drafting) runs the router with the shared expert's gate / up, and the DeltaNet layers' qkv, z
+  and gates, in one launch each instead of two or three. The same results bit for bit, no extra VRAM. On two A770s,
+  +2.3 to +5.5 % generation on Qwen4 35B-A3B (both modes) and Tiel-Coder 35B with MTP; dense models about even.
+  Other GPUs: `ARC_MT_STACK=1` (contributed by lact-lab, #227 / #228).
+
 - **`runz --kernel-kit`: each kernel's forms timed on the real model:** one prompt chunk and one generated token on real
   text; at each kernel's first launch every form this GPU builds (register files, reads ahead, the prompt GEMM's DP4a /
   XMX tiles at 16 / 32 tokens) runs alone from the same input, compared bit for bit with the default, and the engine's
@@ -139,15 +145,6 @@
   MTP or DFlash2) can run the up-mixer `hc_up1` in the single-token forms: every stream's sums first, and with `=2`
   the shape as build constants. Slower on the laptop's Core Ultra 5 125H (hc_up1 18-20 %), so it is off everywhere
   until a card with 64-byte registers (the B-series) measures it.
-
-## 2026-12-18: released as 2026.12.18.07
-
-
-- **A drafted pass's stacked matrices in one launch (`ARC_MT_STACK`, on by default on the A770):** a pass of 2-8 rows
-  (MTP, DFlash2, copy drafting) runs the router with the shared expert's gate / up, and the DeltaNet layers' qkv, z
-  and gates, in one launch each instead of two or three. The same results bit for bit, no extra VRAM. On two A770s,
-  +2.3 to +5.5 % generation on Qwen4 35B-A3B (both modes) and Tiel-Coder 35B with MTP; dense models about even.
-  Other GPUs: `ARC_MT_STACK=1` (contributed by lact-lab, #227 / #228).
 
 ## 2026-12-18: released as 2026.12.18.07
 - **Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist (A770) and the Arc
