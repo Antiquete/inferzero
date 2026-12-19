@@ -223,6 +223,12 @@
     return "-DQR=" + std::to_string(L.qr) + " -DQH=" + std::to_string(hp.qsa_heads) + (L.ix_kp ? " -DQSA_PRE" : "") +
            (hp.qsa_own ? " -DQSA_OWN" : "");
   }
+  // qsa_select's bins counted in runs and found by a scan (-DQSA_SCAN, the same mask): ARC_QSA_SCAN=0 / 1, else
+  // the kind's GpuDefaults::qsa_scan
+  bool qsa_scan() const {
+    static const int e = getenv("ARC_QSA_SCAN") ? atoi(getenv("ARC_QSA_SCAN")) : -1;
+    return e >= 0 ? e != 0 : gemm_defaults().qsa_scan;
+  }
   cl_mem qsa_kp(const Layer& L) const { return L.ix_kp ? L.ix_kp : L.ix_kn; }
   // every QSA layer's tail as after the verification pass's first `rows` rows at position p0: from the tail before the
   // pass (restored by the caller) and the pass's own indexer rows (L.ixsv), the kernel the pass ran. Flash Next's
@@ -336,7 +342,8 @@
       {
         // (up to 8 rows: the seen tiles' list too, for the decode split, where its words a thread fit, QSA_LW)
         qsa_listed_ = T <= 8 && qsa_tl_ && attn_plan().qsl && (qmw + 255) / 256 <= 8 && QR <= 16 && 16 % QR == 0;
-        cl_kernel k = kernel("ops", defs + (qsa_listed_ ? " -DQSA_LIST" : ""), "qsa_select");
+        const std::string sdefs = defs + (qsa_listed_ ? " -DQSA_LIST" : "") + (qsa_scan() ? " -DQSA_SCAN" : "");
+        cl_kernel k = kernel("ops", sdefs, "qsa_select");
         set_args(k, 0, qsa_sc_, lds, rr, p0, nt, qsa_mask_, qmw);
         if (qsa_listed_) {
           int tls = qsa_tls(ctx);

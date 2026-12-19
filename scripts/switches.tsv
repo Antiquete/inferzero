@@ -355,6 +355,7 @@ ARC_QSA_DENSE	a model's own path: Flash Next	yes	docs	retire (an alias of ARC_QS
 ARC_QSA_FX16	a model's own path: Flash Next	yes	kind	opt-in (16-lane XMX; =2 emulated, the laptop's check; KL-checked): the B60 / B70 to measure, then the default where it wins
 ARC_QSA_FX16_WG	a model's own path: Flash Next	yes	kind	stays with ARC_QSA_FX16: its work-group (token groups of 8 x q heads), for the owners' sweep
 ARC_QSA_RT	a model's own path: Flash Next	yes	docs	catalog + tuner
+ARC_QSA_SCAN	a model's own path: Flash Next	yes	docs	the default on every kind since 2026-12-19 (bit for bit: qsa_select's bins counted in runs and found by a scan; the laptop's qsa_select -55 % at 29K, generation +1.7 %); =0 off
 ARC_QSA_TOPK	a model's own path: Flash Next	yes	test	stays hidden: test / log / profile
 ARC_QWEN_DS_S	attention	yes	kind	catalog + tuner
 ARC_QWEN_DSPLIT	attention	yes	kind	catalog + tuner

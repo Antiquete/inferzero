@@ -904,6 +904,34 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
     for (int shift = 24; shift >= 0; shift -= 8) {
       hist[lid] = 0;
       barrier(CLK_LOCAL_MEM_FENCE);
+#ifdef QSA_SCAN
+      // (-DQSA_SCAN, ARC_QSA_SCAN: a thread's equal bins counted in a register and added once per run: the scores'
+      //  top byte (sign and exponent) falls in one or two bins, so the first pass's 256 threads all hit one counter.
+      //  The bin then found by a scan over the 256 bins, a thread each from the top, not one thread's walk. The same
+      //  counts and the same bin and rank: the same mask, bit for bit)
+      uint rb = 256, rn = 0;
+      for (int b = lid; b < nv; b += 256) {
+        const uint u = su[b];
+        if ((u & pmask) != prefix) continue;
+        const uint bin = (u >> shift) & 255;
+        if (bin != rb) {
+          if (rn) atomic_add(&hist[rb], rn);
+          rb = bin, rn = 0;
+        }
+        ++rn;
+      }
+      if (rn) atomic_add(&hist[rb], rn);
+      barrier(CLK_LOCAL_MEM_FENCE);
+      {
+        // (thread t: bin 255 - t; the walk's bin is the first from the top whose sum with the bins above reaches k,
+        //  else bin 0: the thread where the bins above stay below k and its own reaches it, or the last)
+        const uint c = hist[255 - lid], incl = work_group_scan_inclusive_add(c), excl = incl - c;
+        if (excl < k && (incl >= k || lid == 255)) {
+          sel[0] = prefix | ((uint)(255 - lid) << shift);
+          sel[1] = k - excl;
+        }
+      }
+#else
       for (int b = lid; b < nv; b += 256) {
         const uint u = su[b];
         if ((u & pmask) == prefix) atomic_inc(&hist[(u >> shift) & 255]);
@@ -919,6 +947,7 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
         sel[0] = prefix | ((uint)bin << shift);
         sel[1] = k - cum;
       }
+#endif
       barrier(CLK_LOCAL_MEM_FENCE);
       prefix = sel[0];
       k = sel[1];
