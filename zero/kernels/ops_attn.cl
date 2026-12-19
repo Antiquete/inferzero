@@ -94,10 +94,17 @@ __kernel void rope_table_q(__global float* rt, int n_half, int pos0, float theta
 // theta_scale^i over the first n_rot dims (LLAMA_ROPE_TYPE_NORM); n_rot 0: none, a layer without RoPE. The text
 // rows' positions only (no use_rpos); NeoX's halves are for 256-dim heads.
 // -DPREP_RING: K / V at slot pos % ctx, a ring of ctx positions (a layer with a window)
+// -DGATE_SEP: the output gate is a matrix of its own (Muse Glimmer: its quant type differs from q's in the files), so
+// the row is q (nh * n) | k | v, the gate after them, read by attn_gate_quant -DGATE_SEP
 #ifndef PREP_HD
 #define PREP_HD 256
 #endif
 #define PREP_VPL (PREP_HD / 16)
+#ifdef GATE_SEP
+#define PREP_QS PREP_HD
+#else
+#define PREP_QS (2 * PREP_HD)  // (q's stride a head: q | gate interleaved)
+#endif
 // (guards for forms not built or checked yet, not limits of the design: NeoX at other head sizes, Qwen3 dense's 128
 //  when it moves onto this prep, is its partner lane and a test_fa case away)
 #if PREP_HD % 64 != 0
@@ -131,7 +138,7 @@ __kernel void attn_prep(__global const float* qkv, int ldq, int nh, int nkv, __g
   if (m >= M_valid) return;
   const bool isq = hs < nh;
   __global const float* row = qkv + (size_t)m * ldq;
-  __global const float* src = isq ? row + hs * (2 * PREP_HD) : row + nh * (2 * PREP_HD) + (hs - nh) * PREP_HD;
+  __global const float* src = isq ? row + hs * PREP_QS : row + nh * PREP_QS + (hs - nh) * PREP_HD;
   __global const float* nw = isq ? qn : kn;
   float v[PREP_VPL];
   float ss = 0.0f;
@@ -201,7 +208,7 @@ __kernel void attn_prep(__global const float* qkv, int ldq, int nh, int nkv, __g
 #pragma unroll
     for (int i = 0; i < PREP_VPL; ++i) v[i] *= kq_scale;
   const int kvh = hs - nh;
-  __global const float* vs = row + nh * (2 * PREP_HD) + nkv * PREP_HD + kvh * PREP_HD + PREP_VPL * lane;
+  __global const float* vs = row + nh * PREP_QS + nkv * PREP_HD + kvh * PREP_HD + PREP_VPL * lane;
 #ifdef PREP_RING
   const int slot = pos % ctx;  // (a ring of ctx positions)
 #else
@@ -663,9 +670,15 @@ __kernel void qsa_fa_combine(__global const float* parts, int nh, int nsplits, _
   const float av[16] = {aa.s0, aa.s1, aa.s2, aa.s3, aa.s4, aa.s5, aa.s6, aa.s7, aa.s8, aa.s9, aa.sa, aa.sb, aa.sc, aa.sd, aa.se, aa.sf};
 #endif
 // -DGATE_HD=n: heads of n dims (the attention plan's sized prep, Muse Glimmer's 128; 256 when not given): head h's
-// gate at h * 2n + n in its q | gate row; a superblock of 256 may then span several heads
+// gate at h * 2n + n in its q | gate row; a superblock of 256 may then span several heads. -DGATE_SEP: the gate a
+// matrix of its own, qkv pointing at its first column (row stride ldq): head h's gate at h * n
 #ifndef GATE_HD
 #define GATE_HD 256
+#endif
+#ifdef GATE_SEP
+#define GATE_ROW(p_, h_, d_) ((p_) + (h_) * GATE_HD + (d_))
+#else
+#define GATE_ROW(p_, h_, d_) ((p_) + (h_) * (2 * GATE_HD) + GATE_HD + (d_))  // (added to the pointer term by term)
 #endif
 #if defined(V4R) && GATE_HD != 256
 #error "V4R: 256-dim heads only"
@@ -683,7 +696,7 @@ __kernel void attn_gate_quant(__global const float* att, __global const float* q
     const int base = s * 256 + 16 * lane, h = base / GATE_HD, d = base % GATE_HD;
     float v[16];
     if (valid) {  // (the row flag tested once, vector loads; the same arithmetic)
-      const float16 ga = vload16(0, qkv + (size_t)m * ldq + h * (2 * GATE_HD) + GATE_HD + d),
+      const float16 ga = vload16(0, GATE_ROW(qkv + (size_t)m * ldq, h, d)),
                     aa = vload16(0, att + (size_t)m * K + base);
       const float gv[16] = {ga.s0, ga.s1, ga.s2, ga.s3, ga.s4, ga.s5, ga.s6, ga.s7, ga.s8, ga.s9, ga.sa, ga.sb, ga.sc, ga.sd, ga.se, ga.sf};
       GATE_ATT(av, aa, d)

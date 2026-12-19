@@ -98,8 +98,10 @@
     const bool sized = attn_plan().prep == gemm::AttnPrep::Sized;
     if (sized && !opt.attn_int8)
       throw std::runtime_error("the float attention is for 256-dim heads; this model's attention is int8 only");
+    // (a gate of its own, -DGATE_SEP: q's rows without it, and attn_gate_quant reads it after k and v)
+    const std::string gate_sep = sized && hp.attn_gate_sep ? " -DGATE_SEP" : "";
     const std::string prep_defs =
-        sized ? " -DPREP_HD=" + std::to_string(hp.head_dim) + (hp.rope_norm ? " -DROPE_NORM" : "") : "";
+        sized ? " -DPREP_HD=" + std::to_string(hp.head_dim) + (hp.rope_norm ? " -DROPE_NORM" : "") + gate_sep : "";
     k_attn_prep_ = kernel("ops", sb_opt(256) + v4r_opt() + prep_defs, "attn_prep");
     // (ARC_ROPE_TAB=1 / 0, else the kind's, gemm::GpuDefaults::rope_tab: the rotary angles from one table a pass,
     //  qrope_table, in place of every layer's own cos / sin / pow; bit-identical. Not for a batched pass's rows or an
@@ -114,8 +116,8 @@
       qrope_tab_ = buf((size_t)max_chunk * hp.n_rot * 4);  // (n_rot 64: 256 bytes a row, 2 MB at a chunk of 8,192)
     }
     // (the sized prep's heads: the gate read at their size, -DGATE_HD)
-    k_attn_gate_ = kernel("ops", h8f_defs_ + v4r_opt() + (sized ? " -DGATE_HD=" + std::to_string(hp.head_dim) : ""),
-                          "attn_gate_quant");
+    k_attn_gate_ = kernel("ops", h8f_defs_ + v4r_opt() + (sized ? " -DGATE_HD=" + std::to_string(hp.head_dim) : "") +
+                                     gate_sep, "attn_gate_quant");
     k_gdn_gates_ = p("gdn_gates");
     const std::string big = "-cl-intel-256-GRF-per-thread -DGQ=" + std::to_string(gq());
     k_attn_ = kernel("ops", "-cl-intel-256-GRF-per-thread -DGQ=" + std::to_string(fa_gq()) + fa_vb_def() + fa_u1_def() + attn_fa_defs(), "attn_fa");

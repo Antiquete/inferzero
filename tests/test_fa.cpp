@@ -225,16 +225,19 @@ int main(int argc, char** argv) {
   // gate per head then k and v; q / k RMS-normed with weights, q scaled by 1 / sqrt(head), the rotary position the
   // cache's plus rope_shift. Its float rows (f32_attn: q f32, K / V f16) and its int8 ones (q; K / V in the 16-key
   // blocks), at the position or with -DPREP_RING at slot pos % ctx (positions past a ring of 64); one or two scales a
-  // row (SB); the blocks of slots not written stay zero
+  // row (SB); the blocks of slots not written stay zero. With -DGATE_SEP the gate is a matrix of its own: q's rows
+  // without it (the row q | k | v | gate)
   for (int HD : {128, 256}) {
     for (int ring = 0; ring < 2; ++ring) {
-      for (int sb : {2, 1}) {
+      for (int form = 0; form < 4; ++form) {  // (SB 2 / 1, then the same with a gate of its own)
+        const int sb = form % 2 ? 1 : 2, gs = form / 2;
         const int Mr = 4, pos0 = 100, rs = 3, cap = ring ? 64 : 128, ldq = (2 * nh + 2 * nkv) * HD;
-        const size_t kvoff = (size_t)nh * 2 * HD;
+        const size_t qs = gs ? HD : 2 * HD, kvoff = (size_t)nh * qs;
         cl_program pr = cl.build(src, "-cl-std=CL3.0 -cl-mad-enable -DSB=" + std::to_string(sb) + " -DPREP_HD=" +
-                                          std::to_string(HD) + " -DROPE_NORM" + (ring ? " -DPREP_RING" : ""));
+                                          std::to_string(HD) + " -DROPE_NORM" + (ring ? " -DPREP_RING" : "") +
+                                          (gs ? " -DGATE_SEP" : ""));
         for (int rope : {1, 0}) {
-          const float eps = 1e-6f, ts = std::pow(10000.0f, -2.0f / HD), qs = 1.0f / std::sqrt((float)HD);
+          const float eps = 1e-6f, ts = std::pow(10000.0f, -2.0f / HD), q_scale = 1.0f / std::sqrt((float)HD);
           std::vector<float> qkv((size_t)Mr * ldq), qn(HD), kn(HD);
           for (auto& x : qkv) x = nd(rng);
           for (auto& x : qn) x = 1.0f + 0.3f * nd(rng);
@@ -255,7 +258,7 @@ int main(int argc, char** argv) {
           for (int f32 : {1, 0}) {  // (the float rows, then the int8 ones)
             int ld = ldq, nn = nh, nk = nkv, MM = Mr, pp = pos0, nr = rope ? HD : 0, cp = cap, fa = f32, rsh = rs;
             int ur = 0;
-            float ep = eps, tsc = ts, q_s = qs;
+            float ep = eps, tsc = ts, q_s = q_scale;
             set_args(k, 0, bqkv, ld, nn, nk, bqn, bkn, MM, pp, ep, tsc, nr, q_s, bqf, bkc, bvc, cp, bqi, bqsc, bkq,
                      bksc, bvq, bvsc, fa, rsh, bqsc, ur, sect);
             size_t gws[2] = {(size_t)(nh + nkv) * 16, (size_t)Mr}, lws[2] = {16, 1};
@@ -311,7 +314,7 @@ int main(int argc, char** argv) {
             const int pos = pos0 + m;
             for (int h = 0; h < nh; ++h) {
               std::vector<double> o;
-              head(&qkv[(size_t)m * ldq + (size_t)h * 2 * HD], qn.data(), pos, qs, o);
+              head(&qkv[(size_t)m * ldq + (size_t)h * qs], qn.data(), pos, q_scale, o);
               rq.insert(rq.end(), o.begin(), o.end());
               gq.insert(gq.end(), qf.begin() + ((size_t)m * nh + h) * HD, qf.begin() + ((size_t)m * nh + h + 1) * HD);
               const size_t r = (size_t)m * nh + h;
@@ -351,17 +354,19 @@ int main(int argc, char** argv) {
           // (K's float rows are f16: within its rounding)
           const double eq = rel_err(gq, rq), ek = rel_err(gk, rk), ev = rel_err(gv, rv);
           const bool ok = eq < 1e-5 && ek < 1e-3 && ev == 0.0 && i8_bad == 0 && stray == 0;
-          printf("attn_prep PREP_HD %d NORM %-5s SB %d %-8s q rel err %.2e, k %.2e, v %.2e, int8 %d off, %d stray %s\n",
-                 HD, ring ? "ring" : "flat", sb, rope ? "RoPE" : "no RoPE", eq, ek, ev, i8_bad, stray,
-                 ok ? "OK" : "FAIL");
+          printf("attn_prep PREP_HD %d NORM %-4s SB %d %-8s %-8s q rel err %.2e, k %.2e, v %.2e, int8 %d off, %d stray "
+                 "%s\n",
+                 HD, ring ? "ring" : "flat", sb, gs ? "gate own" : "q|gate", rope ? "RoPE" : "no RoPE", eq, ek, ev,
+                 i8_bad, stray, ok ? "OK" : "FAIL");
           fails += !ok;
         }
       }
     }
   }
-  // attn_gate_quant -DGATE_HD=128 (the sized prep's heads): head h's gate at h * 256 + 128 in its q | gate row.
-  // Against the 256-dim build on the same values with each gate moved to where that build reads it: the int8 rows,
-  // their scales and sums byte for byte (rows past M_valid zero in both)
+  // attn_gate_quant -DGATE_HD=128 (the sized prep's heads): head h's gate at h * 256 + 128 in its q | gate row, and
+  // with -DGATE_SEP from a matrix of its own (the pointer at its first column, the row stride ldq: other values between
+  // the rows). Against the 256-dim build on the same values with each gate moved to where that build reads it: the int8
+  // rows, their scales and sums byte for byte (rows past M_valid zero in all three)
   for (int act32 = 0; act32 < 2; ++act32) {
     const int K = nh * 128, M = 6, Mv = 5, ld128 = nh * 2 * 128 + 2 * nkv * 128, ld256 = (K / 256) * 512;
     std::vector<float> att((size_t)M * K), q128((size_t)M * ld128), q256((size_t)M * ld256);
@@ -371,18 +376,24 @@ int main(int argc, char** argv) {
       for (int e = 0; e < K; ++e)
         q256[(size_t)m * ld256 + (e / 256) * 512 + 256 + e % 256] =
             q128[(size_t)m * ld128 + (e / 128) * 256 + 128 + e % 128];
+    std::vector<float> gsep((size_t)(M - 1) * ld128 + K);
+    for (auto& x : gsep) x = nd(rng);
+    for (int m = 0; m < M; ++m)
+      for (int e = 0; e < K; ++e)
+        gsep[(size_t)m * ld128 + e] = q128[(size_t)m * ld128 + (e / 128) * 256 + 128 + e % 128];
     cl_mem batt = cl.buffer(CL_MEM_READ_ONLY, att.size() * 4, att.data());
-    std::vector<uint8_t> out[2][3];
-    for (int v = 0; v < 2; ++v) {
-      const std::vector<float>& qq = v ? q256 : q128;
-      cl_program pr = cl.build(src, std::string("-cl-std=CL3.0 -cl-mad-enable") + (v ? "" : " -DGATE_HD=128"));
+    std::vector<uint8_t> out[3][3];
+    for (int v = 0; v < 3; ++v) {  // (128 interleaved, 256, 128 a gate of its own)
+      const std::vector<float>& qq = v == 0 ? q128 : v == 1 ? q256 : gsep;
+      cl_program pr = cl.build(src, std::string("-cl-std=CL3.0 -cl-mad-enable") +
+                                        (v == 0 ? " -DGATE_HD=128" : v == 2 ? " -DGATE_HD=128 -DGATE_SEP" : ""));
       cl_kernel k = cl.kernel(pr, "attn_gate_quant");
       std::vector<uint8_t> z((size_t)M * K * 4, 0);
       cl_mem bq = cl.buffer(CL_MEM_READ_ONLY, qq.size() * 4, qq.data());
       cl_mem baq = cl.buffer(CL_MEM_READ_WRITE, z.size(), z.data());
       cl_mem basc = cl.buffer(CL_MEM_READ_WRITE, z.size(), z.data());
       cl_mem babs = cl.buffer(CL_MEM_READ_WRITE, z.size(), z.data());
-      int ld = v ? ld256 : ld128, KK = K, MM = M, MV = Mv, a32 = act32;
+      int ld = v == 1 ? ld256 : ld128, KK = K, MM = M, MV = Mv, a32 = act32;
       set_args(k, 0, batt, bq, ld, KK, MM, MV, baq, basc, babs, a32);
       size_t gws[2] = {256, (size_t)M}, lws[2] = {256, 1};
       CL_CHECK(clEnqueueNDRangeKernel(cl.queue, k, 2, nullptr, gws, lws, 0, nullptr, nullptr));
@@ -394,9 +405,10 @@ int main(int argc, char** argv) {
     }
     size_t nz = 0;
     for (uint8_t c : out[0][0]) nz += c != 0;
-    const bool ok =
-        out[0][0] == out[1][0] && out[0][1] == out[1][1] && out[0][2] == out[1][2] && nz > (size_t)Mv * K / 2;
-    printf("attn_gate_quant GATE_HD 128 act32 %d: %s\n", act32, ok ? "byte for byte the 256-dim build's, OK" : "FAIL");
+    bool ok = nz > (size_t)Mv * K / 2;
+    for (int b = 0; b < 3; ++b) ok = ok && out[0][b] == out[1][b] && out[2][b] == out[1][b];
+    printf("attn_gate_quant GATE_HD 128 act32 %d, interleaved and a gate of its own: %s\n", act32,
+           ok ? "byte for byte the 256-dim build's, OK" : "FAIL");
     fails += !ok;
   }
   printf(fails ? "test_fa: %d FAILED\n" : "test_fa: all passed\n", fails);

@@ -302,9 +302,12 @@ It is an ops part in front of `ops_attn.cl` (`KernelParts::kOps`) and is put in 
     pairs), n_rot 0 in a layer without RoPE (`Layer::nope`), and `-DPREP_RING` (K / V at slot pos % cap, for a layer
     with a window). Its routes are `attn_q8` and the decode kernels, built for the head size; `attn_ps` (256 dims
     only) and the XMX forms stay off there until they are checked at other sizes.
-  The model describes its heads (`Hparams::rope_norm`, `nope_layers`), and the plan picks the form. `attn_gate_quant`
-  reads the gate at the head size (`-DGATE_HD`). Gemma 4, Inkling 2 and Qwen3 dense keep their own preps for now and
-  can move onto this one in their own turns.
+  The model describes its heads (`Hparams::rope_norm`, `nope_layers`, `attn_gate_sep`), and the plan picks the form.
+  `attn_gate_quant` reads the gate at the head size (`-DGATE_HD`). A model whose output gate is a matrix of its own
+  (Muse Glimmer: its quant type differs from q's in the files, layer by layer) keeps it apart: `-DGATE_SEP`, q's rows
+  without it, and the gate's own product (`Layer::wg`, its own type) writes it after k and v, where `attn_gate_quant
+  -DGATE_SEP` reads it. Qwen3.5's q | gate rows stay as they are in its files. Gemma 4, Inkling 2 and Qwen3 dense
+  keep their own preps for now and can move onto this one in their own turns.
   `tests/test_attn_plan.cpp` checks the rule on every kind, and `tests/test_fa.cpp` checks the kernels' new forms.
 
 **DeltaNet in detail** (zero/engine_qwen.h `layer_gdn`). It has three parts that can go further.

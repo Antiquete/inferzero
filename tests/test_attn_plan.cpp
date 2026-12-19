@@ -590,7 +590,8 @@ int main() {
   // The prep (2026-12-19, Muse Glimmer): heads other than 256 dims, NORM RoPE or layers without RoPE take attn_prep
   // sized to the heads, whose prompt route is attn_q8 (attn_ps and the XMX forms left out, a route set by hand to one
   // of them said and dropped); attn_q8's and the decode's values are those of 256-dim heads. Qwen3.5's heads keep the
-  // fixed form, and Gemma 4, Inkling 2 and Qwen3 dense (their own preps) are never planned for the sized one
+  // fixed form, and Gemma 4, Inkling 2 and Qwen3 dense (their own preps) are never planned for the sized one. (A gate
+  // of its own, 2026-12-19: also the sized prep, at 256 dims too)
   for (const Hw& hw : hws) {
     for (int hpg : {1, 2, 4, 8, 16}) {
       for (int xmx = 0; xmx < 2; ++xmx) {
@@ -603,13 +604,17 @@ int main() {
         check(q.prep == gemm::AttnPrep::Fixed && q.fx == -1 &&
                   gemm::attn_plan_text(q, gemm::AttnRoute::Q8).find("prep") == std::string::npos,
               "Qwen3.5's heads keep attn_prep, " + at);
-        gemm::AttnIn g128 = base, norm = base, nope = base;
-        g128.hd = 128, g128.fx_hd = 128, g128.rope_norm = true, g128.nope = true;  // (Muse Glimmer)
+        gemm::AttnIn g128 = base, norm = base, nope = base, gsep = base;
+        g128.hd = 128, g128.fx_hd = 128, g128.rope_norm = true, g128.nope = true, g128.gate_sep = true;  // (Glimmer)
         norm.rope_norm = true;
         nope.nope = true;
-        for (const gemm::AttnIn* in : {&g128, &norm, &nope}) {
-          const std::string what =
-              (in == &g128 ? "128-dim heads, " : in == &norm ? "NORM RoPE, " : "layers without RoPE, ") + at;
+        gsep.gate_sep = true;
+        for (const gemm::AttnIn* in : {&g128, &norm, &nope, &gsep}) {
+          const std::string what = (in == &g128   ? "128-dim heads, "
+                                    : in == &norm ? "NORM RoPE, "
+                                    : in == &nope ? "layers without RoPE, "
+                                                  : "a gate of its own, ") +
+                                   at;
           std::string notes;
           const gemm::AttnPlan p = gemm::plan_attention(*in, env_of(Sw{}), &notes);
           bool routes = true;

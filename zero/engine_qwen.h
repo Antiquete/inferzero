@@ -764,15 +764,20 @@
     const int E = hp.n_embd, nh = hp.n_head, nkv = hp.n_head_kv, hd = hp.head_dim;
     const int ldq = nh * hd * 2 + 2 * nkv * hd;
     const int a_in = act32_for(false);
-    if (!L.wk.N) {  // (q, k, v stacked: float weights, see load_attn)
+    if (!L.wk.N) {  // (q, k, v stacked: float weights, see load_attn; a gate of its own after them)
       if (!hp.hc) rmsnorm_quant(x_, 0, L.attn_norm, E, Mp, T, a_in);
       linear("gemm_qkv", L.wq, Mp, big_, ldq, 0, false, a_in);
+      if (hp.attn_gate_sep) linear("gemm_attn_gate", L.wg, Mp, big_, ldq, (nh + 2 * nkv) * hd, false, a_in);
     } else {
       H8Share sh(this);  // (one rotation of the input for the three, engine_h8.h; with ARC_H8_NORM made by the norm)
       if (!hp.hc) rmsnorm_h8(x_, 0, L.attn_norm, E, Mp, T, a_in, L.wq);
+      // (q | gate interleaved per head in the file's q, or q alone with the gate a matrix of its own, Layer::wg, after
+      //  k and v, Hparams::attn_gate_sep: the row [q | k | v | gate], each product with its own type)
+      const int qn = hp.attn_gate_sep ? nh * hd : nh * hd * 2;
       linear("gemm_q", L.wq, Mp, big_, ldq, 0, false, a_in);
-      linear("gemm_k", L.wk, Mp, big_, ldq, nh * hd * 2, false, a_in);
-      linear("gemm_v", L.wv, Mp, big_, ldq, nh * hd * 2 + nkv * hd, false, a_in);
+      linear("gemm_k", L.wk, Mp, big_, ldq, qn, false, a_in);
+      linear("gemm_v", L.wv, Mp, big_, ldq, qn + nkv * hd, false, a_in);
+      if (hp.attn_gate_sep) linear("gemm_attn_gate", L.wg, Mp, big_, ldq, qn + 2 * nkv * hd, false, a_in);
     }
     if (!batch_.empty()) {  // a batched pass: each sequence's rows with its slot's caches and position (T <= 8)
       // (attn_prep computes its own angles here, ARC_ROPE_TAB or not: the table holds one run of positions)
@@ -888,7 +893,9 @@
     }
     if (!gated) {  // (attn_fa -DFA_FGATE did it: the plan's fgate)
       int K = nh * hd;
-      set_args(k_attn_gate_, 0, o_, big_, ldq, K, Mp, T, aq_, asc_, absum_, a_out);
+      // (a gate of its own: its columns after k and v, attn_gate_quant -DGATE_SEP)
+      const cl_mem gsrc = hp.attn_gate_sep ? from(big_, (size_t)(nh * hd + 2 * nkv * hd) * 4) : big_;
+      set_args(k_attn_gate_, 0, o_, gsrc, ldq, K, Mp, T, aq_, asc_, absum_, a_out);
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
       if (wide_rows(T)) run_rows_wide("attn_gate_quant", k_attn_gate_, K, T);
       else run("attn_gate_quant", k_attn_gate_, 2, gws, lws);

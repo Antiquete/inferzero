@@ -6,6 +6,8 @@
   the form of `attn_prep`, the kernel that prepares q, K and V. Qwen3.5's 256-dim heads keep its present form. Any
   other head size, RoPE on consecutive pairs (NORM), or layers without RoPE get a form built for the model's heads.
   They then run on `attn_q8` and the decode kernels at that head size, and the output gate is read at that size too.
+  A model whose output gate is a matrix of its own, with a quant type of its own, keeps it apart: its own product, read
+  where it lies, with no reordering at load.
   Every model so far gives the same results bit for bit (the present forms compile to the same GPU code). No model uses
   the new forms yet: Muse Glimmer will, in a later step.
 
