@@ -279,6 +279,8 @@ $overrides["QSA_SCAN"] = "the default on every kind since 2026-12-19 (bit for bi
 $overrides["HC_UP1_QUANT"] = "the default on Xe-LPG since 2026-12-19 (bit for bit: hc_up1 writes a token's int8 " +
   "rows itself, one launch fewer a mixer; the laptop +1.8 % tg), =0 off; =1 elsewhere to try (the B70 / A770 to " +
   "measure), then the default where it wins"
+$overrides["MOE_TILE_AHEAD"] = "opt-in everywhere (bit for bit: the lean XMX expert tile reads the next step's " +
+  "activation rows before its DPAS): the B-series' kit and prompt runs to measure, then the default where it wins"
 $overrides["GV_SGNMASK"] = "opt-in everywhere (bit for bit): the A770 / B70 / B60 to measure, then the default where it wins"
 $overrides["PLE_WARM"] = "auto (2026-12-19): the PLE table read into the page cache after load where the RAM " +
   "free less the planned growth holds it (bit for bit); =1 always, =0 never"

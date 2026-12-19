@@ -256,6 +256,19 @@ inline float gemm_situ(float g, float u) {
 #if defined(TILE_RD64) && !(defined(MOE_TILES) && defined(XMX) && (QTYPE == 100 || QTYPE == 101 || QTYPE == Q8_0))
 #error "TILE_RD64: the XMX expert tile of layouts 100 / 101 / 8"
 #endif
+// (-DTILE_AHEAD, 2026-12-19, ARC_MOE_TILE_AHEAD: with TILE_RD64, the next step's 8 activation rows read before this
+//  step's DPAS and its scales, across the chunks j and the slot halves mg and into the next superblock (its first
+//  step at s + 1, clamped to the last superblock at the end: a read of rows already read). ocloc 26.40 bmg-g21: the
+//  a + b tile issued a step's rows ~25 instructions before its DPAS, which waited on them every step, 8 a
+//  superblock. The same values in the same terms: bit for bit)
+#if defined(TILE_AHEAD) && !(defined(TILE_RD64) && !defined(TILE_2D) && !defined(X2D))
+#error "TILE_AHEAD: the XMX expert tile with TILE_RD64, not TILE_2D"
+#endif
+#ifdef TILE_AHEAD
+#define TILE_AROWS(d, sb, jj, mm)                                                                                 \
+  _Pragma("unroll") for (int p = 0; p < 8; ++p) d[p] = intel_sub_group_block_read_us2(                           \
+      (__global const ushort*)(aq + (size_t)BCAST(tokl, (mm) + p) * K + (sb) * 256 + (jj) * 64));
+#endif
 
 __attribute__((intel_reqd_sub_group_size(SG)))
 #if defined(W8_INLINE)
@@ -379,6 +392,10 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 #endif
 
   // superblocks [s_begin, s_end) of K (split-K: later splits accumulate into C)
+#ifdef TILE_AHEAD
+  ushort2 nrw[8];  // (the next step's rows)
+  TILE_AROWS(nrw, s_begin, 0, 0)
+#endif
   for (int s = s_begin; s < s_end; ++s) {
     WAS const uint* hp = whp + s * HDR * SG;
     // ---- per-superblock weight header
@@ -584,7 +601,11 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 #else
           __global const char* rp = ap + (size_t)(mg + p) * K + s * 256 + j * 64;
 #endif
-#ifdef TILE_RD64
+#ifdef TILE_AHEAD
+          const ushort2 rw = nrw[p];
+          (void)rp;
+          ta[p] = as_short(rw.s0), tb[p] = as_short(rw.s1);
+#elif defined(TILE_RD64)
           const ushort2 rw = intel_sub_group_block_read_us2((__global const ushort*)rp);
           ta[p] = as_short(rw.s0), tb[p] = as_short(rw.s1);
 #else
@@ -592,6 +613,12 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
           tb[p] = as_short(intel_sub_group_block_read_us((__global const ushort*)(rp + 32)));
 #endif
         }
+#ifdef TILE_AHEAD
+        {  // (the next step: the other slot half, else the next chunk, else the next superblock's first)
+          const bool nh = mg + TP < TM, nc = j < 3;
+          TILE_AROWS(nrw, nh || nc ? s : min(s + 1, s_end - 1), nh ? j : nc ? j + 1 : 0, nh ? mg + TP : 0)
+        }
+#endif
         const short8 al = (short8)(ta[0], ta[1], ta[2], ta[3], ta[4], ta[5], ta[6], ta[7]);
         const short8 ah = (short8)(tb[0], tb[1], tb[2], tb[3], tb[4], tb[5], tb[6], tb[7]);
 #endif

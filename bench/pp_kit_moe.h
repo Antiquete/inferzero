@@ -98,9 +98,9 @@ static bool moe_part(ClRt& cl, bool emu, bool sg8) {
   cl_mem bc = cl.buffer(CL_MEM_READ_WRITE, (size_t)slots * E * 4);
 
   enum Pass { Gate, UpSitu, Down };
-  enum Form { Today, Fewer, Rows2D };
+  enum Form { Today, Fewer, Rows2D, Ahead };
   const char* pass_name[] = {"gate", "up, situ", "down"};
-  const char* form_name[] = {"today's tile", "a + b", "b + c"};
+  const char* form_name[] = {"today's tile", "a + b", "b + c", "a + b ahead"};
   char ext[16384] = {};
   clGetDeviceInfo(cl.device, CL_DEVICE_EXTENSIONS, sizeof(ext) - 1, ext, nullptr);
   const bool has2d = emu || strstr(ext, "cl_intel_subgroup_2d_block_io");
@@ -108,7 +108,10 @@ static bool moe_part(ClRt& cl, bool emu, bool sg8) {
     const std::string o = std::string(grf256 ? kBase : "-cl-std=CL3.0 -cl-mad-enable") + " -DACT32 -DMOE_TILES" +
                           (dp4a ? "" : " -DXMX -DTP=8") + " -DNO_SG8 -DQTYPE=" + std::to_string(qt) +
                           (p == UpSitu ? " -DMOE_SITU -DSITU_B=4.0f -DSITU_LB=25.0f" : "") +
-                          (f == Fewer ? " -DTILE_RD64 -DTILE_FSC" : f == Rows2D ? " -DTILE_2D -DTILE_FSC" : "") +
+                          (f == Fewer   ? " -DTILE_RD64 -DTILE_FSC"
+                           : f == Ahead ? " -DTILE_RD64 -DTILE_FSC -DTILE_AHEAD"
+                           : f == Rows2D ? " -DTILE_2D -DTILE_FSC"
+                                         : "") +
                           (emu && !dp4a ? " -DTILE_EMU" : "");
     const std::string front = emu ? read_file("zero/kernels/gemm/tile.h.cl") : std::string();
     return cl.kernel(cl.build(front + read_file("zero/kernels/gemm.cl"), o), "gemm");
@@ -116,11 +119,14 @@ static bool moe_part(ClRt& cl, bool emu, bool sg8) {
   // (the work-group forms, bench/pp_kit_moe_wg.cl: A 4 x 2 sub-groups, 64 slots x 64 columns; B 1 x 8, 16 x 128;
   //  and A's two measures, without loads and the DPAS alone)
   struct Wg { const char* name; int wm, wn, cs; const char* extra; bool measure; };
+  // (and P2, 2026-12-19: A and B with the next chunk's loads in registers during this chunk's DPAS, -DWG_STAGE)
   const Wg wgs[] = {{"A: 64 x 64", 4, 2, 2, "", false}, {"B: 16 x 128", 1, 8, 1, "", false},
+                    {"A staged", 4, 2, 2, " -DWG_STAGE", false}, {"B staged", 1, 8, 1, " -DWG_STAGE", false},
                     {"A, no loads", 4, 2, 2, " -DWG_NOLOAD", true},
                     {"A, DPAS only", 4, 2, 2, " -DWG_NOLOAD -DWG_NOPOST", true}};
   // (8 lanes: A8, 4 x 4 sub-groups of 8 lanes, 64 slots x 64 columns, and its measures)
-  const Wg wgs8[] = {{"A8: 64 x 64", 4, 4, 1, "", false}, {"A8, no loads", 4, 4, 1, " -DWG_NOLOAD", true},
+  const Wg wgs8[] = {{"A8: 64 x 64", 4, 4, 1, "", false}, {"A8 staged", 4, 4, 1, " -DWG_STAGE", false},
+                     {"A8, no loads", 4, 4, 1, " -DWG_NOLOAD", true},
                      {"A8, DPAS only", 4, 4, 1, " -DWG_NOLOAD -DWG_NOPOST", true}};
   const std::string wg_src = sg8 ? read_file("bench/pp_kit_moe_wg8.cl")
                                  : read_file("zero/kernels/gemm/tile.h.cl") + read_file("bench/pp_kit_moe_wg.cl");
@@ -152,9 +158,10 @@ static bool moe_part(ClRt& cl, bool emu, bool sg8) {
          env("PK_PEAK", 0) > 0 ? "(PK_PEAK) " : "", peak, eus, mhz, per_clk, env("PK_PEAK", 0) > 0 ? ", not used" : "",
          nt, nt64);
   // (8 lanes: gemm_x8.cl's tile, ARC_MOE_X8's; the engine's default there is the DP4a tile)
-  auto x8_build = [&](int qt, bool grf256) {
+  auto x8_build = [&](int qt, bool grf256, bool ahead = false) {
     const std::string o = std::string(grf256 ? kBase : "-cl-std=CL3.0 -cl-mad-enable") +
-                          " -DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qt) + (emu ? " -DX8_EMU" : "");
+                          " -DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qt) + (emu ? " -DX8_EMU" : "") +
+                          (ahead ? " -DX8_AHEAD" : "");
     return cl.kernel(cl.build(read_file("zero/kernels/gemm_x8.cl"), o), "gemm_x8");
   };
   cl_program pc = cl.build(read_file("bench/pp_kit_moe.cl"), "-cl-std=CL3.0");
@@ -212,7 +219,8 @@ static bool moe_part(ClRt& cl, bool emu, bool sg8) {
 
   printf("\n== expert tiles: 64 experts, %d slots of an 8,192-token chunk; each form against DP4a's results\n"
          "  a: a slot's 64 bytes in one read, not two; b: the weight scale multiplied in f32; c: 8 slots in one 2D\n"
-         "  read.\n"
+         "  read; ahead: a + b with the next step's rows read before this step's DPAS (P1); staged: the work-group\n"
+         "  forms' next chunk loaded into registers during this chunk's DPAS (P2).\n"
          "  c needs the gate's and up's rows in slot order: the time of that copy is in the line, and one copy would\n"
          "  serve both\n", slots);
   if (!has2d) printf("  (no 2D block reads on this GPU: c left out)\n");
@@ -227,21 +235,22 @@ static bool moe_part(ClRt& cl, bool emu, bool sg8) {
       if (sg8) {  // (8 lanes: the DP4a tile, gemm_x8's, then the work-group forms below)
         const int N = p == Down ? E : F, K = p == Down ? F : E;
         const double gb = bytes(nt, 16, 16, N, K) / 1e9;
-        for (int x8 : {0, 1, 0})  // (the DP4a tile again at the end: the card's drift)
+        for (int x8 : {0, 1, 2, 0})  // (2: gemm_x8 with the rows a step ahead; the DP4a tile again: the drift)
           for (bool g256 : {false, true}) {
-            cl_kernel k = x8 ? x8_build(qt, g256) : build(qt, p, Today, g256, true);
+            cl_kernel k = x8 ? x8_build(qt, g256, x8 == 2) : build(qt, p, Today, g256, true);
             const size_t bad = differ(output(k, p, Today, Plain), ref);
             ok = ok && !bad;
             const auto t = timed({launch(k, p, Today, Plain)});
             const double tops = 2.0 * slots * F * E / t.first / 1e9;
             printf("  %-12s %3d registers %7.3f ms  (best %.3f)  %5.1f TOPS %4.1f %%  %5.2f GB  spill %zu B  %s\n",
-                   x8 ? "gemm_x8" : "DP4a tile", g256 ? 256 : 128, t.first, t.second, tops, 100 * tops / peak, gb,
-                   cl.spill_bytes(k), bad ? "DIFFERENT" : "same bits");
+                   x8 == 2 ? "x8 ahead" : x8 ? "gemm_x8" : "DP4a tile", g256 ? 256 : 128, t.first, t.second, tops,
+                   100 * tops / peak, gb, cl.spill_bytes(k), bad ? "DIFFERENT" : "same bits");
           }
       }
       cl_kernel k0 = sg8 ? nullptr : build(qt, p, Today, true);
       struct Row { Form f; bool g256; };
-      std::vector<Row> rows = {{Today, true}, {Today, false}, {Fewer, true}, {Fewer, false}};
+      std::vector<Row> rows = {{Today, true}, {Today, false}, {Fewer, true}, {Fewer, false}, {Ahead, true},
+                               {Ahead, false}};
       if (sg8) rows.clear();
       if (!sg8 && has2d && p != UpSitu) rows.insert(rows.end(), {{Rows2D, true}, {Rows2D, false}});
       if (!sg8) rows.push_back({Today, false});  // (again: the card's drift)

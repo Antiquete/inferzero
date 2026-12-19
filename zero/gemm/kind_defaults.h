@@ -468,6 +468,8 @@ struct GpuDefaults {
   bool qsa_scan = true;
   // hc_up1 quantizes a token's mixed row itself (ops_flashnext.cl -DHC_UPQ, ARC_HC_UP1_QUANT; set in defaults_for)
   bool hc_up1_quant = false;
+  // the XMX expert tile's activation rows a step ahead (gemm.cl -DTILE_AHEAD, ARC_MOE_TILE_AHEAD; set in defaults_for)
+  bool moe_tile_ahead = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -624,6 +626,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  A B70 spent 17.6 us a mixer in 3 launches, a near-empty kernel ~3.8 us there (#122). On on Xe-LPG: the laptop's
   //  125H hc_up1 + quant -6.4 %, generation +1.8 %; the other kinds until measured)
   d.hc_up1_quant = k == Kind::XeLPG;
+  // (2026-12-19, bit for bit: the lean expert tile reads the next step's activation rows before this step's DPAS. A
+  //  B70's gate tile ran at 16.7 % of XMX in the kit, each DPAS pair waiting on rows read ~25 instructions earlier
+  //  (ocloc 26.40). Off until the kit's line is measured)
+  d.moe_tile_ahead = false;
   return d;
 }
 
