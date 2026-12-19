@@ -175,17 +175,34 @@ int main() {
   q35[40] = 1507328;
   for (double gb : {3.0, 6.0, 10.0}) report("Qwen3.6 35B", q35, 256, (uint64_t)(gb * GiB));
 
-  // one or two sizes: one pool per size, split by their share of the bytes (the sizing before, unchanged)
+  // one or two sizes: one pool per size, split by their share of the bytes
   {
     std::vector<uint64_t> two(41, 1409024);
     two[40] = 1507328;
-    const uint64_t bytes = (uint64_t)(6 * GiB), all = xpools::real_bytes(two, 256);
+    const uint64_t bytes = (uint64_t)(6 * GiB);
     const xpools::Plan P = xpools::choose(two, 256, bytes);
     CHECK(P.rec.size() == 2 && P.rec[0] == 1409024 && P.rec[1] == 1507328 && P.pool_of[40] == 1 && P.pool_of[0] == 0);
-    const uint64_t m0 = 1409024ull * 256 * 40, m1 = 1507328ull * 256;
-    CHECK(P.n[0] == std::min((int)(m0 / 1409024), std::max(256, (int)((double)bytes * m0 / all / 1409024))));
-    CHECK(P.n[1] == std::min((int)(m1 / 1507328), std::max(256, (int)((double)bytes * m1 / all / 1507328))));
+    // (the MTP layer's pool: its share, 111 slots, is below its layer's 256: it takes the 256, the 40 layers the rest;
+    //  before 2026-12-20 both shares and the floor on top, 0.20 GiB past the cache)
+    const uint64_t m0 = 1409024ull * 256 * 40;
+    CHECK(P.n[1] == 256);
+    CHECK(P.n[0] == std::min(40 * 256, (int)((double)(bytes - 1507328ull * 256) * m0 / m0 / 1409024)));
+    CHECK(P.bytes <= bytes && bytes - P.bytes < 1409024);
     CHECK(xpools::min_bytes(two, 256) == (1409024ull + 1507328) * 256);
+    // (no share below its floor: the arithmetic as before 2026-12-20)
+    std::vector<uint64_t> half(40, 1409024);
+    for (int l = 20; l < 40; ++l) half[l] = 1507328;
+    const uint64_t all = xpools::real_bytes(half, 256), h0 = 1409024ull * 256 * 20, h1 = 1507328ull * 256 * 20;
+    const xpools::Plan H = xpools::choose(half, 256, bytes);
+    CHECK(H.n[0] == std::min((int)(h0 / 1409024), std::max(256, (int)((double)bytes * h0 / all / 1409024))));
+    CHECK(H.n[1] == std::min((int)(h1 / 1507328), std::max(256, (int)((double)bytes * h1 / all / 1507328))));
+    // (within the cache at every size from the floors up; the floors alone when the cache is smaller)
+    for (double gb = 0.25; gb <= 16.0; gb += 0.25) {
+      const uint64_t b = (uint64_t)(gb * GiB);
+      const xpools::Plan T = xpools::choose(two, 256, b);
+      CHECK(T.bytes <= std::max(b, xpools::min_bytes(two, 256)));
+      CHECK(T.n[0] >= 256 && T.n[1] >= 256 && T.n[0] <= 40 * 256 && T.n[1] <= 256);
+    }
   }
   fills_in_flight();
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
