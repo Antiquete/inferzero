@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-19: released as 2026.12.19.02
 
 - **Opt-in for the B-series: Qwen4's prompt mixers' down projection in one launch, bit for bit:**
   `ARC_HC_DOWN2=1` runs `hc_down` (each HC mixer's down projection of a prompt chunk, the values and then their
