@@ -110,6 +110,11 @@
   }
   // cmb_ld >= 0: the combine before this mixer (hc_combine(cmb_ld, T)) is still to do; done inside the mixer where it
   // can be (ARC_HC_CFUSE), else first, as hc_combine
+  // hc_up1 quantizes a token's mixed row itself (-DHC_UPQ): ARC_HC_UP1_QUANT=0 / 1, else GpuDefaults::hc_up1_quant
+  bool hc_up1_quant() const {
+    static const int e = getenv("ARC_HC_UP1_QUANT") ? atoi(getenv("ARC_HC_UP1_QUANT")) : -1;
+    return e >= 0 ? e != 0 : gemm_defaults().hc_up1_quant;
+  }
   void hc_mix(cl_mem normw, const GpuWeight& down, const GpuWeight& up, int T, int Mp, int act32, int r0, int want = -1,
               int cmb_ld = -1) {
     const int E = hp.n_embd, HC = hp.hc_n, W = hp.hce(), LD = down.N, LR = hp.hc_lr, KP = hc_lr_pad();
@@ -164,18 +169,28 @@
           upn_env && HC <= 8 && (T == 1 || urt >= 1) ? " -DHC_UPN=" + std::to_string(HC) : std::string();
       // (hc_up1 with the shape for one row only: built so for 3-8 rows it spilled on the laptop's driver, 1,056-4,224
       //  bytes a thread, F32 and Q8S alike; hc_down1 did not at any row count)
-      cl_kernel k2 =
-          kernel("ops", rt + hc_weight_defs(up) + upn + (T == 1 || urt == 2 ? shp : std::string()) + cmbd, "hc_up1");
+      // (ARC_HC_UP1_QUANT, one token: hc_up1 quantizes the mixed row itself, -DHC_UPQ, quant_rows' launch saved; the
+      //  same int8 rows, scales and sums. Per-32 scales only (one token's), and not with H8's float copy)
+      const bool upq = T == 1 && act32 == 1 && h8f_defs_.empty() && E % 32 == 0 && hc_up1_quant();
+      cl_kernel k2 = kernel("ops", rt + hc_weight_defs(up) + upn + (T == 1 || urt == 2 ? shp : std::string()) + cmbd +
+                                       (upq ? " -DHC_UPQ" : ""),
+                            "hc_up1");
       set_args(k2, 0, x_, rr, normw, hc_rinv_, hc_xn_, n, hc_lo_, lr, kp, e, hc, up.raw, hco_);
       if (cmb) set_args(k2, 13, hc_cw_);  // (the streams' combine weights, hc_down1 wrote them)
-      size_t g2 = (size_t)256 * ((E + 15) / 16), l2 = 256;
-      launch_bytes(raw_bytes(up) + part_b + res_b + nw_b + (uint64_t)4 * E * T + (cmb ? res_b : 0));
+      if (upq) {
+        int mp = Mp;
+        set_args(k2, cmb ? 14 : 13, aq_, asc_, absum_, mp);
+      }
+      size_t g2 = upq ? (size_t)512 * (E / 32) : (size_t)256 * ((E + 15) / 16), l2 = upq ? 512 : 256;
+      const uint64_t q_b = upq ? (uint64_t)Mp * (E + E / 32 * 4 + E / 16 * 2) : 0;  // (the int8 rows, scales, sums)
+      launch_bytes(raw_bytes(up) + part_b + res_b + nw_b + (uint64_t)4 * E * T + (cmb ? res_b : 0) + q_b);
       run("hc_up1", k2, 1, &g2, &l2);
       rd_bytes += raw_bytes(down) + raw_bytes(up);
       // (a launch of its own: inside hc_up1 the last work-group to finish quantized a superblock, with fences and a
       //  counter, slower on every kind measured: a B60 7 %, a B70 7.2 %, 3 B50s 3.6 %, the laptop 1.7 %; removed
       //  2026-12-13, docs/before-after.md)
-      quant_rows(hco_, E, Mp, T, act32);
+      if (upq) h8_last_K_ = -1;  // (new rows in aq_, as quant_rows notes)
+      else quant_rows(hco_, E, Mp, T, act32);
       return;
     }
     // (ARC_HC_W8=1, 2026-12-08, opt-in: where the mixers take f32 (Qwen4's both modes, hc_bf16()) and their rows are

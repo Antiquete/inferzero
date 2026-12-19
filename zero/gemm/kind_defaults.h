@@ -466,6 +466,8 @@ struct GpuDefaults {
   // QSA's block selection with run counts and a scan for its bins (ops_flashnext.cl qsa_select -DQSA_SCAN,
   // ARC_QSA_SCAN; set in defaults_for)
   bool qsa_scan = true;
+  // hc_up1 quantizes a token's mixed row itself (ops_flashnext.cl -DHC_UPQ, ARC_HC_UP1_QUANT; set in defaults_for)
+  bool hc_up1_quant = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -618,6 +620,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  0.56 ms of a 10.8 ms token in it after a 16K prompt, one work-group a layer (#122); the laptop's 125H at
   //  29K: 68.3 -> 30.7 ms / 64 tokens, generation +1.7 %. On every kind: the same mask, one work-group anywhere)
   d.qsa_scan = true;
+  // (2026-12-19, bit for bit: hc_up1 writes a token's int8 rows itself, one launch fewer a mixer (81 a Qwen4 token).
+  //  A B70 spent 17.6 us a mixer in 3 launches, a near-empty kernel ~3.8 us there (#122). On on Xe-LPG: the laptop's
+  //  125H hc_up1 + quant -6.4 %, generation +1.8 %; the other kinds until measured)
+  d.hc_up1_quant = k == Kind::XeLPG;
   return d;
 }
 

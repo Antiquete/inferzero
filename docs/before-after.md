@@ -81,6 +81,30 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, `hc_up1` quantizes a token's mixed row itself (`ARC_HC_UP1_QUANT`, the default on Xe-LPG; #122)**
+  (`zero/kernels/ops_flashnext.cl` hc_up1 -DHC_UPQ, hc_q16 / hc_q0; `zero/engine_flashnext.h` hc_mix;
+  `zero/gemm/kind_defaults.h` GpuDefaults::hc_up1_quant). Before: a single token's mixer was three launches,
+  `hc_down1`, `hc_up1` and `quant` (quant_rows' swiglu_quant on the mixed row for the next int8 product); 81
+  mixers a Qwen4 token. A Pro B70 after a 16K prompt: the three 17.6 us a mixer, 1.43 ms of a 10.8 ms token, and a
+  near-empty kernel costs it ~3.8 us. After, with the switch: `hc_up1` runs in work-groups of 512 (32 rows, so a
+  work-group holds whole 32-value blocks), each row computed as before; the 32 values go to local memory and are
+  quantized with quant_store16's per-32 expressions (the same amax, 127 / amax, rounding, sums, layout), with the
+  rounding residual's rows too in a two-pass model's precise mode (`-DQ2_AQ`), the rows past the token zeros as
+  before. No quant launch. One token only (per-32 scales), not with H8's float copy (never on HC models). The
+  laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS fast, 128 tokens after the 4,466-token prompt, `--prof-gen`,
+  in the order 0 / 1 / 1 / 0:
+
+  | `ARC_HC_UP1_QUANT` | hc_up1 | quant | hc_up1 + quant | generation |
+  |---|---|---|---|---|
+  | 0 | 603.11 ms | 79.59 ms | 682.70 ms | 16.79 tok/s |
+  | 1 | 638.07 ms | 1.03 ms | 639.10 ms | 17.33 tok/s |
+  | 1 | 639.97 ms | 1.04 ms | 641.01 ms | 17.28 tok/s |
+  | 0 | 603.82 ms | 81.47 ms | 685.29 ms | 17.22 tok/s |
+
+  `hc_up1` +5.9 % (the larger work-groups), with the quant launches -6.4 %; generation 17.01 -> 17.31 tok/s (+1.8 %).
+  Checks: `--dump-logits` of the prompt and 32 tokens the same with 0 and 1 in fast and precise mode, and the
+  server (one slot, a 96-token greedy chat) the same text.
+
 - **2026-12-19, a token's expert gate / up unrolled and Q4_K / Q5_K experts on the vector decoders
   (`ARC_MOE_T1_AHEAD`, the default on Xe-LPG; #122)** (`zero/kernels/decode_moe.cl` moe_gateup_q -DMOE_NSB, MOE_VB with
   -DMOE_VBK; `zero/gemm/strategies/expert.h` ExpertParams::t1_ahead; `zero/gemm/kind_defaults.h`

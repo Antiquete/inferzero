@@ -366,6 +366,11 @@ predicating the loads gave 905 -> 843 ms, bit-identical. Check bit identity afte
   a silu built with `/fp:fast` (x / inf); per-block residual dumps from both sides found both.
 - **Test scripts must stop their servers even when they fail.** A failed overnight script left a ~14 GB server
   running and the laptop hung by morning.
+- **A kernel that takes over another's quantization must write everything that one writes, in every mode.** In a
+  two-pass model's precise mode (Qwen4) every `ops` kernel is built with `-DQ2_AQ`, so `quant_rows` also writes the
+  rounding residual's int8 rows, scales and sums. `hc_up1` quantizing its own output (2026-12-19) first wrote only the
+  values: fast mode matched bit for bit, precise mode did not. Check both modes, and read the kernel's build options
+  as the engine passes them, not as the source shows them.
 
 ## 8. Correctness discipline that kept this sane
 
