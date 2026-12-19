@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **GGUF files that store every tensor with 4 dims are read with the dims that count:** unsloth's Muse Glimmer writes
+  each matrix as [6656, 4096, 1, 1]. The memory plan counts matrices of 2 dims, so it saw none of them and would have
+  kept every matrix's decoded copy on the GPU (41 GiB on the laptop's 20 GiB share). The reader now drops a tensor's
+  trailing 1s past the second dim, as ggml counts them. No other file changes: of the 22 GGUFs on the laptop (every
+  model, encoder, speech model and drafter tested here), only Glimmer's has such a tensor.
+
 - **`serverz --plan-for 8,12,16,24 [--kind b70] [--ram GB] [--trace FILE]`: what the automatic setup would load on
   GPUs of other sizes, nothing loaded.** For each size the server's own `--ctx auto` runs with that GPU kind, its memory
   and the RAM, then one more dry load sizes the expert cache the way the load does: the context and chunk, the GPU's

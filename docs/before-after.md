@@ -81,6 +81,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, GGUFs with every tensor stored in 4 dims** (`src/gguf.h`): unsloth's Muse Glimmer writes
+  [6656, 4096, 1, 1]. `plan_weights` counts matrices of exactly 2 dims, so it planned 0 bytes and kept every decoded
+  copy: 41.27 GiB on the laptop's 20.42 GiB share ("does not fit", paging), generation 4.20 tok/s, a 138 s load. With
+  the trailing 1s dropped past the second dim: 16.06 GiB, just in time, 4.41 tok/s, a 31 s load (Glimmer's forward,
+  the next commit). What else it could change, checked by reading every GGUF on the laptop with main's reader: of 22
+  files (Qwen3.5 4B / 9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4 35B UD-IQ4_XS / UD-IQ2_XXS, Inkling 2 Mini, Gemma 4 E4B, the
+  Flash Next MTP and Inkling DSpark drafters, 8 vision / speech encoders, Qwen3-ASR), only Glimmer's has a tensor
+  stored with more than 2 dims ending in 1 (its 731); the others' 3- and 4-dim tensors (MoE experts, convolutions,
+  position tables) end in a dim above 1 and read as before. The 8 test models' logits bit for bit against main.
+
 - **2026-12-19, opt-in: a MoE layer's gate / up decoded once per layer-major segment (`ARC_MOE_SEG=1`)**
   (`zero/engine_moe_seg.h`; `zero/engine.h` forward_layer_major, run_layer; `zero/engine_moe.h`;
   `zero/gemm/strategies/expert.h` moe_gemm; `zero/xcache.h` real_row). Measured on the laptop (Core Ultra 5 125H),

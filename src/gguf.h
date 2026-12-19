@@ -477,6 +477,12 @@ class GgufFile {
       if (nd > 8) throw std::runtime_error("gguf: bad dimension count for " + t.name);
       t.dims.resize(nd);
       for (auto& d : t.dims) d = rd<uint64_t>();
+      // (unsloth's Muse Glimmer stores every tensor with 4 dims, the trailing ones 1: dropped here to the count
+      //  ggml_n_dims gives, so a matrix has the 2 dims the memory plan counts (plan_weights saw none and kept
+      //  every decoded copy: 41 GiB on a 20 GiB share). Only trailing 1s past the second dim go: a tensor's
+      //  element count, bytes and other dims stay as stored; a file stored with 2 dims or fewer reads as before)
+      if (nd > 2)
+        while (t.dims.size() > 1 && t.dims.back() == 1) t.dims.pop_back();
       t.type = rd<uint32_t>();
       offs[i] = rd<uint64_t>();
       tensor_index[t.name] = i;
