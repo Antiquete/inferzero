@@ -148,7 +148,11 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   // (the kind's default not with NVFP4 gate / up experts: their NV16 loop unrolls too, and no NVFP4 file has checked
   //  its logits yet; =1 still forces it, for the A770's run on #125)
   const bool t1a_nv = L.ex_type[0] == GGML_NVFP4 || L.ex_type[1] == GGML_NVFP4;
-  x.t1_ahead = tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : gd.moe_t1_ahead && !t1a_nv);
+  // (the B-series: the Q4_K matrices alone, GpuDefaults::moe_t1_ahead_q4k; gate / up and down apart)
+  const bool q4k_gu = L.ex_type[0] == GGML_Q4_K && L.ex_type[1] == GGML_Q4_K, q4k_dn = L.ex_type[2] == GGML_Q4_K;
+  x.t1_ahead = tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : (gd.moe_t1_ahead && !t1a_nv) || (gd.moe_t1_ahead_q4k && q4k_gu));
+  x.t1_ahead_dn =
+      tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : (gd.moe_t1_ahead && !t1a_nv) || (gd.moe_t1_ahead_q4k && q4k_dn));
   // (not NVFP4's down rows: Inkling's form (-DFV) spilled 32 bytes a thread on Meteor Lake with R 4, ocloc 26.40)
   x.dn_rl = tm == 1 && L.ex_type[2] != GGML_NVFP4 ? (rl_dn_e ? rl_dn_e : rl_dn_d) : 1;
   // (a launch over part of the token's experts, ExpertParams::gu_rows_part: the kind's plain forms. Andr010's B580
@@ -594,7 +598,7 @@ void mm_expert_small_dn(const Layer& L, const gemm::ExpertParams& x, int T, cl_m
                                      (x.dn_rl > 1 ? " -DDN_RL=" + std::to_string(x.dn_rl) : std::string()) + expert_xdefs(x) +
                                      (Fp != F ? " -DFV=" + std::to_string(F) : std::string()) + expert_q2f_defs(x) +
                                      expert_nv_defs(x, L.ex_type[2]) +
-                                     (x.dn_qin ? " -DDN_QIN" : "") + (x.t1_ahead ? " -DMOE_VBK" : ""),
+                                     (x.dn_qin ? " -DDN_QIN" : "") + (x.t1_ahead_dn ? " -DMOE_VBK" : ""),
                        "moe_down_q");
   int NN = E, K = Fp, S = slots_;
   cl_mem hin = x.dn_qin ? mh_ : mhq_;  // (-DDN_QIN: the f32 h, quantized in the kernel; mhsc_ then unread)
@@ -968,7 +972,7 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
                       : xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
     // (+8: the activation rows a step ahead, gemm.cl -DTILE_AHEAD, on a lean form that reads a slot's 64 bytes at once
     //  and not as 2D blocks; moe_tile_ahead)
-    const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead() ? 8 : 0);
+    const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead(gqt, i < 2) ? 8 : 0);
     // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
     const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K);
     cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy)
@@ -1155,10 +1159,18 @@ int moe_lean_level() const {
 bool moe_lean_env() const { return moe_lean_level() > 0; }
 // ARC_MOE_TILE_AHEAD (2026-12-19, opt-in; bench/pp_kit_moe.h's "a + b + ahead"): the lean XMX expert tile (forms a
 // and a + b, ARC_MOE_XEMU=2 / 3 included) reads the next step's 8 activation rows before this step's DPAS, gemm.cl
-// -DTILE_AHEAD; the same results bit for bit. =1 on, =0 off, unset the GPU kind's GpuDefaults::moe_tile_ahead
-bool moe_tile_ahead() const {
+// -DTILE_AHEAD; the same results bit for bit. =1 on, =0 off, unset the GPU kind's GpuDefaults::moe_tile_ahead, or its
+// moe_tile_ahead_gu16 for the gate / up (gu) of the per-16 W8 layout (gqt 100)
+bool moe_tile_ahead(int gqt, bool gu) const {
   static const int e = getenv("ARC_MOE_TILE_AHEAD") ? atoi(getenv("ARC_MOE_TILE_AHEAD")) : -1;
-  return e >= 0 ? e != 0 : gemm_defaults().moe_tile_ahead;
+  const gemm::GpuDefaults& gd = gemm_defaults();
+  return e >= 0 ? e != 0 : gd.moe_tile_ahead || (gd.moe_tile_ahead_gu16 && gu && gqt == 100);
+}
+// the down's lean tile with 2D block reads (forms c, c + b): ARC_MOE_LEAN=2, or ARC_MOE_LEAN unset, the kind's
+// GpuDefaults::moe_lean_dn2d where the lean tile is on
+bool moe_lean_dn2d() const {
+  static const bool set = getenv("ARC_MOE_LEAN") != nullptr;
+  return set ? moe_lean_level() == 2 : moe_lean_level() >= 1 && gemm_defaults().moe_lean_dn2d;
 }
 // (the Q8_0 form (8) wanted: the kind's default, gemm::GpuDefaults::moe_lean_q8, or ARC_MOE_LEAN set by hand)
 bool moe_lean_q8_wanted() const {
@@ -1200,6 +1212,6 @@ int moe_lean_form(int qtype, int src_type, bool on_xmx, bool situ = false, bool 
     return 0;
   if (qtype == (int)GGML_Q8_0) return moe_q8_xmx_ok_ && moe_lean_q8_ok_ && moe_lean_q8_wanted() ? 1 : 0;
   if (qtype != 100 && qtype != 101) return 0;
-  if (down && !situ && moe_lean_level() == 2 && moe_lean_2d_ok_) return src_type == GGML_Q2_K ? 4 : 6;
+  if (down && !situ && moe_lean_dn2d() && moe_lean_2d_ok_) return src_type == GGML_Q2_K ? 4 : 6;
   return src_type == GGML_Q2_K ? 1 : 3;
 }

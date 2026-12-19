@@ -1073,7 +1073,7 @@
         const bool q8_checked = moe_q8_xmx_ok_ && moe_lean_q8_wanted();
         // (ARC_MOE_LEAN=2: the down's 2D form, c and c + b, its rows in slot order (use_map 0), where the GPU has 2D
         //  block reads)
-        const bool d2_checked = moe_lean_level() == 2 && cl_.block2d;
+        const bool d2_checked = moe_lean_dn2d() && cl_.block2d;  // (or the kind's default, moe_lean_dn2d)
         try {
           for (int q : {100, 101, (int)GGML_Q8_0})
             for (int lean : {1, 3})
@@ -1128,8 +1128,8 @@
                   "(ARC_MOE_LEAN=0 off)\n");
         // (ARC_MOE_LEAN=2 said where it takes effect or why not: the owners on #121 / #122 asked, 2026-12-18. A 2D form
         //  that fails its check turns every lean tile off, the line below)
-        if (moe_lean_ok_ && moe_lean_level() == 2)
-          zlog::eprintf("inferzero: ARC_MOE_LEAN=2: %s\n",
+        if (moe_lean_ok_ && moe_lean_dn2d())
+          zlog::eprintf("inferzero: %s: %s\n", moe_lean_level() == 2 ? "ARC_MOE_LEAN=2" : "the lean tile's 2D down",
                         moe_lean_2d_ok_
                             ? "the down projections' lean tile with 2D block reads (form c, the same results bit for "
                               "bit) in one-pass expert layers"
