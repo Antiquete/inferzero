@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Tests: the B-series' MoE expert tiles checked on GPUs without XMX:** `ARC_MOE_XEMU=1` (with `ARC_NO_SG8=1`)
+  runs the expert GEMM's 16-lane XMX tiles, today's and the decoding tile (`ARC_MOE_W8_INLINE`), with the DPAS
+  emulated, so a change to the code a B-series card runs can be checked bit for bit on an iGPU; `=2` the lean form a,
+  `=3` forms a + b (the B-series' default). Slow, for tests only; nothing changes without it.
+
 ## 2026-12-19: released as 2026.12.19.01
 
 - **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB

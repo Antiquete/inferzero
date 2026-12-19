@@ -632,7 +632,13 @@
     // (the one-token GEMV with the DeltaNet conv in its epilogue, decode.cl -DGDN_CONV: ops.cl's gdn_conv_tok block in
     //  front, so the conv is gdn_conv's own code, one copy for both)
     const bool gconv = which == "decode" && defs.find("-DGDN_CONV") != std::string::npos;
-    auto p = cl_.build(rot ? rot_src_ + "\n" + src : gconv ? gdn_conv_src() + "\n" + src : src,
+    // (ARC_MOE_XEMU: the expert tiles' XMX form with the DPAS emulated, gemm.cl -DTILE_EMU: the shared tile functions
+    //  in front, as bench/pp_kit_moe.h builds it; its own cache key, defs holding -DTILE_EMU)
+    const bool temu = (which == "gemm" || which == "gemmw8i") && defs.find("-DTILE_EMU") != std::string::npos;
+    auto p = cl_.build(rot     ? rot_src_ + "\n" + src
+                       : gconv ? gdn_conv_src() + "\n" + src
+                       : temu  ? tile_src() + src
+                               : src,
                        "-cl-std=CL3.0 -cl-mad-enable " + defs + (which == "ops" || which == "attnx" ? q2_defs_ : std::string()) +
                             (cl_.sg8 ? "" : " -DNO_SG8"));
     progs_.push_back(p);

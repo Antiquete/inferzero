@@ -943,13 +943,16 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
                          : "the XMX start check did not pass the Q8_0 tile");
     // (and Inkling's up pass only where xmx_check passed its situ form, moe_situ_xmx_ok_)
     const bool situ_dp4a = ink_up && !moe_situ_xmx_ok_;
-    const int gxmx = dmin || situ_dp4a || (native && (cl_.sg8 || gqt == 9 || q8_dp4a)) ? 0 : -1;
+    // (ARC_MOE_XEMU: the W8 layouts' tiles in their XMX form, emulated, on a GPU without XMX)
+    const bool xemu = moe_xemu() && !native && !dmin && !ink_up;
+    const int gxmx = xemu ? 1 : dmin || situ_dp4a || (native && (cl_.sg8 || gqt == 9 || q8_dp4a)) ? 0 : -1;
     // (ARC_MOE_XW8: the wide 8-lane XMX tile, its own launch shape: XW_NC column groups a sub-group, XW_WGX sub-groups
     //  side by side)
     int xnc = 0, xwg = 0;
     const bool xw8 = !ink_up && moe_xw8_shape(gqt, N, xnc, xwg, gxmx);
     const bool on_xmx = gxmx < 0 ? xmx_ : gxmx != 0;
-    const int lean = xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
+    const int lean = xemu ? ((gqt == 100 || gqt == 101) && moe_xemu() > 1 ? (moe_xemu() == 2 ? 1 : 3) : 0)
+                     : xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
     // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
     const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K);
     cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy)
@@ -1083,7 +1086,9 @@ cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lea
   const bool x16 = (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8;
   const uint32_t type = L.ex_type[i];
   return kernel("gemmw8i", moe_gemm_grf(qtype, x16, i < 2, lean != 0, false) + "-DACT32 -DMOE_TILES -DQTYPE=" +
-                              std::to_string(qtype) + (x16 ? xmx_defs() : "") + (lean & 1 ? " -DTILE_RD64" : "") +
+                              std::to_string(qtype) + (x16 ? xmx_defs() : "") +
+                              (x16 && moe_xemu() ? " -DTILE_EMU" : "") +
+                              (lean & 1 ? " -DTILE_RD64" : "") +
                               (lean & 2 ? " -DTILE_FSC" : "") + " -DW8_INLINE -DW8_AS=__local -DQT=" +
                               std::to_string(type) + " -DW8I_NSB=" + std::to_string(K / 256) + " -DW8I_WY=" +
                               std::to_string(wy) + (mins ? " -DW8_MINS" : "") + (xc_ ? " -DXCACHE" : "") + w8sb_defs(),
@@ -1109,6 +1114,7 @@ cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = 
   return kernel("gemm", moe_gemm_grf(qtype, (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8, gu || situ, lean != 0, situ) +
                             "-DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qtype) +
                             ((xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8 ? xmx_defs() : "") +  // (8-lane GPUs: DP4a, gemm_x8 has no tiles)
+                            ((xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8 && moe_xemu() ? " -DTILE_EMU" : "") +
                             (situ ? ink_situ_defs() : std::string()) + (lean & 1 ? " -DTILE_RD64" : "") +
                             (lean & 2 ? " -DTILE_FSC" : "") + (lean & 4 ? " -DTILE_2D" : ""),
                 "gemm");
@@ -1132,6 +1138,26 @@ bool moe_lean_env() const { return moe_lean_level() > 0; }
 bool moe_lean_q8_wanted() const {
   static const bool set = getenv("ARC_MOE_LEAN") != nullptr;
   return moe_lean_env() && (set || gemm_defaults().moe_lean_q8);
+}
+// ARC_MOE_XEMU (2026-12-19, tests): on a GPU without XMX, the expert GEMM's 16-lane XMX tiles, moe_gemm_kernel's and
+// the decoding tile's (ARC_MOE_W8_INLINE), with the DPAS emulated (gemm.cl -DTILE_EMU, gemm/tile.h.cl in front):
+// the code the B-series runs, checked on the laptop, decode + tile against the decoding tile bit for bit. =1 the
+// plain tile, =2 the lean form a (TILE_RD64), =3 a + b (TILE_RD64 TILE_FSC, the B-series' default). The W8 layouts
+// 100-102 only (signed weights; the two-pass down's 103 stays on DP4a, as everywhere). Needs ARC_NO_SG8=1 (the
+// 16-lane kernels, as a B-series card builds them). Slow: a test keeps its chunks small (--chunk 256)
+int moe_xemu() const {
+  static const int e = getenv("ARC_MOE_XEMU") ? std::clamp(atoi(getenv("ARC_MOE_XEMU")), 0, 3) : 0;
+  if (!e || cl_.xmx) return 0;
+  if (cl_.sg8) {
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true)) zlog::eprintf("inferzero: ARC_MOE_XEMU needs ARC_NO_SG8=1 (the 16-lane kernels): off\n");
+    return 0;
+  }
+  static std::atomic<bool> told{false};
+  if (!told.exchange(true))
+    zlog::eprintf("inferzero: ARC_MOE_XEMU=%d: the expert tiles of the W8 layouts in their 16-lane XMX form, the DPAS "
+                  "emulated (%s; tests)\n", e, e == 1 ? "the plain tile" : e == 2 ? "lean form a" : "lean forms a + b");
+  return e;
 }
 static bool xmx_emulated() {
   static const int t = getenv("ARC_XMX_TRY") ? atoi(getenv("ARC_XMX_TRY")) : 0;
