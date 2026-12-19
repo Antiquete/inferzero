@@ -234,8 +234,9 @@
       return o;
     };
     // kKitReps runs of one build, each from the copy: its median ms (-1: refused); after the last, its output
-    const auto time = [&](cl_kernel kk, const size_t* g, const size_t* l, const std::string& label,
-                          std::vector<std::vector<unsigned char>>* out, std::vector<std::vector<unsigned char>>* first) {
+    using Bufs = std::vector<std::vector<unsigned char>>;
+    const auto time = [&](cl_kernel kk, const size_t* g, const size_t* l, const std::string& label, Bufs* out,
+                          Bufs* first) {
       std::vector<double> ms;
       for (int i = 0; i < kKitReps; ++i) {
         restore();
@@ -244,8 +245,8 @@
         try {
           clFinish(cl_.queue);
         } catch (const std::exception& ex) {
-          printf("kernel kit: %s, form \"%s\", did not finish within the GPU wait limit (%s): the kit stops here. Please "
-                 "report this line; do not run it again\n", row.label.c_str(), label.c_str(), ex.what());
+          printf("kernel kit: %s, form \"%s\", did not finish within the GPU wait limit (%s): the kit stops here. "
+                 "Please report this line; do not run it again\n", row.label.c_str(), label.c_str(), ex.what());
           fflush(stdout);
           throw;
         }
@@ -266,7 +267,8 @@
     else if (row.name.find("attn") != std::string::npos) row.note = "no other forms yet (the attention's adapters)";
     else {
       std::vector<KitAlt> alts;
-      for (const auto& [label, defs] : kit_forms(m->second)) alts.push_back({label, kit_build(m->second, defs), {}, {}});
+      for (const auto& [label, defs] : kit_forms(m->second))
+        alts.push_back({label, kit_build(m->second, defs), {}, {}});
       if (more)
         for (KitAlt& a : more()) {  // (not the default's own build at the default's grid)
           const auto am = kit_meta_.find(a.k);
@@ -330,11 +332,14 @@
       order.push_back((int)i);
     }
     std::sort(order.begin(), order.end(),
-              [&](int a, int b) { return kit_rows_[a].count * kit_rows_[a].ms > kit_rows_[b].count * kit_rows_[b].ms; });
-    printf("\nkernel kit: %s: %d launches of %zu kinds; their replayed time %.3f ms a pass\n", kit_what_.c_str(), launches,
-           kit_rows_.size(), total);
+              [&](int a, int b) {
+                return kit_rows_[a].count * kit_rows_[a].ms > kit_rows_[b].count * kit_rows_[b].ms;
+              });
+    printf("\nkernel kit: %s: %d launches of %zu kinds; their replayed time %.3f ms a pass\n", kit_what_.c_str(),
+           launches, kit_rows_.size(), total);
     printf("  (each kind: launches x its median of %d runs alone from the same input; each form beside it: its time, "
-           "against the default, and its output: \"same bits\", or \"needs KL\" with its largest difference)\n", kKitReps);
+           "against the default, and its output: \"same bits\", or \"needs KL\" with its largest difference)\n",
+           kKitReps);
     for (int i : order) {
       const KitRow& r = kit_rows_[i];
       const double t = r.count * r.ms;

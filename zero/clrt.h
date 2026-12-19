@@ -3353,8 +3353,8 @@ inline ZMem* kit_mem(uintptr_t p, size_t* off) {
   if (m) *off = (size_t)(p - (uintptr_t)m->ptr);
   return m;
 }
-// kernel `to` given the arguments `a` (another build's, as ZKernel::kit_args kept them); its own argument cache emptied,
-// so the engine's next set of each argument is made. False when an argument was never set
+// kernel `to` given the arguments `a` (another build's, as ZKernel::kit_args kept them); its own argument cache
+// emptied, so the engine's next set of each argument is made. False when an argument was never set
 inline bool kit_set_args(cl_kernel to, const std::vector<ZKernel::KitArg>& a) {
   to->args.clear();
   for (size_t i = 0; i < a.size(); ++i) {
