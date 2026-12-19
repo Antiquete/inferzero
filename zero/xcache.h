@@ -688,6 +688,26 @@ struct XCache {
     else std::filesystem::remove(state_path + ".tmp", ec);
     saved_at = std::chrono::steady_clock::now();
   }
+  // The keys pool p of n slots starts with, most recent first: the saved lists' keys that belong to it (want, the
+  // lists of a saved state; its list p first, then the others), then the first experts of every layer of the pool.
+  // Experts lo..hi-1 only (this GPU's). warm() and the plan calculator's trace replay (tools/server_plan.h) take
+  // the same
+  static std::vector<int> warm_keys(size_t p, int n, const std::vector<std::vector<int>>& want,
+                                    const std::vector<int>& pool_of, int NL, int NE, int lo, int hi) {
+    std::vector<uint8_t> have((size_t)NL * NE, 0);
+    std::vector<int> keep;
+    for (size_t q0 = 0; q0 < want.size(); ++q0) {
+      const size_t q = q0 == 0 ? std::min(p, want.size() - 1) : q0 <= std::min(p, want.size() - 1) ? q0 - 1 : q0;
+      for (int k : want[q])  // (saved keys that belong to this pool)
+        if (k >= 0 && k < NL * NE && k % NE >= lo && k % NE < hi && pool_of[k / NE] == (int)p && !have[k] &&
+            (int)keep.size() < n)
+          keep.push_back(k), have[k] = 1;
+    }
+    for (int e = lo; e < hi && (int)keep.size() < n; ++e)  // then the first experts of every layer
+      for (int l = 0; l < NL && (int)keep.size() < n; ++l)
+        if (pool_of[l] == (int)p && !have[(size_t)l * NE + e]) keep.push_back(l * NE + e), have[(size_t)l * NE + e] = 1;
+    return keep;
+  }
   void warm() {
     const zrt::WhyDefault why_("expert cache: warm");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
     const auto t0 = std::chrono::steady_clock::now();
@@ -711,16 +731,7 @@ struct XCache {
     loadp::step(what, 0, fill);
     for (size_t p = 0; p < pools.size(); ++p) {
       Pool& P = pools[p];
-      std::vector<uint8_t> have((size_t)NL * NE, 0);
-      std::vector<int> keep;
-      for (size_t q0 = 0; q0 < want.size(); ++q0) {
-        const size_t q = q0 == 0 ? std::min(p, want.size() - 1) : q0 <= std::min(p, want.size() - 1) ? q0 - 1 : q0;
-        for (int k : want[q])  // (saved keys that belong to this pool)
-          if (k >= 0 && k < NL * NE && mine(k % NE) && pool_of[k / NE] == (int)p && !have[k] && (int)keep.size() < P.n) keep.push_back(k), have[k] = 1;
-      }
-      for (int e = lo_; e < hi_ && (int)keep.size() < P.n; ++e)  // then the first experts of every layer
-        for (int l = 0; l < NL && (int)keep.size() < P.n; ++l)
-          if (pool_of[l] == (int)p && !have[(size_t)l * NE + e]) keep.push_back(l * NE + e), have[(size_t)l * NE + e] = 1;
+      const std::vector<int> keep = warm_keys(p, P.n, want, pool_of, NL, NE, lo_, hi_);
       // slots in LRU order (keep[0] = most recent), records read in file order
       std::vector<int> order(keep.size());
       for (size_t i = 0; i < keep.size(); ++i) order[i] = (int)i;

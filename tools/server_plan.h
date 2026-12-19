@@ -56,7 +56,9 @@ static std::vector<double> parse_sizes(const std::string& v) {
 
 // the trace's replay through one size's pools (zero/xtrace_replay.h, as bench/xtrace_sim): the engine's LRU in each
 // pool, its RAM tier beside it (the complement with eviction and the prompt's scan rule, the defaults, or the old tier)
-static void replay(const std::string& path, const Engine::PlanReport& R) {
+// (draft: the planned run drafts with the MTP head, the cache's last layer; without it the head's calls in a trace
+//  recorded with drafting are left out, as the run would not make them)
+static void replay(const std::string& path, const Engine::PlanReport& R, bool draft) {
   static xtrace::Hdr th;
   static std::vector<xtrace::Call> calls;
   static std::string read_path;
@@ -75,11 +77,13 @@ static void replay(const std::string& path, const Engine::PlanReport& R) {
   }
   xtrace::Hdr h;
   h.NL = th.NL, h.NE = th.NE, h.pool_of = R.pools.pool_of;
-  // (the recorded cache at the trace's start, most recent first, where its pools are this plan's: as the engine's
-  //  saved state restores it; else a cold cache)
-  const bool warm = th.pools.size() == R.pools.n.size() && th.pool_of == R.pools.pool_of;
+  // (the cache at the trace's start: its recorded keys put in this plan's pools as the load restores a saved state,
+  //  XCache::warm_keys, whatever pools the trace's run had)
+  std::vector<std::vector<int>> want;
+  for (const xtrace::Pool& q : th.pools) want.push_back(q.keys);
   for (size_t p = 0; p < R.pools.n.size(); ++p)
-    h.pools.push_back({R.pools.n[p], warm ? th.pools[p].keys : std::vector<int>()});
+    h.pools.push_back(
+        {R.pools.n[p], XCache::warm_keys(p, R.pools.n[p], want, R.pools.pool_of, th.NL, th.NE, 0, th.NE)});
   xtrace::Tier t;
   int64_t moe_layers = 0;
   for (uint64_t r : R.lrec) moe_layers += r ? 1 : 0;
@@ -91,12 +95,21 @@ static void replay(const std::string& path, const Engine::PlanReport& R) {
   const xtrace::Make make = [&](int n, const std::vector<int>& keys) -> xtrace::Policy* {
     return t.cap ? (xtrace::Policy*)new xtrace::LruT(n, keys, &t) : (xtrace::Policy*)new xtrace::Lru(n, keys);
   };
+  std::vector<xtrace::Call> run_calls;
+  int64_t left_out = 0;
+  for (const xtrace::Call& c : calls) {
+    if (!c.run_start && (!R.lrec[c.l] || (c.l == th.NL - 1 && !draft))) {
+      ++left_out;
+      continue;
+    }
+    run_calls.push_back(c);
+  }
   int64_t gen_miss = 0, prompt_read = 0;
-  xtrace::run(h, calls, make, nullptr, gen_miss, prompt_read);
+  xtrace::run(h, run_calls, make, nullptr, gen_miss, prompt_read);
   xtrace::g_tier = nullptr;
   int64_t gen_keys = 0, tokens = 0;
   int first = -1;
-  for (const xtrace::Call& c : calls) {
+  for (const xtrace::Call& c : run_calls) {
     if (c.run_start || c.prompt) continue;
     gen_keys += (int64_t)c.ids.size();
     if (first < 0) first = c.l;
@@ -109,9 +122,12 @@ static void replay(const std::string& path, const Engine::PlanReport& R) {
   const int64_t gen_ssd = t.cap ? t.ssd - t.ssd_prompt : gen_miss, gen_ram = gen_miss - gen_ssd;
   const int64_t prompt_ssd = t.cap ? t.ssd_prompt : prompt_read;
   printf("  trace (%lld tokens generated): %.1f %% of the experts from the GPU's cache; a token reads %.2f from RAM, "
-         "%.2f from the SSD; the prompt %lld from the SSD%s\n",
+         "%.2f from the SSD; the prompt %lld from the SSD\n",
          (long long)tokens, gen_keys ? 100.0 * (gen_keys - gen_miss) / gen_keys : 100.0, (double)gen_ram / tokens,
-         (double)gen_ssd / tokens, (long long)prompt_ssd, warm ? "" : " (cache cold at the start)");
+         (double)gen_ssd / tokens, (long long)prompt_ssd);
+  if (left_out)
+    printf("  trace: %lld calls of layers this run does not run left out (the MTP head without drafting)\n",
+           (long long)left_out);
 }
 
 // one size's report, from the options load_model chose (eo, after --ctx auto): one more dry load with the plan on
@@ -122,8 +138,11 @@ static void report(const std::string& model, const EngineOptions& eo, const Serv
   if (so.gpus > 1) pe.tp_size = so.gpus, pe.tp_rank = 0;  // (a tensor split: GPU 0's shard, as --ctx auto's probe)
   Engine p(model, pe);
   const Engine::PlanReport& R = p.plan_;
-  printf("  context %d tokens%s, prompt chunks of %d tokens%s\n", p.ctx, so.ctx_auto ? " (--ctx auto)" : "",
-         p.max_chunk, so.gpus > 1 ? ", GPU 0's share of a tensor split" : "");
+  const bool mtp_head = pe.mtp && pe.mtp_block && pe.dflash.empty();
+  printf("  context %d tokens%s, prompt chunks of %d tokens, drafting %s%s\n", p.ctx,
+         so.ctx_auto ? " (--ctx auto)" : "", p.max_chunk,
+         !pe.mtp ? "off" : mtp_head ? "with the MTP head" : "with DFlash",
+         so.gpus > 1 ? ", GPU 0's share of a tensor split" : "");
   // (the GPU's memory as the load counts it: before the cache (the dry load's own estimate of the cache is not counted
   //  in R.before), the cache, and what the cache's size keeps beside it: expert_cache_want)
   const uint64_t kv = p.ctx_bytes(p.ctx), before = R.experts ? R.before : p.gpu_bytes;
@@ -162,7 +181,7 @@ static void report(const std::string& model, const EngineOptions& eo, const Serv
          R.ram_note.c_str(), R.stage / 1048576.0, zrt::plan_as.integrated ? "(the GPU's memory is the RAM)" : "in RAM");
   if (!so.plan_trace.empty()) {
     if (so.gpus > 1) printf("  trace: not replayed for a split model (each GPU caches its own experts)\n");
-    else replay(so.plan_trace, R);
+    else replay(so.plan_trace, R, pe.mtp && pe.mtp_block);
   }
 }
 

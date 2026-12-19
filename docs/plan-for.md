@@ -9,7 +9,7 @@ bin\serverz.exe -m C:\models\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --plan-
 
 ```
 planned as Arc Pro B70 0xE223, 16 GiB, RAM 31.71 GiB (Windows): a plan only, nothing loaded
-  context 114688 tokens (--ctx auto), prompt chunks of 2048 tokens
+  context 114688 tokens (--ctx auto), prompt chunks of 2048 tokens, drafting off
   GPU memory 16.26 of 16.00 GiB: the model and its buffers 2.89, the context's cache 2.78, the experts' cache 8.57, ...
   expert cache 8.57 GiB: 51 % of 16.77 GiB of experts, 5330 slots: 1.70 MB x 5074 (40 layers, 127 a layer); ...
   RAM tier 8.71 GiB (the experts the GPU's cache does not hold); staging 264 MiB in RAM
@@ -58,7 +58,7 @@ Assumptions, said in the lines:
 
 ## What it prints
 
-- the context and the prompt chunk;
+- the context, the prompt chunk and the drafter;
 - the GPU's memory as the load counts it: the model and its buffers, the context's cache, the experts' cache, the
   snapshots, the encoders' reserve and the driver's share. A load past the GPU's memory is said: the engine's own
   memory line shows it too ("left" below 0);
@@ -70,12 +70,16 @@ Assumptions, said in the lines:
 - with `--trace`: the trace replayed through each size's pools (`zero/xtrace_replay.h`, as `bench/xtrace_sim`): the
   share of a generated token's experts the cache holds, the experts a token reads from RAM and from the SSD, and the
   prompt's SSD reads. The engine's LRU per pool and its RAM tier (the complement with eviction and the prompt's scan
-  rule, the defaults). The cache starts as the trace's did where the pools are the same, else cold;
+  rule, the defaults). The cache starts as a load restores a saved state (`XCache::warm_keys`): the trace's starting
+  keys put in this plan's pools, then the first experts of every layer. Where the planned run does not draft, the
+  MTP head's calls of a trace recorded with drafting are left out (said in a line);
 - `refused:` and the reason where the model does not fit, as the start would say it.
 
 ## The test
 
-`tests\test_plan_for.ps1` plans every supported model of `serverz --list-models` (or `-Models`) for each kind of `-Kinds`
-(default `b70,xe-lpg`) at each size (`-Sizes 8,12,16,24,32,48`, an iGPU's `-IgpuSizes 16,32,64`), each run through
-`bench\gpu_guard.ps1`. It fails on a missing plan, a refusal, a MoE model without its cache's line, a pool with fewer
-slots than one layer's experts, or a kernel built during the plans.
+`tests\test_plan_for.ps1` plans every supported model of `serverz --list-models` on the drive of the user's profile
+(`-AllDrives`: every drive; `-Models`: those files) for each kind of `-Kinds` (default `b70,xe-lpg`) at each size
+(`-Sizes 8,12,16,24,32,48`, an iGPU's `-IgpuSizes 16,32,64`), each run through `bench\gpu_guard.ps1`. It fails on a
+missing plan, a refusal after a smaller size planned (or one that is not "does not fit"), every size refused, a MoE
+model without its cache's line, a pool with fewer slots than one layer's experts, or a kernel built during the plans.
+A size too small for the model, below the first that plans, is a note, as is a plan over the GPU's memory.
