@@ -29,9 +29,10 @@
 // 16-lane XMX (0 / 1; the default 1 for Qwen4 on the B-series, else 0; KL, not bit-identical), with attn_fx's nt, nh,
 // pf, grf.
 // The prep (AttnPrep, 2026-12-19): attn_prep as Qwen3.5 has it, 256-dim heads with NEOX RoPE on their first dims; any
-// other head size, NORM RoPE or layers without RoPE (Muse Glimmer: 128 dims, NORM, its full-attention layers without)
-// take attn_prep sized to the model (-DPREP_HD, -DROPE_NORM), and then attn_q8 and the decode kernels built for the
-// head size: attn_ps and the XMX forms are left out there until they are checked at other sizes.
+// other head size, NORM RoPE, layers without RoPE or with a sliding window and a ring (Muse Glimmer: 128 dims, NORM,
+// its sliding layers in rings, its full-attention layers without RoPE) take attn_prep sized to the model (-DPREP_HD,
+// -DROPE_NORM, -DPREP_RING), and then attn_q8 and the decode kernels built for the head size, which take the window:
+// attn_ps and the XMX forms are left out there until they are checked at other sizes (attn_fx has no window).
 // A value the kernels cannot take is left out with a note. The older switches are its aliases and keep working, with a
 // one-line note: ARC_QWEN_PS="pns,phg,ptt,tpw[,from]" (ps keys), ARC_ATTN_FX_WG="NT,NH" (nt, nh), ARC_ATTN_FA_GQ=n (gq)
 #pragma once
@@ -56,8 +57,18 @@ enum class AttnRoute : int {
 // The prep of a layer_attn model's q / K / V rows (the norms, RoPE, int8 copies, the cache), both attn_prep: Fixed, its
 // Qwen3.5 form (256-dim heads, NEOX on the first n_rot dims, V4R, M-RoPE, ARC_ROPE_TAB, every route), or Sized, built
 // for the model's heads (-DPREP_HD: any head size a multiple of 64; -DROPE_NORM: consecutive pairs; n_rot 0 in a
-// layer without RoPE; -DGATE_SEP: the output gate a matrix of its own), whose routes are attn_q8 and the decode kernels
+// layer without RoPE; -DPREP_RING: K / V in a ring; -DGATE_SEP: the output gate a matrix of its own), whose routes
+// are attn_q8 and the decode kernels
 enum class AttnPrep : int { Fixed, Sized };
+// A layer's attention as the model's header describes it (Hparams::attn_layers, Layer::att): a sliding window of
+// `window` keys (a query at p sees p - window + 1 .. p; 0: every key before it), its K / V in a ring (key p at slot
+// p % cap, the cap the window and a prompt chunk: Engine::att_cap) rather than a row a position, RoPE or not. Muse
+// Glimmer: 39 sliding layers with RoPE in rings, 13 full ones without RoPE
+struct AttnLayer {
+  int window = 0;
+  bool ring = false;
+  bool rope = true;
+};
 inline const char* attn_prep_name(AttnPrep p) { return p == AttnPrep::Sized ? "sized" : "fixed"; }
 inline const char* attn_route_name(AttnRoute r) {
   switch (r) {
@@ -139,6 +150,8 @@ struct AttnIn {
   bool qwen3 = false;       // Qwen3 dense (its own float route, layer_qwen3_attn: the prep is not read)
   bool rope_norm = false;   // RoPE on consecutive pairs (LLAMA_ROPE_TYPE_NORM: Muse Glimmer), not NEOX's halves
   bool nope = false;        // some layers without RoPE (Muse Glimmer's full-attention layers)
+  bool window = false;      // some layers with a sliding window (AttnLayer::window: attn_q8 and the decode take it)
+  bool ring = false;        // ... their K / V in a ring (AttnLayer::ring: attn_prep -DPREP_RING)
   bool gate_sep = false;    // the output gate a matrix of its own, not interleaved with q (Muse Glimmer)
 #ifdef _WIN32
   bool os_linux = false;    // Linux (a kind's fa_gq_linux; the driver differs by OS)
@@ -400,11 +413,12 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
     else if (p.route == AttnRoute::Fx) p.fx = 1;
   }
 
-  // ---- the prep: attn_prep sized to heads other than Qwen3.5's (any size, NORM RoPE, layers without RoPE, the gate a
-  //      matrix of its own), whose routes are attn_q8 on DP4a and the decode kernels, built for the head size;
-  //      attn_ps (256 dims) and the XMX forms (not checked at other sizes) left out. Gemma 4, Inkling 2 and Qwen3
-  //      dense have their own: not read
-  if (!in.gemma && !in.inkling && !in.qwen3 && (in.hd != 256 || in.rope_norm || in.nope || in.gate_sep)) {
+  // ---- the prep: attn_prep sized to heads other than Qwen3.5's (any size, NORM RoPE, layers without RoPE, sliding
+  //      windows and rings, the gate a matrix of its own), whose routes are attn_q8 on DP4a and the decode kernels,
+  //      built for the head size, both with the window; attn_ps (256 dims) and the XMX forms (not checked at other
+  //      sizes; attn_fx without a window) left out. Gemma 4, Inkling 2 and Qwen3 dense have their own: not read
+  if (!in.gemma && !in.inkling && !in.qwen3 &&
+      (in.hd != 256 || in.rope_norm || in.nope || in.window || in.ring || in.gate_sep)) {
     p.prep = AttnPrep::Sized;
     if (p.route_set && p.route != AttnRoute::Q8)
       note(std::string("route ") + attn_route_name(p.route) +

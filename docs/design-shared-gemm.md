@@ -299,10 +299,14 @@ It is an ops part in front of `ops_attn.cl` (`KernelParts::kOps`) and is put in 
   q / K / V (`gemm::AttnPrep`):
   - `Fixed`, as Qwen3.5 has it: 256-dim heads with NEOX RoPE on their first 64 dims, and every route;
   - `Sized`, built for the model's heads: `-DPREP_HD` (any head size, a multiple of 64), `-DROPE_NORM` (consecutive
-    pairs), n_rot 0 in a layer without RoPE (`Layer::nope`), and `-DPREP_RING` (K / V at slot pos % cap, for a layer
-    with a window). Its routes are `attn_q8` and the decode kernels, built for the head size; `attn_ps` (256 dims
-    only) and the XMX forms stay off there until they are checked at other sizes.
-  The model describes its heads (`Hparams::rope_norm`, `nope_layers`, `attn_gate_sep`), and the plan picks the form.
+    pairs), n_rot 0 in a layer without RoPE, and `-DPREP_RING` (K / V at slot pos % cap, for a layer with a window
+    whose keys are kept in a ring). Its routes are `attn_q8` and the decode kernels, built for the head size, both
+    with the layer's window; `attn_ps` (256 dims only) and the XMX forms stay off there until they are checked at
+    other sizes (`attn_fx` has no window).
+  The model describes its heads (`Hparams::rope_norm`, `attn_gate_sep`, and each layer's `gemm::AttnLayer` in
+  `Hparams::attn_layers`: its window, its ring, RoPE or not), and the plan picks the form. `layer_attn` passes a
+  layer's (`Layer::att`) to `attn_prep` (its n_rot and the cache's rows), `attn_q8` and the decode kernels; every
+  other model's are 0, the context and its n_rot, as before.
   `attn_gate_quant` reads the gate at the head size (`-DGATE_HD`). A model whose output gate is a matrix of its own
   (Muse Glimmer: its quant type differs from q's in the files, layer by layer) keeps it apart: `-DGATE_SEP`, q's rows
   without it, and the gate's own product (`Layer::wg`, its own type) writes it after k and v, where `attn_gate_quant

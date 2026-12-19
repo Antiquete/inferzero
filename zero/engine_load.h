@@ -93,15 +93,22 @@
                       "and kv head instead of %zu)\n", kv_pos_bytes(), 2 * (size_t)hp.head_dim + 8);
     }
     // (the attention plan's sized prep, zero/gemm/attn_plan.h AttnPrep::Sized: attn_prep at the model's head size,
-    //  -DPREP_HD, with its rotary form, -DROPE_NORM; Muse Glimmer's. Its routes keep int8 K / V: the float attention
-    //  (attn_fa) is for 256-dim heads)
+    //  -DPREP_HD, with its rotary form, -DROPE_NORM, and -DPREP_RING where layers keep K / V in a ring; Muse
+    //  Glimmer's. Its routes keep int8 K / V: the float attention (attn_fa) is for 256-dim heads without a window)
     const bool sized = attn_plan().prep == gemm::AttnPrep::Sized;
     if (sized && !opt.attn_int8)
-      throw std::runtime_error("the float attention is for 256-dim heads; this model's attention is int8 only");
+      throw std::runtime_error("the float attention is for 256-dim heads without a window; this model's attention is "
+                               "int8 only");
+    const bool ring = std::any_of(hp.attn_layers.begin(), hp.attn_layers.end(),
+                                  [](const gemm::AttnLayer& a) { return a.ring; });
+    if (ring && kv_v4r())  // (attn_prep: V4R's window copy follows the position, not a ring)
+      throw std::runtime_error("ARC_KV_V4R: not built for a model whose layers keep K / V in a ring");
     // (a gate of its own, -DGATE_SEP: q's rows without it, and attn_gate_quant reads it after k and v)
     const std::string gate_sep = sized && hp.attn_gate_sep ? " -DGATE_SEP" : "";
-    const std::string prep_defs =
-        sized ? " -DPREP_HD=" + std::to_string(hp.head_dim) + (hp.rope_norm ? " -DROPE_NORM" : "") + gate_sep : "";
+    const std::string prep_defs = sized ? " -DPREP_HD=" + std::to_string(hp.head_dim) +
+                                              (hp.rope_norm ? " -DROPE_NORM" : "") + (ring ? " -DPREP_RING" : "") +
+                                              gate_sep
+                                        : "";
     k_attn_prep_ = kernel("ops", sb_opt(256) + v4r_opt() + prep_defs, "attn_prep");
     // (ARC_ROPE_TAB=1 / 0, else the kind's, gemm::GpuDefaults::rope_tab: the rotary angles from one table a pass,
     //  qrope_table, in place of every layer's own cos / sin / pow; bit-identical. Not for a batched pass's rows or an
@@ -1128,6 +1135,7 @@
     for (int il = lb; il < le; ++il) {
       Layer& L = layers_[il - lb];
       L.il = il;
+      L.att = attn_layer(il);  // (its window, ring and RoPE: layer_attn's)
       const std::string p = "blk." + std::to_string(il) + ".";
       if (hp.hc) {
         for (int b = 0; b < 2; ++b) {

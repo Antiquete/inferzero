@@ -604,15 +604,20 @@ int main() {
         check(q.prep == gemm::AttnPrep::Fixed && q.fx == -1 &&
                   gemm::attn_plan_text(q, gemm::AttnRoute::Q8).find("prep") == std::string::npos,
               "Qwen3.5's heads keep attn_prep, " + at);
-        gemm::AttnIn g128 = base, norm = base, nope = base, gsep = base;
+        gemm::AttnIn g128 = base, norm = base, nope = base, gsep = base, wnd = base, rng = base;
         g128.hd = 128, g128.fx_hd = 128, g128.rope_norm = true, g128.nope = true, g128.gate_sep = true;  // (Glimmer)
+        g128.window = true, g128.ring = true;
         norm.rope_norm = true;
         nope.nope = true;
         gsep.gate_sep = true;
-        for (const gemm::AttnIn* in : {&g128, &norm, &nope, &gsep}) {
+        wnd.window = true;  // (a sliding window: attn_fx has none, attn_q8 and the decode take it)
+        rng.ring = true;    // (K / V in a ring: attn_prep -DPREP_RING)
+        for (const gemm::AttnIn* in : {&g128, &norm, &nope, &gsep, &wnd, &rng}) {
           const std::string what = (in == &g128   ? "128-dim heads, "
                                     : in == &norm ? "NORM RoPE, "
                                     : in == &nope ? "layers without RoPE, "
+                                    : in == &wnd  ? "a sliding window, "
+                                    : in == &rng  ? "a ring, "
                                                   : "a gate of its own, ") +
                                    at;
           std::string notes;
