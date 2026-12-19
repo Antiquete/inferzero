@@ -497,6 +497,7 @@
   std::vector<cl_program> progs_;  // released with the engine
   std::unique_ptr<XCache> xc_;     // streamed experts (null: experts on the GPU, as in the former OpenCL engine)
   size_t xroom_ = 0;               // (expert_room_bytes: the staging and margin the automatic cache size left beside it)
+  size_t xfloor_ = 0;              // (expert_floor: the expert cache's floor and margin a dry load counted, one GPU)
   double w8_plan_bytes_ = 0;       // (w8_resident_bytes: plan_weights' decoded copy of the layer matrices)
   bool stream_ = false;            // experts streamed (also set in dry runs, where xc_ stays null)
   uint64_t stream_bytes_ = 0;      // all routed experts in the GPU form

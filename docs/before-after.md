@@ -81,6 +81,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, `--ctx auto` counts a streamed MoE's least expert cache, and a start that cannot hold it is refused
+  with the figures** (`zero/engine.h` the dry load's cache, `zero/engine_stream.h` expert_floor_bytes /
+  expert_beside_bytes, `tools/server_load.h` the refusal, `tools/server_catalog.h` AutoCtx::xfloor and the key's
+  m32). `serverz --plan-for 4,4.5,5,5.5,6,6.5,7 --kind b70`, with and without `--mmproj -`, main (4613263a) / the fix:
+  - Qwen4 35B-A3B UD-IQ4_XS with its encoders: main past the card at 5.5 / 6 / 6.5 GiB (6.51 / 6.93 / 6.93 GiB; at
+    6 GiB 32,768 tokens, then the cache at its floor, 0.92 GiB, on top). The fix refuses 4-6 GiB ("needs 6.18 GiB";
+    `--mmproj -` less than what is short at 4 / 4.5, covers it at 5-6) and plans 6.50 of 6.5 and 7.00 of 7. Without
+    encoders main 4.91 of 4 up to 5.65 of 5.5; the fix refuses 4 / 4.5 and plans exactly the card from 5 GiB.
+  - Qwen3.6 35B-A3B UD-IQ4_XS with its encoders: main 5.55 of 5 and 5.59 of 5.5; the fix refuses 4-5 ("needs 5.22",
+    `--mmproj -` covers it) and plans exactly 5.5-7. Without encoders main 4.32 of 4; the fix 4.00 of 4.
+  - Inkling 2 Mini UD-IQ4_XS (no encoders): main 4.77 of 4, 5.02 of 4.5 and of 5; the fix refuses 4 ("needs 4.15")
+    and plans exactly from 4.5.
+  - the last 0.02-0.10 GiB of the first try came from the 0.1 GiB the cache's size keeps beside it (with the staging on
+    an iGPU), which the cache cannot give back at its floor: counted with the floor now.
+  - 8, 12, 16, 24 and 32 GiB and the laptop's own size: the same plans line for line, the three models.
+  - logits bit for bit, a real load on the laptop: Qwen4 UD-IQ4_XS fast 73B43D2E7F77DB23, as main, with the same
+    expert cache (16.19 GiB, 10,136 slots).
+  - Linux: serverz builds (WSL, g++), its line says "the driver gives the GPU". Flash Next GSQ-RCO's own plan waits for
+    a copy of the file on C:.
+
 - **2026-12-20, the expert cache's two pools within the cache when one gets less than a layer (`zero/xcache.h`
   size_shares)** (`tests/test_xcache_pools.cpp`). `serverz --plan-for 8,12,16,24,32 --kind b70` and at the
   laptop's own size (Core Ultra 5 125H, 32 GB), main (0d610e43) / the fix:

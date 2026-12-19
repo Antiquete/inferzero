@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **`--ctx auto` no longer picks a context that leaves a MoE model's expert cache no room; where none does, the start
+  is refused with the figures.** The context was chosen as if the expert cache could shrink to whatever was left, but
+  the load gives it at least one layer's experts, and 0.1 GiB beside it, whatever the room. On a small card next to the
+  image / audio encoders' reserve the start then loaded past the GPU's memory: Flash Next GSQ-RCO on 8 GiB came to
+  9.45 GiB at 4,096 tokens (its plan from the file's header), Qwen4 35B-A3B UD-IQ4_XS on 6 GiB to 6.93 GiB at 32,768
+  (`serverz --plan-for`). Now `--ctx auto` counts the cache at its least, so the context leaves it room. Where not
+  even the smallest context does, the start stops before it takes any GPU memory and says, part by part, what that
+  context needs against what the GPU has, and whether `--mmproj -` (no images or audio) alone covers what is short;
+  the encoders' reserve itself stays, so images and audio always work. Plans that fit already are the same (Qwen4,
+  Qwen3.6 35B-A3B and Inkling 2 Mini at 8-32 GiB and on the laptop), and the logits too; the contexts remembered in
+  `ctx-auto.txt` are worked out again once. [docs/server.md](docs/server.md)
+
 - **The expert cache no longer goes past the GPU's memory when one of its pools gets less than a layer's experts.**
   A model whose experts come in two record sizes (Qwen4 35B-A3B: its 40 layers' experts and its MTP layer's) splits
   the cache between them by their share of the expert bytes, at least one layer's experts each. A pool whose share was

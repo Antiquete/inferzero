@@ -56,6 +56,9 @@
   //  size_expert_cache. The server's memory line said "left 0.78" for it on Inkling 2 Mini, read as an over-plan of
   //  0.70 GiB; item 3 C, 2026-12-02. 0 without streamed experts or with a cache size asked)
   size_t expert_room_bytes() const { return xroom_; }
+  // the least expert cache a dry load counted, one layer's experts in each pool with the margin kept beside it (part of
+  // mem_parts' weights; 0 without streamed experts or on a layer split's stage): --ctx auto's refusal says it
+  size_t expert_floor() const { return xfloor_; }
   bool expert_stage_on_card() const { return stage_on_card(); }  // (... whether the staging is part of it)
   // (the resident decoded W8 copy of a dense model's layer matrices, bytes (0: decoded just in time, or a MoE model):
   //  the server's start line says it, the user's rule of 2026-12-02 ("user must be aware of this"), item 3 C)
