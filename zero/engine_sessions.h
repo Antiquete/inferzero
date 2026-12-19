@@ -9,6 +9,7 @@
   // load_state() returns false (the engine left reset) for a stream from another model or an incompatible layout.
   // swa_rings: the first position a conversation saved with keep_from can be resumed at (see rewind()).
   int saved_floor(int keep_from) const {
+    if (att_rings()) return std::max(att_floor(), att_save_lo(keep_from) + att_ring_win());  // (engine_rings.h)
     return hp.swa_rings ? std::max(rewind_floor(), swa_save_lo(keep_from) + hp.n_swa) : 0;
   }
   // save_state() writes through `out` (a file, or memory for a write in the background); saved_size() is its length.
@@ -70,7 +71,8 @@
       const int* q = &geo[i * 5];
       // same heads and scale layout; the blocks must fit this cache (a sliding-window ring: its capacity)
       if (q[0] != kl[i].nkv || q[1] != kl[i].hd || q[2] != kl[i].sb || q[3] < 0 || q[4] < q[3] ||
-          q[4] - q[3] > kl[i].cap / 16 || (!kl[i].L->swa && (q[3] != 0 || q[4] > kl[i].cap / 16)))
+          q[4] - q[3] > kl[i].cap / 16 ||
+          (!kl[i].L->swa && !kl[i].L->att.ring && (q[3] != 0 || q[4] > kl[i].cap / 16)))
         return false;
       br.push_back({q[3], q[4]});
     }
@@ -110,12 +112,14 @@
     }
     for (int i = 0; i < ns; ++i)
       if (sp[i] >= 0) snaps_[i].pos = sp[i];
-    for (Snap& s : snaps_) s.ring_ok = s.ring_want = false;  // (Gemma: a saved conversation holds no ring copies)
+    for (Snap& s : snaps_) s.ring_ok = s.ring_want = s.att_ok = s.att_want = false;  // (none holds a ring's copy)
     hsnap_.pos = hpos;
     pos = spos;
     if (has_ple()) ple_sync();  // (the PLE ids before pos, from the state just loaded: as restore() does)
     written_hi_ = swh;
     swa_lo_ = slo;
+    att_hi_ = swh;  // (the shared attention's rings: as Gemma's, engine_rings.h)
+    att_lo_ = slo;
     pend_toks_.clear();
     last_drafts_.clear();
     attn_in_ready_ = ffn_in_ready_ = false;
@@ -154,6 +158,8 @@
     cl_mem ex_q[3] = {}, ex_s[3] = {};
     uint32_t ex_type[3] = {};  // (standard expert tensors: their GGUF types; ex_q = the GPU raw form)
     std::vector<cl_mem> ex_sub[3];  // views of ex_q per group of moe_group_ experts (prompt GEMM path, made on use)
+    gemm::AttnLayer att;  // (its window, ring and RoPE, Hparams::attn_layers: layer_attn passes them on)
+    GpuWeight wg;       // (the attention's output gate as a matrix of its own, Hparams::attn_gate_sep)
     // Gemma 4
     bool swa = false, has_v = true;
     int nkv = 0, hd = 0, cap = 0;  // kv heads, head size, KV-cache capacity (positions; ring for sliding window)
@@ -193,6 +199,8 @@
     std::vector<std::vector<uint8_t>> ring;  // Gemma: the sliding-window rings' n_swa positions before pos (ring_segs)
     bool ring_ok = false;    // (that copy taken)
     bool ring_want = false;  // (to be taken before the rings overwrite it: ring_guard)
+    std::vector<std::vector<uint8_t>> att;  // the shared attention's rings: the window before pos (engine_rings.h)
+    bool att_ok = false, att_want = false;  // (that copy taken; to be taken before the rings overwrite it)
     std::vector<std::vector<uint8_t>> ds;  // DeepSeek-V4.1: the window rings and pending rows (ds_save)
     std::vector<int> dsh;                  // (and the Engram token history)
     int ink_dcn = 0;                       // Inkling 2: the drafter's context positions (DSpark, dsp_cn_)
@@ -215,7 +223,7 @@
   // ---- conversation slots (see bind): the state buffers' fields, each slot's device addresses for them, the views
   // inside them, the addresses the buffer objects were created with, the host state of the slots not bound
   struct SlotHost {
-    int pos = 0, rope_shift = 0, written_hi = 0, swa_lo = 0, ple_prev[2] = {-1, -1};
+    int pos = 0, rope_shift = 0, written_hi = 0, swa_lo = 0, att_hi = 0, att_lo = 0, ple_prev[2] = {-1, -1};
     std::vector<int> pend;
     std::vector<Snap> snaps;
     HostSnap hsnap;
@@ -332,7 +340,7 @@
       if (hp.swa_rings) {
         if (L.kv_src < 0) v.push_back({&L, L.nkv, L.hd, L.cap, L.hd / 64});
       } else if (!hp.recurrent(L.il) && (L.kq || L.kc)) {  // (an idle shard's attention layers hold no cache, #202)
-        v.push_back({&L, hp.n_head_kv, hp.head_dim, ctx, 1});
+        v.push_back({&L, hp.n_head_kv, hp.head_dim, att_cap(L.att, ctx), 1});  // (a ring's rows: att_cap)
       }
     }
     if (mtp_block_) v.push_back({&mtp_, std::max(hp.n_head_kv, mtp_g_nkv_), hp.head_dim, ctx, 1});
@@ -352,8 +360,9 @@
   };
   // device ranges of a saved state, in stream order: per KV layer and kv head K, V, K scales, V scales (blocks
   // [b0, b1) at their ring slots), the DeltaNet states, the GPU snapshots that hold a position, the MTP hidden state
+  // (kv_only: the KV layers' ranges alone, att_segs)
   std::vector<Seg> state_segs(const std::vector<KvGeom>& kl, const std::vector<std::pair<int, int>>& br,
-                              const std::vector<int>& sp) {
+                              const std::vector<int>& sp, bool kv_only = false) {
     std::vector<Seg> v;
     for (size_t i = 0; i < kl.size(); ++i) {
       const KvGeom& k = kl[i];
@@ -377,6 +386,7 @@
             if (n > first) v.push_back({b, base * unit, (size_t)(n - first) * unit});
           }
     }
+    if (kv_only) return v;
     if (hp.n_qsa && !br.empty())  // QSA pooled keys of the blocks below the saved positions (the KV blocks' range)
       for (auto& L : layers_)
         if (L.pk) v.push_back({L.pk, 0, (size_t)std::min(qsa_blocks(ctx), br[0].second * 16 / L.qr) * hp.qsa_dim * 4});
@@ -418,12 +428,13 @@
   void save_layout(int keep_from, std::vector<int32_t>& hdr, std::vector<Seg>& segs, bool host_snapshot = true) {
     const auto kl = kv_layers();
     // positions [0, pos) (beyond pos a Gemma cache may still hold a longer, rewound conversation: not needed)
-    const int hi = pos, slo = hp.swa_rings ? swa_save_lo(keep_from) : 0;
+    // (slo: the sliding layers' first position kept, Gemma's or the shared attention's rings', engine_rings.h)
+    const int hi = pos, slo = hp.swa_rings ? swa_save_lo(keep_from) : att_rings() ? att_save_lo(keep_from) : 0;
     hdr = {kStateMagic, 2, hp.n_layer, hp.n_embd, hp.n_vocab, state_flags(), has_mtp ? 1 : 0, pos, pos, slo,
            (int)kl.size()};
     std::vector<std::pair<int, int>> br;  // blocks [b0, b1) saved per KV layer
     for (const KvGeom& k : kl) {
-      const int b0 = k.L->swa ? slo / 16 : 0, b1 = std::max(b0, (hi + 15) / 16);
+      const int b0 = k.L->swa || k.L->att.ring ? slo / 16 : 0, b1 = std::max(b0, (hi + 15) / 16);
       br.push_back({b0, b1});
       hdr.insert(hdr.end(), {k.nkv, k.hd, k.sb, b0, b1});
     }

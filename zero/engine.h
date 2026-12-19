@@ -87,6 +87,12 @@ struct Hparams {
   int ssm_d_state = 0, ssm_nk = 0, ssm_nv = 0, ssm_d_inner = 0, conv_k = 0, full_attn_interval = 4;
   float eps = 1e-6f, rope_base = 1e7f;
   int rope_sect[4] = {0, 0, 0, 0};  // M-RoPE sections (Qwen3.5 / 3.6 / 3.8 with vision: 11, 11, 10, 0)
+  // (the shared attention's model description, read by the attention plan, zero/gemm/attn_plan.h: RoPE on consecutive
+  //  pairs, LLAMA_ROPE_TYPE_NORM, not NEOX's halves; the output gate a matrix of its own, Layer::wg, not interleaved
+  //  with q; each layer's window, ring and RoPE, attn_layers, Layer::att (empty: every layer full, with RoPE). Muse
+  //  Glimmer has all three)
+  bool rope_norm = false, attn_gate_sep = false;
+  std::vector<gemm::AttnLayer> attn_layers;
   // Gemma 4 (head_dim above = the largest head size, for buffer sizing)
   int n_swa = 0, hd_swa = 0, hd_full = 0;
   int n_ple = 0, n_layer_kv = 0;  // per-layer embedding size (E2B/E4B), layers that own a KV cache
@@ -1159,6 +1165,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (hp.inkling) ink_reset();  // (the slots' conv states)
     written_hi_ = 0;
     swa_lo_ = 0;
+    att_hi_ = att_lo_ = 0;  // (the shared attention's rings, engine_rings.h)
     pend_toks_.clear();
     last_drafts_.clear();  // (a verification pass never settled, a batch that threw: nothing left of them)
     vrows_ = dfl_used_ = spec_ = false;
@@ -1790,6 +1797,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // while the sliding-window rings still hold the n_swa positions before P. Qwen3.5 uses snapshot()/restore().
   bool rewind(int P) {
     TP_MIRROR(rewind(P), TpMirror::kNone, 0);
+    if (att_rings()) return att_rewind(P);  // (the shared attention's rings, engine_rings.h)
     if (!hp.swa_rings || P < 0 || P > pos) return false;
     if (written_hi_ - 1 - swa_cap_ >= P - hp.n_swa) return false;  // those slots were overwritten since
     if (swa_lo_ > 0 && P - hp.n_swa < swa_lo_) return false;  // a loaded conversation keeps K/V from there
@@ -1853,10 +1861,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     s.ring.clear();
     s.ring_ok = false;
     s.ring_want = hp.swa_rings && slot != 1 && pos > 0 && pos >= rewind_floor();
+    att_snapshot(s, slot);  // (the shared attention's rings: the same, engine_rings.h)
   }
   // Gemma: before a pass writes positions [pos, pos + T) of the bound slot: a snapshot whose rings' window those
   // writes would overwrite gets its copy now (still intact, else none)
   void ring_guard(int T) {
+    att_guard(T);  // (the shared attention's rings first: engine_rings.h)
     if (!hp.swa_rings) return;
     for (Snap& s : snaps_) {
       if (s.pos < 0 || !s.ring_want || s.ring_ok) continue;
@@ -1878,12 +1888,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   int snapshot_pos(int slot) const { return slot < (int)snaps_.size() ? snaps_[slot].pos : -1; }
   // a snapshot restore() can use (Gemma: with its rings' copy; one of a loaded conversation has none)
   bool snapshot_usable(int slot) const {
-    return snapshot_pos(slot) >= 0 && (!hp.swa_rings || snaps_[slot].ring_ok || snaps_[slot].ring_want);
+    return snapshot_pos(slot) >= 0 && (!hp.swa_rings || snaps_[slot].ring_ok || snaps_[slot].ring_want) &&
+           (!att_rings() || snaps_[slot].att_ok || snaps_[slot].att_want);  // (engine_rings.h)
   }
   size_t snapshot_host_bytes(int slot) const {  // (Gemma: the rings' copy in host memory)
     size_t n = 0;
-    if (slot < (int)snaps_.size())
+    if (slot < (int)snaps_.size()) {
       for (const auto& v : snaps_[slot].ring) n += v.size();
+      for (const auto& v : snaps_[slot].att) n += v.size();  // (the shared attention's rings' window)
+    }
     return n;
   }
   void drop_snapshot(int slot) {
@@ -1891,6 +1904,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (slot < (int)snaps_.size()) {
       snaps_[slot].pos = -1;
       if (hp.inkling) snaps_[slot].ring = {};  // (Inkling 2: its window's host copy, ~168 MB, freed with it)
+      snaps_[slot].att = {};                    // (the shared attention's rings' window, engine_rings.h)
     }
   }
   bool restore(int slot) {
@@ -1903,6 +1917,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       pos = s.pos;
       return true;
     }
+    if (att_rings() && !att_restore(s)) return false;  // (the shared attention's rings, engine_rings.h)
     if (hp.swa_rings && !s.ring_ok) {  // (no copy taken yet: the rings still hold its window, or it cannot be used)
       if (!s.ring_want || !rewind(s.pos)) return false;
       last_drafts_.clear();
@@ -1944,6 +1959,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 
 #include "engine_slots.h"  // (sizing the context)
 #include "engine_sessions.h"  // (saved conversations)
+#include "engine_rings.h"     // (the shared attention's rings: rewind, snapshots, saved windows)
 #include "engine_prompt.h"    // (long prompts layer by layer in the server)
 #include "engine_setup.h"  // (setup)
 #include "engine_load.h"  // (the kernels the forward passes use)

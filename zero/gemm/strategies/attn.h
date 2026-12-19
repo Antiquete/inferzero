@@ -26,6 +26,9 @@ const gemm::AttnPlan& attn_plan() const {
     in.xmx16 = (cl_.xmx && !cl_.sg8) || (attn_xemu() && !attn_xemu8());
     in.xmx8 = (cl_.xmx && cl_.sg8) || attn_xemu8();
     in.qwen4 = hp.qwen4;
+    in.qwen3 = hp.qwen3, in.rope_norm = hp.rope_norm, in.gate_sep = hp.attn_gate_sep;
+    for (const gemm::AttnLayer& a : hp.attn_layers)
+      in.nope = in.nope || !a.rope, in.window = in.window || a.window > 0, in.ring = in.ring || a.ring;
     const gemm::AttnEnv env = gemm::attn_env_read();
     std::string notes;
     attn_plan_ = gemm::plan_attention(in, env, &notes);
@@ -121,6 +124,15 @@ static gemm::Route attn_catalog_route(gemm::AttnRoute r) {
     case gemm::AttnRoute::Fa: return gemm::Route::AttnFa;
     default: return gemm::Route::AttnDec;
   }
+}
+// a layer's attention (Hparams::attn_layers; a layer it does not list: full, with RoPE)
+gemm::AttnLayer attn_layer(int il) const {
+  return il >= 0 && il < (int)hp.attn_layers.size() ? hp.attn_layers[il] : gemm::AttnLayer{};
+}
+// a layer's K / V rows for a context of c: c, or its ring's, the window and a prompt chunk (a chunk's first query
+// still sees its whole window while the chunk's keys are written), 16-aligned for the int8 blocks, at most c
+int att_cap(const gemm::AttnLayer& a, int c) const {
+  return a.ring ? std::min(c, (a.window + max_chunk + 15) / 16 * 16) : c;
 }
 // The route of one layer's attention over T rows from position p0 (layer_attn's order): the float attention where
 // the model keeps float K / V (Qwen4 / Flash Next precise); the sparse masks' attn_q8 -DQSA (layer_attn takes

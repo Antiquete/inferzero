@@ -1084,7 +1084,8 @@ static int run_main(int argc, char** argv) {
             "  --ring-snap-test      Gemma 4: a snapshot's ring copy restored after the rings moved on (a 7,600+ token\n"
             "                        prompt), the next tokens' logits against a fresh run, bit for bit\n"
             "  --snap-test           a snapshot (device, then host) restored after other tokens, the next tokens' logits\n"
-            "                        against a fresh run, bit for bit (DeepSeek-V4.1's rings and pending rows)\n"
+            "                        against a fresh run, bit for bit (DeepSeek-V4.1's rings and pending rows; the\n"
+            "                        shared attention's rings, Muse Glimmer: the window copied, put back; a rewind)\n"
             "  --mtp                 speculative decoding (MTP block / Gemma drafter)\n"
             "  --mtp-drafts N        drafts per step, 2..7 (default: 27B 7 on iGPUs, 4 on the A770 / B60 / B65 / B580, 3 on\n"
             "                        the B70; 35B-A3B 5; Qwen 4B and\n"
@@ -1750,8 +1751,11 @@ static int run_main(int argc, char** argv) {
   // the snapshot restored, then the prompt's next tokens: their logits against the same pieces fed after a fresh
   // start, bit for bit
   if (snap_test) {
+    // (the shared attention's rings, Muse Glimmer: enough other tokens to take every slot, so the snapshot's window is
+    //  copied before they overwrite it and put back by position, engine_rings.h)
     const int n = (int)toks.size(), a = std::max(1, n / 3) | 1;
-    const int mid = std::max(n / 3, eng.ds_window() + 2) / 2 * 2, tail = n - a - mid;
+    const int mid = std::max({n / 3, eng.ds_window() + 2, eng.att_ring_rows() + 2}) / 2 * 2, tail = n - a - mid;
+    const bool att = eng.att_rings();
     if (tail < 4) { zlog::eprintf("--snap-test: a prompt of at least %d tokens\n", a + mid + 4); return 1; }
     auto feed = [&](const int* t, int n) {
       std::vector<float> l;
@@ -1767,7 +1771,7 @@ static int run_main(int argc, char** argv) {
     feed(toks.data(), a);
     const std::vector<float> want = feed(toks.data() + a, tail);
     bool all = true;
-    for (int host = 0; host < (eng.hp.swa_rings ? 1 : 2); ++host) {
+    for (int host = 0; host < (eng.hp.swa_rings || att ? 1 : 2); ++host) {  // (ring models: no host snapshot)
       eng.reset();
       feed(toks.data(), a);
       if (host) eng.snapshot_host(); else eng.snapshot(0);
@@ -1779,6 +1783,17 @@ static int run_main(int argc, char** argv) {
              mid, ok ? "ok" : "FAILED", tail, same ? "bit-identical" : "DIFFER");
       all = all && same;
       if (host) eng.drop_host_snapshot(); else eng.drop_snapshot(0);
+    }
+    if (att) {  // (the shared attention's rings: a rewind within them, as the server reuses a prefix)
+      eng.reset();
+      feed(toks.data(), a);
+      feed(other.data(), std::min(mid, 64));
+      const bool ok = eng.rewind(a) && eng.pos == a;
+      const std::vector<float> got = ok ? feed(toks.data() + a, tail) : std::vector<float>();
+      const bool same = ok && got.size() == want.size() && memcmp(got.data(), want.data(), got.size() * 4) == 0;
+      printf("rewind to %d after %d other tokens %s; the next %d tokens' logits %s\n", a, std::min(mid, 64),
+             ok ? "ok" : "FAILED", tail, same ? "bit-identical" : "DIFFER");
+      all = all && same;
     }
     // Flash Next verification embeds directly: forward() after restore would hide stale host PLE IDs.
     // Fixed draft IDs keep this independent of the drafter's predictions; every vocabulary logit is compared.
@@ -1850,13 +1865,14 @@ static int run_main(int argc, char** argv) {
       const std::vector<float> g1 = loaded ? feed(toks.data() + a, tail) : std::vector<float>();
       bool ok2 = false;
       std::vector<float> g2;
-      if (loaded) {
+      // (the shared attention's rings: a loaded snapshot holds no copy of their window, as Gemma's; not used then)
+      if (loaded && !att) {
         feed(other.data(), mid);
         ok2 = eng.restore(0) && eng.pos == a;
         if (ok2) g2 = feed(toks.data() + a, tail);
       }
       auto eq = [&](const std::vector<float>& g) { return g.size() == want.size() && memcmp(g.data(), want.data(), g.size() * 4) == 0; };
-      const bool s1 = loaded && eq(g1), s2 = ok2 && eq(g2);
+      const bool s1 = loaded && eq(g1), s2 = att || (ok2 && eq(g2));
       printf("saved conversation at %d: half the file %s; load %s; the next %d tokens %s; its snapshot restored after %d "
              "other tokens %s, the next tokens %s\n", a, cut_refused ? "refused" : "ACCEPTED", loaded ? "ok" : "FAILED",
              tail, s1 ? "bit-identical" : "DIFFER", mid, ok2 ? "ok" : "FAILED", s2 ? "bit-identical" : "DIFFER");

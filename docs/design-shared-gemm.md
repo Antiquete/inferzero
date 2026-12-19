@@ -295,6 +295,42 @@ It is an ops part in front of `ops_attn.cl` (`KernelParts::kOps`) and is put in 
 - `zero/gemm/strategies/attn.h` builds the plan once an engine; `layer_attn`, `qsa_attention`, `qsa_float_attention`, `attn_decode_rows` and the XMX forms' set-up read it. `ARC_GEMM_PLAN=1` prints a `gemm-layer plan: attention` line per route taken.
 - `ARC_ATTN_PLAN="route,key=value,..."` sets it by hand (the sweep tool's knob); `ARC_QWEN_PS`, `ARC_ATTN_FX_WG` and `ARC_ATTN_FA_GQ` are its aliases for a release.
 - Gemma 4's attention (`engine_gemma.h`) and Inkling's (`ink_attn`) do not read it yet: their families come onto the layer later.
+- **The prep (2026-12-19, for Muse Glimmer).** The plan also names the form of `attn_prep`, the kernel that prepares
+  q / K / V (`gemm::AttnPrep`):
+  - `Fixed`, as Qwen3.5 has it: 256-dim heads with NEOX RoPE on their first 64 dims, and every route;
+  - `Sized`, built for the model's heads: `-DPREP_HD` (any head size, a multiple of 64), `-DROPE_NORM` (consecutive
+    pairs), n_rot 0 in a layer without RoPE, and `-DPREP_RING` (K / V at slot pos % cap, for a layer with a window
+    whose keys are kept in a ring). Its routes are `attn_q8` and the decode kernels, built for the head size, both
+    with the layer's window; `attn_ps` (256 dims only) and the XMX forms stay off there until they are checked at
+    other sizes (`attn_fx` has no window).
+  The model describes its heads (`Hparams::rope_norm`, `attn_gate_sep`, and each layer's `gemm::AttnLayer` in
+  `Hparams::attn_layers`: its window, its ring, RoPE or not), and the plan picks the form. `layer_attn` passes a
+  layer's (`Layer::att`) to `attn_prep` (its n_rot and the cache's rows), `attn_q8` and the decode kernels; every
+  other model's are 0, the context and its n_rot, as before.
+  `attn_gate_quant` reads the gate at the head size (`-DGATE_HD`). A model whose output gate is a matrix of its own
+  (Muse Glimmer: its quant type differs from q's in the files, layer by layer) keeps it apart: `-DGATE_SEP`, q's rows
+  without it, and the gate's own product (`Layer::wg`, its own type) writes it after k and v, where `attn_gate_quant
+  -DGATE_SEP` reads it. Qwen3.5's q | gate rows stay as they are in its files. Gemma 4, Inkling 2 and Qwen3 dense
+  keep their own preps for now and can move onto this one in their own turns.
+  `tests/test_attn_plan.cpp` checks the rule on every kind, and `tests/test_fa.cpp` checks the kernels' new forms.
+- **The rings (2026-12-19, Muse Glimmer's G4).** A ring layer's K / V rows are its window and a prompt chunk
+  (`Engine::att_cap`, 16-aligned, at most the context: 6,144 at chunks of 4,096, 4,096 at 2,048), so a chunk's first
+  query still sees its whole window while the chunk's keys are written. `load_attn` allocates them, `ctx_bytes` counts
+  them (`--ctx auto`, `--plan-for`), and `layer_attn` passes them as the kernels' rows. What the server needs of a
+  cache that forgets is `zero/engine_rings.h`, written once for the shared attention:
+  - `att_hi_`, the positions written to the rings + 1 (layer_attn; a batched pass at its commit; a verification
+    pass's drafts too), and `att_lo_`, below which they hold nothing of this sequence; both per slot;
+  - `att_floor()`: the first position whose window every ring still holds, so a `rewind` (the server's prefix
+    reuse) goes there and no lower;
+  - a snapshot's window copied to host memory only when a pass is about to overwrite it (`att_guard`, from
+    `ring_guard`), and put back by position (`att_restore`); a host snapshot or a prompt checkpoint keeps no copy;
+  - a saved conversation keeps the window before its resume point (`att_save_lo`), placed by position when loaded, so
+    a run with another chunk (another cap) loads it while the window fits.
+  Every call goes through the engine's own (`rewind`, `snapshot`, `restore`, `rewind_floor`, the saved state's
+  layout), so each shard of a split keeps its own through the mirrored calls. Gemma 4 (`swa_rings`) and Inkling 2
+  (`ink_ring_*`) keep theirs until they move onto it. `tests/test_fa.cpp` checks the int8 attention over a ring
+  against a flat cache; `runz --snap-test` checks the window's copy, the rewind and a saved conversation on a ring
+  model.
 
 **DeltaNet in detail** (zero/engine_qwen.h `layer_gdn`). It has three parts that can go further.
 

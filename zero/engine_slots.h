@@ -80,9 +80,12 @@
           n += (size_t)L.nkv * cap * ring_pos_bytes(L.i8, frows_, L.hd);
         }
     } else {
-      int nl = mtp_block_ ? 1 : 0;
-      for (const Layer& L : layers_) nl += !hp.recurrent(L.il) && !tp_att_idle_;  // (an idle shard: none, #202)
-      n += (size_t)nl * ((size_t)hp.n_head_kv * c * kv_pos_bytes() + v4w_bytes());  // (+ ARC_KV_V4R_WIN's window)
+      // (a layer's rows: c, or its ring's, att_cap: Muse Glimmer's sliding layers; the MTP block's c. An idle shard:
+      //  none, #202)
+      size_t nl = mtp_block_ ? 1 : 0, rows = mtp_block_ ? (size_t)c : 0;
+      for (const Layer& L : layers_)
+        if (!hp.recurrent(L.il) && !tp_att_idle_) ++nl, rows += (size_t)att_cap(L.att, c);
+      n += rows * hp.n_head_kv * kv_pos_bytes() + nl * v4w_bytes();  // (+ ARC_KV_V4R_WIN's window)
       n += (size_t)stage_qsa_count() * qsa_blocks(c) * hp.qsa_dim * 4;  // QSA pooled keys
     }
     return n;
@@ -315,6 +318,7 @@
 
   // The first position rewind() accepts (swa_rings): the sliding-window rings must still hold the n_swa positions before it.
   int rewind_floor() const {
+    if (att_rings()) return att_floor();  // (the shared attention's rings, engine_rings.h)
     return hp.swa_rings ? std::max({0, written_hi_ - swa_cap_ + hp.n_swa, swa_lo_ > 0 ? swa_lo_ + hp.n_swa : 0}) : 0;
   }
 
@@ -355,6 +359,9 @@
       pos = hsnap_.pos;
       return true;
     }
+    // (the shared attention's rings keep no copy in a host snapshot or a checkpoint: only while they still hold its
+    //  window, engine_rings.h; the server takes neither for such a model)
+    if (att_rings() && !att_holds(hsnap_.pos)) return false;
     size_t k = 0;
     for (auto& L : layers_)
       if (hp.recurrent(L.il)) {
@@ -679,7 +686,11 @@
       if (dfl_) dfl_commit(0, q.row, 1, q.pos);
     }
     clFinish(cl_.queue);
-    for (const BatchSeq& q : seqs) slot_host_[q.slot].pos = q.pos + 1;  // (the slots advance once the pass is done)
+    for (const BatchSeq& q : seqs) {  // (the slots advance once the pass is done; their rings' slots taken)
+      SlotHost& h = slot_host_[q.slot];
+      h.pos = q.pos + 1;
+      h.att_hi = std::max(h.att_hi, h.pos);
+    }
     dfl_cap_lo_ = dfl_cap_end_ = 0;
     guard.parked = false;
     unpark(guard.bound);
@@ -800,6 +811,7 @@
     for (int b = 0; b < B; ++b) {  // (the slots advance once the pass is done)
       SlotHost& h = slot_host_[seqs[b].slot];
       h.pos = seqs[b].pos + seqs[b].n;
+      h.att_hi = std::max(h.att_hi, h.pos);  // (the rings' slots the drafts took: engine_rings.h)
       h.last_drafts.swap(pend[b]);  // (now pending: verify_done settles it)
       h.vrows = true;
     }
@@ -818,6 +830,8 @@
     h.rope_shift = rope_shift;
     h.written_hi = written_hi_;
     h.swa_lo = swa_lo_;
+    h.att_hi = att_hi_;
+    h.att_lo = att_lo_;
     h.pend = std::move(pend_toks_);
     h.ple_prev[0] = ple_prev_[0];
     h.ple_prev[1] = ple_prev_[1];
@@ -842,6 +856,8 @@
     rope_shift = g.rope_shift;
     written_hi_ = g.written_hi;
     swa_lo_ = g.swa_lo;
+    att_hi_ = g.att_hi;
+    att_lo_ = g.att_lo;
     pend_toks_ = std::move(g.pend);
     ple_prev_[0] = g.ple_prev[0];
     ple_prev_[1] = g.ple_prev[1];

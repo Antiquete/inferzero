@@ -317,7 +317,7 @@ class Server {
     ocr_ = ocr_model(g, model_id_);  // (tools/server_ocr.h)
     if (ocr_) zlog::eprintf("OCR mode: requests with an image get this model's own task prompts (tools/server_ocr.h)\n");
     gemma_ = e.hp.gemma;
-    rings_ = e.hp.swa_rings;
+    rings_ = e.hp.swa_rings || e.att_rings();  // (Gemma 4's, or the shared attention's: Muse Glimmer)
     if (gemma_) {
       // Gemma 4: the GGUF template is rendered with minja; turns are <|turn>role ... <turn|>
       jinja_ = std::make_unique<JinjaChat>(g.get_str("tokenizer.chat_template"), "<bos>", "<eos>");
