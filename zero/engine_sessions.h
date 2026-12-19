@@ -160,6 +160,8 @@
     std::vector<cl_mem> ex_sub[3];  // views of ex_q per group of moe_group_ experts (prompt GEMM path, made on use)
     gemm::AttnLayer att;  // (its window, ring and RoPE, Hparams::attn_layers: layer_attn passes them on)
     GpuWeight wg;       // (the attention's output gate as a matrix of its own, Hparams::attn_gate_sep)
+    // (the attention's and the FFN's output norms before the residual add, Hparams::post_norms: block_out)
+    cl_mem attn_out_norm = nullptr, ffn_out_norm = nullptr;
     // Gemma 4
     bool swa = false, has_v = true;
     int nkv = 0, hd = 0, cap = 0;  // kv heads, head size, KV-cache capacity (positions; ring for sliding window)
@@ -543,6 +545,7 @@
   std::vector<Layer> layers_;
   cl_kernel k_add_norm_ = nullptr, k_ple_gate_ = nullptr, k_ple_comb_ = nullptr, k_add_nq_ = nullptr;
   cl_kernel k_rope_tab_ = nullptr;
+  cl_kernel k_post_norm_ = nullptr;  // (ops.cl post_norm_add: Hparams::post_norms' output norms, block_out)
   // the Qwen hybrids' RoPE table (ARC_ROPE_TAB) and the rows it holds: rotary positions from qrt_pos_, qrt_T_ of them
   cl_kernel k_attn_prep_t_ = nullptr, k_rope_tab_q_ = nullptr;
   cl_mem qrope_tab_ = nullptr;

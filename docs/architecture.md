@@ -99,7 +99,8 @@ zero/       the engine: engine.h (the forward passes, dispatch) with its parts, 
             engine_setup.h, engine_load.h, engine_load_gemma.h, engine_alloc.h, engine_stream.h (setup, weights,
             memory, expert streaming), engine_slots.h, engine_sessions.h, engine_rings.h, engine_prompt.h (slots,
             batched decoding, saved conversations, the shared attention's rings, the server's long prompts), engine_gemma.h, engine_qwen.h, engine_flashnext.h, engine_moe.h, engine_drafters.h,
-            engine_ds41.h (DeepSeek-V4.1), engine_h8.h (the H8 prompt GEMMs), clrt.h (OpenCL-style calls on Level
+            engine_ds41.h (DeepSeek-V4.1), engine_glimmer.h (Muse Glimmer: its hyperparameters only; the shared
+            layers run it), engine_h8.h (the H8 prompt GEMMs), clrt.h (OpenCL-style calls on Level
             Zero) + ze_min.h, xcache.h + expert_store.h + io_beat.h (MoE experts on the SSD, in RAM, GPU cache; xtrace_replay.h replays a route trace through the cache),
             gguf_pack.h (MoE model packages), serverz.cpp / runz.cpp / transcribez.cpp, vision_gemma4v.h /
             vision_qwen3vl.h / audio_gemma4a.h / audio_qwen3a.h (encoders; encoder.h: their layers), asr_qwen3.h + whisper_engine.h (speech

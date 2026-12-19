@@ -81,6 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, Muse Glimmer 1.5 30B on one GPU, first form** (`zero/engine_glimmer.h` load_hparams_glimmer;
+  `zero/engine_qwen.h` block_out with `zero/kernels/ops.cl` post_norm_add, the output norms in
+  `Layer::attn_out_norm` / `ffn_out_norm`; `zero/engine.h` embed's norm; `zero/engine_stream.h` the gate;
+  `zero/engine_load_gemma.h` load_head, logit_scale in output_norm). A new model, so no before. The laptop (Core
+  Ultra 5 125H), Muse-Glimmer-1.5-30B-UD-IQ4_XS, the first 256 tokens of tests/gemm_golden_prompt.txt against
+  `tools/ref_forward` (tools/ref_glimmer.h, f32):
+  - prompt path: KL 0.00194 (max 0.0254), top token 249 / 256, without near-ties 242 / 244 (99.2 %); relative L2
+    3.41 %. The max at position 113 ("When the scale and the"): the text's next token " weights" is our top (p 0.459);
+    the reference's is " iron" (0.541, " weights" 0.351), a margin of 0.43 nats, not a near-tie.
+  - token by token (`--kl-decode`): KL 0.00090 (max 0.0084), 254 / 256, without near-ties 243 / 244 (99.6 %);
+    positions 128-255 KL 0.00084 (max 0.0081), 122 / 122.
+  - `runz --snap-test` (docs/architecture.md, chunk 512: rings of 2,560 positions): a snapshot restored after 2,562
+    other tokens, a rewind after 64, a saved conversation: the next 826 tokens' logits bit for bit.
+  - 16.06 GiB of buffers (W8 just in time; ctx 1024, chunk 4,096), a 31 s load, generation 4.41 tok/s (66 GB/s, 89 %
+    of the laptop's measured 74). Launches 886 a token (floor 261), 1,822 a 512 chunk; no kernel spills.
+  - the other models bit for bit against main: Qwen3.5 4B / 9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4 fast / precise,
+    Inkling 2 Mini, Gemma 4 E4B (`--dump-logits`, the golden prompt, chunk 512, 16 tokens).
+
 - **2026-12-20, GGUFs with every tensor stored in 4 dims** (`src/gguf.h`): unsloth's Muse Glimmer writes
   [6656, 4096, 1, 1]. `plan_weights` counts matrices of exactly 2 dims, so it planned 0 bytes and kept every decoded
   copy: 41.27 GiB on the laptop's 20.42 GiB share ("does not fit", paging), generation 4.20 tok/s, a 138 s load. With

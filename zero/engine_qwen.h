@@ -895,7 +895,7 @@
       cl_kernel k = h8_out_kernel("attn_gate_h8r", K, Mp, L.wo.role, v4r_opt());  // (ARC_KV_V4R: V's rotation undone)
       set_args(k, 0, o_, big_, ldq, K, Mp, T, aq_, asc_, absum_, a_out, h8_aq_, h8_asc_);
       h8_out_run("attn_gate_h8r", k, K, Mp);
-      tp_out("gemm_o", L.wo, Mp, a_out);
+      block_out("gemm_o", L.wo, Mp, a_out, L.attn_out_norm, T);
       return;
     }
     if (!gated) {  // (attn_fa -DFA_FGATE did it: the plan's fgate)
@@ -908,11 +908,27 @@
       else run("attn_gate_quant", k_attn_gate_, 2, gws, lws);
     }
     if (hp.hc) tp_out_hc("gemm_o", L.wo, Mp, a_out);
-    else tp_out("gemm_o", L.wo, Mp, a_out);
+    else block_out("gemm_o", L.wo, Mp, a_out, L.attn_out_norm, T);
+  }
+
+  // An attention or FFN output into the residual stream: x_ += act * W^T (tp_out). With the output norms
+  // (Hparams::post_norms, Muse Glimmer) the product goes to big_ first, a split's sum whole there, then x_ +=
+  // rmsnorm(big_) * w at post_eps (ops.cl post_norm_add)
+  void block_out(const char* name, const GpuWeight& wt, int Mp, int act32, cl_mem w, int T) {
+    if (!hp.post_norms) return tp_out(name, wt, Mp, act32);
+    tp_out_to(name, wt, Mp, act32, big_, false);
+    if (!k_post_norm_) k_post_norm_ = kernel("ops", "", "post_norm_add");
+    int E = hp.n_embd;
+    float eps = hp.post_eps;
+    set_args(k_post_norm_, 0, x_, big_, w, E, eps);
+    size_t gws[2] = {256, (size_t)T}, lws[2] = {256, 1};
+    run("post_norm_add", k_post_norm_, 2, gws, lws);
   }
 
   void layer_ffn(Layer& L, int T, int Mp) {
-    if (npu_ffn(L, T, Mp)) return;  // (ARC_NPU=1: a share of gate / up on the NPU, zero/npu/engine_npu.h)
+    // (ARC_NPU=1: a share of gate / up on the NPU, zero/npu/engine_npu.h; its output added as tp_out's, so not with
+    //  the output norms)
+    if (!hp.post_norms && npu_ffn(L, T, Mp)) return;
     const int E = hp.n_embd, F = hp.n_ff;
     const int a_in = act32_for(false);
     // prompt chunks: the up GEMM applies silu(gate) * up in its epilogue (no split-K for K = n_embd <= 8192)
@@ -936,7 +952,9 @@
       linear("gemm_up", L.up, Mp, big_, 2 * F, F, 0, a_in);
     }
     const int a_dn = act32_for(false);
-    if (fused && L.down.K == F && h8_swi_ok(L.down, Mp)) {  // (the down GEMM's rotation reads big_ itself, engine_h8.h h8_takes)
+    // (the down GEMM's rotation reads big_ itself, engine_h8.h h8_takes: not with the output norms, whose product goes
+    //  there)
+    if (fused && L.down.K == F && !hp.post_norms && h8_swi_ok(L.down, Mp)) {
       H8Src src(this, big_);
       tp_out("gemm_down", L.down, Mp, a_dn);
       return;
@@ -948,5 +966,5 @@
       if (wide_rows(T)) run_rows_wide("swiglu_quant", k_swiglu_, F, T);
       else run("swiglu_quant", k_swiglu_, 2, gws, lws);
     }
-    tp_out("gemm_down", L.down, Mp, a_dn);
+    block_out("gemm_down", L.down, Mp, a_dn, L.ffn_out_norm, T);
   }

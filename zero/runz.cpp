@@ -1873,9 +1873,11 @@ static int run_main(int argc, char** argv) {
       }
       auto eq = [&](const std::vector<float>& g) { return g.size() == want.size() && memcmp(g.data(), want.data(), g.size() * 4) == 0; };
       const bool s1 = loaded && eq(g1), s2 = att || (ok2 && eq(g2));
-      printf("saved conversation at %d: half the file %s; load %s; the next %d tokens %s; its snapshot restored after %d "
-             "other tokens %s, the next tokens %s\n", a, cut_refused ? "refused" : "ACCEPTED", loaded ? "ok" : "FAILED",
-             tail, s1 ? "bit-identical" : "DIFFER", mid, ok2 ? "ok" : "FAILED", s2 ? "bit-identical" : "DIFFER");
+      printf("saved conversation at %d: half the file %s; load %s; the next %d tokens %s; ", a,
+             cut_refused ? "refused" : "ACCEPTED", loaded ? "ok" : "FAILED", tail, s1 ? "bit-identical" : "DIFFER");
+      if (att) printf("its snapshot not restored (a loaded snapshot keeps no copy of the rings' window)\n");
+      else printf("its snapshot restored after %d other tokens %s, the next tokens %s\n", mid, ok2 ? "ok" : "FAILED",
+                  s2 ? "bit-identical" : "DIFFER");
       all = all && s1 && s2 && cut_refused;
     }
     return all ? 0 : 1;
