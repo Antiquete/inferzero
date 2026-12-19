@@ -365,6 +365,7 @@ struct GpuDefaults {
   // 125H, Qwen4 UD-IQ4_XS, a 4,466-token prompt, fast, old vec vec old 482.9 / 534.5 / 536.3 / 503.4 tok/s, +8.6 %;
   // hc_cnorm 402.7 -> 256.0 ms, precise 388.9 -> 265.9 ms); off until a card of the kind measures it
   bool hc_cnorm_vec = false;  // (set in defaults_for)
+  int gdn_rows = 8;  // (gdn_state's state rows a sub-group, 8 or 4, ARC_GDN_ROWS; set in defaults_for)
   // ... and the streams' values kept in local memory between its two loops, read once (-DHN_SLM, ARC_HC_CNORM_SLM; with
   // the vector form; HC x E floats a work-group, 40 KiB at most; bit for bit): off until a card measures it (the
   // laptop's 125H: slower, hc_cnorm 402.7 -> 637.5 ms, the prompt 487.8 against the old form's 493.2 tok/s)
@@ -543,6 +544,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  125H, Qwen4 UD-IQ4_XS fast, --mtp, 256 tokens, unset 65536 65536 unset: code 31.30 / 37.75 / 37.78 / 33.08 tok/s,
   //  story 19.23 / 22.09 / 22.21 / 20.40; the same text in every run. The other kinds unmeasured: the full head)
   d.mtp_vocab = k == Kind::Xe2HPG || k == Kind::XeLPG ? 65536 : 0;
+  // (gdn_state's state rows a sub-group, ARC_GDN_ROWS: 4 doubles its sub-groups, the same bits; 8 on every kind until a
+  //  card times 4, 2026-12-19: a B70 ran gdn_state at 25 % of its bandwidth on a 4K prompt, 512 sub-groups, #122)
+  d.gdn_rows = 8;
   // (the 140T / 130T, 2026-12-12, A B B A, #127: Qwen4 fast UD-Q4_K_XL 18.38 -> 18.90 tok/s (pengsolaris, Linux),
   //  UD-IQ4_XS about +9.7 % and the 27B GSQ IQ3_S about +5 % (tof06, Windows). Slower on the B-series and a Max)
   d.gemv_grf256 = k == Kind::XeLPGPlus;

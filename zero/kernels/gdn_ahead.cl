@@ -4,7 +4,8 @@
 // through ~1,000 local-memory reads that depend on each other; the state needs the blocks in order, A, P and T don't:
 //   gdn_kq     a k-head and block a work-group: its k and q rows as DPAS operands (f16 hi / lo), k's transposed too
 //   gdn_abt    a v-head and block a work-group: the gates, A = K K^T, P = Q K^T, T
-//   gdn_state  a v-head a work-group of 16 sub-groups, 8 state rows each: the blocks in order, no barrier
+//   gdn_state  a v-head a work-group of 16 sub-groups, 8 state rows each: the blocks in order, no barrier (-DGS_R=4:
+//              4 rows each, two work-groups a v-head)
 // 16 lanes; -DGDN_XMX_EMU: DPAS emulated. Not bit for bit gdn_recur's: the sums in another order, f16 pairs (~22 bits).
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #define GCH 32
@@ -172,93 +173,119 @@ __kernel void gdn_abt(__global const float* x, int C, int nk, int nv, int c00, i
   intel_sub_group_block_write(g + 96, as_uint(exp(lgn)));
 }
 
+// The state rows a sub-group (ARC_GDN_ROWS, zero/xe2/engine_xe2.h): 8, or 4 with -DGS_R=4 (twice the sub-groups,
+// each row's products and sums the same: DPAS at repeat count 4, tile_f16_r4)
+#ifndef GS_R
+#define GS_R 8
+#endif
+#if GS_R == 4
+#define GSF float4
+#define GSS short4
+#define GS_VLOAD vload4
+#define GS_VSTORE vstore4
+#define GS_HI tile_hi4
+#define GS_LO tile_lo4
+#define GS_MAD3(acc, ah, al, bh, bl) TILE_MAD3(tile_f16_r4, acc, ah, al, bh, bl)
+#elif GS_R == 8
+#define GSF float8
+#define GSS short8
+#define GS_VLOAD vload8
+#define GS_VSTORE vstore8
+#define GS_HI tile_hi8
+#define GS_LO tile_lo8
+#define GS_MAD3 GX_MAD3
+#else
+#error "GS_R: 4 or 8"
+#endif
 __attribute__((intel_reqd_sub_group_size(16)))
 __attribute__((reqd_work_group_size(256, 1, 1)))
 __kernel void gdn_state(__global const float* x, int C, int nk, int nv, int c00, int T, int nb,
                         __global const uint* kq, __global const uint* abt, __global float* S, __global float* o) {
-  const int h = get_group_id(0), sg = get_local_id(0) / 16, ln = get_sub_group_local_id(), j0 = sg * 8, kh = h % nk;
+  // (GS_R 4: two work-groups a v-head, rows 0-63 and 64-127)
+  const int h = get_group_id(0) / (8 / GS_R), sg = get_local_id(0) / 16, ln = get_sub_group_local_id(),
+            j0 = get_group_id(0) % (8 / GS_R) * (16 * GS_R) + sg * GS_R, kh = h % nk;
   const int vo = 2 * nk * 128 + h * 128 + j0;
-  float8 st[8];  // (component r = row j0 + r, lane = key dim 16 kb + lane)
+  GSF st[8];  // (component r = row j0 + r, lane = key dim 16 kb + lane)
   __global float* sp = S + ((size_t)h * 128 + j0) * 128;
 #pragma unroll
   for (int kb = 0; kb < 8; ++kb) {
-    float v[8];
+    float v[GS_R];
 #pragma unroll
-    for (int r = 0; r < 8; ++r) v[r] = RDF(sp + r * 128 + kb * 16);
-    st[kb] = vload8(0, v);
+    for (int r = 0; r < GS_R; ++r) v[r] = RDF(sp + r * 128 + kb * 16);
+    st[kb] = GS_VLOAD(0, v);
   }
   for (int b = 0; b < nb; ++b) {
     const int c0 = c00 + b * GCH, n = min(GCH, c00 + T - c0);
     __global const uint* kr = kq + (size_t)(kh * nb + b) * KQ_REC;
     __global const uint* tr = abt + (size_t)(h * nb + b) * AB_REC;
     __global const uint* gr = tr + AB_G;
-    float8 pk[2] = {(float8)0.0f, (float8)0.0f}, pq[2] = {(float8)0.0f, (float8)0.0f};
+    GSF pk[2] = {(GSF)0.0f, (GSF)0.0f}, pq[2] = {(GSF)0.0f, (GSF)0.0f};
 #pragma unroll
     for (int kb = 0; kb < 8; ++kb) {  // S K^T, S Q^T
-      const short8 sh = tile_hi8(st[kb]), sl = tile_lo8(st[kb]);
+      const GSS sh = GS_HI(st[kb]), sl = GS_LO(st[kb]);
 #pragma unroll
       for (int ib = 0; ib < 2; ++ib) {
         __global const uint* d = kr + (kb * 2 + ib) * 512;
         const int8 kh_ = RD8(d), kl_ = RD8(d + 128), qh_ = RD8(d + 256), ql_ = RD8(d + 384);
-        GX_MAD3(pk[ib], sh, sl, kh_, kl_);
-        GX_MAD3(pq[ib], sh, sl, qh_, ql_);
+        GS_MAD3(pk[ib], sh, sl, kh_, kl_);
+        GS_MAD3(pq[ib], sh, sl, qh_, ql_);
       }
     }
     float G[2];
-    float8 et[2], dt[2] = {(float8)0.0f, (float8)0.0f}, o2[2] = {(float8)0.0f, (float8)0.0f};
+    GSF et[2], dt[2] = {(GSF)0.0f, (GSF)0.0f}, o2[2] = {(GSF)0.0f, (GSF)0.0f};
 #pragma unroll
     for (int ib = 0; ib < 2; ++ib) {  // E^T = beta (v - G S K^T)
       const int i = 16 * ib + ln;
       G[ib] = RDF(gr + 16 * ib);
-      const float8 v = i < n ? vload8(0, x + (size_t)(c0 + i) * C + vo) : (float8)0.0f;
+      const GSF v = i < n ? GS_VLOAD(0, x + (size_t)(c0 + i) * C + vo) : (GSF)0.0f;
       et[ib] = RDF(gr + 32 + 16 * ib) * (v - G[ib] * (1.0f / GX_KS) * pk[ib]) * GX_ES;
     }
 #pragma unroll
     for (int lb = 0; lb < 2; ++lb) {  // D^T = E^T T^T (scaled by GX_ES)
-      const short8 eh = tile_hi8(et[lb]), el = tile_lo8(et[lb]);
+      const GSS eh = GS_HI(et[lb]), el = GS_LO(et[lb]);
 #pragma unroll
       for (int ib = lb; ib < 2; ++ib) {  // (T and P are lower triangular: block (0, 1) is zero)
         const int8 th = RD8(tr + (ib * 2 + lb) * 256), tl = RD8(tr + (ib * 2 + lb) * 256 + 128);
-        GX_MAD3(dt[ib], eh, el, th, tl);
+        GS_MAD3(dt[ib], eh, el, th, tl);
       }
     }
 #pragma unroll
     for (int lb = 0; lb < 2; ++lb) {  // D^T P^T
-      const short8 dh = tile_hi8(dt[lb]), dl = tile_lo8(dt[lb]);
+      const GSS dh = GS_HI(dt[lb]), dl = GS_LO(dt[lb]);
 #pragma unroll
       for (int ib = lb; ib < 2; ++ib) {
         const int8 ph = RD8(tr + AB_P + (ib * 2 + lb) * 256), pl = RD8(tr + AB_P + (ib * 2 + lb) * 256 + 128);
-        GX_MAD3(o2[ib], dh, dl, ph, pl);
+        GS_MAD3(o2[ib], dh, dl, ph, pl);
       }
     }
-    short8 wh[2], wl[2];
+    GSS wh[2], wl[2];
 #pragma unroll
     for (int ib = 0; ib < 2; ++ib) {  // O^T = G S Q^T + D^T P^T; the deltas weighted for the state
       const int i = 16 * ib + ln;
-      const float8 y = G[ib] * (1.0f / GX_QS) * pq[ib] + o2[ib] * (1.0f / (GX_ES * GX_PS));
-      if (i < n) vstore8(y, 0, o + (size_t)(c0 + i) * nv * 128 + h * 128 + j0);
-      const float8 d = dt[ib] * RDF(gr + 64 + 16 * ib);
-      wh[ib] = tile_hi8(d);
-      wl[ib] = tile_lo8(d);
+      const GSF y = G[ib] * (1.0f / GX_QS) * pq[ib] + o2[ib] * (1.0f / (GX_ES * GX_PS));
+      if (i < n) GS_VSTORE(y, 0, o + (size_t)(c0 + i) * nv * 128 + h * 128 + j0);
+      const GSF d = dt[ib] * RDF(gr + 64 + 16 * ib);
+      wh[ib] = GS_HI(d);
+      wl[ib] = GS_LO(d);
     }
     const float gn = RDF(gr + 96);
 #pragma unroll
     for (int kb = 0; kb < 8; ++kb) {  // S = G_n S + D_w^T K
-      float8 up = (float8)0.0f;
+      GSF up = (GSF)0.0f;
 #pragma unroll
       for (int lb = 0; lb < 2; ++lb) {
         __global const uint* d = kr + KQ_KT + (kb * 2 + lb) * 256;
         const int8 bh = RD8(d), bl = RD8(d + 128);
-        GX_MAD3(up, wh[lb], wl[lb], bh, bl);
+        GS_MAD3(up, wh[lb], wl[lb], bh, bl);
       }
       st[kb] = gn * st[kb] + up * (1.0f / (GX_ES * GX_KS));
     }
   }
 #pragma unroll
   for (int kb = 0; kb < 8; ++kb) {
-    float v[8];
-    vstore8(st[kb], 0, v);
+    float v[GS_R];
+    GS_VSTORE(st[kb], 0, v);
 #pragma unroll
-    for (int r = 0; r < 8; ++r) intel_sub_group_block_write((__global uint*)(sp + r * 128 + kb * 16), as_uint(v[r]));
+    for (int r = 0; r < GS_R; ++r) intel_sub_group_block_write((__global uint*)(sp + r * 128 + kb * 16), as_uint(v[r]));
   }
 }

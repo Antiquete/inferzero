@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Opt-in for the B-series: the prompt's DeltaNet state at 4 rows a sub-group, bit for bit:** `ARC_GDN_ROWS=4`
+  runs `gdn_state` (the DeltaNet with its products made ahead, the B-series' default) with 4 state rows a sub-group
+  instead of 8: two work-groups a head, twice the sub-groups (Qwen4: 1,024 instead of 512), each row's sums as
+  before, so the logits stay the same bit for bit. On a Pro B70 `gdn_state` ran at a quarter of its bandwidth on a
+  4K prompt (#122); the owners' runs decide the default.
+
 ## 2026-12-19: released as 2026.12.19.01
 
 - **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
