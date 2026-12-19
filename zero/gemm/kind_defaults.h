@@ -463,6 +463,9 @@ struct GpuDefaults {
   // one token's expert gate / up with its superblock loop unrolled (decode_moe.cl -DMOE_NSB, ARC_MOE_T1_AHEAD; set
   // in defaults_for)
   bool moe_t1_ahead = false;
+  // QSA's block selection with run counts and a scan for its bins (ops_flashnext.cl qsa_select -DQSA_SCAN,
+  // ARC_QSA_SCAN; set in defaults_for)
+  bool qsa_scan = true;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -608,8 +611,13 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  0.22 ms, 35 % of its bandwidth and 23 % of XMX (#122). Off on every kind until measured)
   d.hc_down2 = false;
   // (2026-12-19, bit for bit: one token's expert gate / up with its K loop unrolled, the loads ahead. A B70 ran it
-  //  at 52 % of its bandwidth, 1.31 ms of a 10.8 ms token after 16K (#122). Off on every kind until measured)
-  d.moe_t1_ahead = false;
+  //  at 52 % of its bandwidth, 1.31 ms of a 10.8 ms token after 16K (#122). On on Xe-LPG: the laptop's 125H gate /
+  //  up -4.0 %, down -6.3 % a launch, generation +1.0 %; the other kinds until measured)
+  d.moe_t1_ahead = k == Kind::XeLPG;
+  // (2026-12-19, bit for bit: qsa_select's histograms counted in runs and its bins found by a scan. A B70 spent
+  //  0.56 ms of a 10.8 ms token in it after a 16K prompt, one work-group a layer (#122); the laptop's 125H at
+  //  29K: 68.3 -> 30.7 ms / 64 tokens, generation +1.7 %. On every kind: the same mask, one work-group anywhere)
+  d.qsa_scan = true;
   return d;
 }
 

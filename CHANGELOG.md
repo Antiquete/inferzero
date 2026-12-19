@@ -2,12 +2,20 @@
 
 ## Unreleased
 
-- **Opt-in: a token's expert products read their weights earlier, bit for bit:** `ARC_MOE_T1_AHEAD=1` builds a
+- **A token's expert products read their weights earlier, bit for bit (Xe-LPG by default):** `ARC_MOE_T1_AHEAD` builds a
   token's expert gate / up for the row's length with its loop unrolled, so the later steps' weights are read
   before the first step's sums, and puts Q4_K / Q5_K experts on the decoders that read each block straight into
   registers instead of staging it in local memory. A Pro B70's Qwen4 UD-Q4_K_XL ran its Q4_K / Q5_K gate / up at
-  52 % of its bandwidth, 12 % of a token (#122); the owners' runs decide the default. On the laptop's 125H: gate /
-  up -4 % and down -6 % a launch, generation +1.0 %. The same logits on Qwen4, Qwen3.6-35B and Inkling 2.
+  52 % of its bandwidth, 12 % of a token (#122). On the laptop's 125H: gate / up -4 % and down -6 % a launch,
+  generation +1.0 %, so it is on by default on Meteor Lake's Xe-LPG; `=1` elsewhere to try (the owners' runs decide
+  the B-series), `=0` off. The same logits on Qwen4, Qwen3.6-35B and Inkling 2.
+
+- **Qwen4, Flash Next and the QSA 27B: long contexts' key selection twice as fast, bit for bit:** `qsa_select`
+  (the sparse attention's choice of its top 2,048 keys, one work-group a layer) counts its histograms in runs
+  instead of every thread adding to one shared counter, and finds each pass's bin with all its threads instead of
+  one. The same keys, so the same logits. On the laptop's Core Ultra 5 125H after a 29K prompt `qsa_select` took
+  68.3 -> 30.7 ms per 64 tokens and generation went 16.50 -> 16.79 tok/s (+1.7 %); a Pro B70 spent 5.8 % of a
+  token there after 16K (#122). On by default on every GPU; `ARC_QSA_SCAN=0` gives the old form.
 
 ## 2026-12-19: released as 2026.12.19.02
 

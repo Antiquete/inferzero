@@ -306,7 +306,7 @@ ARC_MOE_RG_XMX	the experts	yes	sweep,kind	the default on the B-series since 2026
 ARC_MOE_RL_DN	the experts	yes	kind	catalog + tuner
 ARC_MOE_RL_GU	the experts	yes	kind	catalog + tuner
 ARC_MOE_SMALL_GRF	the experts	yes	kind	the default (256) on Alchemist since 2026-12-08 and on the 140T's prompt-chunk tiles (its 1-8 token forms at 128 since 2026-12-09: tof06 tg16 +26 %) (bit for bit; removes the per-tile expert forms' spills with driver 26.40), =128 off; =256 elsewhere to try (the laptop's 125H 4 % slower at 128-token chunks)
-ARC_MOE_T1_AHEAD	the experts	yes	none	opt-in everywhere (bit for bit, one token's expert gate / up loop unrolled and Q4_K / Q5_K experts on the vector decoders): the B70 / A770 to measure, then the default where it wins
+ARC_MOE_T1_AHEAD	the experts	yes	docs	the default on Xe-LPG since 2026-12-19 (bit for bit: one token's expert gate / up loop unrolled, Q4_K / Q5_K experts on the vector decoders; the laptop +1.0 % tg), =0 off; =1 elsewhere to try (the B70 / A770 to measure), then the default where it wins
 ARC_MOE_TM	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_TM_SMALL	the experts	yes	kind	catalog + tuner
 ARC_MOE_W8_INLINE	the experts	yes	docs	opt-in everywhere (bit for bit, kit C; the laptop slower): the B70 / B60 / A770 to measure, then the default where it wins
@@ -356,6 +356,7 @@ ARC_QSA_DENSE	a model's own path: Flash Next	yes	docs	retire (an alias of ARC_QS
 ARC_QSA_FX16	a model's own path: Flash Next	yes	kind	opt-in (16-lane XMX; =2 emulated, the laptop's check; KL-checked): the B60 / B70 to measure, then the default where it wins
 ARC_QSA_FX16_WG	a model's own path: Flash Next	yes	kind	stays with ARC_QSA_FX16: its work-group (token groups of 8 x q heads), for the owners' sweep
 ARC_QSA_RT	a model's own path: Flash Next	yes	docs	catalog + tuner
+ARC_QSA_SCAN	a model's own path: Flash Next	yes	docs	the default on every kind since 2026-12-19 (bit for bit: qsa_select's bins counted in runs and found by a scan; the laptop's qsa_select -55 % at 29K, generation +1.7 %); =0 off
 ARC_QSA_TOPK	a model's own path: Flash Next	yes	test	stays hidden: test / log / profile
 ARC_QWEN_DS_S	attention	yes	kind	catalog + tuner
 ARC_QWEN_DSPLIT	attention	yes	kind	catalog + tuner
