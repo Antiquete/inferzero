@@ -81,6 +81,19 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, two Arc 140T defaults from its owner's runs (pengsolaris, #127)** (`zero/gemm/kind_defaults.h`
+  `hc_down_grf128`, `h8_dense_ink`; `zero/gemm/strategies/tile.h` hc_down_grf128), measured on the owner's 140T:
+  - `ARC_HC_DOWN_GRF=128` now the 140T's default, bit for bit: Qwen4 35B-A3B fast pp4096 622 / 637 -> 653.6 / 653.5
+    tok/s (+2.7 %). `=256` keeps the old build.
+  - `ARC_H8_DENSE` for Inkling 2 now the 140T's default: Inkling 2 pp4096 323 -> 337.7 tok/s (+4.4 %), generation
+    unchanged; the start check passed on the card. H8's rounding, so other logits, inside 0.015 as checked for
+    Alchemist and the B-series on 2026-12-17. Its gate is the driver's DPAS (true on the 140T), not the prompt
+    GEMMs' XMX, which stays off there.
+  - Not taken: `ARC_HC_DOWN2` (hc_down 10.0 -> 6.0 GB/s, +32 % time on the 140T's DP4a: stays off there),
+    `ARC_GDN_ROWS` and `ARC_HC_UPMIX_AHEAD` (flat). `ARC_GDN_ROWS` changes only `gdn_state`, a kernel of the DeltaNet
+    made ahead (`ARC_GDN_AHEAD`, 16-lane XMX); the 140T runs `gdn_recur`, so the switch does nothing there.
+  - Other kinds unchanged. No extra memory.
+
 - **2026-12-19, the expert tile's activation rows a step ahead (`ARC_MOE_TILE_AHEAD`, opt-in) and the work-group
   forms' loads staged (pp_kit only)** (`zero/kernels/gemm.cl` -DTILE_AHEAD; `zero/gemm/strategies/expert.h`
   moe_tile_ahead, the lean form's +8; `zero/kernels/gemm_x8.cl` -DX8_AHEAD, `bench/pp_kit_moe_wg.cl` /

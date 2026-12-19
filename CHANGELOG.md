@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Arc 140T: two defaults from its owner's runs (#127):** Qwen4's prompts run the mixers' down product at 128
+  registers (`ARC_HC_DOWN_GRF=128`, bit for bit, fast pp4096 +2.7 %), and Inkling 2's larger prompt products in H8 on
+  XMX (`ARC_H8_DENSE`, pp4096 +4.4 %, generation unchanged). `ARC_HC_DOWN2` stays off there (slower on its DP4a).
+
 ## 2026-12-19: released as 2026.12.19.04
 
 - **Opt-in: the B-series' prompt expert products read their next rows earlier, bit for bit:**
