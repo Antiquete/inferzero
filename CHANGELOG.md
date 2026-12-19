@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Opt-in for the B-series: Qwen4's prompt mixers read the streams earlier, bit for bit:** `ARC_HC_UPMIX_AHEAD=1`
+  makes `hc_upmix` (the HC mixers' up projection and mean of a prompt chunk) read each stream's rows before its
+  products instead of after them, so their memory latency hides behind the XMX work. On a Pro B70 `hc_upmix` ran at
+  43 % of its bandwidth on a 4K prompt, 172 MB a call, most of it those rows (#122); the owners' runs decide the
+  default. The results are the same bits, checked at the form's first use.
+
 ## 2026-12-19: released as 2026.12.19.01
 
 - **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
