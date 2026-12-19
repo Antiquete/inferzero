@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The expert cache no longer goes past the GPU's memory when one of its pools gets less than a layer's experts.**
+  A model whose experts come in two record sizes (Qwen4 35B-A3B: its 40 layers' experts and its MTP layer's) splits
+  the cache between them by their share of the expert bytes, at least one layer's experts each. A pool whose share was
+  below that layer got the layer on top of the others' shares, and nothing came off them: Qwen4 UD-IQ4_XS's plan came
+  to 8.45 GiB on an 8 GiB card, 0.05-0.45 GiB past the card from 8 to 32 GiB, 20.78 of 20.61 GiB on the laptop. Now
+  such a pool gets exactly its layer and the others share what is left, again until none is below its layer. Plans
+  that fit already are the same slot for slot (Qwen4 UD-IQ2_XXS, Qwen3.6 35B-A3B, Inkling 2 Mini at 8-32 GiB and on the
+  laptop); the logits are unchanged (Qwen4 fast and precise, bit for bit).
+
 - **New model, first form: Muse Glimmer 1.5 30B on one GPU** (`muse-glimmer` GGUFs; checked on unsloth's
   UD-IQ4_XS). A dense model of 52 layers: 39 with a sliding window of 2,048 keys and RoPE, 13 with full attention and
   no positions. It runs on the shared layers with no layer code of its own: the attention's sized prep and rings (a

@@ -73,14 +73,33 @@ inline void tally(Plan& P) {
   P.slots = 0;
   for (size_t g = 0; g < P.rec.size(); ++g) P.bytes += (uint64_t)P.n[g] * P.rec[g], P.slots += P.n[g];
 }
-// (one or two sizes) `bytes` split by the pools' share of the expert bytes, at least a layer per pool
+// (one or two sizes) `bytes` split by the pools' share of the expert bytes, at least a layer per pool. A pool whose
+// share is below its one layer takes that floor, and its bytes come off the others: they split the rest by their share
+// of it, again until none is below its floor, so the pools add up to `bytes` at most (unless the floors alone take
+// more: min_bytes, which the engine never asks below). With no share below its floor the arithmetic is as it was.
+// (Before 2026-12-20 the floor came on top of the shares: Qwen4 35B-A3B's MTP layer, a pool of its own, put the cache
+//  0.05-0.45 GiB past its size at 8-32 GiB, serverz --plan-for; 20.78 of 20.61 GiB on the laptop)
 inline void size_shares(Plan& P, int NE, uint64_t bytes) {
+  const size_t G = P.rec.size();
   uint64_t all = 0;
-  for (size_t g = 0; g < P.rec.size(); ++g) all += P.rec[g] * NE * P.layers[g];
+  for (size_t g = 0; g < G; ++g) all += P.rec[g] * NE * P.layers[g];
   bytes = std::min(bytes, all);
-  for (size_t g = 0; g < P.rec.size(); ++g) {
+  std::vector<char> at_floor(G, 0);
+  uint64_t rem = bytes, rest = all;  // (the bytes and the expert bytes of the pools above their floors)
+  for (bool more = true; more;) {
+    more = false;
+    for (size_t g = 0; g < G; ++g) {
+      const uint64_t mine = P.rec[g] * NE * P.layers[g];
+      if (at_floor[g] || (double)rem * mine / rest / P.rec[g] >= NE) continue;
+      at_floor[g] = 1;
+      more = true;
+      rem -= std::min(rem, P.rec[g] * NE);
+      rest -= mine;
+    }
+  }
+  for (size_t g = 0; g < G; ++g) {
     const uint64_t mine = P.rec[g] * NE * P.layers[g];
-    P.n[g] = std::min((int)(mine / P.rec[g]), std::max(NE, (int)((double)bytes * mine / all / P.rec[g])));
+    P.n[g] = at_floor[g] ? NE : std::min((int)(mine / P.rec[g]), (int)((double)rem * mine / rest / P.rec[g]));
   }
   tally(P);
 }

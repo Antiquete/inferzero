@@ -81,6 +81,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, the expert cache's two pools within the cache when one gets less than a layer (`zero/xcache.h`
+  size_shares)** (`tests/test_xcache_pools.cpp`). `serverz --plan-for 8,12,16,24,32 --kind b70` and at the
+  laptop's own size (Core Ultra 5 125H, 32 GB), main (0d610e43) / the fix:
+  - Qwen4 35B-A3B UD-IQ4_XS, the GPU's memory planned: 8.45 / 8.00 GiB of 8, 12.35 / 12.00 of 12, 16.26 / 16.00 of
+    16, 24.05 / 24.00 of 24, 32.05 / 32.00 of 32; the laptop 20.78 / 20.61 of 20.61. Only the expert cache changes:
+    8 GiB 2.45 -> 1.99 GiB (1,473 -> 1,187 slots), 16 GiB 8.57 -> 8.31, the laptop 11.52 -> 11.35 GiB (7,189 -> 7,084
+    slots); the MTP layer's pool keeps its 256 slots.
+  - Qwen4 UD-IQ2_XXS (four record sizes, the other sizing), Qwen3.6 35B-A3B UD-IQ4_XS and Inkling 2 Mini UD-IQ4_XS:
+    the same plans line for line at all six sizes.
+  - logits bit for bit, a real load on the laptop, the golden prompt: Qwen4 UD-IQ4_XS fast 73B43D2E7F77DB23 and
+    precise 9AA50FBB9DF72536, as main.
+  - `tests/test_xcache_pools`: the two-size case gets the floor and the rest of the bytes; a case without a floor
+    keeps the old arithmetic; from 0.25 to 16 GiB the pools never add up past the bytes given (or min_bytes).
+
 - **2026-12-20, Muse Glimmer 1.5 30B on one GPU, first form** (`zero/engine_glimmer.h` load_hparams_glimmer;
   `zero/engine_qwen.h` block_out with `zero/kernels/ops.cl` post_norm_add, the output norms in
   `Layer::attn_out_norm` / `ffn_out_norm`; `zero/engine.h` embed's norm; `zero/engine_stream.h` the gate;
