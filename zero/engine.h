@@ -1418,21 +1418,32 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     struct NoLfuse { bool& s; int& p; ~NoLfuse() { s = true; p = -1; } } no_lfuse{hc_lfuse_seq_, hc_pend_ld_};
     hc_lfuse_seq_ = nch <= 1;
     CkptGather ck(*this, pos0, n);  // (the prompt checkpoints inside this segment, zero/engine_prompt.h)
+    // (chunk c's rows, positions and views in place for its part of a layer; its Mp)
+    auto enter = [&](int c) {
+      x_ = x_views_[c];
+      if (!ple_views_.empty()) ple_emb_ = ple_views_[c];
+      cur_T_ = chunk_T(c);
+      pos = pos0 + c * max_chunk;
+      if (hp.ds41) ds_use_chunk(c);
+      if (rp_seg) {
+        rpos_ = from(rp_seg, (size_t)c * max_chunk * 3 * 4);
+        use_rpos_ = 1;
+      }
+      tpo_chunk(c);
+      return chunk_Mp(c);
+    };
+    // (ARC_MOE_SEG: a MoE layer's experts' gate / up decoded once for the segment's chunks, zero/engine_moe_seg.h)
+    const bool seg_moe = moe_seg_try(nch);
     for (size_t li = 0; li < layers_.size(); ++li) {
       Layer& L = layers_[li];
-      for (int c = 0; c < nch; ++c) {
-        x_ = x_views_[c];
-        if (!ple_views_.empty()) ple_emb_ = ple_views_[c];
-        cur_T_ = chunk_T(c);
-        pos = pos0 + c * max_chunk;
-        if (hp.ds41) ds_use_chunk(c);
-        if (rp_seg) {
-          rpos_ = from(rp_seg, (size_t)c * max_chunk * 3 * 4);
-          use_rpos_ = 1;
+      if (seg_moe && moe_seg_cache_ok()) {
+        moe_seg_layer(L, nch, enter, [&](int c) { ck.after_layer(L, c); });
+      } else {
+        for (int c = 0; c < nch; ++c) {
+          const int Mp = enter(c);
+          run_layer(L, cur_T_, Mp);
+          ck.after_layer(L, c);
         }
-        tpo_chunk(c);
-        run_layer(L, cur_T_, chunk_Mp(c));
-        ck.after_layer(L, c);
       }
       ck.layer_done();
       if (progress) {
@@ -2427,33 +2438,38 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (hp.hc) {  // Flash Next: each block reads the mixed streams and adds its output to every stream
       // (ARC_HC_RINV: each combine tagged 2 il + block; a mixer takes the streams' 1 / rms from the combine just before
       //  it, the tag it names: the previous layer's FFN combine, none before the first layer or the PLE layer's block)
-      if (L.il == hp.ple_layer) ple_block(L, T, Mp);
-      // (ARC_HC_LFUSE: the previous layer's FFN combine, left to this mixer (below); a pending one for another layer
-      //  belongs to rows a cancel discarded: dropped)
-      const int cmb0 = hc_pend_ld_ >= 0 && hc_pend_il_ + 1 == L.il ? hc_pend_ld_ : -1;
-      hc_pend_ld_ = -1;
-      hc_mix(L.hc_norm[0], L.hc_down[0], L.hc_up[0], T, Mp, act32_for(false), 0,
-             L.il == hp.ple_layer ? -1 : 2 * L.il - 1, cmb0);
-      if (dfl_) dfl_capture(L.il - 1, T, Mp, true);  // (quantized again for fc: the same rows, aq_ unchanged)
-      if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
-      else layer_attn(L, T, Mp);
-      // (ARC_HC_CFUSE: one row's combine done inside the FFN mixer right after it, hc_mix's cmb_ld; not with the debug
-      //  rows, which read the streams between. A prompt chunk's inside the mixer's norm: ARC_HC_CNORM)
-      const bool cfuse = hc_ctake_ok(T) && !dbg_rows;
-      if (!cfuse) hc_combine(L.hc_down[0].N, T, 2 * L.il);
-      if (dbg_rows) dbg_row(T - 1);
-      hc_mix(L.hc_norm[1], L.hc_down[1], L.hc_up[1], T, Mp, 1, 0, 2 * L.il, cfuse ? L.hc_down[0].N : -1);
-      static const int dbg_mix = getenv("ARC_DBG_MOE") ? atoi(getenv("ARC_DBG_MOE")) : -1;
-      if (L.il == dbg_mix && T > 1) {  // (debug: the FFN mixer's output and inject logits of the last row)
-        const int E = hp.n_embd, LD = L.hc_down[1].N;
-        std::vector<float> a(E), b(LD);
-        CL_CHECK(clEnqueueReadBuffer(cl_.queue, hco_, CL_TRUE, (size_t)(T - 1) * E * 4, E * 4, a.data(), 0, nullptr, nullptr));
-        CL_CHECK(clEnqueueReadBuffer(cl_.queue, hc_lo_, CL_TRUE, (size_t)(T - 1) * LD * 4, LD * 4, b.data(), 0, nullptr, nullptr));
-        FILE* f = fopen("mix_dbg_gpu.bin", "wb");
-        fwrite(a.data(), 4, E, f); fwrite(b.data() + hp.hc_lr, 4, hp.hc_n, f); fwrite(b.data(), 4, hp.hc_lr, f);
-        fclose(f);
+      // (ARC_MOE_SEG's third step, moe_seg_part_ 2: the layer from its experts' down on; the part before ran in its
+      //  first step, zero/engine_moe_seg.h)
+      if (moe_seg_part_ != 2) {
+        if (L.il == hp.ple_layer) ple_block(L, T, Mp);
+        // (ARC_HC_LFUSE: the previous layer's FFN combine, left to this mixer (below); a pending one for another layer
+        //  belongs to rows a cancel discarded: dropped)
+        const int cmb0 = hc_pend_ld_ >= 0 && hc_pend_il_ + 1 == L.il ? hc_pend_ld_ : -1;
+        hc_pend_ld_ = -1;
+        hc_mix(L.hc_norm[0], L.hc_down[0], L.hc_up[0], T, Mp, act32_for(false), 0,
+               L.il == hp.ple_layer ? -1 : 2 * L.il - 1, cmb0);
+        if (dfl_) dfl_capture(L.il - 1, T, Mp, true);  // (quantized again for fc: the same rows, aq_ unchanged)
+        if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
+        else layer_attn(L, T, Mp);
+        // (ARC_HC_CFUSE: one row's combine done inside the FFN mixer right after it, hc_mix's cmb_ld; not with the
+        //  debug rows, which read the streams between. A prompt chunk's inside the mixer's norm: ARC_HC_CNORM)
+        const bool cfuse = hc_ctake_ok(T) && !dbg_rows;
+        if (!cfuse) hc_combine(L.hc_down[0].N, T, 2 * L.il);
+        if (dbg_rows) dbg_row(T - 1);
+        hc_mix(L.hc_norm[1], L.hc_down[1], L.hc_up[1], T, Mp, 1, 0, 2 * L.il, cfuse ? L.hc_down[0].N : -1);
+        static const int dbg_mix = getenv("ARC_DBG_MOE") ? atoi(getenv("ARC_DBG_MOE")) : -1;
+        if (L.il == dbg_mix && T > 1) {  // (debug: the FFN mixer's output and inject logits of the last row)
+          const int E = hp.n_embd, LD = L.hc_down[1].N;
+          std::vector<float> a(E), b(LD);
+          CL_CHECK(clEnqueueReadBuffer(cl_.queue, hco_, CL_TRUE, (size_t)(T - 1) * E * 4, E * 4, a.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl_.queue, hc_lo_, CL_TRUE, (size_t)(T - 1) * LD * 4, LD * 4, b.data(), 0, nullptr, nullptr));
+          FILE* f = fopen("mix_dbg_gpu.bin", "wb");
+          fwrite(a.data(), 4, E, f); fwrite(b.data() + hp.hc_lr, 4, hp.hc_n, f); fwrite(b.data(), 4, hp.hc_lr, f);
+          fclose(f);
+        }
       }
       layer_moe(L, T, Mp);
+      if (moe_seg_part_ == 1) return;  // (ARC_MOE_SEG's first step ends at the experts)
       // (ARC_HC_LFUSE, 2026-12-09: one row's FFN combine done inside the next layer's attention mixer, as ARC_HC_CFUSE
       //  does the attention combine inside the FFN mixer: one launch fewer a layer, bit for bit. Only where the next
       //  run_layer is the next layer on the same row: not the last layer (the head, a layer split's stage end and the
@@ -2732,6 +2748,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 #include "xe2/engine_moe_xw.h"  // (the expert GEMMs on XMX from the raw rows, ARC_MOE_RG_XMX: the plan's X1)
 #include "xe2/engine_ink_x.h"  // (Inkling 2's prompt attention on XMX, ARC_ATTN_PLAN=tile=3)
 #include "engine_moe.h"  // (Mixture-of-experts FFN (qwen35moe, Flash Next, Gemma 4 26B))
+#include "engine_moe_seg.h"  // (ARC_MOE_SEG: the experts' gate / up decoded once per layer-major segment)
 
   // Final norm of rows [r0, r0 + n) of x_ (per-32 layout, as the GEMVs expect; the f32 rows are also written to
   // `hout` when given), then the lm_head: logits_ row i belongs to x_ row r0 + i.

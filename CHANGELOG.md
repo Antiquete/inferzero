@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Opt-in: Qwen4 / Flash Next long prompts decode a MoE layer's experts once per segment, bit for bit:**
+  `ARC_MOE_SEG=1`. A prompt longer than one chunk runs layer by layer over a segment of chunks. Until now each chunk
+  decoded every expert's gate and up again, 4 times as much decoding for a 16K prompt as for a 4K one on a Pro B70
+  (#122). Now each chunk runs up to its experts, then gate and up are decoded once per group for all the chunks, then
+  each chunk finishes its layer. The down projection is still decoded per chunk: keeping its output for every chunk
+  would cost 256 MiB a chunk. The extra memory is ~95 MiB for a segment of two 4K chunks (168 MiB in the precise
+  mode). Taken on one GPU with the experts on decode + GEMM, and not with an expert cache that holds only some
+  experts. On the laptop, a 10.5K prompt: decode_w8 -18 %, the prompt +1.5 %; the B70's gain is for its owner to
+  measure.
+
 - **`runz --kernel-kit`: each kernel's forms timed on the real model:** one prompt chunk and one generated token on real
   text; at each kernel's first launch every form this GPU builds (register files, reads ahead, the prompt GEMM's DP4a /
   XMX tiles at 16 / 32 tokens) runs alone from the same input, compared bit for bit with the default, and the engine's

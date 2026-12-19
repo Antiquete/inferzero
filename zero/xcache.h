@@ -1503,6 +1503,24 @@ struct XCache {
     xaddr[(size_t)l * NE + e] = (uint64_t)pools[pool_of[l]].addr[s];
     return true;
   }
+  // every expert of layer l at its own record in xaddr again, as all_in() sets them (a slot, or with ARC_XHOST its
+  // tier record): the dummies a prompt chunk's ensure() left (dummy_rest) undone. Only the row: no LRU order or hit
+  // count changes. Returns how many entries it changed, or -1 if an expert has neither (nothing changed then)
+  int real_row(int l) {
+    if (l < 0 || l >= NL || pool_of[l] < 0) return -1;
+    const bool host = xhost();
+    const Pool& P = pools[pool_of[l]];
+    for (int e = lo_; e < hi_; ++e)
+      if (where[(size_t)l * NE + e] < 0 && !(host && st.ram_src(l, e))) return -1;
+    int changed = 0;
+    for (int e = lo_; e < hi_; ++e) {
+      const int s = where[(size_t)l * NE + e];
+      const uint64_t a = s >= 0 ? (uint64_t)P.addr[s] : (uint64_t)st.ram_src(l, e);
+      changed += xaddr[(size_t)l * NE + e] != a;
+      xaddr[(size_t)l * NE + e] = a;
+    }
+    return changed;
+  }
   // ARC_XTRACE=file (diagnostics): every ensure() call appended to the file, for replaying cache policies offline
   // (bench/xtrace_sim.cpp). Per process run: a header (magic, NL, NE, pools; per pool its slots and its keys in LRU
   // order, most recent first; then the layer -> pool map), then per call: layer, prompt flag, n, the n expert ids.

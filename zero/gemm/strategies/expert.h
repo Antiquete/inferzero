@@ -917,9 +917,13 @@ void moe_rg(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
 // part 2 = down (routing-weighted into my_). Per group of moe_group_ experts: decode to W8, then one GEMM over
 // the group's slot tiles (tiles per expert from moe_scan's tstart).
 // (ExpertGemm: the work-group's column groups and tile rows and NVFP4's fold from the plan)
-void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
+// (ARC_MOE_SEG, zero/engine_moe_seg.h: only matrix only_i, only group only_e0 (-1: all), and of what bit 1 the groups'
+//  decode, bit 2 their tiles, bit 4 the two-pass mode's silu(gate) x up; 7, the default, all of it)
+void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_i = -1, int only_e0 = -1,
+              int what = 7) {
   const int E = hp.n_embd, F = hp.n_ff_exp, NE = hp.n_expert, G = moe_group_, Fp = hp.n_ff_exp_pad;
   for (int i = part; i < (part == 0 ? 2 : 3); ++i) {
+    if (only_i >= 0 && i != only_i) continue;
     // (Inkling's down: K = Fp, the padded rows as the per-tile down reads them; ARC_INK_MOE_GEMM only, other models'
     //  down projections take this path only where Fp == F)
     const int N = i == 2 ? E : F, K = i == 2 ? (hp.inkling ? Fp : F) : E;
@@ -984,12 +988,14 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     const int cg = N % (16 * mcg) == 0 ? mcg : 1;
     const size_t ny = (std::max<size_t>(64, (size_t)cur_T_ * hp.n_expert_used / 16 / (NE / G) + G) + mwy - 1) / mwy * mwy;
     for (int e0 = 0; e0 < NE; e0 += G) {
-      if (!w8i) {  // (the decoding tile has no decode_w8 before it)
+      if (only_e0 >= 0 && e0 != only_e0) continue;
+      if (!w8i && (what & 1)) {  // (the decoding tile has no decode_w8 before it)
         if (xc_)
           decode_w8_x(L, i, e0, G, N, K, nv16g ? " -DW8_NV16" : dmin ? " -DW8_MINS" : "");
         else
           decode_w8(L.ex_sub[i][e0 / G], L.ex_type[i], G * N, K, moe_wq_, moe_wh_, false, dmin);
       }
+      if (!(what & 2)) continue;
       // (gate / up: h rows of Fp, as the per-tile kernels and moe_rg write them; Fp = F unless the experts are padded)
       int M = i == 2 ? slots_ : Mp, NN = N, KK = K, ldc = i == 2 ? N : Fp, e1 = e0 + G, um = i == 2 ? 0 : 1,
           us = i == 2 ? 1 : 0;
@@ -999,8 +1005,10 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
       if (x.q2gemm && i == 2 && !x.q2dn) throw std::logic_error("moe_gemm: a two-pass model's down projection (moe_rg's)");
       for (int ps = 0; ps < (x.q2gemm ? 2 : 1); ++ps) {
         // (the down's second pass: the residual rows moe_quant wrote at q2m_hq_ / q2m_sc_, and their sums)
-        cl_mem a = i == 2 ? (ps ? from(mhq_, q2m_hq_) : mhq_) : ps ? from(aq_, q2_aq_) : aq_;
-        cl_mem as = i == 2 ? (ps ? from(mhsc_, q2m_sc_) : mhsc_) : ps ? from(asc_, q2_sc_) : asc_;
+        // (ARC_MOE_SEG's second step: a kept chunk's rows, its residual at its set's offsets, moe_b_)
+        const size_t aq2 = moe_b_ ? moe_b_->aq2 : q2_aq_, sc2 = moe_b_ ? moe_b_->sc2 : q2_sc_;
+        cl_mem a = i == 2 ? (ps ? from(mhq_, q2m_hq_) : mhq_) : ps ? from(aq_, aq2) : aq_;
+        cl_mem as = i == 2 ? (ps ? from(mhsc_, q2m_sc_) : mhsc_) : ps ? from(asc_, sc2) : asc_;
         cl_mem ab = dmin ? (ps ? from(msum_, (size_t)slots_ * (Fp / 16) * 2) : msum_) : absum_;
         cl_mem c = i == 2 ? my_ : (x.q2gemm && i == 1 ? mh2_ : mh_);
         int acc = x.q2gemm ? ps : i == 1 ? 2 : 0;
@@ -1033,7 +1041,7 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
         run(i == 2 ? "moe_down" : "moe_gateup", k, 2, gws, lws);
       }
     }
-    if (x.q2gemm && i == 1) {
+    if (x.q2gemm && i == 1 && (what & 4)) {
       cl_kernel g = kernel("moe", "-DNE=" + std::to_string(NE) + " -DNU=" + std::to_string(hp.n_expert_used) +
                                       " -DTM=16 -DSILU", "moe_gelu_mul");
       int ld = Fp, fv = F;
