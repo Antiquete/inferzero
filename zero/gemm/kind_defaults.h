@@ -455,6 +455,8 @@ struct GpuDefaults {
   // .10.01, Windows, the 27B GSQ IQ3_S --mtp --spill-scan) printed 22 forms spilling 128-1,920 bytes a thread, all
   // -DGROWS=5 at TB 4-8 (QT 16-29), and catduckgnaf's B50 (#154) QT 16-22 at TB 5-7: from rows x tokens 20 on
   int gemv_mt_v_grf256_from = 0;
+  // a prompt chunk's hc_down, both int8 passes in one launch (hc_x.cl hc_down2, ARC_HC_DOWN2; set in defaults_for)
+  bool hc_down2 = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -589,6 +591,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.q2f_fit = k == Kind::XeLPG || k == Kind::XeLPGPlus || k == Kind::Xe2LPG || k == Kind::XeHPG;
   d.moe_rg_grf128 = k == Kind::Xe2LPG;
   d.moe_tiles128 = k == Kind::Xe2LPG;
+  // (2026-12-19, bit for bit: hc_down's two passes in one launch. A B70's 4K prompt ran hc_down as 160 launches of
+  //  0.22 ms, 35 % of its bandwidth and 23 % of XMX (#122). Off on every kind until measured)
+  d.hc_down2 = false;
   return d;
 }
 

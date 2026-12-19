@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Opt-in for the B-series: Qwen4's prompt mixers' down projection in one launch, bit for bit:**
+  `ARC_HC_DOWN2=1` runs `hc_down` (each HC mixer's down projection of a prompt chunk, the values and then their
+  rounding residual) as one launch instead of two, reading each weight once for both. On a Pro B70 a 4K prompt ran
+  it as 160 launches at 35 % of the bandwidth and 23 % of XMX (#122); the owners' runs decide the default. Fast mode
+  only (precise mode already takes both passes in one call); the results are the same bits, checked at first use.
+
 ## 2026-12-19: released as 2026.12.19.01
 
 - **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
