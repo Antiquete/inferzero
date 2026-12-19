@@ -770,6 +770,21 @@
   std::string gdna_defs() const {
     return std::string("-cl-intel-256-GRF-per-thread") + (gdn_xemu() ? " -DGDN_XMX_EMU" : "");
   }
+  // ARC_GDN_ROWS (2026-12-19, opt-in): gdn_state's state rows a sub-group, 8 or 4, else the kind's
+  // (gemm::GpuDefaults::gdn_rows, 8 on every kind). A v-head's 128 rows at 8 a sub-group are 16 sub-groups: Qwen4's 32
+  // heads give 512, ~2 an EU of a B70, which ran gdn_state at 25 % of its bandwidth (#122, 4K prompt). At 4, two
+  // work-groups a head: twice the sub-groups, each row's products and sums as at 8 (DPAS at repeat count 4)
+  static int gdn_rows_env() {
+    static const int v = [] {
+      if (!getenv("ARC_GDN_ROWS")) return 0;
+      const int r = atoi(getenv("ARC_GDN_ROWS"));
+      if (r == 4 || r == 8) return r;
+      zlog::eprintf("inferzero: ARC_GDN_ROWS=%d: 4 or 8 (the kind's)\n", r);
+      return 0;
+    }();
+    return v;
+  }
+  int gdn_rows() const { return gdn_rows_env() ? gdn_rows_env() : gemm_defaults().gdn_rows == 4 ? 4 : 8; }
   // x, ab (the raw projections), S, o as gdn_recur -DFUSE_GATES; work: the operands' room, the piece cut to fit it
   void gdna_run(cl_mem x, int C, cl_mem ab, int nk, int nv, cl_mem S, int T, cl_mem o, cl_mem dtb, cl_mem ssa,
                 cl_mem work, int piece) {
@@ -777,12 +792,13 @@
     const int seg = (int)std::min<size_t>(piece / 32, work->size / block) * 32;
     if (seg <= 0) throw std::logic_error("gdna_run: no room for a block");
     cl_kernel kq = kernel("gdna", gdna_defs(), "gdn_kq"), kt = kernel("gdna", gdna_defs(), "gdn_abt"),
-              ks = kernel("gdna", gdna_defs(), "gdn_state");
+              ks = kernel("gdna", gdna_defs() + (gdn_rows() == 4 ? " -DGS_R=4" : ""), "gdn_state");
     for (int c0 = 0; c0 < T; c0 += seg) {
       const int t = std::min(seg, T - c0), nb = (t + 31) / 32;
       const cl_mem abt = from(work, (size_t)nk * (seg / 32) * kGdnaKq);
       const uint64_t kb = (uint64_t)nk * nb * kGdnaKq, tb = (uint64_t)nv * nb * kGdnaAb;
-      const size_t one = 16, wg = 256, gq = (size_t)nk * nb * 16, gt = (size_t)nv * nb * 16, gs = (size_t)nv * 256;
+      const size_t one = 16, wg = 256, gq = (size_t)nk * nb * 16, gt = (size_t)nv * nb * 16,
+                   gs = (size_t)nv * 256 * (8 / gdn_rows());
       set_args(kq, 0, x, C, nk, c0, t, nb, work);
       launch_bytes(kb + (uint64_t)t * 2 * nk * 512);
       run("gdn_kq", kq, 1, &gq, &one);
@@ -805,13 +821,15 @@
     static std::mutex mu;
     static std::map<std::string, bool> known;
     std::lock_guard<std::mutex> g(mu);
-    const std::string key = cl_.device_id + (gdn_xemu() ? "|emulated" : "");
+    const std::string key = cl_.device_id + (gdn_xemu() ? "|emulated" : "") + (gdn_rows() == 4 ? "|r4" : "");
     auto it = known.find(key);
     if (it == known.end()) {
       it = known.emplace(key, gdnx_check(true)).first;
       if (it->second)
         zlog::eprintf("inferzero: DeltaNet with its products made ahead (ARC_GDN_AHEAD), pieces of %d tokens%s: "
-                      "checked against gdn_chunk\n", gdn_ahead(), gdn_xemu() ? ", DPAS emulated" : "");
+                      "checked against gdn_chunk\n", gdn_ahead(),
+                      gdn_xemu() ? (gdn_rows() == 4 ? ", DPAS emulated, 4 state rows a sub-group" : ", DPAS emulated")
+                                 : gdn_rows() == 4 ? ", 4 state rows a sub-group" : "");
     }
     gdna_ = it->second;
   }
