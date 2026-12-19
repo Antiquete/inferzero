@@ -526,7 +526,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  4.25 / 3.44 / 4.30 / 4.68 ms a pass, the shared expert's gate / up / down (Q8_0) 6-9 % faster, 29.27 / 29.44 /
   //  26.76 / 29.80 / 26.98 / 29.03 tok/s; the same logits, one token's too. The other kinds unmeasured: the rule)
   d.gemv_mt_rows = k == Kind::XeLPG ? 2 : 0;
-  d.mtp_vocab = k == Kind::Xe2HPG ? 65536 : 0;
+  // (the MTP drafts from the output head's 65,536 most common rows, 2026-12-19: a Pro B70 +9-10 % (#122); the laptop's
+  //  125H, Qwen4 UD-IQ4_XS fast, --mtp, 256 tokens, unset 65536 65536 unset: code 31.30 / 37.75 / 37.78 / 33.08 tok/s,
+  //  story 19.23 / 22.09 / 22.21 / 20.40; the same text in every run. The other kinds unmeasured: the full head)
+  d.mtp_vocab = k == Kind::Xe2HPG || k == Kind::XeLPG ? 65536 : 0;
   // (the 140T / 130T, 2026-12-12, A B B A, #127: Qwen4 fast UD-Q4_K_XL 18.38 -> 18.90 tok/s (pengsolaris, Linux),
   //  UD-IQ4_XS about +9.7 % and the 27B GSQ IQ3_S about +5 % (tof06, Windows). Slower on the B-series and a Max)
   d.gemv_grf256 = k == Kind::XeLPGPlus;
