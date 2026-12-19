@@ -91,6 +91,10 @@ struct ZKernel {
   bool spill_rb = false;
   dep::Args dep;                    // (ARC_LAUNCH_STATS=2: its buffers and the ones it writes,
   std::vector<uint64_t> dep_bytes;  //  and the bytes of the buffer each argument has now)
+  // (runz --kernel-kit, zero/kernel_kit.h: each argument's last value as Level Zero was given it, a buffer as its
+  //  device pointer, local memory as its size alone; kept only while zrt::kit is on)
+  struct KitArg { size_t sz = 0; bool local = false; std::vector<unsigned char> v; };
+  std::vector<KitArg> kit_args;
 };
 // indirect: built with -DXCACHE (see kernel()); bin_bytes: the native binary's size (bench/xw_peak --all: the code a
 // variant compiles to, a measure of its instructions). src / grf_alt: ARC_GRF's per-kernel list only (the source kept to
@@ -1927,6 +1931,9 @@ inline bool launch_stats_on() { return launch_stats; }
 // (=2: the dependent steps counted too, src/dep_steps.h. Apart, as it costs host time, which =1 measures)
 inline const bool dep_stats = launch_stats && std::atoi(getenv("ARC_LAUNCH_STATS")) >= 2;
 inline bool dep_on() { return dep_stats; }
+// (runz --kernel-kit, zero/kernel_kit.h: set before the engine loads; every kernel's arguments kept (ZKernel::kit_args)
+//  and the arguments each build writes read from its binary, as for ARC_LAUNCH_STATS=2. Off: nothing changes)
+inline bool kit = false;
 inline void dep_launch(const ZKernel* k) {
   static thread_local std::vector<dep::Use> uses;
   uses.clear();
@@ -2106,6 +2113,13 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
         k->dep_bytes[i] = m->size;
       }
     }
+  }
+  if (zrt::kit && i < 64) {  // (runz --kernel-kit: kept for its replays, before the cache below returns)
+    if (k->kit_args.size() <= i) k->kit_args.resize(i + 1);
+    ZKernel::KitArg& ka = k->kit_args[i];
+    ka.sz = sz, ka.local = v == nullptr;
+    if (v) ka.v.assign((const unsigned char*)v, (const unsigned char*)v + sz);
+    else ka.v.clear();
   }
   // (ARC_ARG_CACHE=0: every argument set at every launch, as before. Not the cause of 2026-11-04's lost devices: the
   //  server lost it with the cache off too, at a GPU timeout (TDR, LiveKernelEvent 141))
@@ -3035,7 +3049,7 @@ struct ClRt {
                         big_grf ? "-ze-opt-large-register-file" : "", nullptr};
     ZProg* p = new ZProg{};
     p->bin_bytes = bin.size();
-    if (zrt::dep_stats) p->dep = dep::read_args({(const char*)bin.data(), bin.size()});
+    if (zrt::dep_stats || zrt::kit) p->dep = dep::read_args({(const char*)bin.data(), bin.size()});
     p->indirect = opts.find("-DXCACHE") != std::string::npos;
     p->opts = opts;
     if (!grf.by_name.empty()) p->src = src;  // (ARC_GRF's per-kernel list: built again at the other register file)
@@ -3323,6 +3337,35 @@ struct KernelParts {
   }
 };
 
+namespace zrt {
+// (runz --kernel-kit, zero/kernel_kit.h) the buffer holding a device address and the address's offset in it: the
+// largest that starts there, else the largest it falls inside (a sub-buffer is a pointer into its parent, so a parent
+// is a superset); null for an address outside the engine's buffers
+inline ZMem* kit_mem(uintptr_t p, size_t* off) {
+  ZMem *exact = nullptr, *inside = nullptr;
+  for (ZMem* m : D().mems) {
+    const uintptr_t a = (uintptr_t)m->ptr;
+    if (!m->ptr || p < a || p >= a + m->size) continue;
+    ZMem*& b = a == p ? exact : inside;
+    if (!b || m->size > b->size) b = m;
+  }
+  ZMem* m = exact ? exact : inside;
+  if (m) *off = (size_t)(p - (uintptr_t)m->ptr);
+  return m;
+}
+// kernel `to` given the arguments `a` (another build's, as ZKernel::kit_args kept them); its own argument cache emptied,
+// so the engine's next set of each argument is made. False when an argument was never set
+inline bool kit_set_args(cl_kernel to, const std::vector<ZKernel::KitArg>& a) {
+  to->args.clear();
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (!a[i].sz) return false;
+    const void* v = a[i].local ? nullptr : a[i].v.data();
+    if (zeKernelSetArgumentValue(to->k, (uint32_t)i, a[i].sz, v) != ZE_RESULT_SUCCESS) return false;
+    if (to->alt) zeKernelSetArgumentValue(to->alt, (uint32_t)i, a[i].sz, v);
+  }
+  return true;
+}
+}  // namespace zrt
 template <typename T> inline void set_args(cl_kernel k, cl_uint i, const T& v) { CL_CHECK(clSetKernelArg(k, i, sizeof(T), &v)); }
 template <typename T, typename... R> inline void set_args(cl_kernel k, cl_uint i, const T& v, const R&... rest) {
   set_args(k, i, v);
