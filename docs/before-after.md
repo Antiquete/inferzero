@@ -115,8 +115,10 @@ That property is what every speed change is held to:
   switch: gate / up built for K / 256 superblocks and unrolled (ocloc 26.40 bmg-g21: 20 loads ahead of the first
   dp4a, the rest spread over the 4 steps, against ~30 loads then the products, step after step), and Q4_K / Q5_K
   gate / up and down on vblock, whose Q4_K / Q5_K branch gives decode32's values and whose lanes take the same
-  blocks: the same terms in the same order. 0 scratch on bmg-g21 and dg2-g10 at 128 and 256 registers. Not
-  Inkling's NVFP4 experts (-DNV_FOLD keeps the window form: the same code). On by default on Xe-LPG (below); the
+  blocks: the same terms in the same order. 0 scratch on bmg-g21 and dg2-g10 at 128 and 256 registers. Inkling's
+  NVFP4 gate / up (the default exact form, NV16, a vector-decoder type) is unrolled too (16 -> 64 dp4a, 0 scratch
+  on bmg-g21, dg2-g10 and mtl-h); only the opt-in -DNV_FOLD keeps the window form. No NVFP4 file has checked its
+  logits, so the default leaves NVFP4 gate / up out (`=1` still forces it). On by default on Xe-LPG (below); the
   other kinds until the owners measure. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS fast (gate / up IQ4_XS, down Q4_K), 128 tokens
   after the 4,466-token prompt, `--prof-gen`, in the order 0 / 1 / 1 / 0:
 
