@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-19: released as 2026.12.19.05
 
 - **Opt-in: Qwen4 / Flash Next long prompts decode a MoE layer's experts once per segment, bit for bit:**
   `ARC_MOE_SEG=1`. A prompt longer than one chunk runs layer by layer over a segment of chunks. Until now each chunk
