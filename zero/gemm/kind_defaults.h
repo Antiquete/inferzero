@@ -376,7 +376,8 @@ struct GpuDefaults {
   bool moe_w8_inline = false;  // moe_gemm's tiles decode their own weights, as ARC_MOE_W8_INLINE=1 (every kind off)
   // (ARC_H8_DENSE's default for Inkling 2 alone, zero/xe2/engine_xe2.h h8p_env: where h8_dense is on, and Alchemist
   //  since 2026-12-18: an A770, Inkling 2 GSQ IQ3_S +10.3 % (skipzx-lab, #125; the tile checked bit for bit at the
-  //  start), KL inside 0.015 as on 2026-12-17. Qwen4's fast mode on 8 lanes stays opt-in: not measured as a default)
+  //  start), KL inside 0.015 as on 2026-12-17; the 140T since 2026-12-19: Inkling 2 pp4096 323 -> 337.7 tok/s, +4.4 %,
+  //  generation unchanged (pengsolaris, #127). Qwen4's fast mode on 8 lanes stays opt-in: not measured as a default)
   bool h8_dense_ink = false;
   // (Inkling 2's streamed experts without the deep prefetch of a prompt chunk's experts, zero/xcache.h prefetch, as
   //  ARC_XDEEP_MIN=1000000: Alchemist since 2026-12-18, an A770 on real text (82 % of the experts streamed): first
@@ -470,6 +471,8 @@ struct GpuDefaults {
   bool hc_up1_quant = false;
   // the XMX expert tile's activation rows a step ahead (gemm.cl -DTILE_AHEAD, ARC_MOE_TILE_AHEAD; set in defaults_for)
   bool moe_tile_ahead = false;
+  // a prompt chunk's hc_down on the DP4a tile at 128 registers (ARC_HC_DOWN_GRF=128 / 256; set in defaults_for)
+  bool hc_down_grf128 = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -501,7 +504,7 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
   d.moe_lean = e.moe_lean && dpas, d.h8_dense = e.h8_dense && dpas, d.moe_gemm_q8 = dpas ? e.moe_gemm_q8 : 0;
   d.moe_lean_q8 = e.moe_lean_q8 && dpas;
-  d.h8_dense_ink = (e.h8_dense || k == Kind::XeHPG) && dpas;
+  d.h8_dense_ink = (e.h8_dense || k == Kind::XeHPG || k == Kind::XeLPGPlus) && dpas;
   d.xdeep_off_ink = k == Kind::XeHPG;
   // (the encoders' XMX attention, heads of 64, pp_kit vit, 2026-12-16, ms at 4,096 / 8,192 patches in 128 and in 256
   //  registers: a B580 (#123) 1.57 / 5.64 and 2.14 / 8.21, a Pro B60 (#121) 1.87 / 6.41 and 2.38 / 9.35, a Pro B50
@@ -612,7 +615,8 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  kind until measured)
   d.hc_upmix_ahead = false;
   // (2026-12-19, bit for bit: hc_down's two passes in one launch. A B70's 4K prompt ran hc_down as 160 launches of
-  //  0.22 ms, 35 % of its bandwidth and 23 % of XMX (#122). Off on every kind until measured)
+  //  0.22 ms, 35 % of its bandwidth and 23 % of XMX (#122). Off on every kind until measured; the 140T measured it
+  //  slower: hc_down 10.0 -> 6.0 GB/s, +32 % time on its DP4a (pengsolaris, #127, 2026-12-19))
   d.hc_down2 = false;
   // (2026-12-19, bit for bit: one token's expert gate / up with its K loop unrolled, the loads ahead. A B70 ran it
   //  at 52 % of its bandwidth, 1.31 ms of a 10.8 ms token after 16K (#122). On on Xe-LPG: the laptop's 125H gate /
@@ -630,6 +634,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  B70's gate tile ran at 16.7 % of XMX in the kit, each DPAS pair waiting on rows read ~25 instructions earlier
   //  (ocloc 26.40). Off until the kit's line is measured)
   d.moe_tile_ahead = false;
+  // (2026-12-19, bit for bit: hc_down at 128 registers, twice the threads, the other products at 256. On on the 140T:
+  //  Qwen4 fast pp4096 622 / 637 -> 653.6 / 653.5 tok/s, +2.7 % (pengsolaris, #127); the other kinds until measured)
+  d.hc_down_grf128 = k == Kind::XeLPGPlus;
   return d;
 }
 

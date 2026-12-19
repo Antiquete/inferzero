@@ -205,7 +205,7 @@ ARC_HC_CNORM_SLM	a model's own path: Flash Next	yes	docs	opt-in everywhere (bit 
 ARC_HC_CNORM_VEC	a model's own path: Flash Next	yes	docs	on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit), opt-in on the other kinds: the B70 / B60 to measure hc_cnorm, then the default where it wins
 ARC_HC_DOWN_GRF	a model's own path: Flash Next	yes	kind	catalog + tuner
 ARC_HC_DOWN_WAVE	a model's own path: Flash Next	yes	kind	the default on the B-series above 1,280 threads since 2026-12-13 (bit for bit, single tokens; a B70 +1.1 %), =0 off; =1 elsewhere to try
-ARC_HC_DOWN2	a model's own path: Flash Next	yes	docs	opt-in everywhere (bit for bit, hc_down's two int8 passes in one launch; =2 its XMX form emulated, tests): the B70 / B60 to measure, then the default where it wins
+ARC_HC_DOWN2	a model's own path: Flash Next	yes	docs	opt-in everywhere (bit for bit, hc_down's two int8 passes in one launch; =2 its XMX form emulated, tests): the B70 / B60 to measure, then the default where it wins; the 140T measured it slower (hc_down +32 % time, #127): off there
 ARC_HC_F32	a model's own path: Flash Next	yes	docs	registry row
 ARC_HC_FLAT	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit): the B60 to measure (hc_down1 / hc_up1 per launch), then the default where it wins
 ARC_HC_LFUSE	a model's own path: Flash Next	yes	kind	the default since 2026-12-09 (bit for bit, single tokens: the FFN combine inside the next layer's mixer, one launch fewer a layer); =0 off; the owners' --prof-gen A B B A decide per kind

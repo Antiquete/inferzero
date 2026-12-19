@@ -84,17 +84,18 @@ int main() {
             !nod.moe_lean && !nod.h8_dense && nod.moe_gemm_q8 == 0);
   }
   {  // (2026-12-18, release .06: the lean tile's Q8_0 form off everywhere; H8_DENSE for Inkling alone also on
-     //  Alchemist; Inkling's deep expert prefetch off on Alchemist only; all with DPAS)
+     //  Alchemist, and the 140T since 2026-12-19; Inkling's deep expert prefetch off on Alchemist only; all with DPAS)
     bool q8 = false, ink = false, xd = false;
     for (int k = 0; k < (int)K::Count; ++k) {
       q8 = q8 || d((K)k, 0).moe_lean_q8;
-      if ((K)k != K::Xe2HPG && (K)k != K::XeHPG) ink = ink || d((K)k, 0).h8_dense_ink;
+      if ((K)k != K::Xe2HPG && (K)k != K::XeHPG && (K)k != K::XeLPGPlus) ink = ink || d((K)k, 0).h8_dense_ink;
       if ((K)k != K::XeHPG) xd = xd || d((K)k, 0).xdeep_off_ink;
     }
     const gemm::GpuDefaults nod = gemm::defaults_for(K::XeHPG, false, 4096, false);
-    def("the lean Q8_0 form off by default; Inkling's H8_DENSE on the B-series and Alchemist; its deep prefetch off "
-        "on Alchemist",
+    def("the lean Q8_0 form off by default; Inkling's H8_DENSE on the B-series, Alchemist and the 140T; its deep "
+        "prefetch off on Alchemist",
         !q8 && !ink && !xd && d(K::Xe2HPG, 2048).h8_dense_ink && d(K::XeHPG, 4096).h8_dense_ink &&
+            d(K::XeLPGPlus, 1024).h8_dense_ink && !gemm::defaults_for(K::XeLPGPlus, false, 1024, false).h8_dense_ink &&
             !d(K::XeHPG, 4096).h8_dense && d(K::XeHPG, 4096).xdeep_off_ink && !nod.h8_dense_ink);
   }
   {  // (switch, --compare's choice, the kind's default, an encoder it holds for, DPAS offered)
@@ -143,6 +144,9 @@ int main() {
       d(K::XeHPG, 4096).gemv_pf == 1 && gemm::defaults_for(K::XeHPG, true, 4096, true).gemv_pf == 0 &&
           d(K::Xe2HPG, 2048).gemv_pf == 1 && gemm::defaults_for(K::Xe2HPG, true, 2048, true).gemv_pf == 2 &&
           d(K::XeLPG, 896).gemv_pf == 0 && d(K::XeLPGPlus, 1024).gemv_pf == 0);
+  def("hc_down at 128 registers on the 140T alone (2026-12-19)",
+      d(K::XeLPGPlus, 1024).hc_down_grf128 && !d(K::XeLPG, 896).hc_down_grf128 && !d(K::XeHPG, 4096).hc_down_grf128 &&
+          !d(K::Xe2HPG, 2048).hc_down_grf128 && !d(K::Xe3LPG, 0).hc_down_grf128 && !d(K::XeLP, 0).hc_down_grf128);
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;
 }
