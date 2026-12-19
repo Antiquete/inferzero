@@ -8,7 +8,8 @@
   registers instead of staging it in local memory. A Pro B70's Qwen4 UD-Q4_K_XL ran its Q4_K / Q5_K gate / up at
   52 % of its bandwidth, 12 % of a token (#122). On the laptop's 125H: gate / up -4 % and down -6 % a launch,
   generation +1.0 %, so it is on by default on Meteor Lake's Xe-LPG; `=1` elsewhere to try (the owners' runs decide
-  the B-series), `=0` off. The same logits on Qwen4, Qwen3.6-35B and Inkling 2.
+  the B-series), `=0` off. The same logits on Qwen4, Qwen3.6-35B and Inkling 2 UD-IQ4_XS. Inkling's NVFP4 experts
+  would take it too but are not checked yet, so the default leaves them out; `=1` turns it on for them as well.
 
 - **Qwen4, Flash Next and the QSA 27B: long contexts' key selection twice as fast, bit for bit:** `qsa_select`
   (the sparse attention's choice of its top 2,048 keys, one work-group a layer) counts its histograms in runs

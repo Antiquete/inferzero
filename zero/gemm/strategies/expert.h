@@ -145,7 +145,10 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   //  with two sub-group barriers a step, so their loads can go ahead too. A B70's UD-Q4_K_XL: Q4_K / Q5_K gate / up
   //  at 52 % of its bandwidth, 1.31 ms of a 10.8 ms token after 16K, #122)
   static const int t1a_e = getenv("ARC_MOE_T1_AHEAD") ? atoi(getenv("ARC_MOE_T1_AHEAD")) : -1;
-  x.t1_ahead = tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : gd.moe_t1_ahead);
+  // (the kind's default not with NVFP4 gate / up experts: their NV16 loop unrolls too, and no NVFP4 file has checked
+  //  its logits yet; =1 still forces it, for the A770's run on #125)
+  const bool t1a_nv = L.ex_type[0] == GGML_NVFP4 || L.ex_type[1] == GGML_NVFP4;
+  x.t1_ahead = tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : gd.moe_t1_ahead && !t1a_nv);
   // (not NVFP4's down rows: Inkling's form (-DFV) spilled 32 bytes a thread on Meteor Lake with R 4, ocloc 26.40)
   x.dn_rl = tm == 1 && L.ex_type[2] != GGML_NVFP4 ? (rl_dn_e ? rl_dn_e : rl_dn_d) : 1;
   // (a launch over part of the token's experts, ExpertParams::gu_rows_part: the kind's plain forms. Andr010's B580
