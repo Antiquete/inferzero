@@ -943,8 +943,9 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
                          : "the XMX start check did not pass the Q8_0 tile");
     // (and Inkling's up pass only where xmx_check passed its situ form, moe_situ_xmx_ok_)
     const bool situ_dp4a = ink_up && !moe_situ_xmx_ok_;
-    // (ARC_MOE_XEMU: the W8 layouts' tiles in their XMX form, emulated, on a GPU without XMX)
-    const bool xemu = moe_xemu() && !native && !dmin && !ink_up;
+    // (ARC_MOE_XEMU: the W8 layouts' tiles in their XMX form, emulated, on a GPU without XMX; 100 / 101 only, the
+    //  only ones that reach here outside the two-pass down (dmin: 102 / 103, DP4a); Q8_0's 8 / 9 not emulated)
+    const bool xemu = moe_xemu() && (gqt == 100 || gqt == 101) && !dmin && !ink_up;
     const int gxmx = xemu ? 1 : dmin || situ_dp4a || (native && (cl_.sg8 || gqt == 9 || q8_dp4a)) ? 0 : -1;
     // (ARC_MOE_XW8: the wide 8-lane XMX tile, its own launch shape: XW_NC column groups a sub-group, XW_WGX sub-groups
     //  side by side)
@@ -1143,7 +1144,7 @@ bool moe_lean_q8_wanted() const {
 // the decoding tile's (ARC_MOE_W8_INLINE), with the DPAS emulated (gemm.cl -DTILE_EMU, gemm/tile.h.cl in front):
 // the code the B-series runs, checked on the laptop, decode + tile against the decoding tile bit for bit. =1 the
 // plain tile, =2 the lean form a (TILE_RD64), =3 a + b (TILE_RD64 TILE_FSC, the B-series' default). The W8 layouts
-// 100-102 only (signed weights; the two-pass down's 103 stays on DP4a, as everywhere). Needs ARC_NO_SG8=1 (the
+// 100 / 101 only (signed weights; the two-pass down's 102 / 103 stay on DP4a, as everywhere). Needs ARC_NO_SG8=1 (the
 // 16-lane kernels, as a B-series card builds them). Slow: a test keeps its chunks small (--chunk 256)
 int moe_xemu() const {
   static const int e = getenv("ARC_MOE_XEMU") ? std::clamp(atoi(getenv("ARC_MOE_XEMU")), 0, 3) : 0;
