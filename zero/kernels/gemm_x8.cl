@@ -87,6 +87,20 @@ inline int8 x8_mad(int8 a, int8 b, int8 c) {
 #if defined(X8_DPASW) && !defined(MOE_TILES)
 #error "X8_DPASW: the MoE tile form only"
 #endif
+// -DX8_AHEAD (2026-12-19, bench/pp_kit_moe.h only): with MOE_TILES, not X8_DPASW, the next step's 8 rows (both 32-value
+// halves) read before this step's DPAS, as gemm.cl -DTILE_AHEAD: the same values, the same results
+#if defined(X8_AHEAD) && (!defined(MOE_TILES) || defined(X8_DPASW))
+#error "X8_AHEAD: the MoE tile, not X8_DPASW"
+#endif
+#ifdef X8_AHEAD
+#define X8_AROWS(sb, jj, mm)                                                                                       \
+  _Pragma("unroll") for (int p = 0; p < 8; ++p) {                                                                  \
+    __global const uint* rp = (__global const uint*)(aq + (size_t)BCAST(tokl[(mm) / SG], p) * K + (sb) * 256 +    \
+                                                      (jj) * 64);                                                 \
+    nal[p] = intel_sub_group_block_read(rp);                                                                       \
+    nah[p] = intel_sub_group_block_read(rp + 8);                                                                   \
+  }
+#endif
 #if defined(X8_DPASW) && !defined(X8_EMU)
 #pragma OPENCL EXTENSION cl_intel_subgroup_split_matrix_multiply_accumulate : enable
 #define X8_SPLIT 1
@@ -176,6 +190,10 @@ __kernel void gemm_x8(__global const uint* restrict wq, __global const uint* res
     for (int v = 0; v < TM / 8; ++v) xacc[h][v] = (int8)(0);
 #endif
 
+#ifdef X8_AHEAD
+  uint nal[8], nah[8];  // (the next step's rows)
+  X8_AROWS(s_begin, 0, 0)
+#endif
   for (int s = s_begin; s < s_end; ++s) {
 #if defined(H8R)
     // (one scale per column, read after the loop)
@@ -272,6 +290,13 @@ __kernel void gemm_x8(__global const uint* restrict wq, __global const uint* res
 #ifdef X8_SPLIT  // (this sub-group's half of the 8 token rows)
         const int4 al = (int4)(X8_ROW(hg * 4, 0), X8_ROW(hg * 4 + 1, 0), X8_ROW(hg * 4 + 2, 0), X8_ROW(hg * 4 + 3, 0));
         const int4 ah = (int4)(X8_ROW(hg * 4, 32), X8_ROW(hg * 4 + 1, 32), X8_ROW(hg * 4 + 2, 32), X8_ROW(hg * 4 + 3, 32));
+#elif defined(X8_AHEAD)
+        const int8 al = as_int8((uint8)(nal[0], nal[1], nal[2], nal[3], nal[4], nal[5], nal[6], nal[7]));
+        const int8 ah = as_int8((uint8)(nah[0], nah[1], nah[2], nah[3], nah[4], nah[5], nah[6], nah[7]));
+        {  // (the next step: the other slot half, else the next chunk, else the next superblock's first)
+          const bool nh = mg + 8 < TM, nc = j < 3;
+          X8_AROWS(nh || nc ? s : min(s + 1, s_end - 1), nh ? j : nc ? j + 1 : 0, nh ? mg + 8 : 0)
+        }
 #else
         const int8 al = (int8)(X8_ROW(0, 0), X8_ROW(1, 0), X8_ROW(2, 0), X8_ROW(3, 0), X8_ROW(4, 0), X8_ROW(5, 0), X8_ROW(6, 0), X8_ROW(7, 0));
         const int8 ah = (int8)(X8_ROW(0, 32), X8_ROW(1, 32), X8_ROW(2, 32), X8_ROW(3, 32), X8_ROW(4, 32), X8_ROW(5, 32), X8_ROW(6, 32), X8_ROW(7, 32));

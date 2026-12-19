@@ -964,8 +964,11 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     int xnc = 0, xwg = 0;
     const bool xw8 = !ink_up && moe_xw8_shape(gqt, N, xnc, xwg, gxmx);
     const bool on_xmx = gxmx < 0 ? xmx_ : gxmx != 0;
-    const int lean = xemu ? ((gqt == 100 || gqt == 101) && moe_xemu() > 1 ? (moe_xemu() == 2 ? 1 : 3) : 0)
-                     : xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
+    const int lean0 = xemu ? ((gqt == 100 || gqt == 101) && moe_xemu() > 1 ? (moe_xemu() == 2 ? 1 : 3) : 0)
+                      : xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
+    // (+8: the activation rows a step ahead, gemm.cl -DTILE_AHEAD, on a lean form that reads a slot's 64 bytes at once
+    //  and not as 2D blocks; moe_tile_ahead)
+    const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead() ? 8 : 0);
     // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
     const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K);
     cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy)
@@ -1102,15 +1105,17 @@ cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lea
                               std::to_string(qtype) + (x16 ? xmx_defs() : "") +
                               (x16 && moe_xemu() ? " -DTILE_EMU" : "") +
                               (lean & 1 ? " -DTILE_RD64" : "") +
-                              (lean & 2 ? " -DTILE_FSC" : "") + " -DW8_INLINE -DW8_AS=__local -DQT=" +
+                              (lean & 2 ? " -DTILE_FSC" : "") + (lean & 8 ? " -DTILE_AHEAD" : "") +
+                              " -DW8_INLINE -DW8_AS=__local -DQT=" +
                               std::to_string(type) + " -DW8I_NSB=" + std::to_string(K / 256) + " -DW8I_WY=" +
                               std::to_string(wy) + (mins ? " -DW8_MINS" : "") + (xc_ ? " -DXCACHE" : "") + w8sb_defs(),
                 "gemm");
 }
 cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = false, int lean = 0) {
-  if (lean && (cl_.sg8 || !(xmx < 0 ? xmx_ : xmx != 0) || xmx_emulated() ||
-               !((qtype == 100 || qtype == 101) ? lean == 1 || lean == 3 || ((lean == 4 || lean == 6) && cl_.block2d)
-                                                : qtype == (int)GGML_Q8_0 && lean == 1)))
+  const int lf = lean & ~8;  // (the form; +8 its rows a step ahead, on forms a and a + b)
+  if (lean && (cl_.sg8 || !(xmx < 0 ? xmx_ : xmx != 0) || xmx_emulated() || ((lean & 8) && !(lf & 1)) ||
+               !((qtype == 100 || qtype == 101) ? lf == 1 || lf == 3 || ((lf == 4 || lf == 6) && cl_.block2d)
+                                                : qtype == (int)GGML_Q8_0 && lf == 1)))
     throw std::logic_error("moe_gemm_kernel: the lean tile asked for outside 16-lane XMX's layouts 100 / 101 "
                            "(a, a + b, c, c + b) and 8 (a)");
   // (Q8_16, NVFP4 exact per 16 (QTYPE 9), has no XMX tile form and no XMX check: never on XMX (engine_moe.h asks
@@ -1129,7 +1134,8 @@ cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = 
                             ((xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8 ? xmx_defs() : "") +  // (8-lane GPUs: DP4a, gemm_x8 has no tiles)
                             ((xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8 && moe_xemu() ? " -DTILE_EMU" : "") +
                             (situ ? ink_situ_defs() : std::string()) + (lean & 1 ? " -DTILE_RD64" : "") +
-                            (lean & 2 ? " -DTILE_FSC" : "") + (lean & 4 ? " -DTILE_2D" : ""),
+                            (lean & 2 ? " -DTILE_FSC" : "") + (lean & 4 ? " -DTILE_2D" : "") +
+                            (lean & 8 ? " -DTILE_AHEAD" : ""),
                 "gemm");
 }
 // ARC_MOE_LEAN (2026-12-18; bench/pp_kit_moe.h's form a + b): the 16-lane XMX expert tile with fewer
@@ -1147,6 +1153,13 @@ int moe_lean_level() const {
   return e >= 0 ? e : gemm_defaults().moe_lean ? 1 : 0;
 }
 bool moe_lean_env() const { return moe_lean_level() > 0; }
+// ARC_MOE_TILE_AHEAD (2026-12-19, opt-in; bench/pp_kit_moe.h's "a + b + ahead"): the lean XMX expert tile (forms a
+// and a + b, ARC_MOE_XEMU=2 / 3 included) reads the next step's 8 activation rows before this step's DPAS, gemm.cl
+// -DTILE_AHEAD; the same results bit for bit. =1 on, =0 off, unset the GPU kind's GpuDefaults::moe_tile_ahead
+bool moe_tile_ahead() const {
+  static const int e = getenv("ARC_MOE_TILE_AHEAD") ? atoi(getenv("ARC_MOE_TILE_AHEAD")) : -1;
+  return e >= 0 ? e != 0 : gemm_defaults().moe_tile_ahead;
+}
 // (the Q8_0 form (8) wanted: the kind's default, gemm::GpuDefaults::moe_lean_q8, or ARC_MOE_LEAN set by hand)
 bool moe_lean_q8_wanted() const {
   static const bool set = getenv("ARC_MOE_LEAN") != nullptr;

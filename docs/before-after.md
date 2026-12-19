@@ -81,6 +81,32 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, the expert tile's activation rows a step ahead (`ARC_MOE_TILE_AHEAD`, opt-in) and the work-group
+  forms' loads staged (pp_kit only)** (`zero/kernels/gemm.cl` -DTILE_AHEAD; `zero/gemm/strategies/expert.h`
+  moe_tile_ahead, the lean form's +8; `zero/kernels/gemm_x8.cl` -DX8_AHEAD, `bench/pp_kit_moe_wg.cl` /
+  `pp_kit_moe_wg8.cl` -DWG_STAGE, `bench/pp_kit_moe.h`). Before: a Pro B70's kit (the Researcher's, 8,192-token
+  chunk, 64 experts) ran the lean gate tile (a + b) at 0.608 ms, 16.7 % of XMX, against 0.398 ms for form A without
+  loads and 0.195-0.242 ms for its DPAS alone. ocloc 26.40 (bmg-g21, 256 registers): each step (a 64-value chunk,
+  8 slots) issued its 8 activation rows ~25 instructions before its DPAS pair, which waited on them, 8 times a
+  superblock; form A stored each global load into local memory right after it, waiting on every load (up to 16 a
+  chunk) before its DPAS. After:
+  - `-DTILE_AHEAD`: the next step's rows read before this step's DPAS and its scales, across the chunks and into
+    the next superblock. ocloc bmg-g21 / lnl-m at 256 registers: no DPAS waits on a row read under 40
+    instructions before it (before: 9 of 11 per-32, 8 of 8 per-16), 0 scratch; at 128 registers the compiler keeps
+    most of them near their DPAS (8 of 12). Q8_0's tile was already ahead at 256.
+  - `-DWG_STAGE` (forms A, B, A8): the next chunk's 16 words a work-item loaded into registers before this chunk's
+    DPAS, stored after them; ocloc: the 16 loads issued back to back, the DPAS not waiting on them, 0 scratch on
+    bmg-g21 at 128 and 256 (dg2-g10's A8: 0 at 256, more spill than before at 128).
+  - `-DX8_AHEAD` (gemm_x8, the A770's tile, kit only): as TILE_AHEAD; dg2-g10 0 scratch at 256, 139 / 288 lines
+    at 128 (per-32 / per-16, before 0 / 75).
+
+  Not timed: the laptop emulates the DPAS. Checks on the laptop's 125H: `pp_kit moe` with PK_EMU=1 (16 lanes) and
+  PK_EMU=1 PK_SG8=1 (8 lanes): every new form "same bits" against the DP4a tile, gate, up and down, per 32 and per
+  16; the engine with the 16-lane tile emulated (`ARC_NO_SG8=1 ARC_MOE_XEMU=3`, decode + GEMM forced with
+  `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`, chunks of 256), Qwen4-35B-A3B UD-IQ4_XS fast, `README.md` (8,036 tokens)
+  + 4: `--dump-logits` B416AB7A7578E0A6 with 0 and 1, the TILE_AHEAD kernels built (gate / up and down). Inkling 2's
+  experts do not take the emulated tile (its up pass is excluded), so the kit's situ lines are its check. The owners' kit decides; form A's engine route only if `A staged` beats `a + b ahead` by ~1.3x.
+
 - **2026-12-19, `hc_up1` quantizes a token's mixed row itself (`ARC_HC_UP1_QUANT`, the default on Xe-LPG; #122)**
   (`zero/kernels/ops_flashnext.cl` hc_up1 -DHC_UPQ, hc_q16 / hc_q0; `zero/engine_flashnext.h` hc_mix;
   `zero/gemm/kind_defaults.h` GpuDefaults::hc_up1_quant). Before: a single token's mixer was three launches,

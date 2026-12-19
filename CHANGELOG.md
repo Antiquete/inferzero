@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Opt-in: the B-series' prompt expert products read their next rows earlier, bit for bit:**
+  `ARC_MOE_TILE_AHEAD=1` makes the lean expert tile read the next step's 8 token rows before the current step's
+  matrix products, instead of just before its own. On a Pro B70 these tiles ran at 12-17 % of XMX, each pair of
+  products waiting on rows read a few instructions earlier. The same results; the speed is for the owners' kit runs
+  to tell. `pp_kit moe` gains that form (`a + b ahead`), the work-group forms with their next chunk loaded during
+  the current one (`A staged`, `B staged`; `A8 staged` on 8-lane cards) and the 8-lane tile with its rows ahead
+  (`x8 ahead`), each checked against the DP4a tile.
+
 ## 2026-12-19: released as 2026.12.19.03
 
 - **Qwen4 and Flash Next: one launch fewer per mixer in generation, bit for bit (Xe-LPG by default):**
