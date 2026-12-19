@@ -489,6 +489,11 @@
     return on;
   }
   bool stage_on_card() const { return zrt::integrated() || xstage_vram_env(); }
+  // what the automatic cache size leaves beside the cache on the GPU: the staging where it is on the card, and 0.1 GiB
+  // for kernels and the host side (expert_cache_want; a dry load's floor, expert_floor_bytes)
+  uint64_t expert_beside_bytes(const XCache& x) const {
+    return (stage_on_card() ? x.stage_bytes : 0) + (uint64_t)(0.1 * 1073741824.0);
+  }
   // the expert cache's bytes with what is allocated now (say: its lines on stderr)
   uint64_t expert_cache_want(bool say, const XCache& x) {
     const double GiB = 1073741824.0;
@@ -528,11 +533,11 @@
       //  the card's room does not: until 2026-12-15 it was taken from the cache here too, from October's iGPU-only
       //  engine. The 122B IQ2_XXS over 4 B50s: 1,224 MiB of staging a card, 4.8 GiB of expert cache in all
       //  (catduckgnaf, #131). ARC_XSTAGE_VRAM=1: counted on the card as before)
-      const uint64_t stage_dev = stage_on_card() ? x.stage_bytes : 0;
-      const uint64_t used = gpu_bytes + stage_dev + (uint64_t)(0.1 * GiB) + snapshot_bytes() * std::max(opt.slots, 1) +
-                            opt.stream_reserve + tp_sums;
+      const uint64_t beside = expert_beside_bytes(x);
+      const uint64_t used = gpu_bytes + beside + snapshot_bytes() * std::max(opt.slots, 1) + opt.stream_reserve +
+                            tp_sums;
       want = limit > used ? limit - used : 0;
-      xroom_ = stage_dev + (uint64_t)(0.1 * GiB);  // (the room left beside the cache: the server's memory line)
+      xroom_ = beside;  // (the room left beside the cache: the server's memory line)
       // (a discrete card on Windows, 2026-12-07, #125: the cache at most what the WDDM budget leaves now, after what this
       //  process keeps on the card (the model's buffers, the driver's own; the engine's count if larger: a buffer not
       //  yet written may not be resident yet), what is still to come beside the cache, and the driver's slack. Read here,
@@ -581,14 +586,27 @@
     xpools::Plan pools;
   } plan_;
  private:
-  void plan_expert_cache() {
-    XCache x;
+  // an expert cache's layout, record sizes and first pools, nothing read or allocated (the plan calculator's cache,
+  // and the floor a dry load counts, expert_floor_bytes)
+  void plan_cache_layout(XCache& x) {
     x.st.n_expert = hp.n_expert;
     x.st.float_to_q8 = hp.inkling;
     x.st.layout(f_, expert_prefixes());
     const std::vector<char> keep = expert_keep();
     x.plan(hp.n_layer + 1, hp.n_expert, xstage_records(), keep.empty() ? nullptr : &keep);
     if (tp_moe()) x.set_range((int)tpe_.first, (int)tpe_.second);
+  }
+  // the least the load's expert cache takes whatever room is left, one layer's experts in each pool (XCache::min_bytes,
+  // size_expert_cache), with what the load keeps beside it (expert_beside_bytes): at the floor the cache cannot give
+  // that room back, so it comes on top (0.02-0.10 GiB past the card in the 2026-12-20 plans without it)
+  uint64_t expert_floor_bytes() {
+    XCache x;
+    plan_cache_layout(x);
+    return x.min_bytes() + expert_beside_bytes(x);
+  }
+  void plan_expert_cache() {
+    XCache x;
+    plan_cache_layout(x);
     const uint64_t ram = xram_size(x, plan_.ram_note);
     if (ram >= (1ull << 30)) {  // (as open_experts: the tier's table only, no RAM taken: its records come as it fills)
       x.st.set_ram(ram);

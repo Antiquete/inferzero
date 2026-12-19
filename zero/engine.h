@@ -1121,10 +1121,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       //  override, there is where host ram as second tier acts": only the cache's floor, one layer's experts, so
       //  --ctx auto gives the largest context with everything on the GPUs; the load's cache then takes what is left,
       //  and the rest of the experts stream from the RAM tier. One GPU keeps the rule above)
-      if (opt.pp_size > 1)
+      // (at least the cache's floor, which the load takes whatever room is left (size_expert_cache): with less counted
+      //  here --ctx auto chose a context the load then went past the card for. Flash Next GSQ-RCO on 8 GiB with its
+      //  encoders' reserve: 4,096 tokens planned, 9.45 GiB loaded, the floor's 1.36 GiB not counted, 2026-12-20)
+      if (opt.pp_size > 1) {
         gpu_bytes += (size_t)((double)stream_bytes_ / std::max<size_t>(1, layers_.size()));
-      else
-        gpu_bytes += (size_t)std::max(0.0, std::min(0.9 * mine * (double)stream_bytes_, room));
+      } else {
+        xfloor_ = expert_floor_bytes();
+        gpu_bytes += (size_t)std::max((double)xfloor_, std::min(0.9 * mine * (double)stream_bytes_, room));
+      }
     }
     // (a dry shard: the split's sum buffers that the first pass allocates, tp_part_ f32, the f16 rows and the add
     //  buffer, about max_chunk x n_embd x 10 bytes; counted so --ctx auto leaves them room, review 2026-11-12)

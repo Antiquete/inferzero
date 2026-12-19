@@ -306,17 +306,45 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
     //  falls back to one GPU, where the refusal below then speaks)
     if (a.ctx <= 0 && so.gpus > 1) a.ctx = 4096;
     if (a.ctx <= 0) {  // (refused here, before any GPU memory is taken: a switch goes back to the model before it)
-      char b[400];
 #ifdef _WIN32
       const char* giver = "Windows gives the GPU";
 #else
       const char* giver = "the driver gives the GPU";  // (#99: the line said Windows on Linux too)
 #endif
-      snprintf(b, sizeof b, "it does not fit in the GPU memory%s: it needs %.1f GiB without any context, %.1f GiB are kept "
-                            "for the encoders and speech to text, and %s %.1f GiB now. Unloading speech "
-                            "to text (Settings, GPU memory) or a smaller model leaves it room",
-               enc ? " next to the image / audio encoders and speech to text" : "",
-               (a.weights + a.mtp + a.buffers) / 1073741824.0, enc / 1073741824.0, giver, a.dev / 1073741824.0);
+      // (the figures add up to what the smallest context needs: the model, with a streamed MoE's least expert cache
+      //  (one layer's experts in each pool, which the load takes whatever room is left), that context, the encoders'
+      //  and speech to text's reserves, the driver's margin and the snapshots; and whether --mmproj - alone covers what
+      //  is short. Flash Next GSQ-RCO on 8 GiB loaded 9.45 GiB at 4,096 tokens until 2026-12-20, the cache's floor and
+      //  the encoders' reserve on top. The reserve itself stays: the user's rule of 2026-12-03. The text up to the
+      //  first colon is what the server and the web page recognise, tools/server.cpp, webui/index.html)
+      const double G = 1073741824.0, img = (double)(enc - so.whisper_bytes), wsp = (double)so.whisper_bytes;
+      const double model_b = a.weights + a.mtp + a.buffers, need = model_b + a.context + enc + a.keep + a.snap;
+      const char* next = img > 0 && wsp > 0 ? " next to the image / audio encoders and speech to text"
+                         : img > 0          ? " next to the image / audio encoders"
+                         : wsp > 0          ? " next to speech to text"
+                                            : "";
+      char b[1000];
+      int n = 0;
+      const auto adv = [&](int w) { n = std::min<int>(n + std::max(w, 0), (int)sizeof b - 1); };
+      adv(snprintf(b, sizeof b, "it does not fit in the GPU memory%s: the model needs %.2f GiB", next, model_b / G));
+      if (a.xfloor > 0)
+        adv(snprintf(b + n, sizeof b - n,
+                     " (%.2f of it the expert cache at its least, one layer's experts with its margin)", a.xfloor / G));
+      adv(snprintf(b + n, sizeof b - n, ", the smallest context %.2f", a.context / G));
+      if (img > 0) adv(snprintf(b + n, sizeof b - n, ", the image / audio encoders %.2f", img / G));
+      if (wsp > 0) adv(snprintf(b + n, sizeof b - n, ", speech to text %.2f", wsp / G));
+      adv(snprintf(b + n, sizeof b - n, ", the driver's margin and the snapshots %.2f: %.2f GiB, and %s %.2f GiB now. ",
+                   (a.keep + a.snap) / G, need / G, giver, a.dev / G));
+      // (short: what these figures leave; --slots N's other slots are not among them, so it may come out at none)
+      if (img > 0 && need > a.dev)
+        adv(snprintf(b + n, sizeof b - n,
+                     "--mmproj - (no images or audio) frees the encoders' %.2f GiB, %s the %.2f GiB it is short. ",
+                     img / G, img >= need - a.dev ? "which covers" : "less than", (need - a.dev) / G));
+      else if (img > 0)
+        adv(snprintf(b + n, sizeof b - n, "--mmproj - (no images or audio) frees the encoders' %.2f GiB. ", img / G));
+      snprintf(b + n, sizeof b - n, "%s",
+               wsp > 0 ? "Unloading speech to text (Settings, GPU memory) or a smaller model leaves it room"
+                       : "A smaller model leaves it room");
       throw std::runtime_error(b);
     }
     eo.ctx = a.ctx;

@@ -22,6 +22,14 @@
   in host memory on a discrete card too (read over PCIe). The launchers' switch "Speed (on) or context (off)" sets
   `speed` or `context`, `auto` when left at the default. `--budget` decides the resident weights itself and takes no
   part.
+- **When the model does not fit** (`--ctx auto`): the start stops before it takes any GPU memory and says, part by
+  part, what the smallest context needs against what the GPU has: the model (for a MoE model whose experts stream
+  from the SSD, the expert cache at its least among it: one layer's experts with its margin), that context, the image
+  / audio encoders' and speech to text's reserves, the driver's margin and the snapshots. The encoders' reserve is
+  kept so images and audio always work; `--mmproj -` (no images or audio) frees it, and the line says whether that
+  alone covers what is short. `--ctx N` loads the context asked for instead, smaller than auto's least (4,096 tokens;
+  1,024 for a model that nearly fills the GPU) if need be, and warns "does not fit ... expect paging" when even that
+  is past the card. `--plan-for` gives the same line for cards of other sizes ([plan-for.md](plan-for.md)).
 - **Speech to text only**: `serverz -m none` (`zero-server start -Model none`, the launcher's More >
   **Start speech to text only**) loads Qwen3-ASR alone (~3.2 GB of GPU memory; `--whisper auto` adds Whisper) for the Transcripts tab and
   `POST /v1/audio/transcriptions`. A chat model loads later, when a chat asks for one.
