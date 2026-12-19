@@ -81,6 +81,31 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, a token's expert gate / up unrolled and Q4_K / Q5_K experts on the vector decoders
+  (`ARC_MOE_T1_AHEAD`, opt-in; #122)** (`zero/kernels/decode_moe.cl` moe_gateup_q -DMOE_NSB, MOE_VB with
+  -DMOE_VBK; `zero/gemm/strategies/expert.h` ExpertParams::t1_ahead; `zero/gemm/kind_defaults.h`
+  GpuDefaults::moe_t1_ahead). Before: one token's gate / up walked the row's superblocks in a loop whose bound was
+  a kernel argument (Qwen4: 4 steps a lane), each step's loads waiting on the step before; Q4_K / Q5_K experts
+  staged each block through local memory with two sub-group barriers a step. A Pro B70, Qwen4 UD-Q4_K_XL after a
+  16K prompt: gate / up 1.31 ms of a 10.8 ms token at 52 % of its bandwidth, down 0.71 ms at 61 %. After, with the
+  switch: gate / up built for K / 256 superblocks and unrolled (ocloc 26.40 bmg-g21: 20 loads ahead of the first
+  dp4a, the rest spread over the 4 steps, against ~30 loads then the products, step after step), and Q4_K / Q5_K
+  gate / up and down on vblock, whose Q4_K / Q5_K branch gives decode32's values and whose lanes take the same
+  blocks: the same terms in the same order. 0 scratch on bmg-g21 and dg2-g10 at 128 and 256 registers. Not
+  Inkling's NVFP4 experts (-DNV_FOLD keeps the window form: the same code). Off on every kind until the owners
+  measure. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS fast (gate / up IQ4_XS, down Q4_K), 128 tokens
+  after the 4,466-token prompt, `--prof-gen`, in the order 0 / 1 / 1 / 0:
+
+  | `ARC_MOE_T1_AHEAD` | moe_gateup a launch | moe_down a launch | generation |
+  |---|---|---|---|
+  | 0 | 155.4 us | 112.6 us | 16.78 tok/s |
+  | 1 | 149.8 us | 105.0 us | 17.18 tok/s |
+  | 1 | 151.3 us | 107.5 us | 16.98 tok/s |
+  | 0 | 158.3 us | 114.3 us | 17.04 tok/s |
+
+  gate / up -4.0 %, down -6.3 %, generation 16.91 -> 17.08 tok/s (+1.0 %). Checks: `--dump-logits` of the prompt and
+  32 tokens the same with 0 and 1: Qwen4 fast and precise, Qwen3.6-35B-A3B UD-IQ4_XS, Inkling 2 Mini UD-IQ4_XS.
+
 - **2026-12-19, the PLE table read into the file cache after a load (`ARC_PLE_WARM`; #122)**
   (`zero/engine_flashnext.h` ple_warm_start / ple_warm_join, `src/platform.h` io_background_this_thread). Before:
   Qwen4's and Flash Next's n-gram table (Qwen4: 11.5 GB, IQ4_NL) was read 16 random rows a token straight from the

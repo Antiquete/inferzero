@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Opt-in: a token's expert products read their weights earlier, bit for bit:** `ARC_MOE_T1_AHEAD=1` builds a
+  token's expert gate / up for the row's length with its loop unrolled, so the later steps' weights are read
+  before the first step's sums, and puts Q4_K / Q5_K experts on the decoders that read each block straight into
+  registers instead of staging it in local memory. A Pro B70's Qwen4 UD-Q4_K_XL ran its Q4_K / Q5_K gate / up at
+  52 % of its bandwidth, 12 % of a token (#122); the owners' runs decide the default. On the laptop's 125H: gate /
+  up -4 % and down -6 % a launch, generation +1.0 %. The same logits on Qwen4, Qwen3.6-35B and Inkling 2.
+
 ## 2026-12-19: released as 2026.12.19.02
 
 - **Opt-in for the B-series: Qwen4's prompt mixers' down projection in one launch, bit for bit:**

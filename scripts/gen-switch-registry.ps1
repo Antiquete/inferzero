@@ -271,6 +271,8 @@ $overrides["HC_DOWN2"] = "opt-in everywhere (bit for bit, hc_down's two int8 pas
   "emulated, tests): the B70 / B60 to measure, then the default where it wins"
 $overrides["GDN_ROWS"] = "opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, " +
   "then the default where it wins"
+$overrides["MOE_T1_AHEAD"] = "opt-in everywhere (bit for bit, one token's expert gate / up loop unrolled and " +
+  "Q4_K / Q5_K experts on the vector decoders): the B70 / A770 to measure, then the default where it wins"
 $overrides["GV_SGNMASK"] = "opt-in everywhere (bit for bit): the A770 / B70 / B60 to measure, then the default where it wins"
 $overrides["PLE_WARM"] = "auto (2026-12-19): the PLE table read into the page cache after load where the RAM " +
   "free less the planned growth holds it (bit for bit); =1 always, =0 never"
