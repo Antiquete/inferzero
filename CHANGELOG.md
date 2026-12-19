@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A token's expert products read their weights earlier, bit for bit (Xe-LPG by default):** `ARC_MOE_T1_AHEAD` builds a
+  token's expert gate / up for the row's length with its loop unrolled, so the later steps' weights are read
+  before the first step's sums, and puts Q4_K / Q5_K experts on the decoders that read each block straight into
+  registers instead of staging it in local memory. A Pro B70's Qwen4 UD-Q4_K_XL ran its Q4_K / Q5_K gate / up at
+  52 % of its bandwidth, 12 % of a token (#122). On the laptop's 125H: gate / up -4 % and down -6 % a launch,
+  generation +1.0 %, so it is on by default on Meteor Lake's Xe-LPG; `=1` elsewhere to try (the owners' runs decide
+  the B-series), `=0` off. The same logits on Qwen4, Qwen3.6-35B and Inkling 2.
+
 - **Qwen4, Flash Next and the QSA 27B: long contexts' key selection twice as fast, bit for bit:** `qsa_select`
   (the sparse attention's choice of its top 2,048 keys, one work-group a layer) counts its histograms in runs
   instead of every thread adding to one shared counter, and finds each pass's bin with all its threads instead of
