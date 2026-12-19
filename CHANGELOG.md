@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Opt-in for the B-series: Qwen4's prompt mixers' down projection in one launch, bit for bit:**
+  `ARC_HC_DOWN2=1` runs `hc_down` (each HC mixer's down projection of a prompt chunk, the values and then their
+  rounding residual) as one launch instead of two, reading each weight once for both. On a Pro B70 a 4K prompt ran
+  it as 160 launches at 35 % of the bandwidth and 23 % of XMX (#122); the owners' runs decide the default. Fast mode
+  only (precise mode already takes both passes in one call); the results are the same bits, checked at first use.
+
 - **Opt-in for the B-series: Qwen4's prompt mixers read the streams earlier, bit for bit:** `ARC_HC_UPMIX_AHEAD=1`
   makes `hc_upmix` (the HC mixers' up projection and mean of a prompt chunk) read each stream's rows before its
   products instead of after them, so their memory latency hides behind the XMX work. On a Pro B70 `hc_upmix` ran at

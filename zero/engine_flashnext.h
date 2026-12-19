@@ -273,22 +273,37 @@
         zlog::eprintf("HC mixers of prompt chunks: int8, two passes, per-256 scales (ARC_HC_W8=1)\n");
       }
       const int K1 = HC * E, npass = q2mm_ ? 1 : 2;  // (a two-pass model: each call takes both)
-      for (int pass = 0; pass < npass; ++pass) {
-        struct Rows {  // (the norm made the residual's rows: this pass reads them)
-          Engine& e;
-          cl_mem a, s, b;
-          ~Rows() { e.aq_ = a, e.asc_ = s, e.absum_ = b; }
-        } rows{*this, aq_, asc_, absum_};
-        if (pass && nres) {
-          aq_ = hc_gate_, asc_ = from(hc_gate_, gq), absum_ = from(hc_gate_, gs);
-        } else if (pass) {  // (the residual of hc_norm_quant's rows, quantized the same way)
-          cl_kernel k = kernel("ops", "", "hc_xn_quant_res");
-          int kk = K1, mm = Mp, tt = T, a32 = 0;
-          set_args(k, 0, hc_xn_, kk, mm, tt, aq_, asc_, absum_, a32);
-          size_t gws[2] = {(size_t)16 * K1 / 256, (size_t)Mp}, lws[2] = {16, 1};
-          run("hc_norm", k, 2, gws, lws);
+      auto down_two = [&] {  // (the tile GEMM's launches, one a pass)
+        for (int pass = 0; pass < npass; ++pass) {
+          struct Rows {  // (the norm made the residual's rows: this pass reads them)
+            Engine& e;
+            cl_mem a, s, b;
+            ~Rows() { e.aq_ = a, e.asc_ = s, e.absum_ = b; }
+          } rows{*this, aq_, asc_, absum_};
+          if (pass && nres) {
+            aq_ = hc_gate_, asc_ = from(hc_gate_, gq), absum_ = from(hc_gate_, gs);
+          } else if (pass) {  // (the residual of hc_norm_quant's rows, quantized the same way)
+            cl_kernel k = kernel("ops", "", "hc_xn_quant_res");
+            int kk = K1, mm = Mp, tt = T, a32 = 0;
+            set_args(k, 0, hc_xn_, kk, mm, tt, aq_, asc_, absum_, a32);
+            size_t gws[2] = {(size_t)16 * K1 / 256, (size_t)Mp}, lws[2] = {16, 1};
+            run("hc_norm", k, 2, gws, lws);
+          }
+          linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, false);
         }
-        linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, false);
+      };
+      // (ARC_HC_DOWN2: both passes in one launch, where the norm made the residual's rows: gemm/strategies/mixer.h)
+      const int dform = nres && npass == 2 ? hc_down2_form(down, Mp) : 0;
+      int* dstate = dform ? &hc_down2_state_[dform] : nullptr;
+      cl_kernel kd = dform && *dstate >= 0 ? hc_down2_kernel(dform) : nullptr;
+      if (dform && !kd) *dstate = -1;
+      if (kd) {
+        std::optional<zrt::LaunchReal> dreal;  // (the first use's check, for real under runz --spill-dry)
+        if (!*dstate) dreal.emplace();
+        hc_down2(kd, dform, down, Mp, aq_, asc_, hc_gate_, from(hc_gate_, gq), hc_lo_, LD);
+        if (!*dstate) hc_down2_first_use(dform, Mp, hc_lo_, LD, down_two);
+      } else {
+        down_two();
       }
       // (one pass of the up projection's int8 rows: the values, or with pass 1 their rounding residual)
       auto lo_quant = [&](int pass, cl_mem aq, cl_mem asc, cl_mem absum) {

@@ -458,6 +458,8 @@ struct GpuDefaults {
   int gemv_mt_v_grf256_from = 0;
   // hc_upmix reads each stream's rows before its products (-DHX_AHEAD, ARC_HC_UPMIX_AHEAD; set in defaults_for)
   bool hc_upmix_ahead = false;
+  // a prompt chunk's hc_down, both int8 passes in one launch (hc_x.cl hc_down2, ARC_HC_DOWN2; set in defaults_for)
+  bool hc_down2 = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -599,6 +601,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  bandwidth on a 4K prompt, 172 MB a call, most of it the streams read after the DPAS work (#122). Off on every
   //  kind until measured)
   d.hc_upmix_ahead = false;
+  // (2026-12-19, bit for bit: hc_down's two passes in one launch. A B70's 4K prompt ran hc_down as 160 launches of
+  //  0.22 ms, 35 % of its bandwidth and 23 % of XMX (#122). Off on every kind until measured)
+  d.hc_down2 = false;
   return d;
 }
 
