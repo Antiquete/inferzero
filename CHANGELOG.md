@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-19: released as 2026.12.19.04
 
 - **Opt-in: the B-series' prompt expert products read their next rows earlier, bit for bit:**
   `ARC_MOE_TILE_AHEAD=1` makes the lean expert tile read the next step's 8 token rows before the current step's
