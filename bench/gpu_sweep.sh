@@ -279,6 +279,9 @@ UNSET+=(-u ARC_GEMM_XW_TM -u ARC_GEMM_XW_NC -u ARC_BENCH_RUNS -u ARC_GEMM_XW_BIG
         -u ARC_GEMM_XW_PF -u ARC_GEMM_XW_PFD -u ARC_GEMM_XW_PFL -u ARC_ATTN_PLAN -u ARC_GEMM_PLAN -u ARC_FN_PRECISE -u ARC_GDN_CONV_EPI -u ARC_GDN_NORM_EPI -u ARC_MOE_PLAN -u ARC_LAUNCH_STATS
         -u ARC_GRF)
 [ -n "$DEVICE" ] && export ZE_AFFINITY_MASK="$DEVICE"
+# (no PLE table warm-up unless the caller sets ARC_PLE_WARM: it would share an iGPU's memory bandwidth with the
+#  timed runs, which repeat their texts anyway; a setting swept still sets it per run)
+export ARC_PLE_WARM="${ARC_PLE_WARM:-0}"
 
 # progress on stderr (the results on stdout stay clean to paste): the phase, its step of the steps planned, the time so
 # far and an estimate of the rest of the phase (its steps so far at their average time). In a terminal one line updated

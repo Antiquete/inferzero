@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
+  for Qwen4) is read 16 random rows a token straight from the file, so new text read cold rows from the SSD at every
+  step (a Pro B70's --mtp run: 1,566 ms of rows against 16 ms with the same text repeated). After the load, a
+  background thread now reads the whole table once, in order, into the system's file cache, when the RAM free after
+  the load, less what the RAM tier and the prompt checkpoints may still take, holds it with 4 GB to spare; else one
+  line says why not. The cost: one read of the table per load (about 5 s on the laptop) and standby memory the system
+  takes back when it needs it, nothing reserved. On iGPUs it usually skips, since their weights take the same RAM;
+  `ARC_PLE_WARM=1` warms it anyway, `=0` never. The benchmark scripts (`bench/website_bench`, `bench/gpu_sweep`) run
+  with `=0` unless you set it. On the laptop the pass read the table in 16 s beside a GPU run, with no measurable
+  change in speed (its RAM cannot keep the table); a discrete card's numbers to follow.
+
 - **Faster drafted generation on the B-series (Arc B580 / B60 / B70) and Core Ultra 1st-gen iGPUs, the same text:**
   with `--mtp`, the drafts now
   read only the output head's 65,536 most common tokens by default instead of all 248,320 (the verification still

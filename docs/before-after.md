@@ -81,6 +81,34 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, the PLE table read into the file cache after a load (`ARC_PLE_WARM`; #122)**
+  (`zero/engine_flashnext.h` ple_warm_start / ple_warm_join, `src/platform.h` io_background_this_thread). Before:
+  Qwen4's and Flash Next's n-gram table (Qwen4: 11.5 GB, IQ4_NL) was read 16 random rows a token straight from the
+  file, so new text read cold rows from the SSD at every step; a Pro B70's `--mtp` run spent 1,566 ms on them against
+  16 ms with the same text repeated. After: a thread at background I/O priority reads the table once, in order, in
+  64 MB ranges, when the load is done. By default only where the RAM free after the load, less the RAM tier's part
+  not filled yet and the prompt checkpoints' cap, holds the table and 4 GiB more; `=1` always, `=0` never. The
+  logits do not change (the same rows, read earlier). The cost: one read of the table a load, standby memory the
+  system takes back, nothing committed; the engine's close stops it within one range (a line says how far it got).
+  The laptop's Core Ultra 5 125H (34 GB), Qwen4-35B-A3B UD-IQ4_XS fast, `--mtp`, 256 tokens, texts not run before:
+
+  | run | `ARC_PLE_WARM` | PLE rows (host) | generation |
+  |---|---|---|---|
+  | text 1, cold | 0 | 303 ms | 23.57 tok/s |
+  | text 2, cold | 0 | 310 ms | 25.44 tok/s |
+  | text 5, 512 tokens | 1 | 499 ms | 31.18 tok/s |
+  | text 3 | 1 | 235 ms | 23.25 tok/s |
+  | text 4 | 1 | 196 ms | 23.99 tok/s |
+  | text 1 again | 0 | 217 ms | 23.53 tok/s |
+
+  The laptop does not show the gain: its PLE rows cost ~300 ms of a ~10 s run cold (~3 %), and the table does not
+  stay cached there. Beside a GPU run of 1,500 tokens the pass read 11.5 GB in 16.1 s, but with the iGPU's weights
+  and the expert cache in the same RAM the system dropped most of it again: free RAM stayed at 20.5 GB, the standby
+  list grew 0.7 GB, and a probe of 2,000 random rows afterwards read 118 us a row (310 us cold before, 0.13 us
+  cached). The 512-token run ended before the pass finished (the pass was stopped, without the line it has now).
+  Auto skips on the laptop: "8.1 GiB of RAM free after the load less 0.0 planned, 14.7 needed". The B70 owner's
+  machine (discrete card, the weights in VRAM) is where it is meant to help; measurements to follow there.
+
 - **2026-12-19, the MTP drafts from 65,536 rows of the output head by default on the B-series and Xe-LPG**
   (`gemm::GpuDefaults::mtp_vocab`, `zero/engine_drafters.h` mtp_vocab_env; `ARC_MTP_VOCAB` still wins, 0 the full
   head). Measured by a Pro B70's owner (#122, release .07, Windows): Qwen4-35B-A3B UD-Q4_K_XL fast, `--mtp --n 256`,

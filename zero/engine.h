@@ -43,7 +43,9 @@
 #ifndef _WIN32
 extern char** environ;  // (the ARC_* switches in the warm-up marker: Engine::warm_key_extra)
 #endif
+#include <atomic>
 #include <mutex>
+#include <thread>
 
 // (GpuWeight::type of the HC mixers' -DHC_Q8S rows, not a GGUF type: 16 f32 scales + 256 int8 a superblock, 320
 //  bytes; only hc_down1 / hc_up1 / hc_gemm_f32 read them, hc_rows.h q8s_rows)
@@ -692,10 +694,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     plan_fwd_ = true;  // (ARC_GEMM_PLAN=1: the launches from here on are passes', the ones before the load's)
     if (!opt.dry) plan_ckpt_cap();  // (the prompt checkpoints' RAM, once the load's own is taken: engine_slots.h)
+    if (!opt.dry) ple_warm_start();  // (the PLE table into the page cache, after the load's reads and uploads)
   }
 
   // Frees everything on the GPU (the server switches models in one process).
   ~Engine() {
+    ple_warm_join();  // (ARC_PLE_WARM's thread reads the model's mapping: stopped within one 64 MB range)
     if (ple_ahead_.valid()) ple_ahead_.wait();  // (it reads the model's mapping)
     plan_summary();  // (ARC_GEMM_PLAN=1: the model's routes and fused forms, zero/gemm_plan.h)
     release_all();

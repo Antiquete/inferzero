@@ -248,6 +248,10 @@ function Invoke-Runz([string]$m, [string]$sset, [string[]]$a) {
     #  hashed differently; with ARC_XCPU=0 all 7 the same. 2026-12-10)
     if ($a -contains "--dump-logits" -and $sset -notmatch '(^| )ARC_XCPU=') { Set-Item Env:ARC_XCPU "0" }
     if (-not $userWait -and $WaitS -gt 0) { $env:ARC_GPU_WAIT_S = Wait-Limit $a }  # (the warm-up's 512 tokens fit too)
+    # (ARC_PLE_WARM=0 unless the caller or the setting swept sets it: the PLE table's warm-up after a load would share
+    #  an iGPU's memory bandwidth with the timed run)
+    $ple = -not $env:ARC_PLE_WARM
+    if ($ple) { $env:ARC_PLE_WARM = "0" }
     $key = "$m|$sset|$($draft -join ' ')"
     if (-not $script:warmed.ContainsKey($key)) {
       $script:warmed[$key] = $true
@@ -265,6 +269,7 @@ function Invoke-Runz([string]$m, [string]$sset, [string[]]$a) {
     $ErrorActionPreference = $eap
     Pop-Location
     foreach ($v in $vars) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+    if ($ple) { Remove-Item Env:ARC_PLE_WARM -ErrorAction SilentlyContinue }
   }
 }
 function Best-PP($o) {
