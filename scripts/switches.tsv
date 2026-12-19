@@ -101,6 +101,7 @@ ARC_GDN_FUSE2	DeltaNet	yes	kind,test	catalog + tuner
 ARC_GDN_L1PF	DeltaNet	yes	sweep,kind	catalog + tuner
 ARC_GDN_NORM_EPI	DeltaNet	yes	sweep,kind,test	opt-in everywhere: flat on Xe-LPG (2026-12-07); the B-series to measure (bit for bit)
 ARC_GDN_PF	DeltaNet	yes	sweep,kind	catalog + tuner
+ARC_GDN_ROWS	DeltaNet	yes	docs	opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, then the default where it wins
 ARC_GDN_SPEC_FUSE	DeltaNet	yes	kind	opt-in everywhere (bit for bit): measured on A770, other kinds to measure before default
 ARC_GDN_XEMU	tests	no	kind,test	stays hidden: test / log / profile
 ARC_GEMM_2D	the prompt GEMMs	yes	sweep,kind	catalog + tuner
@@ -310,6 +311,7 @@ ARC_MOE_W8_INLINE	the experts	yes	docs	opt-in everywhere (bit for bit, kit C; th
 ARC_MOE_W8I_WY	the experts	yes	docs	stays hidden: test / log / profile
 ARC_MOE_WY	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_X8	the experts	yes	sweep,kind	catalog + tuner
+ARC_MOE_XEMU	tests	no	docs	stays hidden: test / log / profile
 ARC_MOE_XW8	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_XW8_TEST	tests	no	kind	stays hidden: test / log / profile
 ARC_MTP_AUTO	drafting	no	docs	stays: the server's drafting guard, on by default since 2026-12-10 (a slot drafts only while drafting is faster than plain decoding, measured per slot); =0 drafts at every step, as before

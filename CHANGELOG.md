@@ -8,6 +8,17 @@
   43 % of its bandwidth on a 4K prompt, 172 MB a call, most of it those rows (#122); the owners' runs decide the
   default. The results are the same bits, checked at the form's first use.
 
+- **Opt-in for the B-series: the prompt's DeltaNet state at 4 rows a sub-group, bit for bit:** `ARC_GDN_ROWS=4`
+  runs `gdn_state` (the DeltaNet with its products made ahead, the B-series' default) with 4 state rows a sub-group
+  instead of 8: two work-groups a head, twice the sub-groups (Qwen4: 1,024 instead of 512), each row's sums as
+  before, so the logits stay the same bit for bit. On a Pro B70 `gdn_state` ran at a quarter of its bandwidth on a
+  4K prompt (#122); the owners' runs decide the default.
+
+- **Tests: the B-series' MoE expert tiles checked on GPUs without XMX:** `ARC_MOE_XEMU=1` (with `ARC_NO_SG8=1`)
+  runs the expert GEMM's 16-lane XMX tiles, today's and the decoding tile (`ARC_MOE_W8_INLINE`), with the DPAS
+  emulated, so a change to the code a B-series card runs can be checked bit for bit on an iGPU; `=2` the lean form a,
+  `=3` forms a + b (the B-series' default). Slow, for tests only; nothing changes without it.
+
 ## 2026-12-19: released as 2026.12.19.01
 
 - **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
