@@ -87,6 +87,9 @@ struct Hparams {
   int ssm_d_state = 0, ssm_nk = 0, ssm_nv = 0, ssm_d_inner = 0, conv_k = 0, full_attn_interval = 4;
   float eps = 1e-6f, rope_base = 1e7f;
   int rope_sect[4] = {0, 0, 0, 0};  // M-RoPE sections (Qwen3.5 / 3.6 / 3.8 with vision: 11, 11, 10, 0)
+  // (the shared attention's model description, read by the attention plan, zero/gemm/attn_plan.h: RoPE on consecutive
+  //  pairs, LLAMA_ROPE_TYPE_NORM, not NEOX's halves; some layers without RoPE, Layer::nope. Muse Glimmer has both)
+  bool rope_norm = false, nope_layers = false;
   // Gemma 4 (head_dim above = the largest head size, for buffer sizing)
   int n_swa = 0, hd_swa = 0, hd_full = 0;
   int n_ple = 0, n_layer_kv = 0;  // per-layer embedding size (E2B/E4B), layers that own a KV cache

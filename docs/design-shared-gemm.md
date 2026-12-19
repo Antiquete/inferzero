@@ -295,6 +295,17 @@ It is an ops part in front of `ops_attn.cl` (`KernelParts::kOps`) and is put in 
 - `zero/gemm/strategies/attn.h` builds the plan once an engine; `layer_attn`, `qsa_attention`, `qsa_float_attention`, `attn_decode_rows` and the XMX forms' set-up read it. `ARC_GEMM_PLAN=1` prints a `gemm-layer plan: attention` line per route taken.
 - `ARC_ATTN_PLAN="route,key=value,..."` sets it by hand (the sweep tool's knob); `ARC_QWEN_PS`, `ARC_ATTN_FX_WG` and `ARC_ATTN_FA_GQ` are its aliases for a release.
 - Gemma 4's attention (`engine_gemma.h`) and Inkling's (`ink_attn`) do not read it yet: their families come onto the layer later.
+- **The prep (2026-12-19, for Muse Glimmer).** The plan also names the form of `attn_prep`, the kernel that prepares
+  q / K / V (`gemm::AttnPrep`):
+  - `Fixed`, as Qwen3.5 has it: 256-dim heads with NEOX RoPE on their first 64 dims, and every route;
+  - `Sized`, built for the model's heads: `-DPREP_HD` (any head size, a multiple of 64), `-DROPE_NORM` (consecutive
+    pairs), n_rot 0 in a layer without RoPE (`Layer::nope`), and `-DPREP_RING` (K / V at slot pos % cap, for a layer
+    with a window). Its routes are `attn_q8` and the decode kernels, built for the head size; `attn_ps` (256 dims
+    only) and the XMX forms stay off there until they are checked at other sizes.
+  The model describes its heads (`Hparams::rope_norm`, `nope_layers`), and the plan picks the form. `attn_gate_quant`
+  reads the gate at the head size (`-DGATE_HD`). Gemma 4, Inkling 2 and Qwen3 dense keep their own preps for now and
+  can move onto this one in their own turns.
+  `tests/test_attn_plan.cpp` checks the rule on every kind, and `tests/test_fa.cpp` checks the kernels' new forms.
 
 **DeltaNet in detail** (zero/engine_qwen.h `layer_gdn`). It has three parts that can go further.
 

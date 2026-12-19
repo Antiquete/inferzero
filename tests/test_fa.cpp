@@ -2,7 +2,9 @@
 // computation in double on random data: attn_fa_g (one row per sub-group, -DFA_ROWS, -DFA_SPLIT + attn_fa_gc) and
 // attn_fa_gh (KB 1 and 2), heads of 128 and 256, global (causal) and sliding with a ring cache smaller than the
 // positions. The forms that are meant to be bit-identical (attn_fa_g, FA_ROWS, attn_fa_gh) are compared byte for
-// byte too. usage: test_fa [kernel_file]
+// byte too. Then attn_prep sized to the heads (the attention plan's AttnPrep::Sized: -DPREP_HD, -DROPE_NORM, a layer
+// without RoPE, -DPREP_RING; its float and int8 rows) and attn_gate_quant at 128-dim heads.
+// usage: test_fa [kernel_file]
 #include "../src/clrt.h"
 #include "../src/quants.h"
 #include <algorithm>
@@ -216,6 +218,185 @@ int main(int argc, char** argv) {
     const double eq = rel_err(gq, rq), ek = rel_err(gk, rk), ev = rel_err(gv, rv);
     const bool ok = eq < 1e-5 && ek < 1e-5 && ev == 0.0;
     printf("HD 128 attn_prep_g %-8s q rel err %.2e, k %.2e, v %.2e %s\n", rope ? "RoPE" : "no RoPE", eq, ek, ev, ok ? "OK" : "FAIL");
+    fails += !ok;
+  }
+  // attn_prep sized to the heads (the attention plan's AttnPrep::Sized, 2026-12-19, Muse Glimmer): -DPREP_HD (128 and
+  // 256) with -DROPE_NORM (consecutive pairs, base 10000 over every dim; n_rot 0: a layer without RoPE), rows of q |
+  // gate per head then k and v; q / k RMS-normed with weights, q scaled by 1 / sqrt(head), the rotary position the
+  // cache's plus rope_shift. Its float rows (f32_attn: q f32, K / V f16) and its int8 ones (q; K / V in the 16-key
+  // blocks), at the position or with -DPREP_RING at slot pos % ctx (positions past a ring of 64); one or two scales a
+  // row (SB); the blocks of slots not written stay zero
+  for (int HD : {128, 256}) {
+    for (int ring = 0; ring < 2; ++ring) {
+      for (int sb : {2, 1}) {
+        const int Mr = 4, pos0 = 100, rs = 3, cap = ring ? 64 : 128, ldq = (2 * nh + 2 * nkv) * HD;
+        const size_t kvoff = (size_t)nh * 2 * HD;
+        cl_program pr = cl.build(src, "-cl-std=CL3.0 -cl-mad-enable -DSB=" + std::to_string(sb) + " -DPREP_HD=" +
+                                          std::to_string(HD) + " -DROPE_NORM" + (ring ? " -DPREP_RING" : ""));
+        for (int rope : {1, 0}) {
+          const float eps = 1e-6f, ts = std::pow(10000.0f, -2.0f / HD), qs = 1.0f / std::sqrt((float)HD);
+          std::vector<float> qkv((size_t)Mr * ldq), qn(HD), kn(HD);
+          for (auto& x : qkv) x = nd(rng);
+          for (auto& x : qn) x = 1.0f + 0.3f * nd(rng);
+          for (auto& x : kn) x = 1.0f + 0.3f * nd(rng);
+          auto in = [&](const std::vector<float>& v) { return cl.buffer(CL_MEM_READ_ONLY, v.size() * 4, v.data()); };
+          auto rw = [&](size_t n, const void* init = nullptr) { return cl.buffer(CL_MEM_READ_WRITE, n, init); };
+          cl_mem bqkv = in(qkv), bqn = in(qn), bkn = in(kn);
+          cl_mem bqf = rw((size_t)Mr * nh * HD * 4);
+          cl_mem bkc = rw((size_t)nkv * cap * HD * 2), bvc = rw((size_t)nkv * cap * HD * 2);
+          // (the int8 copies, zeroed: the blocks of slots not written must stay zero)
+          std::vector<uint8_t> z8((size_t)nkv * cap * HD, 0);
+          std::vector<float> zs((size_t)nkv * cap * sb, 0.0f);
+          cl_mem bqi = rw((size_t)Mr * nh * HD), bqsc = rw((size_t)Mr * nh * sb * 4);
+          cl_mem bkq = rw(z8.size(), z8.data()), bvq = rw(z8.size(), z8.data());
+          cl_mem bksc = rw(zs.size() * 4, zs.data()), bvsc = rw(zs.size() * 4, zs.data());
+          cl_kernel k = cl.kernel(pr, "attn_prep");
+          struct alignas(16) Int4 { int x, y, z, w; } sect = {0, 0, 0, 0};
+          for (int f32 : {1, 0}) {  // (the float rows, then the int8 ones)
+            int ld = ldq, nn = nh, nk = nkv, MM = Mr, pp = pos0, nr = rope ? HD : 0, cp = cap, fa = f32, rsh = rs;
+            int ur = 0;
+            float ep = eps, tsc = ts, q_s = qs;
+            set_args(k, 0, bqkv, ld, nn, nk, bqn, bkn, MM, pp, ep, tsc, nr, q_s, bqf, bkc, bvc, cp, bqi, bqsc, bkq,
+                     bksc, bvq, bvsc, fa, rsh, bqsc, ur, sect);
+            size_t gws[2] = {(size_t)(nh + nkv) * 16, (size_t)Mr}, lws[2] = {16, 1};
+            CL_CHECK(clEnqueueNDRangeKernel(cl.queue, k, 2, nullptr, gws, lws, 0, nullptr, nullptr));
+          }
+          std::vector<float> qf((size_t)Mr * nh * HD), qsc((size_t)Mr * nh * sb), ksc(zs.size()), vsc(zs.size());
+          std::vector<uint16_t> kcg((size_t)nkv * cap * HD), vcg((size_t)nkv * cap * HD);
+          std::vector<int8_t> qi((size_t)Mr * nh * HD);
+          std::vector<uint8_t> kq(z8.size()), vq(z8.size());
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bqf, CL_TRUE, 0, qf.size() * 4, qf.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bkc, CL_TRUE, 0, kcg.size() * 2, kcg.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bvc, CL_TRUE, 0, vcg.size() * 2, vcg.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bqi, CL_TRUE, 0, qi.size(), qi.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bqsc, CL_TRUE, 0, qsc.size() * 4, qsc.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bkq, CL_TRUE, 0, kq.size(), kq.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bvq, CL_TRUE, 0, vq.size(), vq.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bksc, CL_TRUE, 0, ksc.size() * 4, ksc.data(), 0, nullptr, nullptr));
+          CL_CHECK(clEnqueueReadBuffer(cl.queue, bvsc, CL_TRUE, 0, vsc.size() * 4, vsc.data(), 0, nullptr, nullptr));
+          // CPU: the same steps in double (NORM: pair i is dims 2i and 2i + 1)
+          auto head = [&](const float* x, const float* w, int pos, double scale, std::vector<double>& out) {
+            double ss = 0;
+            for (int d = 0; d < HD; ++d) ss += (double)x[d] * x[d];
+            const double r = 1.0 / std::sqrt(ss / HD + eps);
+            std::vector<double> y(HD);
+            for (int d = 0; d < HD; ++d) y[d] = x[d] * r * w[d];
+            out = y;
+            if (rope)
+              for (int i = 0; i < HD / 2; ++i) {
+                const double th = (pos + rs) * std::pow(10000.0, -2.0 * i / HD), c = std::cos(th), s = std::sin(th);
+                out[2 * i] = y[2 * i] * c - y[2 * i + 1] * s;
+                out[2 * i + 1] = y[2 * i + 1] * c + y[2 * i] * s;
+              }
+            for (double& v : out) v *= scale;
+          };
+          // (an int8 row against its double values: within half a step of its scale block, and that scale the block's
+          //  largest |value| / 127)
+          int i8_bad = 0;
+          auto i8_row = [&](const std::vector<double>& ref, auto byte, auto scale) {
+            for (int b = 0; b < sb; ++b) {
+              const int n = HD / sb;
+              double amax = 0;
+              for (int d = b * n; d < (b + 1) * n; ++d) amax = std::max(amax, std::fabs(ref[d]));
+              const double sc = scale(b);
+              if (std::fabs(sc - amax / 127.0) > 1e-5 * amax) ++i8_bad;
+              for (int d = b * n; d < (b + 1) * n; ++d)
+                if (std::fabs(byte(d) * sc - ref[d]) > 0.5 * sc + 1e-5 * amax) ++i8_bad;
+            }
+          };
+          std::vector<float> gq, gk, gv;
+          std::vector<double> rq, rk, rv;
+          std::vector<bool> written((size_t)nkv * cap, false);
+          for (int m = 0; m < Mr; ++m) {
+            const int pos = pos0 + m;
+            for (int h = 0; h < nh; ++h) {
+              std::vector<double> o;
+              head(&qkv[(size_t)m * ldq + (size_t)h * 2 * HD], qn.data(), pos, qs, o);
+              rq.insert(rq.end(), o.begin(), o.end());
+              gq.insert(gq.end(), qf.begin() + ((size_t)m * nh + h) * HD, qf.begin() + ((size_t)m * nh + h + 1) * HD);
+              const size_t r = (size_t)m * nh + h;
+              i8_row(o, [&](int d) { return (double)qi[r * HD + d]; }, [&](int b) { return (double)qsc[r * sb + b]; });
+            }
+            const int slot = ring ? pos % cap : pos, kk = slot % 16;
+            for (int g = 0; g < nkv; ++g) {
+              std::vector<double> o;
+              head(&qkv[(size_t)m * ldq + kvoff + (size_t)g * HD], kn.data(), pos, 1.0, o);
+              rk.insert(rk.end(), o.begin(), o.end());
+              const size_t at = ((size_t)g * cap + slot) * HD, blk = (size_t)g * (cap / 16) + slot / 16;
+              written[(size_t)g * cap + slot] = true;
+              std::vector<double> vr(HD);
+              for (int d = 0; d < HD; ++d) {
+                const float v = qkv[(size_t)m * ldq + kvoff + (size_t)(nkv + g) * HD + d];
+                vr[d] = v;
+                rv.push_back(fp16_to_f32(f32_to_fp16(v)));
+                gv.push_back(fp16_to_f32(vcg[at + d]));
+                gk.push_back(fp16_to_f32(kcg[at + d]));
+              }
+              // (K: [block][HD / 4 words][16 keys], word w holding dims 4w .. 4w + 3; V: [block][HD dims][16 keys])
+              i8_row(o, [&](int d) { return (double)(int8_t)kq[((blk * (HD / 4) + d / 4) * 16 + kk) * 4 + d % 4]; },
+                     [&](int b) { return (double)ksc[(blk * sb + b) * 16 + kk]; });
+              i8_row(vr, [&](int d) { return (double)(int8_t)vq[(blk * HD + d) * 16 + kk]; },
+                     [&](int b) { return (double)vsc[(blk * sb + b) * 16 + kk]; });
+            }
+          }
+          int stray = 0;  // (bytes of slots not written)
+          for (int g = 0; g < nkv; ++g)
+            for (int sl = 0; sl < cap; ++sl) {
+              if (written[(size_t)g * cap + sl]) continue;
+              const size_t blk = (size_t)g * (cap / 16) + sl / 16;
+              for (int w = 0; w < HD / 4; ++w)
+                for (int c = 0; c < 4; ++c) stray += kq[((blk * (HD / 4) + w) * 16 + sl % 16) * 4 + c] != 0;
+              for (int d = 0; d < HD; ++d) stray += vq[(blk * HD + d) * 16 + sl % 16] != 0;
+            }
+          // (K's float rows are f16: within its rounding)
+          const double eq = rel_err(gq, rq), ek = rel_err(gk, rk), ev = rel_err(gv, rv);
+          const bool ok = eq < 1e-5 && ek < 1e-3 && ev == 0.0 && i8_bad == 0 && stray == 0;
+          printf("attn_prep PREP_HD %d NORM %-5s SB %d %-8s q rel err %.2e, k %.2e, v %.2e, int8 %d off, %d stray %s\n",
+                 HD, ring ? "ring" : "flat", sb, rope ? "RoPE" : "no RoPE", eq, ek, ev, i8_bad, stray,
+                 ok ? "OK" : "FAIL");
+          fails += !ok;
+        }
+      }
+    }
+  }
+  // attn_gate_quant -DGATE_HD=128 (the sized prep's heads): head h's gate at h * 256 + 128 in its q | gate row.
+  // Against the 256-dim build on the same values with each gate moved to where that build reads it: the int8 rows,
+  // their scales and sums byte for byte (rows past M_valid zero in both)
+  for (int act32 = 0; act32 < 2; ++act32) {
+    const int K = nh * 128, M = 6, Mv = 5, ld128 = nh * 2 * 128 + 2 * nkv * 128, ld256 = (K / 256) * 512;
+    std::vector<float> att((size_t)M * K), q128((size_t)M * ld128), q256((size_t)M * ld256);
+    for (auto& x : att) x = nd(rng);
+    for (auto& x : q128) x = nd(rng);
+    for (int m = 0; m < M; ++m)
+      for (int e = 0; e < K; ++e)
+        q256[(size_t)m * ld256 + (e / 256) * 512 + 256 + e % 256] =
+            q128[(size_t)m * ld128 + (e / 128) * 256 + 128 + e % 128];
+    cl_mem batt = cl.buffer(CL_MEM_READ_ONLY, att.size() * 4, att.data());
+    std::vector<uint8_t> out[2][3];
+    for (int v = 0; v < 2; ++v) {
+      const std::vector<float>& qq = v ? q256 : q128;
+      cl_program pr = cl.build(src, std::string("-cl-std=CL3.0 -cl-mad-enable") + (v ? "" : " -DGATE_HD=128"));
+      cl_kernel k = cl.kernel(pr, "attn_gate_quant");
+      std::vector<uint8_t> z((size_t)M * K * 4, 0);
+      cl_mem bq = cl.buffer(CL_MEM_READ_ONLY, qq.size() * 4, qq.data());
+      cl_mem baq = cl.buffer(CL_MEM_READ_WRITE, z.size(), z.data());
+      cl_mem basc = cl.buffer(CL_MEM_READ_WRITE, z.size(), z.data());
+      cl_mem babs = cl.buffer(CL_MEM_READ_WRITE, z.size(), z.data());
+      int ld = v ? ld256 : ld128, KK = K, MM = M, MV = Mv, a32 = act32;
+      set_args(k, 0, batt, bq, ld, KK, MM, MV, baq, basc, babs, a32);
+      size_t gws[2] = {256, (size_t)M}, lws[2] = {256, 1};
+      CL_CHECK(clEnqueueNDRangeKernel(cl.queue, k, 2, nullptr, gws, lws, 0, nullptr, nullptr));
+      cl_mem bs[3] = {baq, basc, babs};
+      for (int b = 0; b < 3; ++b) {
+        out[v][b].resize(z.size());
+        CL_CHECK(clEnqueueReadBuffer(cl.queue, bs[b], CL_TRUE, 0, z.size(), out[v][b].data(), 0, nullptr, nullptr));
+      }
+    }
+    size_t nz = 0;
+    for (uint8_t c : out[0][0]) nz += c != 0;
+    const bool ok =
+        out[0][0] == out[1][0] && out[0][1] == out[1][1] && out[0][2] == out[1][2] && nz > (size_t)Mv * K / 2;
+    printf("attn_gate_quant GATE_HD 128 act32 %d: %s\n", act32, ok ? "byte for byte the 256-dim build's, OK" : "FAIL");
     fails += !ok;
   }
   printf(fails ? "test_fa: %d FAILED\n" : "test_fa: all passed\n", fails);

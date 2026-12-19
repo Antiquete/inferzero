@@ -758,6 +758,9 @@
   }
   void layer_attn(Layer& L, int T, int Mp) {
     if (hp.qwen3) return layer_qwen3_attn(L, T, Mp);
+    // (the attention plan's sized prep, AttnPrep::Sized: attn_prep built at the model's head size, zero/engine_load.h;
+    //  a layer without RoPE gets n_rot 0, Layer::nope)
+    const bool sized = attn_plan().prep == gemm::AttnPrep::Sized;
     const int E = hp.n_embd, nh = hp.n_head, nkv = hp.n_head_kv, hd = hp.head_dim;
     const int ldq = nh * hd * 2 + 2 * nkv * hd;
     const int a_in = act32_for(false);
@@ -778,7 +781,8 @@
       for (const BatchSeq& q : batch_) {
         point_to(q.slot);
         float eps = hp.eps, theta_scale = std::pow(hp.rope_base, -2.0f / hp.n_rot), kq_scale = 1.0f / std::sqrt((float)hd);
-        int p0 = q.pos, nr = hp.n_rot, cx = ctx, f32a = hp.hc && !opt.attn_int8 ? 1 : 0, rs = q.rs, ur = 0, Tq = q.n;
+        int p0 = q.pos, nr = L.nope ? 0 : hp.n_rot, cx = ctx, f32a = hp.hc && !opt.attn_int8 ? 1 : 0, rs = q.rs, ur = 0,
+            Tq = q.n;
         struct alignas(16) Int4 { int x, y, z, w; } sect = {hp.rope_sect[0], hp.rope_sect[1], hp.rope_sect[2], hp.rope_sect[3]};
         qi_ = from(qi0, (size_t)q.row * nh * hd);
         qsc_ = from(qsc0, (size_t)q.row * nh * 4);
@@ -798,7 +802,7 @@
       o_ = o0;
     } else {
       float eps = hp.eps, theta_scale = std::pow(hp.rope_base, -2.0f / hp.n_rot), kq_scale = 1.0f / std::sqrt((float)hd);
-      int p0 = pos, nr = hp.n_rot, cx = ctx, f32a = opt.attn_int8 ? 0 : 1, rs = rope_shift, ur = use_rpos_;
+      int p0 = pos, nr = L.nope ? 0 : hp.n_rot, cx = ctx, f32a = opt.attn_int8 ? 0 : 1, rs = rope_shift, ur = use_rpos_;
       struct alignas(16) Int4 { int x, y, z, w; } sect = {hp.rope_sect[0], hp.rope_sect[1], hp.rope_sect[2], hp.rope_sect[3]};
       const bool tab = k_attn_prep_t_ && !ur;  // (ARC_ROPE_TAB: the angles' table in rpos's place)
       cl_kernel kp = tab ? k_attn_prep_t_ : k_attn_prep_;
@@ -872,7 +876,8 @@
       run("attention", k_attn_, 3, gws, lws);
     }
     const int a_out = act32_for(true);
-    if (!hp.hc && h8_out_ok(L.wo, nh * hd, Mp, T)) {  // (ARC_H8_OUT: the gate rotates its rows for wo, engine_h8.h)
+    // (ARC_H8_OUT: the gate rotates its rows for wo, engine_h8.h; 256-dim heads, not the sized prep's)
+    if (!hp.hc && !sized && h8_out_ok(L.wo, nh * hd, Mp, T)) {
       H8Share sh(this);
       int K = nh * hd;
       cl_kernel k = h8_out_kernel("attn_gate_h8r", K, Mp, L.wo.role, v4r_opt());  // (ARC_KV_V4R: V's rotation undone)

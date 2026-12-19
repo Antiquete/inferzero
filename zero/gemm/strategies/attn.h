@@ -26,6 +26,7 @@ const gemm::AttnPlan& attn_plan() const {
     in.xmx16 = (cl_.xmx && !cl_.sg8) || (attn_xemu() && !attn_xemu8());
     in.xmx8 = (cl_.xmx && cl_.sg8) || attn_xemu8();
     in.qwen4 = hp.qwen4;
+    in.qwen3 = hp.qwen3, in.rope_norm = hp.rope_norm, in.nope = hp.nope_layers;
     const gemm::AttnEnv env = gemm::attn_env_read();
     std::string notes;
     attn_plan_ = gemm::plan_attention(in, env, &notes);

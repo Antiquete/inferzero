@@ -154,6 +154,7 @@
     cl_mem ex_q[3] = {}, ex_s[3] = {};
     uint32_t ex_type[3] = {};  // (standard expert tensors: their GGUF types; ex_q = the GPU raw form)
     std::vector<cl_mem> ex_sub[3];  // views of ex_q per group of moe_group_ experts (prompt GEMM path, made on use)
+    bool nope = false;  // (no RoPE in this layer's attention, Hparams::nope_layers: attn_prep gets n_rot 0)
     // Gemma 4
     bool swa = false, has_v = true;
     int nkv = 0, hd = 0, cap = 0;  // kv heads, head size, KV-cache capacity (positions; ring for sliding window)

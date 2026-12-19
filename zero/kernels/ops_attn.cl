@@ -87,6 +87,34 @@ __kernel void rope_table_q(__global float* rt, int n_half, int pos0, float theta
 // q (qi [M][nh][256], scale qsc [M][nh]) and k (kq [nkv][ctx][256], scale ksc [nkv][ctx]) for attn_q8.
 // One sub-group per (head slot, token): slots [0, nh) are q heads, [nh, nh+nkv) k/v heads.
 // -DROPE_TAB: the angles from rope_table_q, its buffer in rpos's place (text rows only: no use_rpos)
+// The sized forms (the attention plan's AttnPrep::Sized, zero/gemm/attn_plan.h, 2026-12-19; Muse Glimmer):
+// -DPREP_HD=n: heads of n dims, a multiple of 64 (n / 16 values a lane; 256 when not given), the row q | gate
+// interleaved per head (nh * 2n) then k and v (nkv * n each); q to qout [M][nh][n], the caches' rows n wide.
+// -DROPE_NORM: RoPE on consecutive pairs (2i, 2i + 1), both in a lane, pair i at theta = (pos + rope_shift) *
+// theta_scale^i over the first n_rot dims (LLAMA_ROPE_TYPE_NORM); n_rot 0: none, a layer without RoPE. The text
+// rows' positions only (no use_rpos); NeoX's halves are for 256-dim heads.
+// -DPREP_RING: K / V at slot pos % ctx, a ring of ctx positions (a layer with a window)
+#ifndef PREP_HD
+#define PREP_HD 256
+#endif
+#define PREP_VPL (PREP_HD / 16)
+// (guards for forms not built or checked yet, not limits of the design: NeoX at other head sizes, Qwen3 dense's 128
+//  when it moves onto this prep, is its partner lane and a test_fa case away)
+#if PREP_HD % 64 != 0
+#error "attn_prep: PREP_HD is a multiple of 64"
+#endif
+#if PREP_HD != 256 && !defined(ROPE_NORM)
+#error "attn_prep: NeoX RoPE at heads of other than 256 dims is not built yet (only a guard: -DROPE_NORM is)"
+#endif
+#if PREP_HD != 256 && defined(V4R)
+#error "attn_prep: V4R is for 256-dim heads"
+#endif
+#if defined(ROPE_NORM) && defined(ROPE_TAB)
+#error "attn_prep: -DROPE_NORM computes its angles itself"
+#endif
+#if defined(PREP_RING) && defined(V4R)
+#error "attn_prep: V4R's window copy follows the position, not a ring"
+#endif
 #ifdef ROPE_TAB
 #define PREP_RPOS __global const float* rt
 #else
@@ -103,20 +131,34 @@ __kernel void attn_prep(__global const float* qkv, int ldq, int nh, int nkv, __g
   if (m >= M_valid) return;
   const bool isq = hs < nh;
   __global const float* row = qkv + (size_t)m * ldq;
-  __global const float* src = isq ? row + hs * 512 : row + nh * 512 + (hs - nh) * 256;
+  __global const float* src = isq ? row + hs * (2 * PREP_HD) : row + nh * (2 * PREP_HD) + (hs - nh) * PREP_HD;
   __global const float* nw = isq ? qn : kn;
-  float v[16];
+  float v[PREP_VPL];
   float ss = 0.0f;
 #pragma unroll
-  for (int i = 0; i < 16; ++i) {
-    v[i] = src[16 * lane + i];
+  for (int i = 0; i < PREP_VPL; ++i) {
+    v[i] = src[PREP_VPL * lane + i];
     ss += v[i] * v[i];
   }
   ss = sub_group_reduce_add(ss);
-  const float r = rsqrt(ss / 256.0f + eps);
+  const float r = rsqrt(ss / (float)PREP_HD + eps);
 #pragma unroll
-  for (int i = 0; i < 16; ++i) v[i] *= r * nw[16 * lane + i];
+  for (int i = 0; i < PREP_VPL; ++i) v[i] *= r * nw[PREP_VPL * lane + i];
 
+#ifdef ROPE_NORM
+  // (pair i = (PREP_VPL * lane + j) / 2: dims 2i and 2i + 1, both in this lane)
+  const int pos = pos0 + m, rp_text = pos + rope_shift;
+#pragma unroll
+  for (int j = 0; j < PREP_VPL; j += 2) {
+    const int e = PREP_VPL * lane + j;
+    if (e < n_rot) {
+      const float theta = (float)rp_text * pow(theta_scale, (float)(e / 2));
+      const float c = cos(theta), sn = sin(theta), a = v[j], b = v[j + 1];
+      v[j] = a * c - b * sn;
+      v[j + 1] = a * sn + b * c;
+    }
+  }
+#else
   // RoPE (n_rot = 64): pairs (e, e + n_rot/2) live in lanes l and l ^ 2 for l < 4. The rotary position is the cache
   // position plus rope_shift (text after images, whose tokens advance the rotary position by max(grid w, h) only);
   // with use_rpos the rows carry their own (t, h, w) positions (image tokens, Qwen3-VL interleaved M-RoPE: pair fi
@@ -154,43 +196,55 @@ __kernel void attn_prep(__global const float* qkv, int ldq, int nh, int nkv, __g
       v[i] = e < half_rot ? v[i] * c - pvi * sn : v[i] * c + pvi * sn;
     }
   }
+#endif  // ROPE_NORM
   if (isq)
 #pragma unroll
-    for (int i = 0; i < 16; ++i) v[i] *= kq_scale;
+    for (int i = 0; i < PREP_VPL; ++i) v[i] *= kq_scale;
   const int kvh = hs - nh;
-  __global const float* vs = row + nh * 512 + nkv * 256 + kvh * 256 + 16 * lane;
+  __global const float* vs = row + nh * (2 * PREP_HD) + nkv * PREP_HD + kvh * PREP_HD + PREP_VPL * lane;
+#ifdef PREP_RING
+  const int slot = pos % ctx;  // (a ring of ctx positions)
+#else
+  const int slot = pos;
+#endif
   if (f32_attn) {  // f32 q and f16 K/V rows for attn_fa
     if (isq) {
 #pragma unroll
-      for (int i = 0; i < 16; ++i) qout[((size_t)m * nh + hs) * 256 + 16 * lane + i] = v[i];
+      for (int i = 0; i < PREP_VPL; ++i) qout[((size_t)m * nh + hs) * PREP_HD + PREP_VPL * lane + i] = v[i];
     } else {
-      __global half* kd = kc + ((size_t)kvh * ctx + pos) * 256 + 16 * lane;
-      __global half* vd = vc + ((size_t)kvh * ctx + pos) * 256 + 16 * lane;
+      __global half* kd = kc + ((size_t)kvh * ctx + slot) * PREP_HD + PREP_VPL * lane;
+      __global half* vd = vc + ((size_t)kvh * ctx + slot) * PREP_HD + PREP_VPL * lane;
 #pragma unroll
-      for (int i = 0; i < 16; ++i) { vstore_half(v[i], i, kd); vstore_half(vs[i], i, vd); }
+      for (int i = 0; i < PREP_VPL; ++i) { vstore_half(v[i], i, kd); vstore_half(vs[i], i, vd); }
     }
     return;
   }
   // int8 copy of the row (absmax scale per 64-dim block = 4 lanes)
   float amax = 0.0f;
 #pragma unroll
-  for (int i = 0; i < 16; ++i) amax = fmax(amax, fabs(v[i]));
+  for (int i = 0; i < PREP_VPL; ++i) amax = fmax(amax, fabs(v[i]));
 #pragma unroll
   for (int o = 1; o < 16 / SB; o <<= 1) amax = fmax(amax, intel_sub_group_shuffle_xor(amax, o));  // scale block
   float inv = amax > 0.0f ? 127.0f / amax : 0.0f;
-  uint pk[4] = {0, 0, 0, 0};
+  uint pk[PREP_VPL / 4] = {0};
 #pragma unroll
-  for (int i = 0; i < 16; ++i) pk[i / 4] |= (uint)(convert_int_rte(v[i] * inv) & 0xFF) << (8 * (i % 4));
+  for (int i = 0; i < PREP_VPL; ++i) pk[i / 4] |= (uint)(convert_int_rte(v[i] * inv) & 0xFF) << (8 * (i % 4));
   if (isq) {
+#if PREP_VPL == 16
     vstore4((uint4)(pk[0], pk[1], pk[2], pk[3]), 0, (__global uint*)(qi + ((size_t)m * nh + hs) * 256 + 16 * lane));
+#else
+    __global uint* qd = (__global uint*)(qi + ((size_t)m * nh + hs) * PREP_HD + PREP_VPL * lane);
+#pragma unroll
+    for (int c = 0; c < PREP_VPL / 4; ++c) qd[c] = pk[c];
+#endif
     if (lane % (16 / SB) == 0) qsc[((size_t)m * nh + hs) * SB + lane / (16 / SB)] = amax / 127.0f;
     return;
   }
-  // K and V of this position go to 16-key blocks: K as [word 64][key 16] uints, V as [dim 256][key 16] bytes
-  const size_t blk = (size_t)kvh * (ctx / 16) + pos / 16;
-  const int kk = pos % 16;
+  // K and V of this position go to 16-key blocks: K as [word HD / 4][key 16] uints, V as [dim HD][key 16] bytes
+  const size_t blk = (size_t)kvh * (ctx / 16) + slot / 16;
+  const int kk = slot % 16;
 #pragma unroll
-  for (int c = 0; c < 4; ++c) kq[(blk * 64 + 4 * lane + c) * 16 + kk] = pk[c];
+  for (int c = 0; c < PREP_VPL / 4; ++c) kq[(blk * (PREP_HD / 4) + (PREP_VPL / 4) * lane + c) * 16 + kk] = pk[c];
 #ifdef V4R
   // (-DV4R: V rotated, R = H D / 16, then 4 bits a value: q = round(v / s) in -7..7 with s = the row's largest |v| / 7,
   //  stored as n = q + 8 in the key's nibble of its dim's uint2 (tile.h.cl V4R_UNPACK). The tokens of a 16-key block
@@ -253,16 +307,17 @@ __kernel void attn_prep(__global const float* qkv, int ldq, int nh, int nkv, __g
     vsc[blk * 16 + kk] = vmax / 7.0f;
   }
 #else
-  float vv[16], vmax = 0.0f;
+  float vv[PREP_VPL], vmax = 0.0f;
 #pragma unroll
-  for (int i = 0; i < 16; ++i) vv[i] = vs[i];
+  for (int i = 0; i < PREP_VPL; ++i) vv[i] = vs[i];
 #pragma unroll
-  for (int i = 0; i < 16; ++i) vmax = fmax(vmax, fabs(vv[i]));
+  for (int i = 0; i < PREP_VPL; ++i) vmax = fmax(vmax, fabs(vv[i]));
 #pragma unroll
   for (int o = 1; o < 16 / SB; o <<= 1) vmax = fmax(vmax, intel_sub_group_shuffle_xor(vmax, o));
   inv = vmax > 0.0f ? 127.0f / vmax : 0.0f;
 #pragma unroll
-  for (int i = 0; i < 16; ++i) vq[(blk * 256 + 16 * lane + i) * 16 + kk] = (uchar)convert_int_rte(vv[i] * inv);
+  for (int i = 0; i < PREP_VPL; ++i)
+    vq[(blk * PREP_HD + PREP_VPL * lane + i) * 16 + kk] = (uchar)convert_int_rte(vv[i] * inv);
   if (lane % (16 / SB) == 0) {  // scales [block][scale block][key]
     ksc[(blk * SB + lane / (16 / SB)) * 16 + kk] = amax / 127.0f;
     vsc[(blk * SB + lane / (16 / SB)) * 16 + kk] = vmax / 127.0f;
@@ -607,6 +662,14 @@ __kernel void qsa_fa_combine(__global const float* parts, int nh, int nsplits, _
 #define GATE_ATT(av, aa, d)                                                             \
   const float av[16] = {aa.s0, aa.s1, aa.s2, aa.s3, aa.s4, aa.s5, aa.s6, aa.s7, aa.s8, aa.s9, aa.sa, aa.sb, aa.sc, aa.sd, aa.se, aa.sf};
 #endif
+// -DGATE_HD=n: heads of n dims (the attention plan's sized prep, Muse Glimmer's 128; 256 when not given): head h's
+// gate at h * 2n + n in its q | gate row; a superblock of 256 may then span several heads
+#ifndef GATE_HD
+#define GATE_HD 256
+#endif
+#if defined(V4R) && GATE_HD != 256
+#error "V4R: 256-dim heads only"
+#endif
 __attribute__((intel_reqd_sub_group_size(SG)))
 __kernel void attn_gate_quant(__global const float* att, __global const float* qkv, int ldq, int K, int M,
                               int M_valid, __global char* aq, __global float* asc, __global ushort* absum, int act32) {
@@ -617,10 +680,11 @@ __kernel void attn_gate_quant(__global const float* att, __global const float* q
   //  pass may launch several along dim 0 (zero/engine.h wide_rows), the same arithmetic per superblock)
   for (int s = get_group_id(0) * get_num_sub_groups() + get_sub_group_id(); s < K / 256;
        s += get_num_groups(0) * get_num_sub_groups()) {
-    const int base = s * 256 + 16 * lane, h = base / 256, d = base % 256;
+    const int base = s * 256 + 16 * lane, h = base / GATE_HD, d = base % GATE_HD;
     float v[16];
     if (valid) {  // (the row flag tested once, vector loads; the same arithmetic)
-      const float16 ga = vload16(0, qkv + (size_t)m * ldq + h * 512 + 256 + d), aa = vload16(0, att + (size_t)m * K + base);
+      const float16 ga = vload16(0, qkv + (size_t)m * ldq + h * (2 * GATE_HD) + GATE_HD + d),
+                    aa = vload16(0, att + (size_t)m * K + base);
       const float gv[16] = {ga.s0, ga.s1, ga.s2, ga.s3, ga.s4, ga.s5, ga.s6, ga.s7, ga.s8, ga.s9, ga.sa, ga.sb, ga.sc, ga.sd, ga.se, ga.sf};
       GATE_ATT(av, aa, d)
 #pragma unroll
