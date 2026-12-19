@@ -81,6 +81,27 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, QSA's key selection counted in runs and searched in parallel (`ARC_QSA_SCAN`; #122)**
+  (`zero/kernels/ops_flashnext.cl` qsa_select -DQSA_SCAN, `zero/engine_qwen.h` qsa_scan,
+  `zero/gemm/kind_defaults.h` GpuDefaults::qsa_scan). Before: `qsa_select`, one work-group of 256 threads per row
+  and layer, found the 2,048 keys' threshold in four 8-bit radix passes; each pass added every score to a shared
+  counter (the first pass's top byte, sign and exponent, puts nearly all scores in one or two bins, so 256 threads
+  waited on one address), then one thread walked the 256 bins. A Pro B70 after a 16K prompt: 0.56 ms of a 10.8 ms
+  token (5.8 %). After: each thread counts a run of equal bins in a register and adds it once; each pass's bin is
+  found by a work-group scan, a thread a bin. The threshold and the ties taken are the same, so the mask and the
+  logits are bit for bit. Default on every kind; `=0` the old form. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B
+  UD-IQ4_XS fast, a 29,284-token prompt then 64 tokens, `--prof-gen`, in the order 0 / 1 / 1 / 0:
+
+  | `ARC_QSA_SCAN` | qsa_select (64 tokens) | GPU kernels | generation | prompt |
+  |---|---|---|---|---|
+  | 0 | 68.67 ms | 3,600 ms | 16.33 tok/s | 499.1 tok/s |
+  | 1 | 30.88 ms | 3,545 ms | 16.90 tok/s | 511.0 tok/s |
+  | 1 | 30.46 ms | 3,562 ms | 16.67 tok/s | 517.2 tok/s |
+  | 0 | 67.97 ms | 3,591 ms | 16.67 tok/s | 512.2 tok/s |
+
+  qsa_select -55 %, generation 16.50 -> 16.79 tok/s (+1.7 %). Checks: `--dump-logits` of the prompt and 32 tokens
+  the same with 0 and 1, fast at 4,466 and 29,284 tokens and precise at 4,466.
+
 - **2026-12-19, the PLE table read into the file cache after a load (`ARC_PLE_WARM`; #122)**
   (`zero/engine_flashnext.h` ple_warm_start / ple_warm_join, `src/platform.h` io_background_this_thread). Before:
   Qwen4's and Flash Next's n-gram table (Qwen4: 11.5 GB, IQ4_NL) was read 16 random rows a token straight from the

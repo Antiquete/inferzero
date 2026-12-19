@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Qwen4, Flash Next and the QSA 27B: long contexts' key selection twice as fast, bit for bit:** `qsa_select`
+  (the sparse attention's choice of its top 2,048 keys, one work-group a layer) counts its histograms in runs
+  instead of every thread adding to one shared counter, and finds each pass's bin with all its threads instead of
+  one. The same keys, so the same logits. On the laptop's Core Ultra 5 125H after a 29K prompt `qsa_select` took
+  68.3 -> 30.7 ms per 64 tokens and generation went 16.50 -> 16.79 tok/s (+1.7 %); a Pro B70 spent 5.8 % of a
+  token there after 16K (#122). On by default on every GPU; `ARC_QSA_SCAN=0` gives the old form.
+
 ## 2026-12-19: released as 2026.12.19.02
 
 - **Opt-in for the B-series: Qwen4's prompt mixers' down projection in one launch, bit for bit:**
