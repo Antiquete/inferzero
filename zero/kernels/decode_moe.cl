@@ -35,8 +35,10 @@ inline float situ_act(float g, float u) {
 #if QT == Q2_K || QT == Q4_K || QT == Q5_K
 #define MOE_MIN 1  // (types with per-block mins: the activation sums per 16 are computed here, there is no absum)
 #endif
-// (types with a vector decoder, vblock: the block is read straight into registers instead of a staged window)
-#if (VB_TYPE || defined(GRID_OFF)) && !defined(MOE_WINDOW)
+// (types with a vector decoder, vblock: the block is read straight into registers instead of a staged window;
+//  -DMOE_VBK, one token with ARC_MOE_T1_AHEAD: Q4_K / Q5_K too, whose vblock gives decode32's w, scales, mins, d
+//  and dmin (decode.cl) and whose lanes take the same blocks, so the same terms in the same order: bit-identical)
+#if (VB_TYPE || defined(GRID_OFF) || (defined(MOE_VBK) && (QT == Q4_K || QT == Q5_K))) && !defined(MOE_WINDOW)
 #define MOE_VB 1
 #endif
 inline void moe_stage(__local uint* lgrid, __local uint* laux, __global const uint* tabs) {
@@ -205,7 +207,15 @@ __kernel void moe_gateup_q(__global const uchar* rg, __global const uchar* ru, i
       pg[r] = XR(eg, n, 0);
       pu[r] = XR(eu, n, 0);
     }
+#ifdef MOE_NSB
+    // (-DMOE_NSB=K/256, ARC_MOE_T1_AHEAD: the row's superblock count known when built, the loop unrolled so that
+    //  its steps' loads can go out before the first step's terms: Qwen4's K 2048, 4 steps a lane, each waiting on
+    //  the last. The same terms in the same order: bit-identical)
+#pragma unroll
+    for (int sp = 0; sp < MOE_NSB; sp += 2) {
+#else
     for (int sp = 0; sp < nsb; sp += 2) {
+#endif
       const bool has = sp + hs < nsb;
       const int sbi = has ? sp + hs : sp, bc = sbi * 8 + ib;  // (a lane past the row: superblock sp, a8 = sa = 0)
       uint8 a8 = vload8(0, ap + 8 * bc);

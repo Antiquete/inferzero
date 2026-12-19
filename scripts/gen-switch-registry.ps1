@@ -271,6 +271,9 @@ $overrides["HC_DOWN2"] = "opt-in everywhere (bit for bit, hc_down's two int8 pas
   "emulated, tests): the B70 / B60 to measure, then the default where it wins"
 $overrides["GDN_ROWS"] = "opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, " +
   "then the default where it wins"
+$overrides["MOE_T1_AHEAD"] = "the default on Xe-LPG since 2026-12-19 (bit for bit: one token's expert gate / up " +
+  "loop unrolled, Q4_K / Q5_K experts on the vector decoders; the laptop +1.0 % tg), =0 off; =1 elsewhere to try " +
+  "(the B70 / A770 to measure), then the default where it wins"
 $overrides["QSA_SCAN"] = "the default on every kind since 2026-12-19 (bit for bit: qsa_select's bins counted in " +
   "runs and found by a scan; the laptop's qsa_select -55 % at 29K, generation +1.7 %); =0 off"
 $overrides["GV_SGNMASK"] = "opt-in everywhere (bit for bit): the A770 / B70 / B60 to measure, then the default where it wins"
