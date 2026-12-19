@@ -478,6 +478,29 @@ default, each byte-identical to the default logits (1,024 tokens).
 **Time** (estimates, not measured on a card yet): xw_peak --all is mostly its ~600 kernel builds, likely under an
 hour the first time. Phase X in the model adds ~1-2 hours with 32K and the max context.
 
+## 0b. Each kernel's forms at its real launch: `runz --kernel-kit` (2026-12-19)
+
+```powershell
+bin\runz.exe MODEL.gguf --text-file docs\architecture.md --kernel-kit
+```
+
+One prompt chunk (up to 4,096 tokens) and one generated token of the real model on real text (a MoE model's experts
+route as in use). At the first launch of each kind (a kernel build, its grid and its group), before the engine's own
+launch, the buffers it may write are copied aside; the engine's build then runs 5 times from that copy, and so does
+each other form this GPU kind builds: the other register file (not 256 on Xe-LP), `hc_upmix`'s `HX_AHEAD`, the 8-lane
+expert tile's split DPAS on discrete 8-lane cards, the 16-lane expert tile's `TILE_AHEAD` on its form a, and for a
+prompt chunk's W8 GEMM (`gemm_qkv`, `hc_down`, ...) DP4a and 8-lane XMX at 16 / 32 tokens a sub-group and 1 / 2 column
+groups, each with its own grid. The copy is put back before every run and at the end, so the engine's launch goes on
+as if nothing ran (the logits stay the same bit for bit). Attention kernels are timed without other forms for now.
+
+One line a kind: its launches x its median time = its time a pass and share; each form's time, against the default,
+and its output against the default's, every written buffer: "same bits" (the fastest marked) or "needs KL" with the
+share of words that differ. Then the pass's total, the total with each kind's fastest same-bits form, and the fold
+candidates (a launch that takes what the one before wrote: the pair, how often, the bytes passed). A written buffer
+over 512 MiB is not replayed (said so); a replay that does not finish within `ARC_GPU_WAIT_S` ends the kit with a line
+naming the form: report it, do not run it again. One GPU only. The laptop's 125H, Qwen4 fast: 63 kinds a chunk, the
+fastest same-bits forms -6.4 % of a 4K chunk; Inkling 2 -1.5 %.
+
 ## 1. Prompt: `bench\gpu_sweep.ps1 -Phases PTK`
 
 ```powershell

@@ -115,6 +115,10 @@ void mm_tile(const char* name, const GpuWeight& w, const gemm::TileParams& t, in
     set_args(k, 0, wq, wh, aq_, asc_, absum_, C, M, N, K, ldc, c_off, ac, rgroup, s0, s1);
     launch_bytes(gemm_bytes((uint64_t)(s1 - s0) * 256, N, Mp, w8_hdr_bytes(w.gemm_qtype), ac),
                  2ull * Mp * N * (uint64_t)(s1 - s0) * 256, gemm_on_xmx(w.gemm_qtype, t.form));
+    if (kit_rec_) {  // (runz --kernel-kit: this product's other tile forms, zero/kernel_kit.h; nothing else changes)
+      const int qt = w.gemm_qtype;
+      kit_more_ = [this, qt, act32, Mp, N, wgy] { return kit_tile_forms(qt, act32, Mp, N, wgy); };
+    }
     run(name, k, 2, gws, lws);
   }
 }

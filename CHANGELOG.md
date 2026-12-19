@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`runz --kernel-kit`: each kernel's forms timed on the real model:** one prompt chunk and one generated token on real
+  text; at each kernel's first launch every form this GPU builds (register files, reads ahead, the prompt GEMM's DP4a /
+  XMX tiles at 16 / 32 tokens) runs alone from the same input, compared bit for bit with the default, and the engine's
+  own launch then goes on unchanged. One line a kernel with its time a pass, the fastest same-bits form marked, and the
+  kernels worth folding together. For owners: `runz MODEL --text-file docs\architecture.md --kernel-kit`.
 - **Arc 140T: two defaults from its owner's runs (#127):** Qwen4's prompts run the mixers' down product at 128
   registers (`ARC_HC_DOWN_GRF=128`, bit for bit, fast pp4096 +2.7 %), and Inkling 2's larger prompt products in H8 on
   XMX (`ARC_H8_DENSE`, pp4096 +4.4 %, generation unchanged). `ARC_HC_DOWN2` stays off there (slower on its DP4a).
