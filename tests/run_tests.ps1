@@ -196,6 +196,10 @@ Unit "Inkling 2's DSpark drafter: found next to the model, passed by zero-server
 Unit "The list of ARC_* switches the programs read is current (src/arc_switches.h)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_switch_list.ps1") "is current"
 Unit "Every kernel has a route in docs/routes.md (the migration leaves none behind)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_route_table.ps1") " 0 problem\(s\)"
 Unit "Every switch has a kind and a fate in scripts/switches.tsv (the registry's first step)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_switch_registry.ps1") "is current"
+# (g++ in WSL refuses what MSVC lets through, e.g. narrowing in gemm::KindEntry's positional rows)
+Unit "The programs parse under g++ (WSL)" (Get-Command powershell).Source @(
+  "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_gxx_syntax.ps1") "test_gxx_syntax: all passed" `
+  "test_gxx_syntax: skipped \((.*)\)"
 # (the lines this branch adds; a copy without git has none)
 if ((Get-Command git -ErrorAction Ignore) -and (git rev-parse -q --verify origin/main 2>$null)) {
   Unit "The style of the lines this branch adds (docs/coding-standards.md)" (Get-Command powershell).Source @(

@@ -80,12 +80,20 @@ function WaitFree {
   while (Get-Process serverz, runz, zero, zdec, ref_forward -ErrorAction SilentlyContinue) { Start-Sleep 30 }
   if ($Cooldown -gt 0) { Start-Sleep $Cooldown }
 }
+# (ARC_PLE_WARM=0 unless the caller set it: the PLE table's warm-up after a load would share an iGPU's memory bandwidth
+#  with the timed runs, and these runs repeat their texts anyway)
 function Run([string[]]$a, [hashtable]$envs = @{}) {
   WaitFree
   foreach ($k in $envs.Keys) { Set-Item "Env:$k" $envs[$k] }
+  $ple = -not $env:ARC_PLE_WARM
+  if ($ple) { $env:ARC_PLE_WARM = "0" }
   $eap = $ErrorActionPreference
   try { $ErrorActionPreference = "Continue"; return (& $runz @a 2>&1 | Out-String) }
-  finally { $ErrorActionPreference = $eap; foreach ($k in $envs.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue } }
+  finally {
+    $ErrorActionPreference = $eap
+    foreach ($k in $envs.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+    if ($ple) { Remove-Item Env:ARC_PLE_WARM -ErrorAction SilentlyContinue }
+  }
 }
 function Save($obj) { ($obj | ConvertTo-Json -Compress) | Add-Content -Path $jsonl -Encoding utf8 }
 function Num($o, [string]$re) { $m = [regex]::Match($o, $re); if ($m.Success) { [double]::Parse($m.Groups[1].Value, $inv) } else { $null } }

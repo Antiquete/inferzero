@@ -118,6 +118,7 @@ struct AttnIn {
   Kind kind = Kind::XeLPG;
   bool dpas = false;        // the driver offers DPAS (ClRt::xmx)
   bool xmx16 = false;       // ... with 16-lane sub-groups, or emulated for tests (Inkling's tile=3)
+  bool xmx8 = false;        // ... with 8-lane ones (Alchemist, the 140T), or emulated so (Inkling's tile=3 as x8)
   bool integrated = false;  // an iGPU
   int hpg = 1;              // q heads a kv head
   int hd = 256;             // the head's dims (attn_ps: 256 only)
@@ -181,8 +182,10 @@ struct AttnPlan {
   bool ink_grf256 = false;
   // (16 keys a tile, ink_attn_pt, the kind's ink_pp_tile: 0 off, 1 on, 2 with the tile's V rows fetched into L1 beside
   //  its K rows, only on the kinds with 64-byte registers, whose compiler has the block prefetch; one row a sub-group;
-  //  3 on 16-lane XMX, ink_attn_x, the B-series' default since 2026-12-18; ARC_ATTN_PLAN=tile=2 the form before)
+  //  3 on 16-lane XMX, ink_attn_x, the B-series' default since 2026-12-18; ARC_ATTN_PLAN=tile=2 the form before;
+//  on 8-lane XMX ink_attn_x8 (ink_x8), by hand until an A770 has timed it whole, where not tile 1 the form before)
   int ink_tile = 0;
+  bool ink_x8 = false;
   // up to 8 rows (attn_decode_rows): the key split's target sub-groups and longest split, the register file, 8-word K
   // reads; attn_dsplit: ds (-1 the rules, 0 never, 1 every Qwen model in the 2-head form), from ds_hpg q heads a kv
   // head, its keys a split, and below ds_hpg from position ds_from (-1 never)
@@ -412,11 +415,12 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
     p.ink_tile = tile.set ? std::clamp(tile.v, 0, 3) : p.ink_rows > 1 ? 0 : k.ink_pp_tile;
     if (tile.set && p.ink_tile != tile.v)
       note("tile=" + std::to_string(tile.v) + " taken as " + std::to_string(p.ink_tile) + ": from 0 to 3");
-    if (p.ink_tile == 3 && !in.xmx16) {
-      if (tile.set) note("tile=3 taken as 2: no 16-lane XMX on this GPU");
+    if (p.ink_tile == 3 && !in.xmx16 && !in.xmx8) {
+      if (tile.set) note("tile=3 taken as 2: no XMX on this GPU");
       p.ink_tile = 2;
     }
     if (p.ink_tile == 3 && !tile.set && env.xmx == 0) p.ink_tile = 2;  // (ARC_ATTN_XMX=0: no attention on XMX)
+    p.ink_x8 = p.ink_tile == 3 && !in.xmx16;  // (8 lanes: ink_attn_x8, whose fallback is ink_attn_pt at tile 1)
     // (3 heads on 32-byte registers: 217 / 300 scratch messages at 128 on dg2 / mtl, 0 at 256; on Xe2's 64-byte ones 0
     //  at 128, and with 2 rows too 248 at 128, 0 at 256: ocloc 26.40, 2026-12-14 / 15)
     const bool reg64 = in.kind == Kind::Xe2LPG || in.kind == Kind::Xe3LPG || in.kind == Kind::Xe2HPG ||

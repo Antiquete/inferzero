@@ -75,13 +75,14 @@ void w8_form(const char* name, const GpuWeight& w, cl_mem& wq, cl_mem& wh) {
   }
 }
 
-// ARC_HC_DOWN_GRF=128 (2026-12-18, opt-in): the HC mixers' down product of a prompt chunk (hc_down, K 8,192) on the
+// ARC_HC_DOWN_GRF=128 / 256 (2026-12-18): the HC mixers' down product of a prompt chunk (hc_down, K 8,192) on the
 // DP4a tile with 128 registers a thread, so twice the threads, the other products staying at 256. A 140T with
 // ARC_GRF=gemm=128 (#127): hc_down 747.5 -> 613.5 ms of a 4,096-token prompt, every other product much slower. The same
-// sums: bit for bit. -DKEEP_GRF128: the build stays at 128 where it spills too (zrt::grf128_asked)
-static bool hc_down_grf128() {
-  static const bool on = getenv("ARC_HC_DOWN_GRF") && atoi(getenv("ARC_HC_DOWN_GRF")) == 128;
-  return on;
+// sums: bit for bit. -DKEEP_GRF128: the build stays at 128 where it spills too (zrt::grf128_asked). Unset: the kind's
+// (gemm::GpuDefaults::hc_down_grf128, the 140T since 2026-12-19)
+bool hc_down_grf128() const {
+  static const int env = getenv("ARC_HC_DOWN_GRF") ? atoi(getenv("ARC_HC_DOWN_GRF")) : 0;
+  return env == 128 || env == 256 ? env == 128 : gemm_defaults().hc_down_grf128;
 }
 // a prompt chunk's GEMM on the weight's W8 form (gemm.cl, gemm_x8.cl; gemm_x16.cl where x16_ takes it), the form
 // decoded into the role's staging buffers unless resident
@@ -114,6 +115,10 @@ void mm_tile(const char* name, const GpuWeight& w, const gemm::TileParams& t, in
     set_args(k, 0, wq, wh, aq_, asc_, absum_, C, M, N, K, ldc, c_off, ac, rgroup, s0, s1);
     launch_bytes(gemm_bytes((uint64_t)(s1 - s0) * 256, N, Mp, w8_hdr_bytes(w.gemm_qtype), ac),
                  2ull * Mp * N * (uint64_t)(s1 - s0) * 256, gemm_on_xmx(w.gemm_qtype, t.form));
+    if (kit_rec_) {  // (runz --kernel-kit: this product's other tile forms, zero/kernel_kit.h; nothing else changes)
+      const int qt = w.gemm_qtype;
+      kit_more_ = [this, qt, act32, Mp, N, wgy] { return kit_tile_forms(qt, act32, Mp, N, wgy); };
+    }
     run(name, k, 2, gws, lws);
   }
 }

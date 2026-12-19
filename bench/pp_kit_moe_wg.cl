@@ -17,6 +17,11 @@
 // Two measures, not forms (wrong results, not checked): -DWG_NOLOAD, no chunk loaded (local memory read as it is),
 // so the time of the DPAS, the epilogue and the local reads; -DWG_NOPOST also without the epilogue, the DPAS alone.
 //
+// -DWG_STAGE (2026-12-19, P2): the next chunk's global loads into registers at the top of this chunk, stored into the
+// other buffer after this chunk's DPAS. Without it each load is waited on before its store (ocloc 26.40 bmg-g21:
+// sync on the load's token, then the store), so every chunk waits out its loads before the DPAS. The same values in
+// the same buffers: the same results.
+//
 // Local memory, two buffers used by turns (one barrier a 64-value chunk): activations 2 x 16 WM x 64 bytes, weights
 // 2 x WN CS KB with WM > 1, the slots' activation rows 16 WM ints. A: 8 + 8 KB; B: 2 KB.
 #ifndef WM
@@ -102,13 +107,45 @@ __kernel void moe_wg(__global const uint* restrict wq, __global const uint* rest
 #else
 #define WSW(b, i, v) ((void)0)
 #endif
+#ifdef WG_STAGE
+#if (TS * 16) % NL || (WSLM && (NG * 256) % NL)
+#error "WG_STAGE: the chunk's words not a whole number a work-item"
+#endif
+#define WG_NA (TS * 16 / NL)
+#define WG_NW (WSLM ? NG * 256 / NL : 1)
+    uint ra[WG_NA], rw[WG_NW];  // (the next chunk's words, this work-item's)
+#define WG_FETCH(q)                                                                                                   \
+    if (!WG_SKIP) {                                                                                                   \
+      _Pragma("unroll") for (int k = 0; k < WG_NA; ++k) {                                                             \
+        const int i = lid + k * NL;                                                                                   \
+        ra[k] = *(__global const uint*)(aq + (size_t)stok[i / 16] * K + (q) * 64 + 4 * (i % 16));                    \
+      }                                                                                                               \
+      if (WSLM) _Pragma("unroll") for (int k = 0; k < WG_NW; ++k) {                                                   \
+        const int i = lid + k * NL;                                                                                   \
+        rw[k] = wq[((g0 + i / 256) * nsb * 4 + (q)) * 256 + i % 256];                                                 \
+      }                                                                                                               \
+    }
+#define WG_PUT(b)                                                                                                     \
+    if (!WG_SKIP) {                                                                                                   \
+      _Pragma("unroll") for (int k = 0; k < WG_NA; ++k) {                                                             \
+        const int i = lid + k * NL, sl = i / 16, w = i % 16;                                                          \
+        sa[b][(((sl / 8) * 2 + w / 8) * 8 + sl % 8) * 8 + w % 8] = ra[k];                                             \
+      }                                                                                                               \
+      if (WSLM) _Pragma("unroll") for (int k = 0; k < WG_NW; ++k) WSW(b, lid + k * NL, rw[k]);                        \
+    }
+#endif
     float res[CS][16];
 #pragma unroll
     for (int c = 0; c < CS; ++c)
 #pragma unroll
       for (int m = 0; m < 16; ++m) res[c][m] = 0.0f;
     const int tokl = stok[16 * sm + lane];  // (this lane's slot, for its activation scales)
+#ifdef WG_STAGE
+    WG_FETCH(0)
+    WG_PUT(0)
+#else
     WG_LOAD(0, 0)
+#endif
     barrier(CLK_LOCAL_MEM_FENCE);
     for (int s = 0; s < nsb; ++s) {
       float d[CS];
@@ -128,7 +165,11 @@ __kernel void moe_wg(__global const uint* restrict wq, __global const uint* rest
 #pragma unroll
       for (int j = 0; j < 4; ++j) {
         const int q = s * 4 + j, b = q & 1;
+#ifdef WG_STAGE
+        if (q + 1 < nsb * 4) WG_FETCH(q + 1)
+#else
         if (q + 1 < nsb * 4) WG_LOAD(q + 1, b ^ 1)
+#endif
         const float avl = asc[((size_t)s * 8 + 2 * j) * M + tokl], avh = asc[((size_t)s * 8 + 2 * j + 1) * M + tokl];
         short8 al[2], ah[2];
 #pragma unroll
@@ -180,6 +221,9 @@ __kernel void moe_wg(__global const uint* restrict wq, __global const uint* rest
             }
           }
         }
+#ifdef WG_STAGE
+        if (q + 1 < nsb * 4) WG_PUT(b ^ 1)
+#endif
         barrier(CLK_LOCAL_MEM_FENCE);  // (buffer b is read; the next chunk's load may write it)
       }
 #pragma unroll

@@ -111,8 +111,11 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   //  projection's 512-wide rows: 4 per sub-group in generation, 5.1 -> 4.0 ms per token, 1 for prompts)
   static const int gr_gu_e = getenv("ARC_MOE_GR_GU") ? std::clamp(atoi(getenv("ARC_MOE_GR_GU")), 1, 8) : 0,
                    gr_dn_e = getenv("ARC_MOE_GR_DN") ? std::clamp(atoi(getenv("ARC_MOE_GR_DN")), 1, 8) : 0;
-  // (2..8 rows: 4 rows per sub-group too, Flash Next 2 slots down 27.5 -> 20.7 ms per step; ARC_MOE_GR_DN_S=n)
-  static const int gr_dn_s = getenv("ARC_MOE_GR_DN_S") ? std::clamp(atoi(getenv("ARC_MOE_GR_DN_S")), 1, 8) : 4;
+  // (2..8 rows: the kind's rows per sub-group, GpuDefaults::moe_gr_dn_rows, the two-pass form's (-DQ2F, Qwen4's
+  //  precise mode) moe_gr_dn_rows_q2f (4: Flash Next 2 slots down 27.5 -> 20.7 ms per step; 8 on Xe-LPG in one pass);
+  //  ARC_MOE_GR_DN_S=1..8 both, -1 or unset the kind's; every value the same bits)
+  static const int gr_dn_s_e = getenv("ARC_MOE_GR_DN_S") ? std::clamp(atoi(getenv("ARC_MOE_GR_DN_S")), -1, 8) : -1;
+  const int gr_dn_s = gr_dn_s_e >= 1 ? gr_dn_s_e : q2f ? gd.moe_gr_dn_rows_q2f : gd.moe_gr_dn_rows;
   // (the HC models' one token in two passes, the precise mode: the kind's own rows, GpuDefaults::moe_hc_gr_gu_2p)
   const bool hc1 = hp.hc && tm == 1;
   x.gu_rows = gr_gu_e ? gr_gu_e : hc1 && q2_ && gd.moe_hc_gr_gu_2p ? gd.moe_hc_gr_gu_2p : gd.moe_gr_gu;
@@ -136,6 +139,20 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   const int rl_gu_d = hc1 && !q2_ && gd.moe_hc_rl_gu_1p && rl_gu_type ? gd.moe_hc_rl_gu_1p : gd.moe_rl_gu;
   const int rl_dn_d = hc1 && gd.moe_hc_rl_dn ? gd.moe_hc_rl_dn : gd.moe_rl_dn;
   x.gu_rl = tm == 1 ? (rl_gu_e ? rl_gu_e : rl_gu_d) : 1;
+  // (one token, ARC_MOE_T1_AHEAD=0 / 1, else the kind's GpuDefaults::moe_t1_ahead; bit-identical: gate / up's
+  //  superblock loop built for the row's K and unrolled, -DMOE_NSB, its steps' loads ahead of the first terms; and
+  //  Q4_K / Q5_K experts, gate / up and down, on the vector decoders, -DMOE_VBK: no window staged in local memory
+  //  with two sub-group barriers a step, so their loads can go ahead too. A B70's UD-Q4_K_XL: Q4_K / Q5_K gate / up
+  //  at 52 % of its bandwidth, 1.31 ms of a 10.8 ms token after 16K, #122)
+  static const int t1a_e = getenv("ARC_MOE_T1_AHEAD") ? atoi(getenv("ARC_MOE_T1_AHEAD")) : -1;
+  // (the kind's default not with NVFP4 gate / up experts: their NV16 loop unrolls too, and no NVFP4 file has checked
+  //  its logits yet; =1 still forces it, for the A770's run on #125)
+  const bool t1a_nv = L.ex_type[0] == GGML_NVFP4 || L.ex_type[1] == GGML_NVFP4;
+  // (the B-series: the Q4_K matrices alone, GpuDefaults::moe_t1_ahead_q4k; gate / up and down apart)
+  const bool q4k_gu = L.ex_type[0] == GGML_Q4_K && L.ex_type[1] == GGML_Q4_K, q4k_dn = L.ex_type[2] == GGML_Q4_K;
+  x.t1_ahead = tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : (gd.moe_t1_ahead && !t1a_nv) || (gd.moe_t1_ahead_q4k && q4k_gu));
+  x.t1_ahead_dn =
+      tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : (gd.moe_t1_ahead && !t1a_nv) || (gd.moe_t1_ahead_q4k && q4k_dn));
   // (not NVFP4's down rows: Inkling's form (-DFV) spilled 32 bytes a thread on Meteor Lake with R 4, ocloc 26.40)
   x.dn_rl = tm == 1 && L.ex_type[2] != GGML_NVFP4 ? (rl_dn_e ? rl_dn_e : rl_dn_d) : 1;
   // (a launch over part of the token's experts, ExpertParams::gu_rows_part: the kind's plain forms. Andr010's B580
@@ -437,6 +454,15 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   static const int mwy_e = getenv("ARC_MOE_WY") ? std::max(1, atoi(getenv("ARC_MOE_WY"))) : 1;  // (read once)
   x.cg = mcg_e ? mcg_e : gd.moe_cg;
   x.wy = std::min(mwy_e, 32 / (x.cg == 3 ? 2 : x.cg));
+  // (ARC_MOE_W8_INLINE=0 / 1, -1 or unset the kind's (GpuDefaults::moe_w8_inline, off on every kind until measured;
+  //  kit (C), 2026-12-19): decode + GEMM without decode_w8, each work-group of the tile decoding its expert's column
+  //  group into local memory (gemm.cl -DW8_INLINE), the same words: the results bit for bit. ARC_MOE_W8I_WY=1..16 its
+  //  sub-groups (8: 128 slots of the expert a pass over its decoded weights))
+  static const int w8i_e = getenv("ARC_MOE_W8_INLINE") ? std::clamp(atoi(getenv("ARC_MOE_W8_INLINE")), -1, 1) : -1;
+  static const int w8i_wy = getenv("ARC_MOE_W8I_WY") ? std::clamp(atoi(getenv("ARC_MOE_W8I_WY")), 1, 16) : 8;
+  x.w8_inline = w8i_e >= 0 ? w8i_e == 1 : gd.moe_w8_inline;
+  x.w8i_wy = w8i_wy;
+  if (gc_w8i_ >= 0) x.w8_inline = gc_w8i_ == 1;  // (zero/gemm_check.h's experts stage)
   // (the line once: a member flag checked first, so the per-token path takes no lock and builds no string; the
   //  Researcher's review of f1d38f9)
   // (what takes which path, said as it is (the Researcher's question after skipzx-lab's run; the paths of 2026-12-01):
@@ -518,7 +544,9 @@ void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int 
   const std::string gopts = std::string(x.gu_grf256 ? kGrf256 : "") + "-DMOE_Q -DQT=" + std::to_string(L.ex_type[0]) +
                             " -DGROWS=" + std::to_string(grows) + " -DTM=" + std::to_string(tm) +
                             (x.gu_rl > 1 ? " -DGU_RL=" + std::to_string(x.gu_rl) : std::string()) + expert_xdefs(x) + hld +
-                            expert_q2f_defs(x) + (x.asct ? " -DASCT" : "") + ds_swi_defs() + expert_nv_defs(x, L.ex_type[0]);
+                            expert_q2f_defs(x) + (x.asct ? " -DASCT" : "") + ds_swi_defs() +
+                            expert_nv_defs(x, L.ex_type[0]) +
+                            (x.t1_ahead ? " -DMOE_NSB=" + std::to_string(E / 256) + " -DMOE_VBK" : std::string());
   // (the first tile build's options with ARC_GEMM_PLAN=1 only: -DGU_TWO in them)
   static const bool plan_on = getenv("ARC_GEMM_PLAN") && atoi(getenv("ARC_GEMM_PLAN")) != 0;
   static bool gopts_said = false;
@@ -570,7 +598,7 @@ void mm_expert_small_dn(const Layer& L, const gemm::ExpertParams& x, int T, cl_m
                                      (x.dn_rl > 1 ? " -DDN_RL=" + std::to_string(x.dn_rl) : std::string()) + expert_xdefs(x) +
                                      (Fp != F ? " -DFV=" + std::to_string(F) : std::string()) + expert_q2f_defs(x) +
                                      expert_nv_defs(x, L.ex_type[2]) +
-                                     (x.dn_qin ? " -DDN_QIN" : ""),
+                                     (x.dn_qin ? " -DDN_QIN" : "") + (x.t1_ahead_dn ? " -DMOE_VBK" : ""),
                        "moe_down_q");
   int NN = E, K = Fp, S = slots_;
   cl_mem hin = x.dn_qin ? mh_ : mhq_;  // (-DDN_QIN: the f32 h, quantized in the kernel; mhsc_ then unread)
@@ -889,9 +917,13 @@ void moe_rg(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
 // part 2 = down (routing-weighted into my_). Per group of moe_group_ experts: decode to W8, then one GEMM over
 // the group's slot tiles (tiles per expert from moe_scan's tstart).
 // (ExpertGemm: the work-group's column groups and tile rows and NVFP4's fold from the plan)
-void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
+// (ARC_MOE_SEG, zero/engine_moe_seg.h: only matrix only_i, only group only_e0 (-1: all), and of what bit 1 the groups'
+//  decode, bit 2 their tiles, bit 4 the two-pass mode's silu(gate) x up; 7, the default, all of it)
+void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_i = -1, int only_e0 = -1,
+              int what = 7) {
   const int E = hp.n_embd, F = hp.n_ff_exp, NE = hp.n_expert, G = moe_group_, Fp = hp.n_ff_exp_pad;
   for (int i = part; i < (part == 0 ? 2 : 3); ++i) {
+    if (only_i >= 0 && i != only_i) continue;
     // (Inkling's down: K = Fp, the padded rows as the per-tile down reads them; ARC_INK_MOE_GEMM only, other models'
     //  down projections take this path only where Fp == F)
     const int N = i == 2 ? E : F, K = i == 2 ? (hp.inkling ? Fp : F) : E;
@@ -931,14 +963,24 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
                          : "the XMX start check did not pass the Q8_0 tile");
     // (and Inkling's up pass only where xmx_check passed its situ form, moe_situ_xmx_ok_)
     const bool situ_dp4a = ink_up && !moe_situ_xmx_ok_;
-    const int gxmx = dmin || situ_dp4a || (native && (cl_.sg8 || gqt == 9 || q8_dp4a)) ? 0 : -1;
+    // (ARC_MOE_XEMU: the W8 layouts' tiles in their XMX form, emulated, on a GPU without XMX; 100 / 101 only, the
+    //  only ones that reach here outside the two-pass down (dmin: 102 / 103, DP4a); Q8_0's 8 / 9 not emulated)
+    const bool xemu = moe_xemu() && (gqt == 100 || gqt == 101) && !dmin && !ink_up;
+    const int gxmx = xemu ? 1 : dmin || situ_dp4a || (native && (cl_.sg8 || gqt == 9 || q8_dp4a)) ? 0 : -1;
     // (ARC_MOE_XW8: the wide 8-lane XMX tile, its own launch shape: XW_NC column groups a sub-group, XW_WGX sub-groups
     //  side by side)
     int xnc = 0, xwg = 0;
     const bool xw8 = !ink_up && moe_xw8_shape(gqt, N, xnc, xwg, gxmx);
     const bool on_xmx = gxmx < 0 ? xmx_ : gxmx != 0;
-    const int lean = xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
-    cl_kernel k = xw8 ? moe_xw8_kernel(gqt, xnc, xwg) : moe_gemm_kernel(gqt, gxmx, ink_up, i < 2, lean);
+    const int lean0 = xemu ? ((gqt == 100 || gqt == 101) && moe_xemu() > 1 ? (moe_xemu() == 2 ? 1 : 3) : 0)
+                      : xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
+    // (+8: the activation rows a step ahead, gemm.cl -DTILE_AHEAD, on a lean form that reads a slot's 64 bytes at once
+    //  and not as 2D blocks; moe_tile_ahead)
+    const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead(gqt, i < 2) ? 8 : 0);
+    // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
+    const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K);
+    cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy)
+                  : xw8 ? moe_xw8_kernel(gqt, xnc, xwg) : moe_gemm_kernel(gqt, gxmx, ink_up, i < 2, lean);
     // tile work-groups per launch: about the average tile count of a group (more loop over the tiles)
     // (the plan's column groups (ARC_MOE_CG, the kind's entry) where they divide this matrix's rows, else 1; its tile
     //  rows (ARC_MOE_WY) as planned)
@@ -946,10 +988,14 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     const int cg = N % (16 * mcg) == 0 ? mcg : 1;
     const size_t ny = (std::max<size_t>(64, (size_t)cur_T_ * hp.n_expert_used / 16 / (NE / G) + G) + mwy - 1) / mwy * mwy;
     for (int e0 = 0; e0 < NE; e0 += G) {
-      if (xc_)
-        decode_w8_x(L, i, e0, G, N, K, nv16g ? " -DW8_NV16" : dmin ? " -DW8_MINS" : "");
-      else
-        decode_w8(L.ex_sub[i][e0 / G], L.ex_type[i], G * N, K, moe_wq_, moe_wh_, false, dmin);
+      if (only_e0 >= 0 && e0 != only_e0) continue;
+      if (!w8i && (what & 1)) {  // (the decoding tile has no decode_w8 before it)
+        if (xc_)
+          decode_w8_x(L, i, e0, G, N, K, nv16g ? " -DW8_NV16" : dmin ? " -DW8_MINS" : "");
+        else
+          decode_w8(L.ex_sub[i][e0 / G], L.ex_type[i], G * N, K, moe_wq_, moe_wh_, false, dmin);
+      }
+      if (!(what & 2)) continue;
       // (gate / up: h rows of Fp, as the per-tile kernels and moe_rg write them; Fp = F unless the experts are padded)
       int M = i == 2 ? slots_ : Mp, NN = N, KK = K, ldc = i == 2 ? N : Fp, e1 = e0 + G, um = i == 2 ? 0 : 1,
           us = i == 2 ? 1 : 0;
@@ -959,30 +1005,43 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
       if (x.q2gemm && i == 2 && !x.q2dn) throw std::logic_error("moe_gemm: a two-pass model's down projection (moe_rg's)");
       for (int ps = 0; ps < (x.q2gemm ? 2 : 1); ++ps) {
         // (the down's second pass: the residual rows moe_quant wrote at q2m_hq_ / q2m_sc_, and their sums)
-        cl_mem a = i == 2 ? (ps ? from(mhq_, q2m_hq_) : mhq_) : ps ? from(aq_, q2_aq_) : aq_;
-        cl_mem as = i == 2 ? (ps ? from(mhsc_, q2m_sc_) : mhsc_) : ps ? from(asc_, q2_sc_) : asc_;
+        // (ARC_MOE_SEG's second step: a kept chunk's rows, its residual at its set's offsets, moe_b_)
+        const size_t aq2 = moe_b_ ? moe_b_->aq2 : q2_aq_, sc2 = moe_b_ ? moe_b_->sc2 : q2_sc_;
+        cl_mem a = i == 2 ? (ps ? from(mhq_, q2m_hq_) : mhq_) : ps ? from(aq_, aq2) : aq_;
+        cl_mem as = i == 2 ? (ps ? from(mhsc_, q2m_sc_) : mhsc_) : ps ? from(asc_, sc2) : asc_;
         cl_mem ab = dmin ? (ps ? from(msum_, (size_t)slots_ * (Fp / 16) * 2) : msum_) : absum_;
         cl_mem c = i == 2 ? my_ : (x.q2gemm && i == 1 ? mh2_ : mh_);
         int acc = x.q2gemm ? ps : i == 1 ? 2 : 0;
-        set_args(k, 0, moe_wq_, moe_wh_, a, as, ab, c, M, NN, KK, ldc, acc, mtiles_, mtstart_, e0, e1, stok_, um,
-                 swt_, us);
+        if (w8i) {
+          // (the experts' GGUF rows: the whole matrix (expert e at e x N rows), or the expert cache's records)
+          cl_mem raw = xc_ ? xc_->xtab[L.il] : L.ex_q[i];
+          set_args(k, 0, raw, tabs_, a, as, ab, c, M, NN, KK, ldc, acc, mtiles_, mtstart_, e0, e1, stok_, um, swt_, us);
+          if (xc_) set_args(k, 19, xc_->xtab[L.il], xoff(L, i));
+        } else {
+          set_args(k, 0, moe_wq_, moe_wh_, a, as, ab, c, M, NN, KK, ldc, acc, mtiles_, mtstart_, e0, e1, stok_, um,
+                   swt_, us);
+        }
         if (ink_up) set_last_arg(k, ink_esc_gu(L.il));  // (gemm.cl -DMOE_SITU: the last argument, 19)
         size_t gws[2] = {(size_t)N, ny}, lws[2] = {16 * (size_t)cg, (size_t)mwy};
         if (xw8) gws[0] = (size_t)N / (16 * xnc) * 8, lws[0] = 8 * (size_t)xwg;
+        // (the decoding tile: a work-group per column group and expert, W8I_WY sub-groups, gemm.cl -DW8_INLINE)
+        if (w8i) gws[1] = (size_t)(std::min(e1, NE) - e0) * x.w8i_wy, lws[0] = 16, lws[1] = (size_t)x.w8i_wy;
         // (--prof: the group's experts from the chunk's counts, their decoded W8 rows (K int8 values and a header per
         //  superblock); on XMX as moe_gemm_kernel picks it, or moe_xw8's wide tiles (ARC_MOE_XW8))
         const ProfX p = prof_x(x.tm, e0, e1);
         if (p.known) {
           const bool gx = gxmx < 0 ? xmx_ : gxmx != 0;
           const bool on_x = xw8 || (cl_.sg8 ? gx && moe_x8_ok_ && moe_x8_env() : gx);
-          launch_bytes(prof_x_bytes(p, N, K, (uint64_t)K + (uint64_t)(K / 256) * w8_hdr_bytes(gqt), acc),
+          const uint64_t rowb = w8i ? (uint64_t)(K / 256) * raw_padded_sb_bytes(L.ex_type[i])  // (the raw rows)
+                                    : (uint64_t)K + (uint64_t)(K / 256) * w8_hdr_bytes(gqt);
+          launch_bytes(prof_x_bytes(p, N, K, rowb, acc),
                        prof_x_ops(p, N, K), on_x);
         }
         launch_tag(L.ex_type[i], i == 2 ? "down" : i == 1 ? "up" : "gate");
         run(i == 2 ? "moe_down" : "moe_gateup", k, 2, gws, lws);
       }
     }
-    if (x.q2gemm && i == 1) {
+    if (x.q2gemm && i == 1 && (what & 4)) {
       cl_kernel g = kernel("moe", "-DNE=" + std::to_string(NE) + " -DNU=" + std::to_string(hp.n_expert_used) +
                                       " -DTM=16 -DSILU", "moe_gelu_mul");
       int ld = Fp, fv = F;
@@ -1040,10 +1099,35 @@ cl_kernel moe_xw8_kernel(int qtype, int nc, int wgx) {
 //  checks passed (moe_x8_ok_, xmx_check); ARC_XMX_TRY=2 / 3 its DP4a stand-ins, as gemm_kernel's)
 // (gu: gate / up's kernel, whose register file may differ from the down projection's, moe_gemm_grf)
 // (lean: 0 today's tile, 1 -DTILE_RD64, 3 -DTILE_RD64 -DTILE_FSC, 4 -DTILE_2D, 6 -DTILE_2D -DTILE_FSC; moe_lean_form)
+// Whether the expert tile that decodes its own weights (gemm.cl -DW8_INLINE) takes matrix i of L: layouts 100-103
+// and the Q8_0 form (8), not NVFP4's Q8_16 (9) nor Inkling's up pass (situ), and the column group's K x 16 decoded
+// weights with their headers and the codebook within 48 KiB of local memory (Qwen4's gate / up, K 2,048: 37 KiB)
+bool moe_gemm_w8i_ok(int gqt, bool nv16g, bool ink_up, int K) const {
+  if (nv16g || ink_up || K % 256 || !(gqt == 8 || (gqt >= 100 && gqt <= 103))) return false;
+  const size_t hdr = gqt == 8 ? 8 : 10;  // (gemm.cl HDR: decode.cl HSTR)
+  const size_t local = (size_t)(K / 256) * 16 * (64 + hdr) * 4 + 8192;  // (+ the largest codebook staged)
+  return local <= 48 * 1024;
+}
+// its kernel: moe_gemm_kernel's options (no 2D block reads: its activations stay as they are) and decode_w8_sb's,
+// in the program "gemmw8i" (decode.cl in front of gemm.cl)
+cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lean, bool mins, int K, int wy) {
+  const bool x16 = (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8;
+  const uint32_t type = L.ex_type[i];
+  return kernel("gemmw8i", moe_gemm_grf(qtype, x16, i < 2, lean != 0, false) + "-DACT32 -DMOE_TILES -DQTYPE=" +
+                              std::to_string(qtype) + (x16 ? xmx_defs() : "") +
+                              (x16 && moe_xemu() ? " -DTILE_EMU" : "") +
+                              (lean & 1 ? " -DTILE_RD64" : "") +
+                              (lean & 2 ? " -DTILE_FSC" : "") + (lean & 8 ? " -DTILE_AHEAD" : "") +
+                              " -DW8_INLINE -DW8_AS=__local -DQT=" +
+                              std::to_string(type) + " -DW8I_NSB=" + std::to_string(K / 256) + " -DW8I_WY=" +
+                              std::to_string(wy) + (mins ? " -DW8_MINS" : "") + (xc_ ? " -DXCACHE" : "") + w8sb_defs(),
+                "gemm");
+}
 cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = false, int lean = 0) {
-  if (lean && (cl_.sg8 || !(xmx < 0 ? xmx_ : xmx != 0) || xmx_emulated() ||
-               !((qtype == 100 || qtype == 101) ? lean == 1 || lean == 3 || ((lean == 4 || lean == 6) && cl_.block2d)
-                                                : qtype == (int)GGML_Q8_0 && lean == 1)))
+  const int lf = lean & ~8;  // (the form; +8 its rows a step ahead, on forms a and a + b)
+  if (lean && (cl_.sg8 || !(xmx < 0 ? xmx_ : xmx != 0) || xmx_emulated() || ((lean & 8) && !(lf & 1)) ||
+               !((qtype == 100 || qtype == 101) ? lf == 1 || lf == 3 || ((lf == 4 || lf == 6) && cl_.block2d)
+                                                : qtype == (int)GGML_Q8_0 && lf == 1)))
     throw std::logic_error("moe_gemm_kernel: the lean tile asked for outside 16-lane XMX's layouts 100 / 101 "
                            "(a, a + b, c, c + b) and 8 (a)");
   // (Q8_16, NVFP4 exact per 16 (QTYPE 9), has no XMX tile form and no XMX check: never on XMX (engine_moe.h asks
@@ -1060,8 +1144,10 @@ cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = 
   return kernel("gemm", moe_gemm_grf(qtype, (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8, gu || situ, lean != 0, situ) +
                             "-DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qtype) +
                             ((xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8 ? xmx_defs() : "") +  // (8-lane GPUs: DP4a, gemm_x8 has no tiles)
+                            ((xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8 && moe_xemu() ? " -DTILE_EMU" : "") +
                             (situ ? ink_situ_defs() : std::string()) + (lean & 1 ? " -DTILE_RD64" : "") +
-                            (lean & 2 ? " -DTILE_FSC" : "") + (lean & 4 ? " -DTILE_2D" : ""),
+                            (lean & 2 ? " -DTILE_FSC" : "") + (lean & 4 ? " -DTILE_2D" : "") +
+                            (lean & 8 ? " -DTILE_AHEAD" : ""),
                 "gemm");
 }
 // ARC_MOE_LEAN (2026-12-18; bench/pp_kit_moe.h's form a + b): the 16-lane XMX expert tile with fewer
@@ -1079,10 +1165,45 @@ int moe_lean_level() const {
   return e >= 0 ? e : gemm_defaults().moe_lean ? 1 : 0;
 }
 bool moe_lean_env() const { return moe_lean_level() > 0; }
+// ARC_MOE_TILE_AHEAD (2026-12-19, opt-in; bench/pp_kit_moe.h's "a + b + ahead"): the lean XMX expert tile (forms a
+// and a + b, ARC_MOE_XEMU=2 / 3 included) reads the next step's 8 activation rows before this step's DPAS, gemm.cl
+// -DTILE_AHEAD; the same results bit for bit. =1 on, =0 off, unset the GPU kind's GpuDefaults::moe_tile_ahead, or its
+// moe_tile_ahead_gu16 for the gate / up (gu) of the per-16 W8 layout (gqt 100)
+bool moe_tile_ahead(int gqt, bool gu) const {
+  static const int e = getenv("ARC_MOE_TILE_AHEAD") ? atoi(getenv("ARC_MOE_TILE_AHEAD")) : -1;
+  const gemm::GpuDefaults& gd = gemm_defaults();
+  return e >= 0 ? e != 0 : gd.moe_tile_ahead || (gd.moe_tile_ahead_gu16 && gu && gqt == 100);
+}
+// the down's lean tile with 2D block reads (forms c, c + b): ARC_MOE_LEAN=2, or ARC_MOE_LEAN unset, the kind's
+// GpuDefaults::moe_lean_dn2d where the lean tile is on
+bool moe_lean_dn2d() const {
+  static const bool set = getenv("ARC_MOE_LEAN") != nullptr;
+  return set ? moe_lean_level() == 2 : moe_lean_level() >= 1 && gemm_defaults().moe_lean_dn2d;
+}
 // (the Q8_0 form (8) wanted: the kind's default, gemm::GpuDefaults::moe_lean_q8, or ARC_MOE_LEAN set by hand)
 bool moe_lean_q8_wanted() const {
   static const bool set = getenv("ARC_MOE_LEAN") != nullptr;
   return moe_lean_env() && (set || gemm_defaults().moe_lean_q8);
+}
+// ARC_MOE_XEMU (2026-12-19, tests): on a GPU without XMX, the expert GEMM's 16-lane XMX tiles, moe_gemm_kernel's and
+// the decoding tile's (ARC_MOE_W8_INLINE), with the DPAS emulated (gemm.cl -DTILE_EMU, gemm/tile.h.cl in front):
+// the code the B-series runs, checked on the laptop, decode + tile against the decoding tile bit for bit. =1 the
+// plain tile, =2 the lean form a (TILE_RD64), =3 a + b (TILE_RD64 TILE_FSC, the B-series' default). The W8 layouts
+// 100 / 101 only (signed weights; the two-pass down's 102 / 103 stay on DP4a, as everywhere). Needs ARC_NO_SG8=1 (the
+// 16-lane kernels, as a B-series card builds them). Slow: a test keeps its chunks small (--chunk 256)
+int moe_xemu() const {
+  static const int e = getenv("ARC_MOE_XEMU") ? std::clamp(atoi(getenv("ARC_MOE_XEMU")), 0, 3) : 0;
+  if (!e || cl_.xmx) return 0;
+  if (cl_.sg8) {
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true)) zlog::eprintf("inferzero: ARC_MOE_XEMU needs ARC_NO_SG8=1 (the 16-lane kernels): off\n");
+    return 0;
+  }
+  static std::atomic<bool> told{false};
+  if (!told.exchange(true))
+    zlog::eprintf("inferzero: ARC_MOE_XEMU=%d: the expert tiles of the W8 layouts in their 16-lane XMX form, the DPAS "
+                  "emulated (%s; tests)\n", e, e == 1 ? "the plain tile" : e == 2 ? "lean form a" : "lean forms a + b");
+  return e;
 }
 static bool xmx_emulated() {
   static const int t = getenv("ARC_XMX_TRY") ? atoi(getenv("ARC_XMX_TRY")) : 0;
@@ -1099,6 +1220,6 @@ int moe_lean_form(int qtype, int src_type, bool on_xmx, bool situ = false, bool 
     return 0;
   if (qtype == (int)GGML_Q8_0) return moe_q8_xmx_ok_ && moe_lean_q8_ok_ && moe_lean_q8_wanted() ? 1 : 0;
   if (qtype != 100 && qtype != 101) return 0;
-  if (down && !situ && moe_lean_level() == 2 && moe_lean_2d_ok_) return src_type == GGML_Q2_K ? 4 : 6;
+  if (down && !situ && moe_lean_dn2d() && moe_lean_2d_ok_) return src_type == GGML_Q2_K ? 4 : 6;
   return src_type == GGML_Q2_K ? 1 : 3;
 }

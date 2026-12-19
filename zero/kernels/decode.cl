@@ -737,6 +737,19 @@ inline void decode32(const uchar* p, int ib, const uint* grid, const uint* aux, 
 #endif
 // row n, superblock sb of an expert matrix starting at b (its address read once per work-item: XBASE)
 #define XR(b, n, sb) ((b) + ((size_t)(n) * nsb + (sb)) * BBP)
+// The decoding of one row's superblock p (its bytes in private memory) into the W8 layout, written once and opened
+// two ways: as the kernel decode_w8_sb (global memory) or, in gemm.cl's -DW8_INLINE expert tile, as w8_decode_sb
+// (W8_AS __local: its words at wqs, the superblock's first word of lane's column group, its header at hd), so both
+// write the same words and headers. The kernel stays one function with its own addresses (W8_DST, hd): as a call
+// with the addresses offset by the caller, the driver's compiler (32.0.101.9175) built it otherwise (other
+// address arithmetic; Q4_K at SIMD16 instead of 8) and the 27B's launch budget lost the GPU, 2026-12-19, twice.
+#ifndef W8_AS
+#define W8_AS __global
+#endif
+#ifdef W8_INLINE  // (the tile: its stores W8_AS's, local memory there)
+inline void w8_decode_sb(const uchar* p, const uint* grid, const uint* aux, W8_AS uint* wqs, W8_AS uint* hd, int lane) {
+#define W8_DST(ib) (wqs + ((ib) / 2) * 16 * GL + ((ib) % 2) * 8 * GL + lane)
+#else
 // The conversion, one work-item per (row, superblock) with the codebooks staged in local memory once per
 // work-group. grid (N, K/256), local (LSZ, 1) with LSZ dividing N.
 __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
@@ -806,6 +819,8 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
   const uchar* p = (const uchar*)sbu;
 #endif
   __global uint* hd = wh + ((size_t)g * nsb + s) * HSTR * GL;
+#define W8_DST(ib) (wq + (((size_t)g * nsb + s) * 4 + (ib) / 2) * 16 * GL + ((ib) % 2) * 8 * GL + lane)
+#endif
 #if (QT == Q2_K || QT == Q4_K || QT == Q5_K) && !defined(W8_MINS)
   // (-DW8_MINS, Flash Next's precise mode: these types too as their values, scales and mins below, for gemm.cl's
   //  variants 102 / 103 with the activations' per-16 sums)
@@ -857,7 +872,7 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
       scw[h / 4] |= (uint)sq << (8 * (h % 4));
       step[hh] = D * sq;
     }
-    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+    W8_AS uint* dst = W8_DST(ib);
     W8RQ_UNROLL
     for (int k = 0; k < 8; ++k) {
       const int h = 2 * ib + k / 4;
@@ -888,7 +903,7 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
     int sc0, sc1, mn0, mn1;
     float d, dmin;
     decode32(p, ib, grid, aux, w, &sc0, &sc1, &mn0, &mn1, &d, &dmin);  // (IQ3T: the copy is superblock 0 of a pair)
-    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+    W8_AS uint* dst = W8_DST(ib);
 #pragma unroll
     for (int k = 0; k < 8; ++k) dst[k * GL] = w[k];
 #if defined(W8N16)
@@ -917,6 +932,7 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
 #endif
 #endif  // requantized types
 }
+#undef W8_DST
 
 #ifdef H8RDEC
 // ---- H8R straight from the raw rows (zero/engine_h8.h, ARC_H8=1; -DH8RDEC -DHB=<block> -DSRC=<W8 layout 100..103>):
@@ -1732,6 +1748,25 @@ __kernel void gemv(__global const uchar* raw, int N, int K, __global const uint*
 #endif
 }
 
+// -DMT_SPLIT (ARC_MT_STACK=1, 2026-12-18, opt-in, off by default; zero/engine_moe.h, zero/engine_qwen.h): a T = 2..8
+//  verification pass over a weight whose rows are stacked (a MoE layer's router + shared-expert gate / up, a
+//  DeltaNet layer's qkv + z (+ ab)) in one gemv_mt / gemv_mt_v launch: rows [0, n1) stored to C as before, rows
+//  [n1, s1) not stored (another product's own rows, written elsewhere), [s1, s2) to C1 and [s2, N) to C2, each its
+//  own row stride. Each row's sums match its own launch: bit-identical
+#ifdef MT_SPLIT
+#define MT_SPLIT_ARG , __global float* C1, int ldc1, __global float* C2, int ldc2, int n1, int s1, int s2
+#define MT_SPLIT_USE , C1, ldc1, C2, ldc2, n1, s1, s2
+static inline __global float* mt_dst(__global float* C, int ldc, int c_off, int n, int t MT_SPLIT_ARG) {
+  if (n < s1) return n < n1 ? C + (size_t)t * ldc + c_off + n : 0;  // (rows [n1, s1): another product's)
+  return n < s2 ? C1 + (size_t)t * ldc1 + (n - s1) : C2 + (size_t)t * ldc2 + (n - s2);
+}
+#else
+#define MT_SPLIT_ARG
+#define MT_SPLIT_USE
+static inline __global float* mt_dst(__global float* C, int ldc, int c_off, int n, int t) {
+  return C + (size_t)t * ldc + c_off + n;
+}
+#endif
 #if VB_TYPE || defined(GRID_OFF) || QT == Q4_K || QT == Q5_K
 // (Q4_K / Q5_K here for the one-token gemv_v only (tall Q5_K by default, ARC_GV_K4), 2026-11-26: not in VB_TYPE, so the experts' MOE_VB
 //  kernels and decode_w8_vb keep their forms for them; see vblock's Q4_K branch. gemv_mt_v builds for them too but
@@ -2315,7 +2350,7 @@ __kernel void gemv_v(__global const uchar* raw, int N, int K, __global const uin
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void gemv_mt_v(__global const uchar* raw, int N, int K, __global const uint* tabs, __global const char* aq,
                         __global const float* asc, __global const ushort* absum, int M, int T, __global float* C,
-                        int ldc, int c_off, int accumulate) {
+                        int ldc, int c_off, int accumulate MT_SPLIT_ARG) {
   // Token-outer form: the GROWS rows' blocks are decoded first, then each token's activations are loaded once for
   // all rows (instead of once per row: half the activation reads with 2 rows, one scale load per token
   // instead of one per row and token), each half block (4 words) one half ahead of its use, so a load is always in
@@ -2440,8 +2475,8 @@ __kernel void gemv_mt_v(__global const uchar* raw, int N, int K, __global const 
       const float v = sub_group_reduce_add(acc[r][t]), v2 = sub_group_reduce_add(acc[r][t + MT_TH]);
       const int n = r0 + r;
       if (lane == 0 && n < N && t < T) {
-        __global float* dst = C + (size_t)t * ldc + c_off + n;
-        *dst = (accumulate ? *dst + v : v) + v2;
+        __global float* dst = mt_dst(C, ldc, c_off, n, t MT_SPLIT_USE);
+        if (dst) *dst = (accumulate ? *dst + v : v) + v2;
       }
     }
 #else
@@ -2452,8 +2487,8 @@ __kernel void gemv_mt_v(__global const uchar* raw, int N, int K, __global const 
       const float v = HEAD_OUT(sub_group_reduce_add(acc[r][t]));
       const int n = r0 + r;
       if (lane == 0 && n < N && t < T) {
-        __global float* dst = C + (size_t)t * ldc + c_off + n;
-        *dst = accumulate ? *dst + v : v;
+        __global float* dst = mt_dst(C, ldc, c_off, n, t MT_SPLIT_USE);
+        if (dst) *dst = accumulate ? *dst + v : v;
       }
     }
 #endif
@@ -2470,7 +2505,7 @@ __kernel void gemv_mt_v(__global const uchar* raw, int N, int K, __global const 
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const uint* tabs, __global const char* aq,
                       __global const float* asc, __global const ushort* absum, int M, int T, __global float* C,
-                      int ldc, int c_off, int accumulate) {
+                      int ldc, int c_off, int accumulate MT_SPLIT_ARG) {
   // Token-outer form (as gemv_mt_v): the GROWS rows are staged and decoded first, then each token's activations
   // are loaded once for all rows, half a block ahead of their use, without per-token branches (tokens t >= T
   // read token T - 1, results not stored; lanes past the last superblock read a valid block and get a zero scale).
@@ -2581,9 +2616,11 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
       const float v = HEAD_OUT(sub_group_reduce_add(acc[r][t]));
       const int n = r0 + r;
       if (lane == 0 && n < N && t < T) {
-        __global float* dst = C + (size_t)t * ldc + c_off + n;
-        *dst = accumulate ? *dst + v : v;
+        __global float* dst = mt_dst(C, ldc, c_off, n, t MT_SPLIT_USE);
+        if (dst) *dst = accumulate ? *dst + v : v;
       }
     }
 }
+#undef MT_SPLIT_ARG
+#undef MT_SPLIT_USE
 

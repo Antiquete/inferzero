@@ -519,6 +519,15 @@ void plan_gemv_mt(const GpuWeight& w, int acc, gemm::GemvMtParams& m) const {
     if (w.type == GGML_Q6_K) gr = 1;
     else if (cur_T_ < 6 && (m.vk || w.type == GGML_Q4_K)) gr = w.K >= 8192 || cb ? 4 : 2;
     else gr = w.type == GGML_IQ3_S ? 2 : m.vk ? (w.N >= 8192 ? 4 : 2) : std::min(gr, 2);
+    // (the kind's floor for gemv_mt's rows, GpuDefaults::gemv_mt_rows: Xe-LPG 2, so the short rows of N <= 4,096
+    //  take 2 instead of 1; not Q6_K (its 1 row as measured) nor gemv_mt_v)
+    if (const int kr = gemm_defaults().gemv_mt_rows; !m.vk && w.type != GGML_Q6_K && kr > gr) gr = kr;
+  }
+  // (ARC_GEMV_MT_ROWS=1..8, a test: gemv_mt's rows a sub-group, the rule above off; not gemv_mt_v (vk) or its fused
+  //  form, nor one token. -1 or unset: the rule. Bit for bit, a row's sums do not depend on its sub-group)
+  {
+    static const int mt_rows = getenv("ARC_GEMV_MT_ROWS") ? std::clamp(atoi(getenv("ARC_GEMV_MT_ROWS")), -1, 8) : -1;
+    if (mt_rows >= 1 && !m.vk) gr = mt_rows;
   }
   // (two-pass mode, 2-4 tokens: gemv_mt_v with the residuals as TB further slots, -DQ2F, both passes in one launch)
   m.fused = q2_fuse_ && m.vk && acc <= 1;
@@ -536,6 +545,7 @@ void plan_gemv_mt(const GpuWeight& w, int acc, gemm::GemvMtParams& m) const {
     if (from > 0 && m.rows * m.tb >= from && !(e && std::string(e) == "128")) m.grf256 = true;
   }
   m.head = &w == &lm_head_;  // (its softcap in the epilogue, head_defs)
+  m.stack = mt_stack_default();
 }
 
 // the one-token kernel's options for w and its plan g (mm_gemv; gemv_g3 adds -DG3 to the same: the same arithmetic)
@@ -666,6 +676,29 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
   if (g.head && !fz) amax_done();
   return;
 }
+// ARC_MT_STACK (-1: GpuDefaults::mt_stack, 0: off, 1: on): a T = 2..8 verification pass's stacked projections in one
+// gemv_mt launch (decode.cl -DMT_SPLIT): router + shared-expert gate / up (zero/engine_moe.h) and qkv + z (+ ab)
+// (zero/engine_qwen.h) in one launch; padded rows between products unstored. Same sums and stores: bit for bit.
+bool mt_stack_default() const {
+  static const int env = getenv("ARC_MT_STACK") ? (atoi(getenv("ARC_MT_STACK")) != 0 ? 1 : 0) : -1;
+  return env >= 0 ? env == 1 : gemm_defaults().mt_stack;
+}
+bool plan_mt_stack(const GpuWeight& w, int Mp) const {
+  if (cur_T_ <= 1 || cur_T_ > 8 || outch_ >= 0 || !w.raw) return false;
+  const gemm::Plan p = plan_dense(w, Mp, 0, true);
+  return p.route == gemm::Route::GemvMt && p.mt.stack;
+}
+// (arms mt_split_ around one linear call: mm_gemv_mt marks it used, or the destructor throws std::logic_error)
+struct MtSplitScope {
+  Engine& e;
+  MtSplitScope(Engine& e, const gemm::MtSplit& s) : e(e) { e.mt_split_ = s; }
+  ~MtSplitScope() noexcept(false) {
+    const bool missed = e.mt_split_.s1 > 0 && !e.mt_split_.used;
+    e.mt_split_ = {};
+    if (missed && !std::uncaught_exceptions())
+      throw std::logic_error("MtSplitScope: linear call did not take mm_gemv_mt");
+  }
+};
 // the 2-8 row GEMV (gemv_mt / gemv_mt_v: each weight read once for every row)
 // small batch (e.g. speculative verification): read each weight once for all tokens; token-outer kernels (each
 // token's activations loaded once for all of a sub-group's rows, no per-token branches), built for exactly T tokens.
@@ -676,17 +709,24 @@ void mm_gemv_mt(const char* name, const GpuWeight& w, const gemm::GemvMtParams& 
   const GemmRouteScope rs(*this, gemm::Route::GemvMt);
   const bool vk = m.vk, fuse = m.fused;
   const int gr = m.rows;
+  const bool sp = mt_split_.s1 > 0;  // (ARC_MT_STACK: MtSplitScope armed around the linear call)
   cl_kernel k = kernel("decode", std::string(m.grf256 ? "-cl-intel-256-GRF-per-thread " : "") + "-DQT=" +
                                      std::to_string(w.type) + " -DGROWS=" + std::to_string(gr) + " -DTB=" +
                                      std::to_string(m.tb) + head_defs(m.head) +
                                      (fuse ? " -DQ2F" + q2_defs_ : std::string()) + iq3t_def(w) + gv_mask_def(w, vk) +
-                                     gv_sgn_def(),
+                                     gv_sgn_def() + (sp ? " -DMT_SPLIT" : ""),
                        vk ? "gemv_mt_v" : "gemv_mt");
   q2_fused_ = fuse;
   int N = w.N, K = w.K, M = Mp, T = cur_T_;
   rd_bytes += raw_bytes(w);
   set_args(k, 0, w.raw, N, K, tabs_, aq_, asc_, absum_, M, T, C, ldc, c_off, a);
-  gemv_group_note(w.raw, C, ldc, c_off, N, T);
+  if (!sp) gemv_group_note(w.raw, C, ldc, c_off, N, T);  // (a stacked MT_SPLIT launch writes other buffers too: no note, so
+                                                         //  the check takes its outputs as whole-buffer writes)
+  if (sp) {  // (decode.cl MT_SPLIT_ARG: the stacked rows' other two destinations and their row bounds)
+    mt_split_.used = true;
+    set_args(k, 13, mt_split_.C1, mt_split_.ldc1, mt_split_.C2, mt_split_.ldc2, mt_split_.n1, mt_split_.s1,
+             mt_split_.s2);
+  }
   size_t g1 = ((size_t)(N + gr - 1) / gr * 16 + 255) / 256 * 256, l1 = 256;
   launch_bytes(gemv_bytes(raw_bytes(w), K, N, fuse ? 2 * T : T, a));
   run(name, k, 1, &g1, &l1);

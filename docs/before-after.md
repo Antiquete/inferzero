@@ -81,6 +81,387 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, opt-in: a MoE layer's gate / up decoded once per layer-major segment (`ARC_MOE_SEG=1`)**
+  (`zero/engine_moe_seg.h`; `zero/engine.h` forward_layer_major, run_layer; `zero/engine_moe.h`;
+  `zero/gemm/strategies/expert.h` moe_gemm; `zero/xcache.h` real_row). Measured on the laptop (Core Ultra 5 125H),
+  Qwen4 35B-A3B UD-IQ2_XXS (every expert in the expert cache), a 10,540-token prompt (a segment of two 4,096-token
+  chunks, then one of 2,348), `--budget 0`, the same build with the switch off / on:
+  - logits bit for bit: off = on = main, fast 361BF40A9AB52F2B, precise BA34952856ADDA3E, two runs each.
+  - --prof, fast: decode_w8 1,846 -> 1,526 launches, 2,354 -> 1,931 ms (-18 %); moe_gateup unchanged (2,449 /
+    2,446 ms).
+  - time to the first token, A B B A: off 27,473 / 27,482 ms, on 27,061 / 27,085 ms (383.6 -> 389.4 tok/s, +1.5 %).
+  - memory: 95 MiB fast, 168 MiB precise (one set of MoE rows per chunk of a segment but its last).
+  - not taken with a partial expert cache (the IQ4_XS model's 88 %): a later chunk's experts can take an earlier
+    chunk's slots before its decode. The B70's 8K / 16K prompts (#122) are for its owner to measure.
+
+- **2026-12-19, a verification pass's stacked rows in one launch (`ARC_MT_STACK`, on by default on Alchemist; lact-lab,
+  #227 / #228)** (`zero/kernels/decode.cl`, `zero/gemm/strategies/gemv.h`, `zero/engine_qwen.h`, `zero/engine_moe.h`):
+  - Before: a pass of 2-8 rows (MTP, DFlash2, copy drafting) ran its stacked matrices in two or three `gemv_mt`
+    launches: the router and the shared expert's gate / up, and the DeltaNet layers' qkv, z and gates.
+  - After: one launch each, its results written where the separate launches wrote them (`-DMT_SPLIT`). No extra VRAM.
+    Not on tensor splits for qkv + z (their gate rows are padded per GPU). On by default on Alchemist (the A770) only,
+    where it was measured; `ARC_MT_STACK=1` / `=0` turn it on / off everywhere.
+  - Two A770s (the owner's, Windows, 128 tokens, off / on / on / off after a warm-up), tok/s off → on:
+
+| Model, mode | Prompt | Off | On | Change |
+|---|---|---:|---:|---:|
+| Qwen4 35B-A3B precise, MTP | code | 57.3 | 60.4 | +5.4 % |
+| Qwen4 35B-A3B precise, MTP | story | 48.7 | 51.3 | +5.5 % |
+| Qwen4 35B-A3B fast, MTP | code | 84.0 | 85.9 | +2.3 % |
+| Qwen4 35B-A3B fast, MTP | story | 63.9 | 67.3 | +5.4 % |
+| Tiel-Coder 35B, MTP | code | 103.1 | 106.0 | +2.8 % |
+| Tiel-Coder 35B, MTP | story | 76.1 | 78.6 | +3.4 % |
+| Qwen3.8 27B (dense, one A770), MTP | code | 48.8 | 49.0 | +0.4 % |
+| Qwen3.6 35B, copy drafting | code | 76.0 | 76.4 | +0.5 % |
+
+  - The same logits bit for bit, off and on: the owner's 17 runs on 7 models, the 2- and 3-GPU splits under
+    `ARC_TP_SIM=1` included, and two server slots with the same text. On the laptop (Core Ultra 5 125H, our check on
+    main d4dabf2b): Qwen3.5 9B, Qwen4 fast and precise, all with MTP, the same dumps off and on; Qwen4's `--slots-check`
+    with it on, bit-identical in both modes; the launch budget unchanged (the switch is off on the iGPU).
+  - Not measured yet: B-series, Linux, DFlash2.
+
+- **2026-12-19, four B-series defaults from a Pro B70's runs of .03 / .04 (WitcherWanderer, #122)**
+  (`zero/gemm/kind_defaults.h` `hc_up1_quant`, `moe_t1_ahead_q4k`, `moe_tile_ahead_gu16`, `moe_lean_dn2d`;
+  `zero/gemm/strategies/expert.h` the one-token down's own flag `t1_ahead_dn`, moe_tile_ahead(gqt, gu),
+  moe_lean_dn2d), all bit for bit, measured on the owner's B70:
+  - `ARC_HC_UP1_QUANT` now on: hc_up1 + quant 87.6 -> 73.1 ms, generation after a 16K prompt +1.1 %.
+  - `ARC_MOE_T1_AHEAD` for the Q4_K expert matrices alone: UD-Q4_K_XL's Q4_K gate / up 93.7 -> 74.9 ms (-20 %); its
+    Q5_K down went 33.4 -> 35.1 ms (+5 %) and its Q5_K gate / up stayed flat, so they keep the plain forms. Gate / up
+    and down now decide apart. Xe-LPG keeps every type (the laptop gained on both).
+  - `ARC_MOE_TILE_AHEAD` on the per-16 layout's gate / up alone (pp_kit moe, ms a launch): per-16 gate 0.817 ->
+    0.761, up 1.103 -> 1.057; the per-32 gate (0.624 -> 0.666) and the per-16 down (0.850 -> 0.943) lost, so not there.
+  - The lean tile's 2D down form (c + b, as `ARC_MOE_LEAN=2`) now the down's default where the lean tile is on: 0.771
+    against a + b's 0.794 ms and 0.824 against 0.850 in the kit's two sections. Its start check runs by default.
+  - Not taken: `ARC_MOE_W8_INLINE` slower at every width (+5 / +7 / +29 %), stays off; the staged work-group forms lost
+    everywhere (pp_kit only, no engine route). Full attention (`ARC_QSA=0`) ran a 16K prompt 2.9 % faster than QSA
+    (the sparse kernel 313 against 299 ms, the selection another 101 ms): the case for `ARC_ATTN_PLAN=qfx=2`; QSA
+    keeps its trained 2,048 keys.
+  - Other kinds unchanged (the laptop's path bit for bit). No extra memory.
+
+- **2026-12-19, two Arc 140T defaults from its owner's runs (pengsolaris, #127)** (`zero/gemm/kind_defaults.h`
+  `hc_down_grf128`, `h8_dense_ink`; `zero/gemm/strategies/tile.h` hc_down_grf128), measured on the owner's 140T:
+  - `ARC_HC_DOWN_GRF=128` now the 140T's default, bit for bit: Qwen4 35B-A3B fast pp4096 622 / 637 -> 653.6 / 653.5
+    tok/s (+2.7 %). `=256` keeps the old build.
+  - `ARC_H8_DENSE` for Inkling 2 now the 140T's default: Inkling 2 pp4096 323 -> 337.7 tok/s (+4.4 %), generation
+    unchanged; the start check passed on the card. H8's rounding, so other logits, inside 0.015 as checked for
+    Alchemist and the B-series on 2026-12-17. Its gate is the driver's DPAS (true on the 140T), not the prompt
+    GEMMs' XMX, which stays off there.
+  - Not taken: `ARC_HC_DOWN2` (hc_down 10.0 -> 6.0 GB/s, +32 % time on the 140T's DP4a: stays off there),
+    `ARC_GDN_ROWS` and `ARC_HC_UPMIX_AHEAD` (flat). `ARC_GDN_ROWS` changes only `gdn_state`, a kernel of the DeltaNet
+    made ahead (`ARC_GDN_AHEAD`, 16-lane XMX); the 140T runs `gdn_recur`, so the switch does nothing there.
+  - Other kinds unchanged. No extra memory.
+
+- **2026-12-19, the expert tile's activation rows a step ahead (`ARC_MOE_TILE_AHEAD`, opt-in) and the work-group
+  forms' loads staged (pp_kit only)** (`zero/kernels/gemm.cl` -DTILE_AHEAD; `zero/gemm/strategies/expert.h`
+  moe_tile_ahead, the lean form's +8; `zero/kernels/gemm_x8.cl` -DX8_AHEAD, `bench/pp_kit_moe_wg.cl` /
+  `pp_kit_moe_wg8.cl` -DWG_STAGE, `bench/pp_kit_moe.h`). Before: a Pro B70's kit (the Researcher's, 8,192-token
+  chunk, 64 experts) ran the lean gate tile (a + b) at 0.608 ms, 16.7 % of XMX, against 0.398 ms for form A without
+  loads and 0.195-0.242 ms for its DPAS alone. ocloc 26.40 (bmg-g21, 256 registers): each step (a 64-value chunk,
+  8 slots) issued its 8 activation rows ~25 instructions before its DPAS pair, which waited on them, 8 times a
+  superblock; form A stored each global load into local memory right after it, waiting on every load (up to 16 a
+  chunk) before its DPAS. After:
+  - `-DTILE_AHEAD`: the next step's rows read before this step's DPAS and its scales, across the chunks and into
+    the next superblock. ocloc bmg-g21 / lnl-m at 256 registers: no DPAS waits on a row read under 40
+    instructions before it (before: 9 of 11 per-32, 8 of 8 per-16), 0 scratch; at 128 registers the compiler keeps
+    most of them near their DPAS (8 of 12). Q8_0's tile was already ahead at 256.
+  - `-DWG_STAGE` (forms A, B, A8): the next chunk's 16 words a work-item loaded into registers before this chunk's
+    DPAS, stored after them; ocloc: the 16 loads issued back to back, the DPAS not waiting on them, 0 scratch on
+    bmg-g21 at 128 and 256 (dg2-g10's A8: 0 at 256, more spill than before at 128).
+  - `-DX8_AHEAD` (gemm_x8, the A770's tile, kit only): as TILE_AHEAD; dg2-g10 0 scratch at 256, 139 / 288 lines
+    at 128 (per-32 / per-16, before 0 / 75).
+
+  Not timed: the laptop emulates the DPAS. Checks on the laptop's 125H: `pp_kit moe` with PK_EMU=1 (16 lanes) and
+  PK_EMU=1 PK_SG8=1 (8 lanes): every new form "same bits" against the DP4a tile, gate, up and down, per 32 and per
+  16; the engine with the 16-lane tile emulated (`ARC_NO_SG8=1 ARC_MOE_XEMU=3`, decode + GEMM forced with
+  `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`, chunks of 256), Qwen4-35B-A3B UD-IQ4_XS fast, `README.md` (8,036 tokens)
+  + 4: `--dump-logits` B416AB7A7578E0A6 with 0 and 1, the TILE_AHEAD kernels built (gate / up and down). Inkling 2's
+  experts do not take the emulated tile (its up pass is excluded), so the kit's situ lines are its check. The owners' kit decides; form A's engine route only if `A staged` beats `a + b ahead` by ~1.3x.
+
+- **2026-12-19, `hc_up1` quantizes a token's mixed row itself (`ARC_HC_UP1_QUANT`, the default on Xe-LPG; #122)**
+  (`zero/kernels/ops_flashnext.cl` hc_up1 -DHC_UPQ, hc_q16 / hc_q0; `zero/engine_flashnext.h` hc_mix;
+  `zero/gemm/kind_defaults.h` GpuDefaults::hc_up1_quant). Before: a single token's mixer was three launches,
+  `hc_down1`, `hc_up1` and `quant` (quant_rows' swiglu_quant on the mixed row for the next int8 product); 81
+  mixers a Qwen4 token. A Pro B70 after a 16K prompt: the three 17.6 us a mixer, 1.43 ms of a 10.8 ms token, and a
+  near-empty kernel costs it ~3.8 us. After, with the switch: `hc_up1` runs in work-groups of 512 (32 rows, so a
+  work-group holds whole 32-value blocks), each row computed as before; the 32 values go to local memory and are
+  quantized with quant_store16's per-32 expressions (the same amax, 127 / amax, rounding, sums, layout), with the
+  rounding residual's rows too in a two-pass model's precise mode (`-DQ2_AQ`), the rows past the token zeros as
+  before. No quant launch. One token only (per-32 scales), not with H8's float copy (never on HC models). The
+  laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS fast, 128 tokens after the 4,466-token prompt, `--prof-gen`,
+  in the order 0 / 1 / 1 / 0:
+
+  | `ARC_HC_UP1_QUANT` | hc_up1 | quant | hc_up1 + quant | generation |
+  |---|---|---|---|---|
+  | 0 | 603.11 ms | 79.59 ms | 682.70 ms | 16.79 tok/s |
+  | 1 | 638.07 ms | 1.03 ms | 639.10 ms | 17.33 tok/s |
+  | 1 | 639.97 ms | 1.04 ms | 641.01 ms | 17.28 tok/s |
+  | 0 | 603.82 ms | 81.47 ms | 685.29 ms | 17.22 tok/s |
+
+  `hc_up1` +5.9 % (the larger work-groups), with the quant launches -6.4 %; generation 17.01 -> 17.31 tok/s (+1.8 %).
+  Checks: `--dump-logits` of the prompt and 32 tokens the same with 0 and 1 in fast and precise mode, and the
+  server (one slot, a 96-token greedy chat) the same text.
+
+- **2026-12-19, a token's expert gate / up unrolled and Q4_K / Q5_K experts on the vector decoders
+  (`ARC_MOE_T1_AHEAD`, the default on Xe-LPG; #122)** (`zero/kernels/decode_moe.cl` moe_gateup_q -DMOE_NSB, MOE_VB with
+  -DMOE_VBK; `zero/gemm/strategies/expert.h` ExpertParams::t1_ahead; `zero/gemm/kind_defaults.h`
+  GpuDefaults::moe_t1_ahead). Before: one token's gate / up walked the row's superblocks in a loop whose bound was
+  a kernel argument (Qwen4: 4 steps a lane), each step's loads waiting on the step before; Q4_K / Q5_K experts
+  staged each block through local memory with two sub-group barriers a step. A Pro B70, Qwen4 UD-Q4_K_XL after a
+  16K prompt: gate / up 1.31 ms of a 10.8 ms token at 52 % of its bandwidth, down 0.71 ms at 61 %. After, with the
+  switch: gate / up built for K / 256 superblocks and unrolled (ocloc 26.40 bmg-g21: 20 loads ahead of the first
+  dp4a, the rest spread over the 4 steps, against ~30 loads then the products, step after step), and Q4_K / Q5_K
+  gate / up and down on vblock, whose Q4_K / Q5_K branch gives decode32's values and whose lanes take the same
+  blocks: the same terms in the same order. 0 scratch on bmg-g21 and dg2-g10 at 128 and 256 registers. Inkling's
+  NVFP4 gate / up (the default exact form, NV16, a vector-decoder type) is unrolled too (16 -> 64 dp4a, 0 scratch
+  on bmg-g21, dg2-g10 and mtl-h); only the opt-in -DNV_FOLD keeps the window form. No NVFP4 file has checked its
+  logits, so the default leaves NVFP4 gate / up out (`=1` still forces it). On by default on Xe-LPG (below); the
+  other kinds until the owners measure. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS fast (gate / up IQ4_XS, down Q4_K), 128 tokens
+  after the 4,466-token prompt, `--prof-gen`, in the order 0 / 1 / 1 / 0:
+
+  | `ARC_MOE_T1_AHEAD` | moe_gateup a launch | moe_down a launch | generation |
+  |---|---|---|---|
+  | 0 | 155.4 us | 112.6 us | 16.78 tok/s |
+  | 1 | 149.8 us | 105.0 us | 17.18 tok/s |
+  | 1 | 151.3 us | 107.5 us | 16.98 tok/s |
+  | 0 | 158.3 us | 114.3 us | 17.04 tok/s |
+
+  gate / up -4.0 %, down -6.3 %, generation 16.91 -> 17.08 tok/s (+1.0 %). Checks: `--dump-logits` of the prompt and
+  32 tokens the same with 0 and 1: Qwen4 fast and precise, Qwen3.6-35B-A3B UD-IQ4_XS, Inkling 2 Mini UD-IQ4_XS.
+
+- **2026-12-19, QSA's key selection counted in runs and searched in parallel (`ARC_QSA_SCAN`; #122)**
+  (`zero/kernels/ops_flashnext.cl` qsa_select -DQSA_SCAN, `zero/engine_qwen.h` qsa_scan,
+  `zero/gemm/kind_defaults.h` GpuDefaults::qsa_scan). Before: `qsa_select`, one work-group of 256 threads per row
+  and layer, found the 2,048 keys' threshold in four 8-bit radix passes; each pass added every score to a shared
+  counter (the first pass's top byte, sign and exponent, puts nearly all scores in one or two bins, so 256 threads
+  waited on one address), then one thread walked the 256 bins. A Pro B70 after a 16K prompt: 0.56 ms of a 10.8 ms
+  token (5.8 %). After: each thread counts a run of equal bins in a register and adds it once; each pass's bin is
+  found by a work-group scan, a thread a bin. The threshold and the ties taken are the same, so the mask and the
+  logits are bit for bit. Default on every kind; `=0` the old form. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B
+  UD-IQ4_XS fast, a 29,284-token prompt then 64 tokens, `--prof-gen`, in the order 0 / 1 / 1 / 0:
+
+  | `ARC_QSA_SCAN` | qsa_select (64 tokens) | GPU kernels | generation | prompt |
+  |---|---|---|---|---|
+  | 0 | 68.67 ms | 3,600 ms | 16.33 tok/s | 499.1 tok/s |
+  | 1 | 30.88 ms | 3,545 ms | 16.90 tok/s | 511.0 tok/s |
+  | 1 | 30.46 ms | 3,562 ms | 16.67 tok/s | 517.2 tok/s |
+  | 0 | 67.97 ms | 3,591 ms | 16.67 tok/s | 512.2 tok/s |
+
+  qsa_select -55 %, generation 16.50 -> 16.79 tok/s (+1.7 %). Checks: `--dump-logits` of the prompt and 32 tokens
+  the same with 0 and 1, fast at 4,466 and 29,284 tokens and precise at 4,466.
+
+- **2026-12-19, the PLE table read into the file cache after a load (`ARC_PLE_WARM`; #122)**
+  (`zero/engine_flashnext.h` ple_warm_start / ple_warm_join, `src/platform.h` io_background_this_thread). Before:
+  Qwen4's and Flash Next's n-gram table (Qwen4: 11.5 GB, IQ4_NL) was read 16 random rows a token straight from the
+  file, so new text read cold rows from the SSD at every step; a Pro B70's `--mtp` run spent 1,566 ms on them against
+  16 ms with the same text repeated. After: a thread at background I/O priority reads the table once, in order, in
+  64 MB ranges, when the load is done. By default only where the RAM free after the load, less the RAM tier's part
+  not filled yet and the prompt checkpoints' cap, holds the table and 4 GiB more; `=1` always, `=0` never. The
+  logits do not change (the same rows, read earlier). The cost: one read of the table a load, standby memory the
+  system takes back, nothing committed; the engine's close stops it within one range (a line says how far it got).
+  The laptop's Core Ultra 5 125H (34 GB), Qwen4-35B-A3B UD-IQ4_XS fast, `--mtp`, 256 tokens, texts not run before:
+
+  | run | `ARC_PLE_WARM` | PLE rows (host) | generation |
+  |---|---|---|---|
+  | text 1, cold | 0 | 303 ms | 23.57 tok/s |
+  | text 2, cold | 0 | 310 ms | 25.44 tok/s |
+  | text 5, 512 tokens | 1 | 499 ms | 31.18 tok/s |
+  | text 3 | 1 | 235 ms | 23.25 tok/s |
+  | text 4 | 1 | 196 ms | 23.99 tok/s |
+  | text 1 again | 0 | 217 ms | 23.53 tok/s |
+
+  The laptop does not show the gain: its PLE rows cost ~300 ms of a ~10 s run cold (~3 %), and the table does not
+  stay cached there. Beside a GPU run of 1,500 tokens the pass read 11.5 GB in 16.1 s, but with the iGPU's weights
+  and the expert cache in the same RAM the system dropped most of it again: free RAM stayed at 20.5 GB, the standby
+  list grew 0.7 GB, and a probe of 2,000 random rows afterwards read 118 us a row (310 us cold before, 0.13 us
+  cached). The 512-token run ended before the pass finished (the pass was stopped, without the line it has now).
+  Auto skips on the laptop: "8.1 GiB of RAM free after the load less 0.0 planned, 14.7 needed". The B70 owner's
+  machine (discrete card, the weights in VRAM) is where it is meant to help; measurements to follow there.
+
+- **2026-12-19, the MTP drafts from 65,536 rows of the output head by default on the B-series and Xe-LPG**
+  (`gemm::GpuDefaults::mtp_vocab`, `zero/engine_drafters.h` mtp_vocab_env; `ARC_MTP_VOCAB` still wins, 0 the full
+  head). Measured by a Pro B70's owner (#122, release .07, Windows): Qwen4-35B-A3B UD-Q4_K_XL fast, `--mtp --n 256`,
+  warm, A B C C B A, the same greedy text in every run.
+
+  | prompt | full head (unset) | `ARC_MTP_VOCAB=32768` | `=65536` |
+  |---|---|---|---|
+  | 53-token code, tok/s | 139.9 / 139.8 / 140.2 | ~153.1 | 153.1-153.7 (+9.6 %) |
+  | 16,951-token code, tok/s | 121.0 | 133.4 | 132.0 (+9 %) |
+
+  Drafting 4.4 -> 2.1 ms a pass; acceptance 72.3 -> 70.0 % on the short prompt. 65536 is kept over 32768 for the
+  drafts outside English and code (the laptop's story at 64K: 121 of 310 drafts kept, against 124 of 306 with the
+  full head). Output: the same text by construction (verification reads the whole vocabulary), as in every owner's
+  run. Memory: the reduced head's rows, about a quarter of the output head's bytes, on the card.
+
+  The laptop's Core Ultra 5 125H (Xe-LPG), Qwen4-35B-A3B UD-IQ4_XS fast, `--mtp --n 256`, in the order unset 65536
+  65536 unset, the same text in all four runs of each prompt:
+
+  | prompt | unset | `=65536` | `=65536` | unset |
+  |---|---|---|---|---|
+  | code (`tests/draft_prompt_code.txt`), tok/s | 31.30 | 37.75 | 37.78 | 33.08 |
+  | drafting, ms | 1,711 | 803 | 803 | 1,697 |
+  | story (`tests/draft_prompt_story.txt`), tok/s | 19.23 | 22.09 | 22.21 | 20.40 |
+
+  +17 % on code, +11 % on the story (acceptance 40.5 -> 39.0 % there). The other kinds keep the full head until
+  measured.
+
+- **2026-12-19, the HC mixers' prompt norms as 16-float vectors on Xe-LPG** (`zero/kernels/ops_flashnext.cl`
+  hc_norm_quant `-DHN_VEC`, `gemm::GpuDefaults::hc_cnorm_vec`; `ARC_HC_CNORM_VEC`; `-DHN_SLM`, `ARC_HC_CNORM_SLM`,
+  off). Qwen4-35B-A3B UD-IQ4_XS, a 4,466-token prompt, `--ctx 8192`, 60 s pauses, defaults otherwise.
+
+  | | old | vector | local memory |
+  |---|---|---|---|
+  | fast, prompt tok/s (A B C C B A) | 482.9 / 503.4 | 534.5 / 536.3 | 483.2 / 492.3 |
+  | fast, `hc_cnorm` / `hc_norm` ms (`--prof`) | 402.7 / 192.3 | 256.0 / 150.2 | 637.5 / 515.8 |
+  | precise, `hc_cnorm` / `hc_norm` ms (`--prof`) | 388.9 / 171.1 | 265.9 / 164.6 | 696.9 / 605.2 |
+
+  Fast +8.6 % with the vector form (the means 493.2 -> 535.4 tok/s); the local-memory form no faster (32 KiB a
+  work-group). Answers: the logits of 16 generated tokens after the prompt, identical bit for bit across the three
+  forms in fast and in precise mode. On by default on Xe-LPG; the other kinds keep the old form until measured.
+
+- **2026-12-19, the expert tile that decodes its own weights, opt-in** (`zero/kernels/gemm.cl` -DW8_INLINE with
+  `decode.cl`'s `w8_decode_sb` in front, the program "gemmw8i"; `zero/gemm/strategies/expert.h`
+  moe_gemm_w8i_ok / moe_gemm_w8i_kernel; `gemm::GpuDefaults::moe_w8_inline`, off on every kind; `ARC_MOE_W8_INLINE`,
+  `ARC_MOE_W8I_WY`). Before: decode + GEMM ran `decode_w8` (the experts' rows to the W8 form in memory), then the
+  tile. After, with =1: a work-group per (16 rows, expert) decodes the rows into local memory once, one barrier, then
+  its sub-groups take the expert's slot tiles; experts with no slots leave before any barrier. The laptop's Core Ultra
+  5 125H, decode + GEMM forced (`ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`), logits of 16 tokens, =0 against =1: the same
+  bits for Qwen4-35B-A3B UD-IQ4_XS fast and precise at 256-token chunks and on a 4,466-token prompt, and for
+  Qwen3.6-35B-A3B UD-IQ4_XS (IQ3_S / IQ4_XS / Q6_K experts) at 256-token chunks; `gemm_check --stage experts` equal
+  on three routings; the same bits again with the local block reads (cl_intel_subgroup_local_block_io, the word a lane
+  form where a driver lacks it) at `ARC_MOE_W8I_WY` 4 / 8 / 16. Speed, Qwen4 fast, the 4,466-token prompt, time to
+  first token, no `--prof`; first with lane reads at WY 8, then with block reads:
+
+  | `ARC_MOE_W8_INLINE` | 0 | 1 | 1 | 0 |
+  |---|---|---|---|---|
+  | prompt tok/s, lane reads | 437.0 | 278.0 | 289.7 | 463.1 |
+
+  | Block reads: =, WY | 0 | 1, 4 | 1, 8 | 1, 16 | 1, 16 | 1, 8 | 1, 4 | 0 |
+  |---|---|---|---|---|---|---|---|---|
+  | prompt tok/s | 464.7 | 219.9 | 295.4 | 329.2 | 328.7 | 295.5 | 218.1 | 468.0 |
+
+  The block reads changed little; more sub-groups helped. Its likely limit: a work-group decodes its 16 rows with
+  only K / 256 x 16 work-items (one a row and superblock: 8 sub-groups' worth at K 2,048, 2 for the down projection's
+  K 512) while the rest wait at the barrier, and 37 KiB of local memory a group (the int8 words alone 32 KiB at K
+  2,048; splitting K would change the order of the sums). Precise mode at 256-token chunks, which decodes once a
+  pass: 140.0 against 57.1 tok/s.
+
+  `decode_w8` was 28 % of the profiled prompt time there (fast), 9 % precise, 62 % at 256-token chunks on Qwen3.6:
+  the share the tile takes over. Slower on the DP4a tile; the B-series to measure on their XMX tiles.
+
+- **2026-12-19, a verification pass's short dense GEMVs at 2 rows a sub-group on Xe-LPG**
+  (`zero/gemm/strategies/gemv.h` plan_gemv_mt, `gemm::GpuDefaults::gemv_mt_rows`; `ARC_GEMV_MT_ROWS`, a test switch).
+  Before: `gemv_mt` (2-8 rows, not `gemv_mt_v`) took 1 row a sub-group for matrices of 4,096 rows or fewer. After:
+  at least 2 on Xe-LPG (not Q6_K), the rule elsewhere. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS,
+  `--mtp`, the code prompt, 256 tokens, `--prof-gen`, ms a verification pass:
+
+  | Fast mode, `ARC_GEMV_MT_ROWS` | rule | 2 | 4 | 2 | 4 | rule |
+  |---|---|---|---|---|---|---|
+  | tok/s | 29.27 | 29.44 | 26.76 | 29.80 | 26.98 | 29.03 |
+  | gemm_z (Q5_K, 4,096 rows) | 4.69 | 3.45 | 4.25 | 3.44 | 4.30 | 4.68 |
+  | the shared expert's gate + up + down (Q8_0) | 3.91 | 3.63 | 5.85 | 3.60 | 5.91 | 3.92 |
+  | gemm_ssm_out (Q8_0, 2,048 rows) | 4.19 | 4.12 | 6.76 | 4.06 | 6.83 | 4.19 |
+
+  `ARC_GEMV_WAVE=1` (rows by thread count): 28.46 tok/s, gemm_z 3.73, gemm_ssm_out 6.89. The precise mode, the
+  new default against `=1` (which also puts gemm_qkv's 8,192 rows at 1; the rule gives them 2), in the order 1 new
+  new 1: 20.94 / 21.85 / 21.97 / 21.23 tok/s (+3.9 %), gemm_z 8.45 / 6.48 / 6.46 / 8.46 ms. The logits the same
+  bit for bit in each mode (fast E34069E7ADC8, precise 579A47F3BE66), and one token's (plain decoding, no `--mtp`)
+  with `=4` equal to the default's (5E364036FD38). The new build's fast default: 30.41 tok/s, gemm_z 3.40 ms. Not
+  measured on dense models' verification passes (the same bits), nor on another kind (the rule there).
+
+- **2026-12-19, a verification pass's expert down rows by GPU kind, 8 on Xe-LPG in one pass**
+  (`zero/gemm/strategies/expert.h` plan_experts, `gemm::GpuDefaults::moe_gr_dn_rows` and `moe_gr_dn_rows_q2f`;
+  `ARC_MOE_GR_DN_S` now -1..8, -1 or unset the kind's). Before: `moe_down_q` with 2-8 rows took 4 rows a sub-group
+  on every kind (`-DGROWS=4`, set 2026-10-27 on Flash Next). After: 8 on Xe-LPG in the one-pass form, 4 in the
+  two-pass form (`-DQ2F`, Qwen4's precise mode) and on the other kinds. The laptop's Core Ultra 5 125H,
+  Qwen4-35B-A3B UD-IQ4_XS fast, `--mtp`, the code prompt, 256 tokens, `--prof-gen`, in the order 4 8 2 8 2 4:
+
+  | `ARC_MOE_GR_DN_S` | 4 | 8 | 2 | 8 | 2 | 4 |
+  |---|---|---|---|---|---|---|
+  | tok/s | 28.90 | 29.59 | 28.12 | 29.40 | 27.84 | 28.79 |
+  | Q4_K moe_down, ms | 850 | 720 | 1,052 | 723 | 1,051 | 852 |
+  | GB/s | 41.1 | 48.6 | 33.3 | 48.4 | 33.3 | 41.1 |
+
+  8 against 4: moe_down -15 %, +2.2 % tok/s. The logits of every run the same (E34069E7ADC8): a row's sums do not
+  depend on how many rows a sub-group holds; the new build's default gave E34069E7ADC8 too (29.59 tok/s, moe_down
+  720 ms). The precise mode, in the order 4 8 8 4: the same logits (579A47F3BE66), but moe_down 998 / 1,112 / 1,108 /
+  1,002 ms and 21.56 / 21.50 / 21.75 / 21.90 tok/s, so it keeps 4. Not measured on another kind (the 140T, Alchemist
+  and the B-series keep 4), nor on Flash Next (whose files do not fit on the laptop).
+
+- **2026-12-19, tried and dropped: the HC mixers' 1 / rms applied after hc_down1's sums (`ARC_HC_FAC`).** Over a
+  slice, dot(W, x * rinv * nw) = rinv * dot(W, x * nw): hc_down1 wrote its partial sums without the stream's 1 / rms
+  and each slice's sum of squares; hc_up1 built 1 / rms from them and scaled each partial sum. This removed
+  hc_combine_rms from a verification pass and the whole stream's re-sum from every hc_down1 work-group. Not on main:
+  branch `feat/hc-fac`, 26b72587 (local only). Anyone who tries it again needs these points:
+  - **Slower with drafting.** The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS, the code prompt, 256 tokens,
+    tok/s in the order A B B A (A: `=0`, B: `=1`):
+
+    | Mode | plain A | B | B | A | `--mtp` A | B | B | A |
+    |---|---|---|---|---|---|---|---|---|
+    | precise | 17.73 | 17.98 | 18.02 | 17.84 | 22.03 | 20.70 | 20.88 | 22.23 |
+    | fast | 19.08 | 19.38 | 19.60 | 19.50 | 29.55 | 26.17 | 26.29 | 29.57 |
+
+    Plain decoding about +1 % (within the drift), `--mtp` -6 % precise and -11 % fast.
+  - **Why:** a verification pass's hc_up1 went from 8.05 to 18.7 ms a run (81 launches), the scale of every partial
+    sum in its inner loop. hc_down1 saved about 0.1 ms and hc_combine_rms's 0.79 ms went. One token: hc_down1 1.50 ->
+    1.43 ms, hc_up1 1.33 -> 1.56 ms. A form that scales once per row after the sums might win back hc_up1's loss, but
+    hc_down1's saving is too small to pay for much.
+  - **KL rose** (`--kl-decode`, 480 positions, mean, max, top-1 without the reference's near-ties):
+
+    | Mode, text | `=0` | `=1` |
+    |---|---|---|
+    | precise, prose | 0.00367, 0.129, 99.1 % | 0.00381, 0.147, 99.1 % |
+    | precise, code | 0.00458, 0.127, 98.9 % | 0.00480, 0.124, 98.9 % |
+    | fast, prose | 0.01566, 0.371, 96.1 % | 0.01723, 0.713, 96.1 % |
+    | fast, code | 0.01945, 0.287, 94.7 % | 0.02229, 0.533, 95.3 % |
+
+  - **The drafted text differed from plain decoding** at `=1`, in both modes.
+  - Also dropped the same week: the verification rows' combine fused into hc_down1 (`ARC_HC_CFUSE_RT`, branch
+    `feat/hc-cfuse-rt`, 50e6ec73, local only). The logits were the same bit for bit, but net 1.5 % slower: a pass's
+    hc_down1 6.07 -> 8.58 ms and hc_up1 7.85 -> 9.58 ms, against the combine's 0.78 -> 0.02 ms.
+  - Also measured the same day, kept off: a verification pass's experts in tiles of one slot (`ARC_MOE_TM_SMALL=1`,
+    all TM 1) or 2, against the default 2 / 4 / 8 (Qwen4 fast, `--mtp`, the same run, in the order default 1 2 1
+    default). The logits the same bit for bit (E34069E7ADC8). tok/s 28.77 / 28.37 / 27.76 / 28.67 / 28.99; IQ4_XS
+    moe_gateup 1,149 / 1,306 / 1,345 / 1,304 / 1,156 ms (+13-16 %), moe_down 848 / 879 / 877 / 876 / 852 ms (+3 %):
+    the larger tiles share each weight read between their slots.
+  - Also measured the same day, kept at 1: a verification pass's gate / up rows a sub-group (`ARC_MOE_GR_GU=2` / `4`,
+    which also sets one token's and the prompt tiles' rows; the same run, in the order 1 2 4 2 4 1). The logits the
+    same bit for bit (E34069E7ADC8). IQ4_XS moe_gateup 1,211 / 1,220 / 1,389 / 1,161 / 1,347 / 1,155 ms: 2 rows even
+    with 1, 4 rows +17 % (each sub-group holds gate and up sums for every row and slot). tok/s 28.14 / 29.42 / 28.25 /
+    28.62 / 27.98 / 29.11, inside the drift. Unlike the down rows (above, 8 on Xe-LPG), no 2-8-row field was added.
+
+- **2026-12-18 (later), a verification pass's hc_up1 in the single-token forms, opt-in: `ARC_HC_UP_RT`**
+  (`zero/engine_flashnext.h` hc_up_rt, `gemm::GpuDefaults::hc_up_rt` 0 on every kind). Before: the 2-8 rows of a
+  verification pass built hc_up1 without `-DHC_UPN` and `-DHC_SHAPE`, which spilled there on the laptop's driver.
+  After: `=1` adds `-DHC_UPN`, `=2` also `-DHC_SHAPE`. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS
+  fast, `--mtp`, the code prompt, 256 tokens, `--prof-gen`, in the order 0 1 2 0 1 2:
+
+  | `ARC_HC_UP_RT` | hc_up1 in the verification passes, ms a pass |
+  |---|---|
+  | 0 (today's) | 7.89, 8.00 |
+  | 1 | 9.46, 9.76 |
+  | 2 | 9.59, 9.32 |
+
+  The same 256 tokens and 183 of 211 drafts accepted in all six. The rows' forms spilled at 128 registers (128-2,880
+  bytes a thread) and ran rebuilt at 256. Stays off everywhere until a B-series card measures it (64-byte registers).
+
+- **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
+  the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:
+  tile 3 needed 16-lane XMX; Alchemist ran `ink_attn_pt` (tile 1). After: tile 3 there runs `ink_attn_x8`, the keys
+  and values in local memory, 10 x 8 rows a work-group, 256 registers.
+  - Speed, from `pp_kit iattn` (skipzx-lab's A770, #125), the 1,024-key window: 9.17 -> 6.22 ms at 4K (1.47x),
+    135.8 -> 106.3 ms at 16K (1.28x). Whole prompts: the A770's A B B A to come; the default stays tile 1 until then.
+  - The start check against `ink_attn_pt` (the laptop, DPAS emulated as on 8 lanes, `ARC_ATTN_XEMU=8`): max
+    difference 2.5e-4 of the output range on the window's layers, 2.2e-4 on those that see every key (tolerance 5e-2).
+  - KL against f32, the laptop, Inkling-2-Mini-UD-IQ4_XS, one chunk of up to 4,096 tokens:
+
+    | Text | Positions | `tile=1` (today's on Alchemist) | `tile=3`, emulated as on 8 lanes |
+    |---|---|---|---|
+    | code | 512-1,535 | 0.00444 (max 0.160), top token 98.7 % | 0.00380 (max 0.112), 99.1 % |
+    | prose | 200-999 | 0.00450 (max 0.138), 98.4 % | 0.00474 (max 0.087), 98.3 % |
+
+    (Top token without the reference's near-ties, top-2 margin under 0.08.) The code text in chunks of 256: the same
+    16 greedy tokens as one chunk with either tile.
+  - The laptop's default path: the golden prompt's logits as before bit for bit.
 - **2026-12-18, launch groups for the Qwen models (`ARC_ZE_UNORDERED=1`, off by default; catduckgnaf, #135)**
   (`zero/engine_qwen.h` dense_group_ok, `zero/engine_moe.h` the router's and the downs' groups, `Engine::one_gemv`;
   `zero/clrt.h` group_note and GroupCheck's byte ranges; `tests/test_group_check.sh`). Groups of up to 8 rows, each

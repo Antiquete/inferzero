@@ -122,6 +122,18 @@ struct GemvMtParams {
   bool fused = false;   // the two-pass form (-DQ2F, the residuals as TB further rows)
   bool grf256 = false;  // the large register file (gemv_mt_grf_opt)
   bool head = false;    // the output head: its softcap in the epilogue (-DSOFTCAP)
+  bool stack = false;   // ARC_MT_STACK / GpuDefaults::mt_stack: stacked T=2..8 projections in one launch (-DMT_SPLIT)
+};
+// (ARC_MT_STACK=1, 2026-12-18, opt-in, off by default: a 2-8 row pass's stacked projections in one gemv_mt launch,
+//  decode.cl -DMT_SPLIT. MtSplitScope (zero/gemm/strategies/gemv.h) arms it around one linear call and mm_gemv_mt
+//  reads it; rows [n1, s1) are not stored, [s1, s2) write C1 (ldc1) and [s2, N) C2 (ldc2), [0, n1) C as before)
+struct MtSplit {
+  cl_mem C1 = nullptr;
+  int ldc1 = 0;
+  cl_mem C2 = nullptr;
+  int ldc2 = 0;
+  int n1 = 0, s1 = 0, s2 = 0;
+  bool used = false;  // set by mm_gemv_mt; MtSplitScope throws if the linear call bypassed mm_gemv_mt
 };
 // a prompt chunk's GEMM on the W8 form (gemm.cl, gemm_x8.cl)
 struct TileParams {
@@ -222,6 +234,8 @@ struct ExpertParams {
   int gu_rows_part = 1, gu_rl_part = 1, dn_rl_part = 1;
   bool dn_qin = false;       // one token: the down kernel quantizes h itself, no moe_quant launch (ARC_MOE_DN_QIN)
   bool asct = false;         // the activation scales transposed first (prompt tiles, ARC_MOE_ASCT)
+  bool t1_ahead = false;     // one token: gate / up's loop unrolled, Q4_K / Q5_K on vblock (ARC_MOE_T1_AHEAD)
+  bool t1_ahead_dn = false;  // one token: the down's Q4_K / Q5_K on vblock (ARC_MOE_T1_AHEAD)
   bool gu2 = false;          // gate then up in passes over K (-DGU_TWO, ARC_MOE_GU2) ...
   int gu_mc = 0;             // ... with this many slots a pass (-DGU_MC, ARC_MOE_GU_MC; 0 the kernel's 4)
   bool gu_grf256 = false;    // the per-tile kernels' register file: gate / up ...
@@ -233,6 +247,10 @@ struct ExpertParams {
   bool rg_imul = false;      // moe_rg -DRG_IMUL (ARC_RG_IMUL)
   int cg = 1;                // moe_gemm: 16-column groups a work-group (ARC_MOE_CG) ...
   int wy = 1;                // ... and tile rows a work-group (ARC_MOE_WY)
+  // moe_gemm's tiles decode their weights themselves, no decode_w8 (gemm.cl -DW8_INLINE, ARC_MOE_W8_INLINE), with
+  // that many sub-groups a work-group (ARC_MOE_W8I_WY), where moe_gemm_w8i_ok takes the matrix
+  bool w8_inline = false;
+  int w8i_wy = 8;
 };
 
 // The planner's pick for one product (design 3.5): the route, the shape class it was chosen for, why, and the route's

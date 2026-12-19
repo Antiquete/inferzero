@@ -107,6 +107,7 @@
     const size_t rows = (size_t)lm_seg_ + max_chunk;
     x_all_ = buf(rows * hp.hce() * 4);
     cl_mem ple_all = has_ple() ? buf(rows * hp.n_embd * 4) : nullptr;
+    moe_seg_alloc();  // (ARC_MOE_SEG: the chunks' MoE rows kept between its steps, zero/engine_moe_seg.h)
     if (opt.dry) return;
     auto view = [&](cl_mem all, size_t r0, size_t width, std::vector<cl_mem>& to) {
       cl_buffer_region reg{r0 * width * 4, (size_t)max_chunk * width * 4};

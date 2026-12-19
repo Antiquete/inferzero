@@ -49,6 +49,22 @@
     const int env = hc_cnorm_env();
     return (env >= 0 ? env == 1 : hp.qwen4 && gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
   }
+  // ARC_HC_CNORM_VEC=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_vec): the norm's vector form, -DHN_VEC
+  static int hc_cnorm_vec_env() {
+    static const int env = getenv("ARC_HC_CNORM_VEC") ? (atoi(getenv("ARC_HC_CNORM_VEC")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_vec() const { return hc_cnorm_vec_env() >= 0 ? hc_cnorm_vec_env() == 1 : gemm_defaults().hc_cnorm_vec; }
+  // ARC_HC_CNORM_SLM=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_slm): the streams read once, -DHN_SLM, with
+  // the vector form; where HC x E floats fit in 40 KiB
+  static int hc_cnorm_slm_env() {
+    static const int env = getenv("ARC_HC_CNORM_SLM") ? (atoi(getenv("ARC_HC_CNORM_SLM")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_slm() const {
+    const bool on = hc_cnorm_slm_env() >= 0 ? hc_cnorm_slm_env() == 1 : gemm_defaults().hc_cnorm_slm;
+    return on && hp.hc_n * hp.n_embd <= 10240;
+  }
   bool hc_ctake_ok(int T) const { return hc_cfuse_ok(T) || hc_cnorm_ok(T); }
   // ARC_HC_LFUSE (2026-12-09, default on, =0 off): a layer's FFN combine left to the next layer's attention mixer
   // (run_layer): hc_pend_ld_ its row stride (-1: none), hc_pend_il_ its layer. hc_lfuse_seq_ is false in the chunked
@@ -69,6 +85,16 @@
   // ARC_HC_DOWN_WAVE=1 / 0, else the kind's (gemm::GpuDefaults::hc_down_wave): one token's hc_down1
   // without its last work-group a slice, whose 16 rows (Qwen4: 4 inject rows and 12 of padding) go to the other groups
   // (-DHC_TAIL, bit for bit): 2,048 sub-groups instead of 2,176, a B70's 2,048 hardware threads. Needs 16 other groups
+  // ARC_HC_UP_RT=0 / 1 / 2, -1 or unset: the kind's (gemm::GpuDefaults::hc_up_rt, 0 on every kind until measured;
+  // 2026-12-18): the 2-8 rows of a verification pass's hc_up1 in one token's forms. 1: every stream's dots before the
+  // reductions (-DHC_UPN), 2: that and the shape as build constants (-DHC_SHAPE). Both were left to one token because
+  // they spilled on the laptop's driver with rows (60 scratch messages at 8 rows with HC_UPN; 1,056-4,224 bytes a
+  // thread with HC_SHAPE); a spill decides nothing by itself (docs/spills.md), the time does. The same sums in the same
+  // order: bit for bit. A 4-row pass's hc_up1 on the laptop read 30 GB/s against one token's 47
+  int hc_up_rt(int T) const {
+    static const int env = getenv("ARC_HC_UP_RT") ? std::clamp(atoi(getenv("ARC_HC_UP_RT")), -1, 2) : -1;
+    return T > 1 && T <= 8 ? (env >= 0 ? env : gemm_defaults().hc_up_rt) : 0;
+  }
   bool hc_tail_ok(int T, int N) const {
     static const int env = getenv("ARC_HC_DOWN_WAVE") ? (atoi(getenv("ARC_HC_DOWN_WAVE")) != 0 ? 1 : 0) : -1;
     return (env >= 0 ? env == 1 : gemm_defaults().hc_down_wave) && T == 1 && hc_flat_on() && N % 16 == 0 && N >= 272;
@@ -84,6 +110,11 @@
   }
   // cmb_ld >= 0: the combine before this mixer (hc_combine(cmb_ld, T)) is still to do; done inside the mixer where it
   // can be (ARC_HC_CFUSE), else first, as hc_combine
+  // hc_up1 quantizes a token's mixed row itself (-DHC_UPQ): ARC_HC_UP1_QUANT=0 / 1, else GpuDefaults::hc_up1_quant
+  bool hc_up1_quant() const {
+    static const int e = getenv("ARC_HC_UP1_QUANT") ? atoi(getenv("ARC_HC_UP1_QUANT")) : -1;
+    return e >= 0 ? e != 0 : gemm_defaults().hc_up1_quant;
+  }
   void hc_mix(cl_mem normw, const GpuWeight& down, const GpuWeight& up, int T, int Mp, int act32, int r0, int want = -1,
               int cmb_ld = -1) {
     const int E = hp.n_embd, HC = hp.hc_n, W = hp.hce(), LD = down.N, LR = hp.hc_lr, KP = hc_lr_pad();
@@ -133,20 +164,33 @@
       //  26.24); the verification passes keep the other form, the same sums. On by default since 2026-12-07 with
       //  ARC_HC_RINV (faster on the laptop's Xe-LPG, a B580 and a B390, see hc_combine); =0 off)
       static const bool upn_env = !getenv("ARC_HC_UPN") || atoi(getenv("ARC_HC_UPN")) != 0;
-      const std::string upn = upn_env && HC <= 8 && T == 1 ? " -DHC_UPN=" + std::to_string(HC) : std::string();
+      const int urt = hc_up_rt(T);  // (ARC_HC_UP_RT: the rows' forms, above)
+      const std::string upn =
+          upn_env && HC <= 8 && (T == 1 || urt >= 1) ? " -DHC_UPN=" + std::to_string(HC) : std::string();
       // (hc_up1 with the shape for one row only: built so for 3-8 rows it spilled on the laptop's driver, 1,056-4,224
       //  bytes a thread, F32 and Q8S alike; hc_down1 did not at any row count)
-      cl_kernel k2 = kernel("ops", rt + hc_weight_defs(up) + upn + (T == 1 ? shp : std::string()) + cmbd, "hc_up1");
+      // (ARC_HC_UP1_QUANT, one token: hc_up1 quantizes the mixed row itself, -DHC_UPQ, quant_rows' launch saved; the
+      //  same int8 rows, scales and sums. Per-32 scales only (one token's), and not with H8's float copy)
+      const bool upq = T == 1 && act32 == 1 && h8f_defs_.empty() && E % 32 == 0 && hc_up1_quant();
+      cl_kernel k2 = kernel("ops", rt + hc_weight_defs(up) + upn + (T == 1 || urt == 2 ? shp : std::string()) + cmbd +
+                                       (upq ? " -DHC_UPQ" : ""),
+                            "hc_up1");
       set_args(k2, 0, x_, rr, normw, hc_rinv_, hc_xn_, n, hc_lo_, lr, kp, e, hc, up.raw, hco_);
       if (cmb) set_args(k2, 13, hc_cw_);  // (the streams' combine weights, hc_down1 wrote them)
-      size_t g2 = (size_t)256 * ((E + 15) / 16), l2 = 256;
-      launch_bytes(raw_bytes(up) + part_b + res_b + nw_b + (uint64_t)4 * E * T + (cmb ? res_b : 0));
+      if (upq) {
+        int mp = Mp;
+        set_args(k2, cmb ? 14 : 13, aq_, asc_, absum_, mp);
+      }
+      size_t g2 = upq ? (size_t)512 * (E / 32) : (size_t)256 * ((E + 15) / 16), l2 = upq ? 512 : 256;
+      const uint64_t q_b = upq ? (uint64_t)Mp * (E + E / 32 * 4 + E / 16 * 2) : 0;  // (the int8 rows, scales, sums)
+      launch_bytes(raw_bytes(up) + part_b + res_b + nw_b + (uint64_t)4 * E * T + (cmb ? res_b : 0) + q_b);
       run("hc_up1", k2, 1, &g2, &l2);
       rd_bytes += raw_bytes(down) + raw_bytes(up);
       // (a launch of its own: inside hc_up1 the last work-group to finish quantized a superblock, with fences and a
       //  counter, slower on every kind measured: a B60 7 %, a B70 7.2 %, 3 B50s 3.6 %, the laptop 1.7 %; removed
       //  2026-12-13, docs/before-after.md)
-      quant_rows(hco_, E, Mp, T, act32);
+      if (upq) h8_last_K_ = -1;  // (new rows in aq_, as quant_rows notes)
+      else quant_rows(hco_, E, Mp, T, act32);
       return;
     }
     // (ARC_HC_W8=1, 2026-12-08, opt-in: where the mixers take f32 (Qwen4's both modes, hc_bf16()) and their rows are
@@ -183,7 +227,9 @@
     {
       const bool noxn = xres && *ux_state > 0;
       const std::string defs = std::string(cmb ? " -DHN_ADD" : "") + (xres ? " -DHN_RINV" : "") +
-                               (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "");
+                               (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "") +
+                               (hc_cnorm_vec() || hc_cnorm_slm() ? " -DHN_VEC" : "") +
+                               (hc_cnorm_slm() ? " -DHN_SLM=" + std::to_string(HC * E) : std::string());
       cl_kernel k = kernel("ops", defs, "hc_norm_quant");
       int rr = r0, e = E, hc = HC, mm = Mp, tt = T, a32 = a32m, off = LR, a = 13;
       set_args(k, 0, x_, rr, normw, e, hc, mm, tt, eps, hc_xn_, aq_, asc_, absum_, a32);
@@ -191,6 +237,13 @@
       if (xres) set_args(k, a, from(hc_gate_, gr)), a += 1;
       if (nres) set_args(k, a, hc_gate_, from(hc_gate_, gq), from(hc_gate_, gs));
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
+      // (--prof's bytes, a valid row's: the streams read; with the combine its operand read and the streams written;
+      //  xn unless noxn; the int8 rows with their scales and sums, twice in the two-pass layout, again with nres; w
+      //  once)
+      const uint64_t hce = (uint64_t)HC * E, qrow = hce + hce / (a32m ? 32 : 256) * 4 + hce / 16 * 2;
+      const uint64_t row = hce * 4 + (cmb ? (uint64_t)E * 4 + hce * 4 : 0) + (noxn ? 0 : hce * 4) +
+                           qrow * (q2mm_ ? 2 : 1) * (nres ? 2 : 1);
+      launch_bytes(row * T + hce * 4);
       run(cmb ? "hc_cnorm" : "hc_norm", k, 2, gws, lws);
     }
     // (ARC_HC_F32=1: the prompt chunk's mixers with f32 activations as single tokens have them, hc_gemm_f32; Flash Next
@@ -235,22 +288,37 @@
         zlog::eprintf("HC mixers of prompt chunks: int8, two passes, per-256 scales (ARC_HC_W8=1)\n");
       }
       const int K1 = HC * E, npass = q2mm_ ? 1 : 2;  // (a two-pass model: each call takes both)
-      for (int pass = 0; pass < npass; ++pass) {
-        struct Rows {  // (the norm made the residual's rows: this pass reads them)
-          Engine& e;
-          cl_mem a, s, b;
-          ~Rows() { e.aq_ = a, e.asc_ = s, e.absum_ = b; }
-        } rows{*this, aq_, asc_, absum_};
-        if (pass && nres) {
-          aq_ = hc_gate_, asc_ = from(hc_gate_, gq), absum_ = from(hc_gate_, gs);
-        } else if (pass) {  // (the residual of hc_norm_quant's rows, quantized the same way)
-          cl_kernel k = kernel("ops", "", "hc_xn_quant_res");
-          int kk = K1, mm = Mp, tt = T, a32 = 0;
-          set_args(k, 0, hc_xn_, kk, mm, tt, aq_, asc_, absum_, a32);
-          size_t gws[2] = {(size_t)16 * K1 / 256, (size_t)Mp}, lws[2] = {16, 1};
-          run("hc_norm", k, 2, gws, lws);
+      auto down_two = [&] {  // (the tile GEMM's launches, one a pass)
+        for (int pass = 0; pass < npass; ++pass) {
+          struct Rows {  // (the norm made the residual's rows: this pass reads them)
+            Engine& e;
+            cl_mem a, s, b;
+            ~Rows() { e.aq_ = a, e.asc_ = s, e.absum_ = b; }
+          } rows{*this, aq_, asc_, absum_};
+          if (pass && nres) {
+            aq_ = hc_gate_, asc_ = from(hc_gate_, gq), absum_ = from(hc_gate_, gs);
+          } else if (pass) {  // (the residual of hc_norm_quant's rows, quantized the same way)
+            cl_kernel k = kernel("ops", "", "hc_xn_quant_res");
+            int kk = K1, mm = Mp, tt = T, a32 = 0;
+            set_args(k, 0, hc_xn_, kk, mm, tt, aq_, asc_, absum_, a32);
+            size_t gws[2] = {(size_t)16 * K1 / 256, (size_t)Mp}, lws[2] = {16, 1};
+            run("hc_norm", k, 2, gws, lws);
+          }
+          linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, false);
         }
-        linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, false);
+      };
+      // (ARC_HC_DOWN2: both passes in one launch, where the norm made the residual's rows: gemm/strategies/mixer.h)
+      const int dform = nres && npass == 2 ? hc_down2_form(down, Mp) : 0;
+      int* dstate = dform ? &hc_down2_state_[dform] : nullptr;
+      cl_kernel kd = dform && *dstate >= 0 ? hc_down2_kernel(dform) : nullptr;
+      if (dform && !kd) *dstate = -1;
+      if (kd) {
+        std::optional<zrt::LaunchReal> dreal;  // (the first use's check, for real under runz --spill-dry)
+        if (!*dstate) dreal.emplace();
+        hc_down2(kd, dform, down, Mp, aq_, asc_, hc_gate_, from(hc_gate_, gq), hc_lo_, LD);
+        if (!*dstate) hc_down2_first_use(dform, Mp, hc_lo_, LD, down_two);
+      } else {
+        down_two();
       }
       // (one pass of the up projection's int8 rows: the values, or with pass 1 their rounding residual)
       auto lo_quant = [&](int pass, cl_mem aq, cl_mem asc, cl_mem absum) {
@@ -475,6 +543,72 @@
   // The rows of the prompt's next T tokens (two tokens of the prompt before them) read in on a thread while the GPU
   // works on the tokens before: forward's next chunk or segment then finds them in memory
   std::future<void> ple_ahead_;
+  // ARC_PLE_WARM (2026-12-19, #122): the table read once, in order, into the page cache on a thread after the load.
+  // Its rows are 16 random reads a token over the whole table (Qwen4: 11.5 GB, IQ4_NL), so new text reads cold
+  // rows from the SSD at every step unless all of it is cached: the laptop's 125H, a token's 16 rows prefetched
+  // 0.55 ms cold against 3 us cached; a B70's --mtp run 1,566 ms of rows against 16 ms with the same text again.
+  // Read in order it takes ~5 s on the laptop (2.27 GB/s). Auto (unset): only where the RAM free after the load,
+  // less what is planned to grow (the RAM tier's part not filled yet, the prompt checkpoints), holds the table and
+  // 4 GiB more; =1 always, =0 never. The cost: one read of the table a load and standby memory (the page cache,
+  // which Windows / Linux take back under pressure), nothing committed. At background I/O priority; the engine's
+  // destructor stops it between 64 MB ranges (a model switch, unload or exit waits one range at most). One shard
+  // of a split warms the file; a table not mapped from the file is left alone
+  std::thread ple_warm_;
+  std::atomic<bool> ple_warm_stop_{false};
+  static int ple_warm_env() {
+    static const int v = getenv("ARC_PLE_WARM") ? (atoi(getenv("ARC_PLE_WARM")) != 0 ? 1 : 0) : -1;
+    return v;
+  }
+  void ple_warm_start() {
+    if (!has_ple() || !ple_table_ || ple_warm_env() == 0 || ple_warm_.joinable()) return;
+    if (tp_on() && opt.tp_rank != 0) return;
+    const uint8_t* p = ple_table_->data;
+    const uint64_t nb = ple_table_->nbytes;
+    if (!p || !nb || !f_.maps(p, nb)) return;
+    const uint64_t N = tp_on() ? (uint64_t)std::max(1, opt.tp_size) : 1;
+    const uint64_t cap = xc_ ? xc_->st.ram_cap() : 0, used = xc_ ? xc_->st.ram_bytes() : 0;
+    const uint64_t tier_left = (cap > used ? cap - used : 0) * N, ckpt = ckpt_cap_ * N;
+    const uint64_t avail = plat::ram_available(), plan = tier_left + ckpt, need = nb + (4ull << 30);
+    if (ple_warm_env() < 0 && (avail < plan || avail - plan < need)) {
+      constexpr double G = 1073741824.0;
+      zlog::eprintf("inferzero: PLE table not warmed: %.1f GiB of RAM free after the load less %.1f planned (the RAM "
+                    "tier's part not filled yet %.1f, prompt checkpoints %.1f), %.1f needed (the table and 4 for the "
+                    "system); its rows are read from the SSD as they are needed (ARC_PLE_WARM=1 warms it anyway)\n",
+                    avail / G, plan / G, tier_left / G, ckpt / G, need / G);
+      return;
+    }
+    ple_warm_stop_ = false;
+    try {
+      ple_warm_ = std::thread([this, p, nb] {
+        plat::io_background_this_thread();
+        const auto t0 = hclk::now();
+        constexpr uint64_t step = 64ull << 20, pg = 4096;
+        for (uint64_t o = 0; o < nb; o += step) {
+          if (ple_warm_stop_.load(std::memory_order_relaxed)) {  // (the engine closes: unload, model switch, exit)
+            zlog::eprintf("inferzero: PLE table warm-up stopped as the model closed: %.1f of %.1f GB in %.1f s\n",
+                          o / 1e9, nb / 1e9, hms(t0) / 1e3);
+            return;
+          }
+          const uint64_t n = std::min(step, nb - o);
+          plat::prefetch_mapped(p + o, n);
+          // (a byte a page: Linux's MADV_WILLNEED only starts the reads; a page that cannot be read ends the pass)
+          for (uint64_t q = o; q < o + n; q += pg) {
+            uint8_t b;
+            if (!plat::guarded_copy(&b, p + q, 1)) {
+              zlog::eprintf("inferzero: PLE table warm-up stopped: a page of the file could not be read\n");
+              return;
+            }
+          }
+        }
+        zlog::eprintf("inferzero: PLE table warmed: %.1f GB in %.1f s (ARC_PLE_WARM)\n", nb / 1e9, hms(t0) / 1e3);
+      });
+    } catch (const std::system_error&) {  // (no thread to be had: the rows are read as they are needed)
+    }
+  }
+  void ple_warm_join() {
+    ple_warm_stop_ = true;
+    if (ple_warm_.joinable()) ple_warm_.join();
+  }
   void ple_read_ahead(const int* tokens, int T) {
     if (!has_ple() || T <= 0) return;
     try {

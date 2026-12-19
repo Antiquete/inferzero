@@ -101,15 +101,26 @@
     } else {
       bool npu = false;
       std::optional<zrt::LaunchGroup> lg;  // (#135: qkv, z and the ab gates, dense_group_ok; after the norm)
+      bool qz_mt = false;  // (ARC_MT_STACK: the stacked qkvz launch ran, z (and ab with qz_ab) already written)
       {
         H8Share sh(this);  // (one rotation of the input for both, engine_h8.h; with ARC_H8_NORM made by the norm)
         if (!hp.hc) rmsnorm_h8(x_, 0, L.attn_norm, E, Mp, T, a_in, L.qkv);
         npu = npu_qkv_start(L, T, Mp);  // (ARC_NPU=1: the NPU's share of attn_qkv, zero/npu/engine_npu.h)
-        if (!npu && dense_group_ok(T, {&L.qkv, &L.z, &L.ab})) dense_group(lg);
-        if (!npu) qkv_gemv("gemm_qkv", L.qkv, bigc, C);
-        linear("gemm_z", L.z, Mp, zc, Di, 0, false, a_in);
+        if (!npu && !tp_on() && plan_mt_stack(L.qz, Mp)) {
+          // (ARC_MT_STACK=1, opt-in: qkv + z (+ ab) in one gemv_mt launch, decode.cl -DMT_SPLIT, each product's
+          //  rows into bigc / zc / gbc as the separate launches below wrote them; bit-identical; no launch group)
+          {
+            const MtSplitScope ms(*this, {zc, Di, gbc, 2 * nv, C, C, C + Di});
+            linear("gemm_qkvz", L.qz, Mp, bigc, C, 0, false, a_in);
+          }
+          qz_mt = true;
+        } else {
+          if (!npu && dense_group_ok(T, {&L.qkv, &L.z, &L.ab})) dense_group(lg);
+          if (!npu) qkv_gemv("gemm_qkv", L.qkv, bigc, C);
+          linear("gemm_z", L.z, Mp, zc, Di, 0, false, a_in);
+        }
       }
-      gdn_ab_input(L, Mp, a_in, gbc);
+      if (!(qz_mt && L.qz_ab)) gdn_ab_input(L, Mp, a_in, gbc);
       lg.reset();
       if (npu) npu_qkv_finish(L, Mp);
     }
@@ -257,6 +268,12 @@
     return "-DQR=" + std::to_string(L.qr) + " -DQH=" + std::to_string(hp.qsa_heads) + (L.ix_kp ? " -DQSA_PRE" : "") +
            (hp.qsa_own ? " -DQSA_OWN" : "");
   }
+  // qsa_select's bins counted in runs and found by a scan (-DQSA_SCAN, the same mask): ARC_QSA_SCAN=0 / 1, else
+  // the kind's GpuDefaults::qsa_scan
+  bool qsa_scan() const {
+    static const int e = getenv("ARC_QSA_SCAN") ? atoi(getenv("ARC_QSA_SCAN")) : -1;
+    return e >= 0 ? e != 0 : gemm_defaults().qsa_scan;
+  }
   cl_mem qsa_kp(const Layer& L) const { return L.ix_kp ? L.ix_kp : L.ix_kn; }
   // every QSA layer's tail as after the verification pass's first `rows` rows at position p0: from the tail before the
   // pass (restored by the caller) and the pass's own indexer rows (L.ixsv), the kernel the pass ran. Flash Next's
@@ -370,7 +387,8 @@
       {
         // (up to 8 rows: the seen tiles' list too, for the decode split, where its words a thread fit, QSA_LW)
         qsa_listed_ = T <= 8 && qsa_tl_ && attn_plan().qsl && (qmw + 255) / 256 <= 8 && QR <= 16 && 16 % QR == 0;
-        cl_kernel k = kernel("ops", defs + (qsa_listed_ ? " -DQSA_LIST" : ""), "qsa_select");
+        const std::string sdefs = defs + (qsa_listed_ ? " -DQSA_LIST" : "") + (qsa_scan() ? " -DQSA_SCAN" : "");
+        cl_kernel k = kernel("ops", sdefs, "qsa_select");
         set_args(k, 0, qsa_sc_, lds, rr, p0, nt, qsa_mask_, qmw);
         if (qsa_listed_) {
           int tls = qsa_tls(ctx);

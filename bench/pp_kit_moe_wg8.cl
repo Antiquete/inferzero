@@ -6,6 +6,9 @@
 // x 8 columns, lane l column l's 8 words. -DX8_EMU: the DPAS as gemm_x8.cl emulates it. -DWG_NOLOAD / -DWG_NOPOST: the
 // 16-lane file's two measures.
 //
+// -DWG_STAGE (2026-12-19, P2): as pp_kit_moe_wg.cl's, the next chunk's loads into registers before this chunk's DPAS,
+// stored after them. The same values in the same buffers.
+//
 // Local memory, two buffers used by turns: activations 2 x 16 WM x 64 bytes as the 16-lane form lays them (8 slots'
 // 32-byte rows one after another: a block read of 8 words is the a operand); weights 2 x WN CS KB, each column half's
 // 8 words of a lane in a row ([group][half][lo / hi][word][lane]), so that one block read is the b operand.
@@ -99,13 +102,48 @@ __kernel void moe_wg8(__global const uint* restrict wq, __global const uint* res
             wq[((g0 + gl) * nsb * 4 + (q)) * 256 + i % 256];                                                          \
       }                                                                                                               \
     }
+#ifdef WG_STAGE
+#if (TS * 16) % NL || (NG * 256) % NL
+#error "WG_STAGE: the chunk's words not a whole number a work-item"
+#endif
+#define WG_NA (TS * 16 / NL)
+#define WG_NW (NG * 256 / NL)
+    uint ra[WG_NA], rw[WG_NW];  // (the next chunk's words, this work-item's)
+#define WG_FETCH(q)                                                                                                   \
+    if (!WG_SKIP) {                                                                                                   \
+      _Pragma("unroll") for (int k = 0; k < WG_NA; ++k) {                                                             \
+        const int i = lid + k * NL;                                                                                   \
+        ra[k] = *(__global const uint*)(aq + (size_t)stok[i / 16] * K + (q) * 64 + 4 * (i % 16));                    \
+      }                                                                                                               \
+      _Pragma("unroll") for (int k = 0; k < WG_NW; ++k) {                                                             \
+        const int i = lid + k * NL;                                                                                   \
+        rw[k] = wq[((g0 + i / 256) * nsb * 4 + (q)) * 256 + i % 256];                                                 \
+      }                                                                                                               \
+    }
+#define WG_PUT(b)                                                                                                     \
+    if (!WG_SKIP) {                                                                                                   \
+      _Pragma("unroll") for (int k = 0; k < WG_NA; ++k) {                                                             \
+        const int i = lid + k * NL, sl = i / 16, w = i % 16;                                                          \
+        sa[b][(((sl / 8) * 2 + w / 8) * 8 + sl % 8) * 8 + w % 8] = ra[k];                                             \
+      }                                                                                                               \
+      _Pragma("unroll") for (int k = 0; k < WG_NW; ++k) {                                                             \
+        const int i = lid + k * NL, gl = i / 256, kk = (i % 256) / 16, col = i % 16;                                  \
+        sw[b][((gl * 2 + col / 8) * 2 + kk / 8) * 64 + (kk % 8) * 8 + col % 8] = rw[k];                               \
+      }                                                                                                               \
+    }
+#endif
     float res[2 * CS][16];
 #pragma unroll
     for (int h = 0; h < 2 * CS; ++h)
 #pragma unroll
       for (int m = 0; m < 16; ++m) res[h][m] = 0.0f;
     const int tok0 = stok[16 * sm + lane], tok1 = stok[16 * sm + 8 + lane];
+#ifdef WG_STAGE
+    WG_FETCH(0)
+    WG_PUT(0)
+#else
     WG8_LOAD(0, 0)
+#endif
     barrier(CLK_LOCAL_MEM_FENCE);
     for (int s = 0; s < nsb; ++s) {
       float d[2 * CS];
@@ -125,7 +163,11 @@ __kernel void moe_wg8(__global const uint* restrict wq, __global const uint* res
 #pragma unroll
       for (int j = 0; j < 4; ++j) {
         const int q = s * 4 + j, b = q & 1;
+#ifdef WG_STAGE
+        if (q + 1 < nsb * 4) WG_FETCH(q + 1)
+#else
         if (q + 1 < nsb * 4) WG8_LOAD(q + 1, b ^ 1)
+#endif
         const float avl[2] = {asc[((size_t)s * 8 + 2 * j) * M + tok0], asc[((size_t)s * 8 + 2 * j) * M + tok1]};
         const float avh[2] = {asc[((size_t)s * 8 + 2 * j + 1) * M + tok0], asc[((size_t)s * 8 + 2 * j + 1) * M + tok1]};
         int8 al[2], ah[2];
@@ -169,6 +211,9 @@ __kernel void moe_wg8(__global const uint* restrict wq, __global const uint* res
             }
           }
         }
+#ifdef WG_STAGE
+        if (q + 1 < nsb * 4) WG_PUT(b ^ 1)
+#endif
         barrier(CLK_LOCAL_MEM_FENCE);
       }
 #pragma unroll

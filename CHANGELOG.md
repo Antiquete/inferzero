@@ -1,6 +1,159 @@
 # Changelog
 
-## Unreleased
+## 2026-12-19: released as 2026.12.19.05
+
+- **Opt-in: Qwen4 / Flash Next long prompts decode a MoE layer's experts once per segment, bit for bit:**
+  `ARC_MOE_SEG=1`. A prompt longer than one chunk runs layer by layer over a segment of chunks. Until now each chunk
+  decoded every expert's gate and up again, 4 times as much decoding for a 16K prompt as for a 4K one on a Pro B70
+  (#122). Now each chunk runs up to its experts, then gate and up are decoded once per group for all the chunks, then
+  each chunk finishes its layer. The down projection is still decoded per chunk: keeping its output for every chunk
+  would cost 256 MiB a chunk. The extra memory is ~95 MiB for a segment of two 4K chunks (168 MiB in the precise
+  mode). Taken on one GPU with the experts on decode + GEMM, and not with an expert cache that holds only some
+  experts. On the laptop, a 10.5K prompt: decode_w8 -18 %, the prompt +1.5 %; the B70's gain is for its owner to
+  measure.
+
+- **A drafted pass's stacked matrices in one launch (`ARC_MT_STACK`, on by default on the A770):** a pass of 2-8 rows
+  (MTP, DFlash2, copy drafting) runs the router with the shared expert's gate / up, and the DeltaNet layers' qkv, z
+  and gates, in one launch each instead of two or three. The same results bit for bit, no extra VRAM. On two A770s,
+  +2.3 to +5.5 % generation on Qwen4 35B-A3B (both modes) and Tiel-Coder 35B with MTP; dense models about even.
+  Other GPUs: `ARC_MT_STACK=1` (contributed by lact-lab, #227 / #228).
+
+- **`runz --kernel-kit`: each kernel's forms timed on the real model:** one prompt chunk and one generated token on real
+  text; at each kernel's first launch every form this GPU builds (register files, reads ahead, the prompt GEMM's DP4a /
+  XMX tiles at 16 / 32 tokens) runs alone from the same input, compared bit for bit with the default, and the engine's
+  own launch then goes on unchanged. One line a kernel with its time a pass, the fastest same-bits form marked, and the
+  kernels worth folding together. For owners: `runz MODEL --text-file docs\architecture.md --kernel-kit`.
+- **Arc 140T: two defaults from its owner's runs (#127):** Qwen4's prompts run the mixers' down product at 128
+  registers (`ARC_HC_DOWN_GRF=128`, bit for bit, fast pp4096 +2.7 %), and Inkling 2's larger prompt products in H8 on
+  XMX (`ARC_H8_DENSE`, pp4096 +4.4 %, generation unchanged). `ARC_HC_DOWN2` stays off there (slower on its DP4a).
+- **B-series: four defaults from a Pro B70's runs (#122), all bit for bit:** a Qwen4 token's mixers quantize their
+  rows themselves (`ARC_HC_UP1_QUANT`, generation after 16K +1.1 %); one token's Q4_K expert gate / up read ahead
+  (`ARC_MOE_T1_AHEAD`, -20 % for them; Q5_K matrices keep the plain form, which measured faster there); the prompt
+  expert tile reads ahead on the per-16 layout's gate / up (`ARC_MOE_TILE_AHEAD`, -5 / -4 %); and the prompt expert
+  down uses the lean tile's 2D form (as `ARC_MOE_LEAN=2`, -3 %). `ARC_MOE_W8_INLINE` stays off (slower there).
+
+## 2026-12-19: released as 2026.12.19.04
+
+- **Opt-in: the B-series' prompt expert products read their next rows earlier, bit for bit:**
+  `ARC_MOE_TILE_AHEAD=1` makes the lean expert tile read the next step's 8 token rows before the current step's
+  matrix products, instead of just before its own. On a Pro B70 these tiles ran at 12-17 % of XMX, each pair of
+  products waiting on rows read a few instructions earlier. The same results; the speed is for the owners' kit runs
+  to tell. `pp_kit moe` gains that form (`a + b ahead`), the work-group forms with their next chunk loaded during
+  the current one (`A staged`, `B staged`; `A8 staged` on 8-lane cards) and the 8-lane tile with its rows ahead
+  (`x8 ahead`), each checked against the DP4a tile.
+
+## 2026-12-19: released as 2026.12.19.03
+
+- **Qwen4 and Flash Next: one launch fewer per mixer in generation, bit for bit (Xe-LPG by default):**
+  `ARC_HC_UP1_QUANT` lets `hc_up1` (the hyper-connection mixer's up projection for one token) quantize its own
+  output for the next product, instead of a separate `quant` launch after it: 81 launches fewer a Qwen4 token. The
+  same int8 rows, scales and sums, in fast and precise mode. On the laptop's 125H, 128 tokens after a 4K prompt:
+  `hc_up1` + `quant` 684 -> 640 ms, generation 17.01 -> 17.31 tok/s (+1.8 %), so it is on by default on Meteor
+  Lake's Xe-LPG; `=1` elsewhere to try (a Pro B70 spent ~3.8 us on a near-empty launch, #122), `=0` off.
+
+- **A token's expert products read their weights earlier, bit for bit (Xe-LPG by default):** `ARC_MOE_T1_AHEAD` builds a
+  token's expert gate / up for the row's length with its loop unrolled, so the later steps' weights are read
+  before the first step's sums, and puts Q4_K / Q5_K experts on the decoders that read each block straight into
+  registers instead of staging it in local memory. A Pro B70's Qwen4 UD-Q4_K_XL ran its Q4_K / Q5_K gate / up at
+  52 % of its bandwidth, 12 % of a token (#122). On the laptop's 125H: gate / up -4 % and down -6 % a launch,
+  generation +1.0 %, so it is on by default on Meteor Lake's Xe-LPG; `=1` elsewhere to try (the owners' runs decide
+  the B-series), `=0` off. The same logits on Qwen4, Qwen3.6-35B and Inkling 2 UD-IQ4_XS. Inkling's NVFP4 experts
+  would take it too but are not checked yet, so the default leaves them out; `=1` turns it on for them as well.
+
+- **Qwen4, Flash Next and the QSA 27B: long contexts' key selection twice as fast, bit for bit:** `qsa_select`
+  (the sparse attention's choice of its top 2,048 keys, one work-group a layer) counts its histograms in runs
+  instead of every thread adding to one shared counter, and finds each pass's bin with all its threads instead of
+  one. The same keys, so the same logits. On the laptop's Core Ultra 5 125H after a 29K prompt `qsa_select` took
+  68.3 -> 30.7 ms per 64 tokens and generation went 16.50 -> 16.79 tok/s (+1.7 %); a Pro B70 spent 5.8 % of a
+  token there after 16K (#122). On by default on every GPU; `ARC_QSA_SCAN=0` gives the old form.
+
+## 2026-12-19: released as 2026.12.19.02
+
+- **Opt-in for the B-series: Qwen4's prompt mixers' down projection in one launch, bit for bit:**
+  `ARC_HC_DOWN2=1` runs `hc_down` (each HC mixer's down projection of a prompt chunk, the values and then their
+  rounding residual) as one launch instead of two, reading each weight once for both. On a Pro B70 a 4K prompt ran
+  it as 160 launches at 35 % of the bandwidth and 23 % of XMX (#122); the owners' runs decide the default. Fast mode
+  only (precise mode already takes both passes in one call); the results are the same bits, checked at first use.
+
+- **Opt-in for the B-series: Qwen4's prompt mixers read the streams earlier, bit for bit:** `ARC_HC_UPMIX_AHEAD=1`
+  makes `hc_upmix` (the HC mixers' up projection and mean of a prompt chunk) read each stream's rows before its
+  products instead of after them, so their memory latency hides behind the XMX work. On a Pro B70 `hc_upmix` ran at
+  43 % of its bandwidth on a 4K prompt, 172 MB a call, most of it those rows (#122); the owners' runs decide the
+  default. The results are the same bits, checked at the form's first use.
+
+- **Opt-in for the B-series: the prompt's DeltaNet state at 4 rows a sub-group, bit for bit:** `ARC_GDN_ROWS=4`
+  runs `gdn_state` (the DeltaNet with its products made ahead, the B-series' default) with 4 state rows a sub-group
+  instead of 8: two work-groups a head, twice the sub-groups (Qwen4: 1,024 instead of 512), each row's sums as
+  before, so the logits stay the same bit for bit. On a Pro B70 `gdn_state` ran at a quarter of its bandwidth on a
+  4K prompt (#122); the owners' runs decide the default.
+
+- **Tests: the B-series' MoE expert tiles checked on GPUs without XMX:** `ARC_MOE_XEMU=1` (with `ARC_NO_SG8=1`)
+  runs the expert GEMM's 16-lane XMX tiles, today's and the decoding tile (`ARC_MOE_W8_INLINE`), with the DPAS
+  emulated, so a change to the code a B-series card runs can be checked bit for bit on an iGPU; `=2` the lean form a,
+  `=3` forms a + b (the B-series' default). Slow, for tests only; nothing changes without it.
+
+## 2026-12-19: released as 2026.12.19.01
+
+- **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
+  for Qwen4) is read 16 random rows a token straight from the file, so new text read cold rows from the SSD at every
+  step (a Pro B70's --mtp run: 1,566 ms of rows against 16 ms with the same text repeated). After the load, a
+  background thread now reads the whole table once, in order, into the system's file cache, when the RAM free after
+  the load, less what the RAM tier and the prompt checkpoints may still take, holds it with 4 GB to spare; else one
+  line says why not. The cost: one read of the table per load (about 5 s on the laptop) and standby memory the system
+  takes back when it needs it, nothing reserved. On iGPUs it usually skips, since their weights take the same RAM;
+  `ARC_PLE_WARM=1` warms it anyway, `=0` never. The benchmark scripts (`bench/website_bench`, `bench/gpu_sweep`) run
+  with `=0` unless you set it. On the laptop the pass read the table in 16 s beside a GPU run, with no measurable
+  change in speed (its RAM cannot keep the table); a discrete card's numbers to follow.
+
+- **Faster drafted generation on the B-series (Arc B580 / B60 / B70) and Core Ultra 1st-gen iGPUs, the same text:**
+  with `--mtp`, the drafts now
+  read only the output head's 65,536 most common tokens by default instead of all 248,320 (the verification still
+  checks every draft against the whole vocabulary). On a Pro B70 (#122), Qwen4-35B-A3B fast mode: +9.6 % on a short
+  code prompt (139.9 -> 153.4 tok/s), +9 % after a 17K-token one; drafting 4.4 -> 2.1 ms a pass, acceptance 72.3 ->
+  70.0 %. On the laptop's Core Ultra 5 125H: +17 % on the code prompt (31.3 / 33.1 -> 37.8 tok/s), +11 % on a story
+  (19.2 / 20.4 -> 22.1 / 22.2). `ARC_MTP_VOCAB=0` drafts from the full head as before, `=N` sets another size; the
+  other GPU kinds keep the full head until measured.
+
+- **Faster long prompts for Qwen4 on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** the HC mixers' norms of a
+  prompt chunk (`hc_cnorm`, `hc_norm`) now read and write a lane's 16 values as one vector. On the laptop's Core
+  Ultra 5 125H, Qwen4-35B-A3B fast mode on a 4,466-token prompt: +8.6 % (493 -> 535 tok/s), `hc_cnorm` 36 % faster;
+  precise mode's `hc_cnorm` 32 % faster. The other GPU kinds keep the old form until measured: `ARC_HC_CNORM_VEC=1`
+  turns it on, `=0` off. `ARC_HC_CNORM_SLM=1` (off everywhere) also keeps the values in local memory between the
+  norm's two passes; slower on the laptop, for cards with other caches to measure. `--prof` now shows the bytes and
+  GB/s of both kernels.
+
+- **An expert tile that decodes its own weights (opt-in, bit for bit):** `ARC_MOE_W8_INLINE=1` runs a long prompt's
+  MoE experts through decode + GEMM without the separate `decode_w8` step: each work-group of the expert GEMM decodes
+  its expert's 16 rows into local memory and multiplies from there, so the 8-bit copy is never written to and read
+  back from memory. The logits are bit for bit the same. Off on every GPU: on the laptop's DP4a tiles it is slower
+  (Qwen4 fast, a 4K prompt: 329 tok/s at its best, `ARC_MOE_W8I_WY=16`, against 465); the B-series cards, which it
+  was written for, measure it.
+
+- **Faster drafted generation on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification pass's dense
+  products of 4,096 rows or fewer (Qwen4's `gemm_z`, its shared expert, `gemm_ssm_out`) now run 2 rows a sub-group
+  instead of 1. On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B with `--mtp`: fast mode +1.6 %, precise +3.9 %;
+  `gemm_z` 27 % faster. The other GPU kinds keep the rule until measured. `ARC_GEMV_MT_ROWS=1..8`, a test switch,
+  sets the rows of those products on any card.
+
+- **Faster drafted generation of MoE models on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification
+  pass (2-8 tokens with MTP or DFlash2) now runs the experts' down projection with 8 rows a sub-group instead of 4,
+  in its one-pass form (Qwen4's fast mode, and the other MoE models). On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B
+  fast with `--mtp`: `moe_down` -15 %, generation +2.2 %. Qwen4's precise mode keeps 4 (8 was slower there). The
+  other GPU kinds keep 4 until measured; `ARC_MOE_GR_DN_S=1..8` sets it on any card (`-1` or unset: the kind's).
+
+- **`ARC_HC_UP_RT=1` / `=2` (opt-in, bit for bit):** Qwen4's and Flash Next's verification passes (2-8 tokens with
+  MTP or DFlash2) can run the up-mixer `hc_up1` in the single-token forms: every stream's sums first, and with `=2`
+  the shape as build constants. Slower on the laptop's Core Ultra 5 125H (hc_up1 18-20 %), so it is off everywhere
+  until a card with 64-byte registers (the B-series) measures it.
+
+## 2026-12-18: released as 2026.12.18.07
+- **Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist (A770) and the Arc
+  140T.** The engine now runs `ink_attn_x8` there: flash attention on f16 DPAS with the keys and values in local
+  memory, 10 groups of 8 rows a work-group. On skipzx-lab's A770, `pp_kit iattn` timed it 1.47 times as fast as
+  today's kernel at 4K and 1.28 times at 16K. It is checked at start against today's kernel on both kinds of layer and
+  falls back to it with a line if it differs. KL against f32 on the laptop (DPAS emulated as on 8 lanes,
+  `ARC_ATTN_XEMU=8`): code 0.00444 -> 0.00380, prose 0.00450 -> 0.00474. It becomes Alchemist's default once an A770
+  has timed whole prompts with it. Every other GPU: unchanged bit for bit.
 
 - **`pp_kit moe`: the experts' work-group tiles, and 8-lane XMX** (testers' kit). Two new forms share their operands
   in local memory, laid out for the DPAS: 64 slots x 64 columns (A) and 16 slots x 128 columns (B), each beside

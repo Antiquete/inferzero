@@ -372,6 +372,9 @@ wait_free() {
 }
 # run VAR=VALUE... -- ARGS...: one runz call once the GPU is free, its output (stdout and stderr) in $RUNOUT; the
 # script's own variables (ARC_BENCH_RUNS, REF_ALL) are set for that call only
+# (no PLE table warm-up unless the caller sets ARC_PLE_WARM: it would share an iGPU's memory bandwidth with the
+#  timed runs, which repeat their texts anyway)
+export ARC_PLE_WARM="${ARC_PLE_WARM:-0}"
 run() {
   local envs=()
   while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done

@@ -24,6 +24,7 @@ static int hc_upmix_env() {
 struct HcUpmixPlan {
   int tm = 0;
   bool xmx = false, g256 = true, res = false;  // (res: xn from the streams, -DHX_RES, ARC_HC_CNORM)
+  bool ahead = false;  // (each stream's rows read before its products, -DHX_AHEAD, ARC_HC_UPMIX_AHEAD)
 };
 HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
   HcUpmixPlan p;
@@ -44,13 +45,17 @@ HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
   while (tm > 8 && Mp % tm) tm /= 2;
   p.tm = tm;
   p.g256 = !xelp && tm > 8;
+  // (ARC_HC_UPMIX_AHEAD=1 / 0, else the kind's (gemm::GpuDefaults::hc_upmix_ahead); bit for bit, checked at its first
+  //  use as every form: its own key)
+  static const int ah = getenv("ARC_HC_UPMIX_AHEAD") ? (atoi(getenv("ARC_HC_UPMIX_AHEAD")) != 0 ? 1 : 0) : -1;
+  p.ahead = ah >= 0 ? ah == 1 : gemm_defaults().hc_upmix_ahead;
   return p;
 }
 
 // each form's first-use check: 1 the same bits, -1 it differed or did not build (the separate launches kept)
 std::unordered_map<int, int> hc_upmix_state_;
 int hc_upmix_key(const GpuWeight& up, const HcUpmixPlan& p, bool res) const {
-  return (res ? 256 : 0) + p.tm * 4 + (up.type == kHcQ8S ? 2 : 0) + (p.xmx ? 1 : 0);
+  return (p.ahead ? 512 : 0) + (res ? 256 : 0) + p.tm * 4 + (up.type == kHcQ8S ? 2 : 0) + (p.xmx ? 1 : 0);
 }
 
 cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
@@ -58,7 +63,7 @@ cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
   const std::string grf = p.g256 ? "-cl-intel-256-GRF-per-thread " : "";
   const std::string defs = grf + "-DHX_TM=" + std::to_string(p.tm) +
                            (p.xmx ? " -DHX_XMX" : "") + (q8s ? " -DHX_Q8S" : "") + (q8s && q2mm_ ? " -DHX_CHAIN" : "") +
-                           (p.res ? " -DHX_RES" : "");
+                           (p.res ? " -DHX_RES" : "") + (p.ahead ? " -DHX_AHEAD" : "");
   struct Soft { bool& f; bool was; ~Soft() { f = was; } } soft{cl_.soft_fail, cl_.soft_fail};
   cl_.soft_fail = true;
   try {
@@ -117,10 +122,77 @@ void hc_upmix_first_use(int key, int Mp, int act32, const Old& run_old) {
   const auto b = results();
   const bool same = a == b;
   hc_upmix_state_[key] = same ? 1 : -1;
-  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows%s): "
-                "%s\n",
+  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows"
+                "%s%s): %s\n",
                 key % 256 / 4, key & 1 ? "XMX" : "DP4a", key & 2 ? "Q8S" : "Q8_0",
-                key >= 256 ? ", from the streams" : "",
+                key % 512 >= 256 ? ", from the streams" : "", key >= 512 ? ", rows read ahead" : "",
                 same ? "the separate launches' results bit for bit"
                      : "DIFFERS: the separate launches kept (please report)");
+}
+
+// A prompt chunk's down projection of both int8 passes in one launch (kernels/hc_x.cl hc_down2), in place of the tile
+// GEMM's two launches (the values, then their rounding residual accumulated): each weight superblock read once for
+// both. Where the norm makes the residual's rows itself (hc_mix's nres: ARC_HC_CNORM with hc_upmix, no two-pass
+// layout), so both row sets are there at once, and only where the planner sends hc_down to the W8 tile. Bit for bit
+// the two launches', checked at its first use.
+// ARC_HC_DOWN2=1 / 0, else the kind's (gemm::GpuDefaults::hc_down2); =2 (tests): on a GPU without XMX, its XMX form
+// with the DPAS emulated (-DTILE_EMU)
+static int hc_down2_env() {
+  static const int e = getenv("ARC_HC_DOWN2") ? std::clamp(atoi(getenv("ARC_HC_DOWN2")), 0, 2) : -1;
+  return e;
+}
+// 0: not here, 1 DP4a, 2 XMX, 3 XMX emulated
+int hc_down2_form(const GpuWeight& down, int Mp) const {
+  const int env = hc_down2_env();
+  if (env == 0 || (env < 0 && !gemm_defaults().hc_down2)) return 0;
+  if (down.type != GGML_Q8_0 || down.gemm_qtype != GGML_Q8_0 || x16_ || down.K % 256 || down.N % 16 || Mp % 16)
+    return 0;
+  if (plan_dense(down, Mp, 0, false).route != gemm::Route::Tile) return 0;
+  if (env == 2 && !cl_.xmx) return 3;
+  return gemm_on_xmx(GGML_Q8_0) ? 2 : 1;
+}
+// each form's first-use check: 1 the same bits, -1 it differed or did not build (the two launches kept)
+std::unordered_map<int, int> hc_down2_state_;
+cl_kernel hc_down2_kernel(int form) {
+  // (registers, ocloc 26.40: the XMX form 0 scratch messages at 128 (bmg); DP4a 303 at 128, 0 at 256 (mtl); the
+  //  emulated form 241 at 256, a test's only. Xe-LP has no 256-register mode)
+  const std::string grf = form != 2 && !zrt::grf_xe_lp() ? "-cl-intel-256-GRF-per-thread " : "";
+  const std::string defs =
+      grf + "-DHD_TM=16" + (form >= 2 ? " -DHD_XMX" : "") + (form == 3 ? " -DTILE_EMU" : "");
+  struct Soft { bool& f; bool was; ~Soft() { f = was; } } soft{cl_.soft_fail, cl_.soft_fail};
+  cl_.soft_fail = true;
+  try {
+    return kernel("hcx", defs, "hc_down2");
+  } catch (const std::exception& e) {
+    zlog::eprintf("inferzero: hc_down2 does not build (%s): hc_down's two launches kept (please report)\n", e.what());
+    return nullptr;
+  }
+}
+// C [Mp][ldc] = the down projection of the rows a0 / s0 plus that of a1 / s1, as two tile launches would leave it
+void hc_down2(cl_kernel k, int form, const GpuWeight& down, int Mp, cl_mem a0, cl_mem s0, cl_mem a1, cl_mem s1,
+              cl_mem C, int ldc) {
+  const GemmRouteScope rs(*this, gemm::Route::Tile);
+  cl_mem wq = down.raw, wh = down.raw;
+  w8_form("hc_down", down, wq, wh);
+  int m = Mp, kk = down.K, ld = ldc;
+  set_args(k, 0, wq, wh, a0, s0, a1, s1, C, m, kk, ld);
+  size_t gws[2] = {(size_t)down.N, (size_t)Mp / 16}, lws[2] = {16, 1};
+  // (--prof: the weights once, both passes' rows and scales, C written)
+  const uint64_t K = (uint64_t)down.K, N = (uint64_t)down.N;
+  launch_bytes(N * (K + K / 256 * 32) + 2ull * Mp * (K + K / 256 * 4) + 4ull * Mp * N, 4ull * Mp * N * K, form >= 2);
+  run("hc_down", k, 2, gws, lws);
+}
+// its first use: after the fused launch, the two launches (run_old: the chunk goes on with their result), compared
+template <class Old>
+void hc_down2_first_use(int form, int Mp, cl_mem C, int ldc, const Old& run_old) {
+  const size_t n = (size_t)Mp * ldc * 4;
+  std::vector<uint8_t> a(n), b(n);
+  CL_CHECK(clEnqueueReadBuffer(cl_.queue, C, CL_TRUE, 0, n, a.data(), 0, nullptr, nullptr));
+  run_old();
+  CL_CHECK(clEnqueueReadBuffer(cl_.queue, C, CL_TRUE, 0, n, b.data(), 0, nullptr, nullptr));
+  const bool same = a == b;
+  hc_down2_state_[form] = same ? 1 : -1;
+  zlog::eprintf("inferzero: HC mixers' down projection, both passes in one launch (ARC_HC_DOWN2, %s): %s\n",
+                form == 1 ? "DP4a" : form == 2 ? "XMX" : "XMX emulated",
+                same ? "the two launches' result bit for bit" : "DIFFERS: the two launches kept (please report)");
 }

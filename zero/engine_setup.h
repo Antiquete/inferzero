@@ -600,17 +600,25 @@
       if (inkx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/ink_attn_x.cl");
       inkx_src_ = tile_src() + inkx_src_;
     }
+    if (which == "inkx8" && inkx8_src_.empty()) {  // (the same on 8-lane XMX, xe2/engine_ink_x.h)
+      inkx8_src_ = read_file(opt.kernel_dir + "/ink_attn_x8.cl");
+      if (inkx8_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/ink_attn_x8.cl");
+      inkx8_src_ = tile_src() + inkx8_src_;
+    }
     if (which == "attnx" && attnx_src_.empty()) {  // (attn_q8 on XMX: attn_x.cl in front of the ops parts, engine_xe2.h)
       const std::string ax = read_file(opt.kernel_dir + "/attn_x.cl");
       if (ax.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_x.cl");
       attnx_src_ = tile_src() + ax + "\n" + ops_.for_kernel("attn_q8");
     }
+    if (which == "gemmw8i" && gemmw8i_src_.empty())  // (the expert tile that decodes its weights, gemm.cl -DW8_INLINE)
+      gemmw8i_src_ = dec_.for_kernel("decode_w8_sb") + "\n" + gemm_src_;
     const std::string& src = which == "gemm" ? gemm_src_ : which == "decode" ? dec_.for_kernel(name) : which == "moe" ? moe_src_
+                             : which == "gemmw8i" ? gemmw8i_src_
                              : which == "asr" ? asr_src_ : which == "x16" ? x16_src_ : which == "h8" ? h8_src_ : which == "x8" ? x8_src_
                              : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
                              : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_
                              : which == "attnfx16" ? attnfx16_src_ : which == "vitx" ? vitx_src_
-                             : which == "inkx" ? inkx_src_
+                             : which == "inkx" ? inkx_src_ : which == "inkx8" ? inkx8_src_
                              : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
                              : which == "mxw8" ? mxw8_src_ : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
                              : ops_.for_kernel(name);
@@ -624,11 +632,19 @@
     // (the one-token GEMV with the DeltaNet conv in its epilogue, decode.cl -DGDN_CONV: ops.cl's gdn_conv_tok block in
     //  front, so the conv is gdn_conv's own code, one copy for both)
     const bool gconv = which == "decode" && defs.find("-DGDN_CONV") != std::string::npos;
-    auto p = cl_.build(rot ? rot_src_ + "\n" + src : gconv ? gdn_conv_src() + "\n" + src : src,
+    // (ARC_MOE_XEMU: the expert tiles' XMX form with the DPAS emulated, gemm.cl -DTILE_EMU: the shared tile functions
+    //  in front, as bench/pp_kit_moe.h builds it; its own cache key, defs holding -DTILE_EMU)
+    const bool temu = (which == "gemm" || which == "gemmw8i") && defs.find("-DTILE_EMU") != std::string::npos;
+    auto p = cl_.build(rot     ? rot_src_ + "\n" + src
+                       : gconv ? gdn_conv_src() + "\n" + src
+                       : temu  ? tile_src() + src
+                               : src,
                        "-cl-std=CL3.0 -cl-mad-enable " + defs + (which == "ops" || which == "attnx" ? q2_defs_ : std::string()) +
                             (cl_.sg8 ? "" : " -DNO_SG8"));
     progs_.push_back(p);
-    return kcache_[key] = cl_.kernel(p, name);
+    cl_kernel k = cl_.kernel(p, name);
+    if (zrt::kit) kit_meta_[k] = {which, defs, name};  // (runz --kernel-kit: its other forms built from these)
+    return kcache_[key] = k;
   }
   // (experiments: ARC_GEMM_DEFS adds build options, ARC_GEMM_TM sets the tokens per sub-group)
   static const std::string& gemm_extra() {
@@ -1059,7 +1075,7 @@
         const bool q8_checked = moe_q8_xmx_ok_ && moe_lean_q8_wanted();
         // (ARC_MOE_LEAN=2: the down's 2D form, c and c + b, its rows in slot order (use_map 0), where the GPU has 2D
         //  block reads)
-        const bool d2_checked = moe_lean_level() == 2 && cl_.block2d;
+        const bool d2_checked = moe_lean_dn2d() && cl_.block2d;  // (or the kind's default, moe_lean_dn2d)
         try {
           for (int q : {100, 101, (int)GGML_Q8_0})
             for (int lean : {1, 3})
@@ -1114,8 +1130,8 @@
                   "(ARC_MOE_LEAN=0 off)\n");
         // (ARC_MOE_LEAN=2 said where it takes effect or why not: the owners on #121 / #122 asked, 2026-12-18. A 2D form
         //  that fails its check turns every lean tile off, the line below)
-        if (moe_lean_ok_ && moe_lean_level() == 2)
-          zlog::eprintf("inferzero: ARC_MOE_LEAN=2: %s\n",
+        if (moe_lean_ok_ && moe_lean_dn2d())
+          zlog::eprintf("inferzero: %s: %s\n", moe_lean_level() == 2 ? "ARC_MOE_LEAN=2" : "the lean tile's 2D down",
                         moe_lean_2d_ok_
                             ? "the down projections' lean tile with 2D block reads (form c, the same results bit for "
                               "bit) in one-pass expert layers"
