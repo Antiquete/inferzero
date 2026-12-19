@@ -775,12 +775,14 @@
       throw std::runtime_error("unexpected tensor shape: " + name + " (" + std::to_string(n) + " values expected)");
     return load_f32(name);
   }
-  cl_mem load_f32(const std::string& name) {
+  cl_mem load_f32(const std::string& name, float scale = 1.0f) {  // (scale: each value times it, load_head's)
     const GgufTensor& t = T(name);
     if ((!t.data && t.nbytes) || t.nelements() > (uint64_t)INT32_MAX) throw std::runtime_error("unexpected tensor shape: " + name);
     const size_t n = (size_t)t.nelements();
     std::vector<float> v(opt.dry ? 0 : n);
     if (!opt.dry) dequant_row(t.type, t.data, (int)n, v.data());
+    if (scale != 1.0f)
+      for (float& x : v) x *= scale;
     return buf(n * 4, v.data());
   }
   // A matrix with its rows padded to Np rows of zeros and, for a type of small blocks (32 / 64: Q8_0, IQ4_NL, Q2_0)
@@ -1158,7 +1160,14 @@
         }
       } else {
         L.attn_norm = load_vec(p + "attn_norm.weight", hp.n_embd);
-        L.post_norm = load_vec(p + (hp.qwen3 ? "ffn_norm.weight" : "post_attention_norm.weight"), hp.n_embd);
+        // (the FFN's input norm: Qwen3.5's post_attention_norm; ffn_norm where post_attention_norm is a norm of the
+        //  attention's output, Hparams::post_norms, loaded with post_ffw_norm into Layer::attn_out_norm / ffn_out_norm)
+        const bool ffn_norm = hp.qwen3 || hp.post_norms;
+        L.post_norm = load_vec(p + (ffn_norm ? "ffn_norm.weight" : "post_attention_norm.weight"), hp.n_embd);
+        if (hp.post_norms) {
+          L.attn_out_norm = load_vec(p + "post_attention_norm.weight", hp.n_embd);
+          L.ffn_out_norm = load_vec(p + "post_ffw_norm.weight", hp.n_embd);
+        }
       }
       if (hp.recurrent(il)) {
         load_gdn_in(L, p);

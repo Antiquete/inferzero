@@ -93,6 +93,12 @@ struct Hparams {
   //  Glimmer has all three)
   bool rope_norm = false, attn_gate_sep = false;
   std::vector<gemm::AttnLayer> attn_layers;
+  // (the shared layers' norms past Qwen's, Muse Glimmer's: the embeddings RMS-normed without weights before the first
+  //  layer, embd_norm (embed); the attention's and the FFN's outputs RMS-normed at post_eps with weights of their own,
+  //  Layer::attn_out_norm / ffn_out_norm, before the residual add, post_norms (block_out); the logits times
+  //  logit_scale before the softcap, folded into output_norm's weights (load_head))
+  bool embd_norm = false, post_norms = false;
+  float post_eps = 0.0f, logit_scale = 1.0f;
   // Gemma 4 (head_dim above = the largest head size, for buffer sizing)
   int n_swa = 0, hd_swa = 0, hd_full = 0;
   int n_ple = 0, n_layer_kv = 0;  // per-layer embedding size (E2B/E4B), layers that own a KV cache
@@ -1962,6 +1968,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 #include "engine_rings.h"     // (the shared attention's rings: rewind, snapshots, saved windows)
 #include "engine_prompt.h"    // (long prompts layer by layer in the server)
 #include "engine_setup.h"  // (setup)
+#include "engine_glimmer.h"  // (Muse Glimmer's description: the shared layers run it)
 #include "engine_load.h"  // (the kernels the forward passes use)
 #include "engine_stream.h"  // (expert streaming)
 #include "engine_load_gemma.h"  // (the Gemma 4 weights)
@@ -2192,6 +2199,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     // (the output head with a logit softcap: the cap applies to the sum of both passes, not to each; the head GEMVs
     //  cap in their epilogue, so both run without it and softcap_rows caps the sum)
     const bool cap = q2mm_ && !q2_off_ && &w == &lm_head_ && hp.softcap > 0.0f;
+    // (softcap_rows is Gemma 4's kernel (ops_attn_g.cl): another model's two-pass head with a softcap waits for a cap
+    //  pass of the shared ops; Muse Glimmer runs one pass, its cap in the head GEMVs' epilogue)
+    if (cap && !hp.gemma) throw std::logic_error("two-pass output head with a logit softcap outside Gemma 4");
     q2_nocap_ = cap;
     // (one token: the GEMV runs both passes over one read of the weights, -DQ2F; it says so in q2_fused_)
     q2_fuse_ = q2mm_ && !q2_off_ && cur_T_ <= 4;  // (2-4 tokens: gemv_mt_v only, see matmul1)
@@ -2399,6 +2409,13 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       if (hp.gemma) {  // Gemma scales the embeddings by sqrt(n_embd)
         const float sc = std::sqrt((float)hp.n_embd);
         for (int i = 0; i < hp.n_embd; ++i) x_host_[(size_t)t * hp.n_embd + i] *= sc;
+      }
+      if (hp.embd_norm) {  // (Muse Glimmer: the token rows RMS-normed without weights; it has no image rows yet)
+        float* r = &x_host_[(size_t)t * hp.n_embd];
+        double ss = 0.0;
+        for (int i = 0; i < hp.n_embd; ++i) ss += (double)r[i] * r[i];
+        const float s = (float)(1.0 / std::sqrt(ss / hp.n_embd + hp.eps));
+        for (int i = 0; i < hp.n_embd; ++i) r[i] *= s;
       }
       if (hp.n_ple) {  // per-layer token embeddings, scaled by sqrt(n_ple)
         const size_t np = (size_t)hp.n_ple * hp.n_layer, rb = ple_tok_embd_->nbytes / hp.n_vocab;
@@ -2769,6 +2786,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   void head_rows(int r0, int n, cl_mem normw, cl_mem hout, const GpuWeight* hw = nullptr) {
     const GpuWeight& H = hw ? *hw : lm_head_;
     const int nl = hw ? hw->N : n_logits();
+    // (a logit softcap outside Gemma 4's own head (its two passes and softcap_rows) is the head GEMVs' epilogue,
+    //  head_defs, at most 8 rows: more would take a GEMM route without it. Muse Glimmer's heads today: one row, the
+    //  slots' 8, a verify of 1 + 7 copy drafts; a DFlash block of 16 needs the cap first)
+    if (hp.softcap > 0.0f && !hp.gemma && n > 8)
+      throw std::logic_error("output head with a logit softcap over more than 8 rows");
     const int saved = cur_T_;
     cur_T_ = n;
     if (hp.ds41) {  // DeepSeek-V4.1: the streams collapsed with the last FFN site's pre, then the output norm

@@ -237,7 +237,8 @@
       out_hc_down_ = load_hc_down("output_hc_down.weight", "");
       out_hc_up_ = load_hc_up("output_hc_up.weight");
     } else {
-      out_norm_ = load_f32("output_norm.weight");
+      // (Hparams::logit_scale, Muse Glimmer's: in the norm's weights, so the head's input and its logits are scaled)
+      out_norm_ = load_f32("output_norm.weight", hp.logit_scale);
     }
     // lm_head is only ever a GEMV on the last token: keep just the raw rows.
     const GgufTensor& lt_full = f_.find("output.weight") ? f_.get("output.weight") : *tok_embd_;

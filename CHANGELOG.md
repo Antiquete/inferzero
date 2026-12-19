@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **New model, first form: Muse Glimmer 1.5 30B on one GPU** (`muse-glimmer` GGUFs; checked on unsloth's
+  UD-IQ4_XS). A dense model of 52 layers: 39 with a sliding window of 2,048 keys and RoPE, 13 with full attention and
+  no positions. It runs on the shared layers with no layer code of its own: the attention's sized prep and rings (a
+  sliding layer keeps its window and one chunk of keys, not the whole context), the output gate as a matrix of its
+  own, and the norms Glimmer adds (the embeddings', and one after the attention and one after the FFN, a new kernel of
+  the shared ops). Against an f32 reference over 256 positions on the laptop: KL 0.00194 (prompt path) and 0.00090
+  (token by token), the top token the same at 99.2 % / 99.6 % of the positions without near-ties; generation 4.41
+  tok/s, 89 % of the laptop's bandwidth. Rewinds, snapshots and saved conversations keep the rings' windows
+  (`runz --snap-test`, bit for bit). Not yet: the other quants, a split over several GPUs (refused), drafting,
+  pictures, the server's chat format and the B-series fast path. The other models give the same results bit for bit.
+
+- **GGUF files that store every tensor with 4 dims are read with the dims that count:** unsloth's Muse Glimmer writes
+  each matrix as [6656, 4096, 1, 1]. The memory plan counts matrices of 2 dims, so it saw none of them and would have
+  kept every matrix's decoded copy on the GPU (41 GiB on the laptop's 20 GiB share). The reader now drops a tensor's
+  trailing 1s past the second dim, as ggml counts them. No other file changes: of the 22 GGUFs on the laptop (every
+  model, encoder, speech model and drafter tested here), only Glimmer's has such a tensor.
+
 - **`serverz --plan-for 8,12,16,24 [--kind b70] [--ram GB] [--trace FILE]`: what the automatic setup would load on
   GPUs of other sizes, nothing loaded.** For each size the server's own `--ctx auto` runs with that GPU kind, its memory
   and the RAM, then one more dry load sizes the expert cache the way the load does: the context and chunk, the GPU's

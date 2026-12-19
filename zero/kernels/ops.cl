@@ -149,6 +149,21 @@ __kernel void rmsnorm_quant(__global const float* x, int row_off, __global const
     quant_store16(v, s, m, M, K, aq, asc, absum, act32);
   }
 }
+
+// x[m] += rmsnorm(t[m]) * w at eps: an attention's or FFN's output norm added to the residual stream
+// (Hparams::post_norms, Muse Glimmer: at its own eps, 1e-8, not the pre-norms'; zero/engine_qwen.h block_out).
+// t holds the output product, a split's sum whole there. Work-group: 256 items per row; grid (256, M).
+__attribute__((intel_reqd_sub_group_size(SG)))
+__kernel void post_norm_add(__global float* x, __global const float* t, __global const float* w, int K, float eps) {
+  const int m = get_group_id(1);
+  __global const float* tr = t + (size_t)m * K;
+  __global float* xr = x + (size_t)m * K;
+  float ss = 0.0f;
+  for (int i = get_local_id(0); i < K; i += get_local_size(0)) ss += tr[i] * tr[i];
+  ss = work_group_reduce_add(ss);
+  const float r = rsqrt(ss / K + eps);
+  for (int i = get_local_id(0); i < K; i += get_local_size(0)) xr[i] += tr[i] * r * w[i];
+}
 // (zero/engine_outch.h: a product's missing part, row m's kept value times the weight's column)
 __kernel void outch_add(__global float* C, int ldc, int c_off, __global const float* col, __global const float* kept,
                         int N) {
