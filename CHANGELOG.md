@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-19: released as 2026.12.19.01
 
 - **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
   for Qwen4) is read 16 random rows a token straight from the file, so new text read cold rows from the SSD at every
