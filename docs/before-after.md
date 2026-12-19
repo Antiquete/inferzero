@@ -81,6 +81,32 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, a verification pass's stacked rows in one launch (`ARC_MT_STACK`, on by default on Alchemist; lact-lab,
+  #227 / #228)** (`zero/kernels/decode.cl`, `zero/gemm/strategies/gemv.h`, `zero/engine_qwen.h`, `zero/engine_moe.h`):
+  - Before: a pass of 2-8 rows (MTP, DFlash2, copy drafting) ran its stacked matrices in two or three `gemv_mt`
+    launches: the router and the shared expert's gate / up, and the DeltaNet layers' qkv, z and gates.
+  - After: one launch each, its results written where the separate launches wrote them (`-DMT_SPLIT`). No extra VRAM.
+    Not on tensor splits for qkv + z (their gate rows are padded per GPU). On by default on Alchemist (the A770) only,
+    where it was measured; `ARC_MT_STACK=1` / `=0` turn it on / off everywhere.
+  - Two A770s (the owner's, Windows, 128 tokens, off / on / on / off after a warm-up), tok/s off → on:
+
+| Model, mode | Prompt | Off | On | Change |
+|---|---|---:|---:|---:|
+| Qwen4 35B-A3B precise, MTP | code | 57.3 | 60.4 | +5.4 % |
+| Qwen4 35B-A3B precise, MTP | story | 48.7 | 51.3 | +5.5 % |
+| Qwen4 35B-A3B fast, MTP | code | 84.0 | 85.9 | +2.3 % |
+| Qwen4 35B-A3B fast, MTP | story | 63.9 | 67.3 | +5.4 % |
+| Tiel-Coder 35B, MTP | code | 103.1 | 106.0 | +2.8 % |
+| Tiel-Coder 35B, MTP | story | 76.1 | 78.6 | +3.4 % |
+| Qwen3.8 27B (dense, one A770), MTP | code | 48.8 | 49.0 | +0.4 % |
+| Qwen3.6 35B, copy drafting | code | 76.0 | 76.4 | +0.5 % |
+
+  - The same logits bit for bit, off and on: the owner's 17 runs on 7 models, the 2- and 3-GPU splits under
+    `ARC_TP_SIM=1` included, and two server slots with the same text. On the laptop (Core Ultra 5 125H, our check on
+    main d4dabf2b): Qwen3.5 9B, Qwen4 fast and precise, all with MTP, the same dumps off and on; Qwen4's `--slots-check`
+    with it on, bit-identical in both modes; the launch budget unchanged (the switch is off on the iGPU).
+  - Not measured yet: B-series, Linux, DFlash2.
+
 - **2026-12-19, four B-series defaults from a Pro B70's runs of .03 / .04 (WitcherWanderer, #122)**
   (`zero/gemm/kind_defaults.h` `hc_up1_quant`, `moe_t1_ahead_q4k`, `moe_tile_ahead_gu16`, `moe_lean_dn2d`;
   `zero/gemm/strategies/expert.h` the one-token down's own flag `t1_ahead_dn`, moe_tile_ahead(gqt, gu),

@@ -85,7 +85,7 @@ $rules = @(
   @('^OUTCH$', 'the prompt GEMMs', 'no'),  # (the residual's outlier channel kept exact around every product)
   @('^(GEMM_|IQ3S_TILE|RG_IMUL|W8_MINS|W8SB_|W8_RESIDENT|W8_PARTIAL_GB|WIDE_ROWS)', 'the prompt GEMMs', 'yes'),
   @('^(TIGHT_SMALL|NO_GU_FLT|NO_QKV_FLT|NO_QZ_FLT|NO_QZAB16|GPREP_GRF|CT$)', 'the prompt GEMMs', 'yes'),
-  @('^(GEMV|GV|HEAD_Q)', 'the generation GEMVs and the head', 'yes'),
+  @('^(GEMV|GV|HEAD_Q|MT_STACK)', 'the generation GEMVs and the head', 'yes'),
   @('^(ATTN_|FA_|QWEN_DSPLIT|QWEN_DS_S|QWEN_PS|KV_V4R|ROPE_TAB)', 'attention', 'yes'),
   @('^(GDN_|CONV_GRF)', 'DeltaNet', 'yes'),
   @('^(MOE_|TP_RG_GU|G4_RG_GU|G4_RTILE|NVFP4_FOLD)', 'the experts', 'yes'),
@@ -294,6 +294,8 @@ $overrides["MOE_W8I_WY"] = $hid
 $overrides["OUTCH"] = "opt-in (accuracy only, at a cost; the 27B's KL): the owners' coding task tests decide"
 $overrides["GV_DEEP"] = "opt-in everywhere (bit for bit): the B60 to measure (gemv_probe's gvdeep rows), then the default where it wins"
 $overrides["GEMV_WIDE"] = "opt-in everywhere (bit for bit): the B60 to measure (gemv_probe's wide rows), then the default where it wins"
+$overrides["MT_STACK"] = ("the default on Alchemist since 2026-12-19 (bit for bit: two A770s +2.3-5.5 % with MTP " +
+  "on the 35B MoE models, #228); other kinds to measure before default")
 # (feat/gdn-spec-fuse: a MTP verification pass's GDN gates fused with the conv history saved in the update;
 #  bit for bit, opt-in until the owners measure)
 $overrides["GDN_SPEC_FUSE"] = ("opt-in everywhere (bit for bit): measured on A770, " +

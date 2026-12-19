@@ -482,6 +482,8 @@ struct GpuDefaults {
   // a prompt chunk's expert down on the lean tile's 2D form, c + b, as ARC_MOE_LEAN=2, where the lean tile is on and
   // the GPU has 2D block reads (ARC_MOE_LEAN unset; set in defaults_for)
   bool moe_lean_dn2d = false;
+  // a 2-8 row pass's stacked matrices in one gemv_mt launch (-DMT_SPLIT, ARC_MT_STACK; set in defaults_for)
+  bool mt_stack = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -658,6 +660,7 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   // (2026-12-19, bit for bit: the down's lean tile with 2D block reads, c + b. On on the B-series: pp_kit moe on a B70,
   //  0.771 against a + b's 0.794 ms and 0.824 against 0.850 in its two sections (WitcherWanderer, #122, .04))
   d.moe_lean_dn2d = k == Kind::Xe2HPG;
+  d.mt_stack = k == Kind::XeHPG;  // (two A770s: +2.3-5.5 % with MTP on the 35B MoE models, #228)
   return d;
 }
 

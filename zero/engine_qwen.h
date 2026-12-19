@@ -70,14 +70,25 @@
       else gdn_ab_input(L, Mp, a_in);
     } else {
       bool npu = false;
+      bool qz_mt = false;  // (ARC_MT_STACK: the stacked qkvz launch ran, z (and ab with qz_ab) already written)
       {
         H8Share sh(this);  // (one rotation of the input for both, engine_h8.h; with ARC_H8_NORM made by the norm)
         if (!hp.hc) rmsnorm_h8(x_, 0, L.attn_norm, E, Mp, T, a_in, L.qkv);
         npu = npu_qkv_start(L, T, Mp);  // (ARC_NPU=1: the NPU's share of attn_qkv, zero/npu/engine_npu.h)
-        if (!npu) qkv_gemv("gemm_qkv", L.qkv, bigc, C);
-        linear("gemm_z", L.z, Mp, zc, Di, 0, false, a_in);
+        if (!npu && !tp_on() && plan_mt_stack(L.qz, Mp)) {
+          // (ARC_MT_STACK=1, opt-in: qkv + z (+ ab) in one gemv_mt launch, decode.cl -DMT_SPLIT, each product's
+          //  rows into bigc / zc / gbc as the separate launches below wrote them; bit-identical)
+          {
+            const MtSplitScope ms(*this, {zc, Di, gbc, 2 * nv, C, C, C + Di});
+            linear("gemm_qkvz", L.qz, Mp, bigc, C, 0, false, a_in);
+          }
+          qz_mt = true;
+        } else {
+          if (!npu) qkv_gemv("gemm_qkv", L.qkv, bigc, C);
+          linear("gemm_z", L.z, Mp, zc, Di, 0, false, a_in);
+        }
       }
-      gdn_ab_input(L, Mp, a_in, gbc);
+      if (!(qz_mt && L.qz_ab)) gdn_ab_input(L, Mp, a_in, gbc);
       if (npu) npu_qkv_finish(L, Mp);
     }
     // (ARC_GDN_SPEC_FUSE=1: the gates fused in a verification pass too — gdn_recur makes them from the raw ab rows

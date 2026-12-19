@@ -77,7 +77,10 @@
     // (a prompt chunk's own, over 8 rows, chunk_grf: the same two kernels where it asks for no other register file)
     k_conv_upd_c_ = kernel("ops", chunk_grf(9), "conv_state_update");
     k_gnorm_c_ = kernel("ops", chunk_grf(9) + gn, "gated_norm_quant");
-    // (ARC_GDN_SPEC_FUSE=1, opt-in, off by default: bit for bit, said once on a real load)
+    // (ARC_MT_STACK=1 / ARC_GDN_SPEC_FUSE=1, both opt-in and off by default: bit for bit, said once on a real load)
+    static std::atomic<bool> mt_stack_said{false};
+    if (!opt.dry && mt_stack_default() && !mt_stack_said.exchange(true))
+      LOG_INF("inferzero: ARC_MT_STACK=1: 2-8 row stacked projections fused in one gemv_mt launch\n");
     static std::atomic<bool> gdn_spec_said{false};
     if (!opt.dry && gdn_spec_fuse_on() && !gdn_spec_said.exchange(true))
       LOG_INF("inferzero: ARC_GDN_SPEC_FUSE=1: verification GDN gates fused, conv history saved in update\n");
