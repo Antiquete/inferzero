@@ -11,6 +11,8 @@
 #    (h8_act / h8r_act, or h8r_weights on a weight's first H8 use), or, with weights decoded just in time (W8: the
 #    streamed MoE models), the first GEMM's decode (decode_w8_*). A run that stops at none of them and takes no H8
 #    GEMM (the two-pass activations, an iGPU without it) is said and skipped.
+# Slow, not hung: the run with ARC_ZE_GROUP_CHECK=1 waits for the GPU and copies every group's inputs at its ends. On
+# Qwen4 35B-A3B UD-IQ4_XS on a Core Ultra 5 125H iGPU it takes about 14 minutes (the runs without the check, seconds).
 # Needs bin\runz.exe (bin/runz elsewhere) and a GPU. The runs see the defaults plus their own switches: the shell's
 # ARC_*, INFERZERO_* and ZE_* variables are cleared for them (but ARC_DATA_DIR and ZE_AFFINITY_MASK, the GPU chosen)
 # and put back after, as tests\gemm_golden.ps1 does. Windows PowerShell 5.1 and 7. Exit 1 on a failure.
