@@ -70,6 +70,15 @@
       linear("gemm_router_sh", L.rgu, Mp, rgu_out_, 0, 0, 0, true);
       rl = L.router_bf16 ? rl_ : rgu_out_;
       gu = rgu_gu_;
+    } else if (!fused && !L.router_bf16 && plan_mt_stack(L.rgu, Mp)) {
+      // (ARC_MT_STACK=1, opt-in: router + shared-expert gate / up of a 2-8 row pass in one gemv_mt launch over
+      //  L.rgu's stacked rows, decode.cl -DMT_SPLIT; bit-identical, padded rows [NR, NRP) unstored)
+      const int NRP = rgu_rows();
+      const MtSplitScope ms(*this, {big_, 2 * Fs, big_, 2 * Fs, NR, NRP, NRP + 2 * Fs});
+      linear("gemm_router_sh", L.rgu, Mp, rl_, NR, 0, 0, true);
+    } else if (!fused && L.router_bf16 && plan_mt_stack(L.gu_sh, Mp)) {
+      // (same pass with a BF16/F32 router already computed above: shared-expert gate / up in one gemv_mt launch)
+      linear("gemm_gu_sh", L.gu_sh, Mp, big_, 2 * Fs, 0, 0, true);
     } else if (fused) {
       if (!L.router_bf16) linear("gemm_router", L.router, Mp, rl_, NR, 0, 0, true);
       linear("gemm_gate_sh", L.gate_sh, Mp, big_, Fs, 0, 0, true);

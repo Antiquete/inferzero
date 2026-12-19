@@ -1978,6 +1978,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // (loc: the launch's own line, for ARC_GEMM_PLAN=1's log, zero/gemm_plan.h; nothing a launch does depends on it)
   void run(const char* name, cl_kernel k, int dims, const size_t* gws, const size_t* lws,
            const std::source_location loc = std::source_location::current()) {
+    if (kit_rec_) kit_launch(name, k, dims, gws, lws);  // (runz --kernel-kit: its forms timed first, zero/kernel_kit.h)
     cl_event e = nullptr;
     CL_CHECK(clEnqueueNDRangeKernel(cl_.queue, k, dims, nullptr, gws, lws, 0, nullptr, profile ? &e : nullptr));
     if (profile) {
@@ -1998,6 +1999,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     lb_xmx_ = false, lb_kind_ = 0;
   }
 #include "gemm_plan.h"  // (ARC_GEMM_PLAN=1: the log of each launch's kernel and options)
+#include "kernel_kit.h"  // (runz --kernel-kit: each kernel's forms timed alone at its real launch)
 #include "gemm/layer.h"  // (the shared GEMM layer's calls: linear, gemm_run; ARC_GEMM_SHARED, Phase 1)
   void collect_profile() {
     if (!profile) return;

@@ -12,9 +12,19 @@
   experts. On the laptop, a 10.5K prompt: decode_w8 -18 %, the prompt +1.5 %; the B70's gain is for its owner to
   measure.
 
+- **`runz --kernel-kit`: each kernel's forms timed on the real model:** one prompt chunk and one generated token on real
+  text; at each kernel's first launch every form this GPU builds (register files, reads ahead, the prompt GEMM's DP4a /
+  XMX tiles at 16 / 32 tokens) runs alone from the same input, compared bit for bit with the default, and the engine's
+  own launch then goes on unchanged. One line a kernel with its time a pass, the fastest same-bits form marked, and the
+  kernels worth folding together. For owners: `runz MODEL --text-file docs\architecture.md --kernel-kit`.
 - **Arc 140T: two defaults from its owner's runs (#127):** Qwen4's prompts run the mixers' down product at 128
   registers (`ARC_HC_DOWN_GRF=128`, bit for bit, fast pp4096 +2.7 %), and Inkling 2's larger prompt products in H8 on
   XMX (`ARC_H8_DENSE`, pp4096 +4.4 %, generation unchanged). `ARC_HC_DOWN2` stays off there (slower on its DP4a).
+- **B-series: four defaults from a Pro B70's runs (#122), all bit for bit:** a Qwen4 token's mixers quantize their
+  rows themselves (`ARC_HC_UP1_QUANT`, generation after 16K +1.1 %); one token's Q4_K expert gate / up read ahead
+  (`ARC_MOE_T1_AHEAD`, -20 % for them; Q5_K matrices keep the plain form, which measured faster there); the prompt
+  expert tile reads ahead on the per-16 layout's gate / up (`ARC_MOE_TILE_AHEAD`, -5 / -4 %); and the prompt expert
+  down uses the lean tile's 2D form (as `ARC_MOE_LEAN=2`, -3 %). `ARC_MOE_W8_INLINE` stays off (slower there).
 
 ## 2026-12-19: released as 2026.12.19.04
 
@@ -132,6 +142,14 @@
 
 ## 2026-12-18: released as 2026.12.18.07
 
+
+- **A drafted pass's stacked matrices in one launch (`ARC_MT_STACK`, on by default on the A770):** a pass of 2-8 rows
+  (MTP, DFlash2, copy drafting) runs the router with the shared expert's gate / up, and the DeltaNet layers' qkv, z
+  and gates, in one launch each instead of two or three. The same results bit for bit, no extra VRAM. On two A770s,
+  +2.3 to +5.5 % generation on Qwen4 35B-A3B (both modes) and Tiel-Coder 35B with MTP; dense models about even.
+  Other GPUs: `ARC_MT_STACK=1` (contributed by lact-lab, #227 / #228).
+
+## 2026-12-18: released as 2026.12.18.07
 - **Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist (A770) and the Arc
   140T.** The engine now runs `ink_attn_x8` there: flash attention on f16 DPAS with the keys and values in local
   memory, 10 groups of 8 rows a work-group. On skipzx-lab's A770, `pp_kit iattn` timed it 1.47 times as fast as

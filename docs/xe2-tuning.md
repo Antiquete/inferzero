@@ -142,8 +142,8 @@ All the switches (environment variables; each is read once per process):
 | `ARC_GV_IQ3S=1` | off | single-token IQ3_S weights through `gemv_v` (straight into registers) instead of `gemv`'s local window; bit-identical; the 125H 6 % slower (27B step 210 -> 223 ms), a B60 to measure (2026-11-08) **A B60 (manoreken2, 2026-11-14): generation 23.0 -> 16.3 tok/s, slower: stays off.** | 2 |
 | `ARC_MOE_GR_GU` / `ARC_MOE_GR_DN` | 1 / 4 | rows per sub-group of the experts' gate / up and down GEMVs for one token (`bench\decode_try.ps1` rows for MoE models) | 2 |
 | `ARC_MOE_GEMM_Q8=1` / `=2` / `=0` | 1 on the B-series since 2026-12-18 for the one-pass MoE models (Qwen3.5 / 3.6, Qwen4's and Flash Next's fast mode; a Pro B70, Qwen4 Q8_0 fast pp4096 1,644 -> 1,903 tok/s, +15.8 %, #122), off elsewhere, in the precise modes, for Inkling 2, DeepSeek-V4.1 and Gemma 4 | long prompts of MoE files with Q8_0, Q4_0, IQ4_NL or Q5_0 experts: every layer through `moe_rg` or decode + GEMM, where one such layer kept the whole model on the per-tile kernels. `=1`: Q8_0 layers through `moe_rg` at every chunk size; `=2`: through decode + GEMM. ~78 MB more GPU memory with a 35B. The 125H, 4-layer test files, pp4096: +55-60 % with `=1`. KL-checked, not bit-identical to off. Not for Inkling (its own `ARC_INK_MOE_GEMM`) or several GPUs in a tensor split | [before-after.md](before-after.md) |
-| `ARC_MOE_LEAN=0` / `1` / `2` | 1 on the B-series since 2026-12-18 (a Pro B70, Qwen4 fast pp4096 3,863 -> 4,163 tok/s, +7.7 %, #122; a B580's kit 1.13-1.54x a matrix, #123), off elsewhere; since 2026-12-18 (later) not for the per-32 experts' form (Inkling's IQ4_NL / Q5_0 / NVFP4 files: a B70 +0.8 / +1.9 % without it, ~0 on another B70 and a B60), which only the switch set by hand takes. `=2` says at the start where its 2D form runs | the lean expert tile on 16-lane XMX: a slot's 64 bytes in one read and the sum times its scale in f32, the same bits as the tile before; a start check compares it and keeps the old tile on a difference. `=2` (opt-in): also the down projection's 8 slots in one 2D block read with the f32 scale (a B580's kit 1.21x / 1.57x per 32 / 16), its own start check | – |
-| `ARC_MOE_TILE_AHEAD=0` / `1` | off (2026-12-19, opt-in: the owners' kit to measure) | the lean expert tile reads the next step's activation rows before this step's DPAS, the same bits (with `ARC_MOE_LEAN`'s forms a and a + b, not its 2D form) | – |
+| `ARC_MOE_LEAN=0` / `1` / `2` | 1 on the B-series since 2026-12-18 (a Pro B70, Qwen4 fast pp4096 3,863 -> 4,163 tok/s, +7.7 %, #122; a B580's kit 1.13-1.54x a matrix, #123), off elsewhere; since 2026-12-18 (later) not for the per-32 experts' form (Inkling's IQ4_NL / Q5_0 / NVFP4 files: a B70 +0.8 / +1.9 % without it, ~0 on another B70 and a B60), which only the switch set by hand takes. `=2` says at the start where its 2D form runs; since 2026-12-19 the down takes the 2D form (c + b) by default on the B-series where the lean tile is on (a B70's kit 0.794 -> 0.771 ms, #122) | the lean expert tile on 16-lane XMX: a slot's 64 bytes in one read and the sum times its scale in f32, the same bits as the tile before; a start check compares it and keeps the old tile on a difference. `=2` (opt-in): also the down projection's 8 slots in one 2D block read with the f32 scale (a B580's kit 1.21x / 1.57x per 32 / 16), its own start check | – |
+| `ARC_MOE_TILE_AHEAD=0` / `1` | on the B-series for the per-16 layout's gate / up since 2026-12-19 (a B70's kit: gate 0.817 -> 0.761, up 1.103 -> 1.057 ms; the per-32 gate and the per-16 down slower, #122), off elsewhere; `=1` every lean tile | the lean expert tile reads the next step's activation rows before this step's DPAS, the same bits (with `ARC_MOE_LEAN`'s forms a and a + b, not its 2D form) | – |
 | `ARC_H8_DENSE=0` / `1` / `2` | on for Inkling 2 and Qwen4's fast mode on the B-series since 2026-12-18 (a Pro B70: Inkling 2 pp4096 / 16K +3.9 / +3.5 %, Qwen4 fast +5.4 / +5.6 %, #122); for Inkling 2 on Alchemist since 2026-12-18 (later) (an A770, GSQ IQ3_S +10.3 %, #125); for Inkling 2 on the 140T since 2026-12-19 (pp4096 323 -> 337.7 tok/s, +4.4 %, generation unchanged, #127); off elsewhere (`=1` for Qwen4 fast on Alchemist and on the 140T to try; `=2` the DPAS emulated, tests) | the larger dense prompt products in H8 on the XMX wide tile: H8's rounding, so other logits (Qwen4 fast KL 0.0148 -> 0.0182 over all positions, inside its ~0.05; Inkling 2 inside 0.015). Not the precise mode, a split model or resident weights | – |
 | `ARC_XDEEP_MIN=N` | 2,048; Inkling 2 on Alchemist since 2026-12-18 (later): off (an A770, real text, 82 % of the experts streamed: first prompt +9.5 %, warm +6.0 %, generation +2.4 %, #125) | the tokens a prompt chunk needs before the expert cache reads every missing expert of the next layer at once (the deep prefetch); `1000000` turns it off. Other kinds not measured without it | – |
 | `ARC_MOE_TM`, `ARC_MOE_TM_SMALL`, `ARC_MOE_RG_MIN` / `_MAX`, `ARC_MOE_GEMM_MIN`, `ARC_MOE_GR_DN_S` | 16, by tokens (2 / 4 / 8), 320 / 1,280 (2,048 on Xe-LPG), 1,152, 4 (8 on Xe-LPG's one-pass form since 2026-12-19, bit for bit) | the MoE kernels' choices: tokens per expert tile, the tiles of 2-8 token steps, the chunk sizes that take `moe_rg` (the int8 GEMM on the raw expert rows) and decode + GEMM, the shared expert's down GEMV rows | – |
@@ -477,6 +477,29 @@ default, each byte-identical to the default logits (1,024 tokens).
 
 **Time** (estimates, not measured on a card yet): xw_peak --all is mostly its ~600 kernel builds, likely under an
 hour the first time. Phase X in the model adds ~1-2 hours with 32K and the max context.
+
+## 0b. Each kernel's forms at its real launch: `runz --kernel-kit` (2026-12-19)
+
+```powershell
+bin\runz.exe MODEL.gguf --text-file docs\architecture.md --kernel-kit
+```
+
+One prompt chunk (up to 4,096 tokens) and one generated token of the real model on real text (a MoE model's experts
+route as in use). At the first launch of each kind (a kernel build, its grid and its group), before the engine's own
+launch, the buffers it may write are copied aside; the engine's build then runs 5 times from that copy, and so does
+each other form this GPU kind builds: the other register file (not 256 on Xe-LP), `hc_upmix`'s `HX_AHEAD`, the 8-lane
+expert tile's split DPAS on discrete 8-lane cards, the 16-lane expert tile's `TILE_AHEAD` on its form a, and for a
+prompt chunk's W8 GEMM (`gemm_qkv`, `hc_down`, ...) DP4a and 8-lane XMX at 16 / 32 tokens a sub-group and 1 / 2 column
+groups, each with its own grid. The copy is put back before every run and at the end, so the engine's launch goes on
+as if nothing ran (the logits stay the same bit for bit). Attention kernels are timed without other forms for now.
+
+One line a kind: its launches x its median time = its time a pass and share; each form's time, against the default,
+and its output against the default's, every written buffer: "same bits" (the fastest marked) or "needs KL" with the
+share of words that differ. Then the pass's total, the total with each kind's fastest same-bits form, and the fold
+candidates (a launch that takes what the one before wrote: the pair, how often, the bytes passed). A written buffer
+over 512 MiB is not replayed (said so); a replay that does not finish within `ARC_GPU_WAIT_S` ends the kit with a line
+naming the form: report it, do not run it again. One GPU only. The laptop's 125H, Qwen4 fast: 63 kinds a chunk, the
+fastest same-bits forms -6.4 % of a 4K chunk; Inkling 2 -1.5 %.
 
 ## 1. Prompt: `bench\gpu_sweep.ps1 -Phases PTK`
 
@@ -1759,6 +1782,7 @@ user's log could not show whether it ran).
 | `ARC_GV_SGNPOP=1` | the GEMVs' sign table computed, not read (IQ2_XXS / IQ2_XS / IQ3_XXS); bit-identical |
 | `ARC_GV_WORDS=1` | plain IQ3_S's one-token `gemv` decodes its superblock from the window as 32-bit words, not bytes (16-lane GPUs only: B-series, Lunar / Panther Lake; 16c); bit-identical |
 | `ARC_GV_SGNMASK=1` | `gemv_v` / `gemv_mt_v` of IQ2_XXS / IQ2_XS / IQ2_S / IQ3_XXS / IQ3_S, and `gemv` of plain IQ3_S, take their sign masks from a local table, not multiplies (every GPU; 10-35 % shorter loops, 16c); bit-identical |
+| `ARC_MT_STACK=1` / `=0` | a 2-8 row pass's stacked rows (router with the shared gate / up, qkv / z / gates) in one `gemv_mt` launch; on by default on Alchemist (two A770s: +2.3-5.5 % with MTP on the 35B MoE models, #228); bit-identical |
 | `ARC_GDN_SPEC_FUSE=1` | a verification pass's GDN gates fused, its conv history saved in the update; bit-identical |
 | `ARC_HC_UPN=0` / `ARC_HC_RINV=0` | Qwen4 / Flash Next's one-token mixers: turn off one of the two forms on by default since 2026-12-07 (every stream's row loaded before the reductions; the next mixer's 1 / rms computed in the combine). Bit-identical either way; measured together with a third form, removed since, faster on the laptop's Xe-LPG (+3.6 % tokens a second), a B580 (the mixers' time -23 %, #123) and a B390 (14.7 -> 20.3 tok/s, #126) |
 | `ARC_HC_UP_RT=1` / `=2` | Qwen4 / Flash Next's verification passes (2-8 rows, MTP / DFlash2): hc_up1 in one token's forms, `=1` every stream's dots before the reductions (`-DHC_UPN`), `=2` also the shape as build constants (`-DHC_SHAPE`); bit for bit. Opt-in on every GPU kind (2026-12-18): the laptop's Core Ultra 5 125H 18-20 % slower in hc_up1 (its forms spill at 128 registers and run at 256), the B-series to measure | 0 (`gemm::GpuDefaults::hc_up_rt`) |

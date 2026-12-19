@@ -1124,6 +1124,9 @@ static int run_main(int argc, char** argv) {
             "                        Qwen3.5 / 3.6 / 3.8 or Gemma 4 model; default off, or ARC_NPU)\n"
             "profiling:\n"
             "  --prof                time to first token and per-kernel profile of the prompt\n"
+            "  --kernel-kit          each kernel's forms this GPU builds (register files, reads ahead, ...) timed\n"
+            "                        alone at its real launch, one prompt chunk and one token, outputs compared bit\n"
+            "                        for bit; with --text-file FILE (real text routes a MoE's experts as in use)\n"
             "  --driver-reserve-gb N GPU memory left to the driver, GiB (default 0.5; ARC_DRIVER_RESERVE_GB too)\n"
             "  --prof-gen            per-kernel profile of generation (ARC_PROF_LAYERS=8: per group of 8 layers); with\n"
             "                        --bench-pp: the tokens profiled, then again plain for tg and the GPU's idle per\n"
@@ -1208,6 +1211,7 @@ static int run_main(int argc, char** argv) {
   int n_gen = 16, chunk = 0, ctx = 0, bench_pp = 0, feed_step = 0, gpus = 1;
   EngineOptions eo;
   bool prof = false, show = false, prof_gen = false, kl_decode = false, slots_check = false, must_fit = false;
+  bool kernel_kit = false;  // (zero/kernel_kit.h)
   bool ckpt_check = false;
   bool sample_check = false;
   int prof_steps = 0;  // (the drafted steps --prof-gen's table covers, for print_draft_parts)
@@ -1249,6 +1253,7 @@ static int run_main(int argc, char** argv) {
     else if (a == "--ctx") ctx = atoi(next());
     else if (a == "--bench-pp") bench_pp = atoi(next());
     else if (a == "--prof") prof = true;
+    else if (a == "--kernel-kit") kernel_kit = zrt::kit = true;  // (before the load: every kernel's arguments kept)
     else if (a == "--show") show = true;
     else if (a == "--dump-logits") dump_logits = next();
     else if (a == "--prof-gen") prof_gen = true;
@@ -1359,6 +1364,7 @@ static int run_main(int argc, char** argv) {
   // (--spill-scan: room for its longest pass, one chunk of the largest the engine picks on its own and a token after
   //  it, from position 0 and from --spill-depth; two slots, for the batched forms)
   eo.ctx = std::max(ctx, spill_scan ? std::max(need, spill_depth + 8192 + 64) : need);
+  if (kernel_kit) eo.ctx = std::max(eo.ctx, 4096 + 64);  // (a chunk of up to 4,096 tokens and the token after it)
   eo.chunk = chunk;
   std::vector<std::string> scan_dropped;  // (--spill-scan: what the memory plan left out, said as "not reached")
   bool scan_slots = false;
@@ -1376,6 +1382,10 @@ static int run_main(int argc, char** argv) {
       eo.slots = std::max(eo.slots, scan_slots ? 2 : 1);
       zrt::spill_scan_on = true;
     }
+  }
+  if (kernel_kit && gpus > 1) {
+    zlog::eprintf("--kernel-kit: one GPU only\n");
+    return 1;
   }
   if (spill_scan && gpus > 1) {
     warn_gpu_neighbours();
@@ -1528,6 +1538,28 @@ static int run_main(int argc, char** argv) {
     if (eng.has_mtp || GgufFile(model).get_int(ar + ".nextn_predict_layers", 0) > 0) w += " mtp";
     if (!moe && ar == "qwen35") w += " h8";
     printf("model words: %s\n", w.c_str());
+  }
+  if (kernel_kit) {  // (zero/kernel_kit.h: one prompt chunk and one token, each kernel's forms timed at its launch)
+    std::vector<int> t = toks;
+    if (t.empty()) {
+      const int vmax = (int)std::min<size_t>(VK, 50000);
+      for (int i = 0; i < 4096; ++i) t.push_back(1000 % vmax + (i * 7919) % std::max(1, vmax - 1000 % vmax));
+      printf("kernel kit: no text given, made-up ids: a MoE model's experts route unlike on real text "
+             "(--text-file FILE)\n");
+    }
+    const int T = std::min({eng.max_chunk, 4096, eng.ctx - 64});
+    const size_t n0 = t.size();
+    if ((int)n0 < T + 2) printf("kernel kit: the text has %zu tokens, repeated to %d\n", n0, T + 2);
+    for (size_t i = 0; (int)t.size() < T + 2; ++i) t.push_back(t[i % n0]);
+    eng.reset();
+    eng.kit_begin("a prompt chunk of " + std::to_string(T) + " tokens");
+    eng.forward(t.data(), T);
+    eng.kit_end();
+    eng.forward(&t[T], 1);  // (a token first, not recorded: the generation's kernels built)
+    eng.kit_begin("a generated token after " + std::to_string(T + 1));
+    eng.forward(&t[T + 1], 1);
+    eng.kit_end();
+    return 0;
   }
   {  // (more GPU memory than the share less the driver's part: Windows pages GPU memory and everything slows down many
      //  times over, Qwen3.8 27B with a 131K context on the laptop's 16.5 GiB share: 16.5 GiB used, prompt 8.6 instead of

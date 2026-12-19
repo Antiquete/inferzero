@@ -473,6 +473,17 @@ struct GpuDefaults {
   bool moe_tile_ahead = false;
   // a prompt chunk's hc_down on the DP4a tile at 128 registers (ARC_HC_DOWN_GRF=128 / 256; set in defaults_for)
   bool hc_down_grf128 = false;
+  // one token's expert matrices unrolled and on the vector decoders, as moe_t1_ahead, for the Q4_K ones alone: gate /
+  // up when both are Q4_K, down when it is (ARC_MOE_T1_AHEAD unset; set in defaults_for)
+  bool moe_t1_ahead_q4k = false;
+  // the XMX expert tile's rows a step ahead, as moe_tile_ahead, on the gate / up of the per-16 W8 layout (100) alone
+  // (ARC_MOE_TILE_AHEAD unset; set in defaults_for)
+  bool moe_tile_ahead_gu16 = false;
+  // a prompt chunk's expert down on the lean tile's 2D form, c + b, as ARC_MOE_LEAN=2, where the lean tile is on and
+  // the GPU has 2D block reads (ARC_MOE_LEAN unset; set in defaults_for)
+  bool moe_lean_dn2d = false;
+  // a 2-8 row pass's stacked matrices in one gemv_mt launch (-DMT_SPLIT, ARC_MT_STACK; set in defaults_for)
+  bool mt_stack = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -628,8 +639,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.qsa_scan = true;
   // (2026-12-19, bit for bit: hc_up1 writes a token's int8 rows itself, one launch fewer a mixer (81 a Qwen4 token).
   //  A B70 spent 17.6 us a mixer in 3 launches, a near-empty kernel ~3.8 us there (#122). On on Xe-LPG: the laptop's
-  //  125H hc_up1 + quant -6.4 %, generation +1.8 %; the other kinds until measured)
-  d.hc_up1_quant = k == Kind::XeLPG;
+  //  125H hc_up1 + quant -6.4 %, generation +1.8 %. On on the B-series: a B70's hc_up1 + quant 87.6 -> 73.1 ms,
+  //  tg after 16K +1.1 % (WitcherWanderer, #122, .04); the other kinds until measured)
+  d.hc_up1_quant = k == Kind::XeLPG || k == Kind::Xe2HPG;
   // (2026-12-19, bit for bit: the lean expert tile reads the next step's activation rows before this step's DPAS. A
   //  B70's gate tile ran at 16.7 % of XMX in the kit, each DPAS pair waiting on rows read ~25 instructions earlier
   //  (ocloc 26.40). Off until the kit's line is measured)
@@ -637,6 +649,18 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   // (2026-12-19, bit for bit: hc_down at 128 registers, twice the threads, the other products at 256. On on the 140T:
   //  Qwen4 fast pp4096 622 / 637 -> 653.6 / 653.5 tok/s, +2.7 % (pengsolaris, #127); the other kinds until measured)
   d.hc_down_grf128 = k == Kind::XeLPGPlus;
+  // (2026-12-19, bit for bit: moe_t1_ahead for the Q4_K expert matrices alone. On on the B-series: a B70's UD-Q4_K_XL
+  //  Q4_K gate / up 93.7 -> 74.9 ms (-20 %), but its Q5_K down 33.4 -> 35.1 ms (+5 %) and Q5_K gate / up flat
+  //  (WitcherWanderer, #122, .04). Xe-LPG keeps every type, moe_t1_ahead: the laptop gained on both)
+  d.moe_t1_ahead_q4k = k == Kind::Xe2HPG;
+  // (2026-12-19, bit for bit: the lean tile's rows a step ahead on the per-16 gate / up alone. On on the B-series:
+  //  pp_kit moe on a B70, per-16 gate 0.817 -> 0.761 ms, up 1.103 -> 1.057; the per-32 gate 0.624 -> 0.666 and the
+  //  per-16 down 0.850 -> 0.943 lost (WitcherWanderer, #122, .04))
+  d.moe_tile_ahead_gu16 = k == Kind::Xe2HPG;
+  // (2026-12-19, bit for bit: the down's lean tile with 2D block reads, c + b. On on the B-series: pp_kit moe on a B70,
+  //  0.771 against a + b's 0.794 ms and 0.824 against 0.850 in its two sections (WitcherWanderer, #122, .04))
+  d.moe_lean_dn2d = k == Kind::Xe2HPG;
+  d.mt_stack = k == Kind::XeHPG;  // (two A770s: +2.3-5.5 % with MTP on the 35B MoE models, #228)
   return d;
 }
 

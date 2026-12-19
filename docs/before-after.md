@@ -94,6 +94,50 @@ That property is what every speed change is held to:
   - not taken with a partial expert cache (the IQ4_XS model's 88 %): a later chunk's experts can take an earlier
     chunk's slots before its decode. The B70's 8K / 16K prompts (#122) are for its owner to measure.
 
+- **2026-12-19, a verification pass's stacked rows in one launch (`ARC_MT_STACK`, on by default on Alchemist; lact-lab,
+  #227 / #228)** (`zero/kernels/decode.cl`, `zero/gemm/strategies/gemv.h`, `zero/engine_qwen.h`, `zero/engine_moe.h`):
+  - Before: a pass of 2-8 rows (MTP, DFlash2, copy drafting) ran its stacked matrices in two or three `gemv_mt`
+    launches: the router and the shared expert's gate / up, and the DeltaNet layers' qkv, z and gates.
+  - After: one launch each, its results written where the separate launches wrote them (`-DMT_SPLIT`). No extra VRAM.
+    Not on tensor splits for qkv + z (their gate rows are padded per GPU). On by default on Alchemist (the A770) only,
+    where it was measured; `ARC_MT_STACK=1` / `=0` turn it on / off everywhere.
+  - Two A770s (the owner's, Windows, 128 tokens, off / on / on / off after a warm-up), tok/s off → on:
+
+| Model, mode | Prompt | Off | On | Change |
+|---|---|---:|---:|---:|
+| Qwen4 35B-A3B precise, MTP | code | 57.3 | 60.4 | +5.4 % |
+| Qwen4 35B-A3B precise, MTP | story | 48.7 | 51.3 | +5.5 % |
+| Qwen4 35B-A3B fast, MTP | code | 84.0 | 85.9 | +2.3 % |
+| Qwen4 35B-A3B fast, MTP | story | 63.9 | 67.3 | +5.4 % |
+| Tiel-Coder 35B, MTP | code | 103.1 | 106.0 | +2.8 % |
+| Tiel-Coder 35B, MTP | story | 76.1 | 78.6 | +3.4 % |
+| Qwen3.8 27B (dense, one A770), MTP | code | 48.8 | 49.0 | +0.4 % |
+| Qwen3.6 35B, copy drafting | code | 76.0 | 76.4 | +0.5 % |
+
+  - The same logits bit for bit, off and on: the owner's 17 runs on 7 models, the 2- and 3-GPU splits under
+    `ARC_TP_SIM=1` included, and two server slots with the same text. On the laptop (Core Ultra 5 125H, our check on
+    main d4dabf2b): Qwen3.5 9B, Qwen4 fast and precise, all with MTP, the same dumps off and on; Qwen4's `--slots-check`
+    with it on, bit-identical in both modes; the launch budget unchanged (the switch is off on the iGPU).
+  - Not measured yet: B-series, Linux, DFlash2.
+
+- **2026-12-19, four B-series defaults from a Pro B70's runs of .03 / .04 (WitcherWanderer, #122)**
+  (`zero/gemm/kind_defaults.h` `hc_up1_quant`, `moe_t1_ahead_q4k`, `moe_tile_ahead_gu16`, `moe_lean_dn2d`;
+  `zero/gemm/strategies/expert.h` the one-token down's own flag `t1_ahead_dn`, moe_tile_ahead(gqt, gu),
+  moe_lean_dn2d), all bit for bit, measured on the owner's B70:
+  - `ARC_HC_UP1_QUANT` now on: hc_up1 + quant 87.6 -> 73.1 ms, generation after a 16K prompt +1.1 %.
+  - `ARC_MOE_T1_AHEAD` for the Q4_K expert matrices alone: UD-Q4_K_XL's Q4_K gate / up 93.7 -> 74.9 ms (-20 %); its
+    Q5_K down went 33.4 -> 35.1 ms (+5 %) and its Q5_K gate / up stayed flat, so they keep the plain forms. Gate / up
+    and down now decide apart. Xe-LPG keeps every type (the laptop gained on both).
+  - `ARC_MOE_TILE_AHEAD` on the per-16 layout's gate / up alone (pp_kit moe, ms a launch): per-16 gate 0.817 ->
+    0.761, up 1.103 -> 1.057; the per-32 gate (0.624 -> 0.666) and the per-16 down (0.850 -> 0.943) lost, so not there.
+  - The lean tile's 2D down form (c + b, as `ARC_MOE_LEAN=2`) now the down's default where the lean tile is on: 0.771
+    against a + b's 0.794 ms and 0.824 against 0.850 in the kit's two sections. Its start check runs by default.
+  - Not taken: `ARC_MOE_W8_INLINE` slower at every width (+5 / +7 / +29 %), stays off; the staged work-group forms lost
+    everywhere (pp_kit only, no engine route). Full attention (`ARC_QSA=0`) ran a 16K prompt 2.9 % faster than QSA
+    (the sparse kernel 313 against 299 ms, the selection another 101 ms): the case for `ARC_ATTN_PLAN=qfx=2`; QSA
+    keeps its trained 2,048 keys.
+  - Other kinds unchanged (the laptop's path bit for bit). No extra memory.
+
 - **2026-12-19, two Arc 140T defaults from its owner's runs (pengsolaris, #127)** (`zero/gemm/kind_defaults.h`
   `hc_down_grf128`, `h8_dense_ink`; `zero/gemm/strategies/tile.h` hc_down_grf128), measured on the owner's 140T:
   - `ARC_HC_DOWN_GRF=128` now the 140T's default, bit for bit: Qwen4 35B-A3B fast pp4096 622 / 637 -> 653.6 / 653.5
