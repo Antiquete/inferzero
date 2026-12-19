@@ -313,6 +313,24 @@ It is an ops part in front of `ops_attn.cl` (`KernelParts::kOps`) and is put in 
   -DGATE_SEP` reads it. Qwen3.5's q | gate rows stay as they are in its files. Gemma 4, Inkling 2 and Qwen3 dense
   keep their own preps for now and can move onto this one in their own turns.
   `tests/test_attn_plan.cpp` checks the rule on every kind, and `tests/test_fa.cpp` checks the kernels' new forms.
+- **The rings (2026-12-19, Muse Glimmer's G4).** A ring layer's K / V rows are its window and a prompt chunk
+  (`Engine::att_cap`, 16-aligned, at most the context: 6,144 at chunks of 4,096, 4,096 at 2,048), so a chunk's first
+  query still sees its whole window while the chunk's keys are written. `load_attn` allocates them, `ctx_bytes` counts
+  them (`--ctx auto`, `--plan-for`), and `layer_attn` passes them as the kernels' rows. What the server needs of a
+  cache that forgets is `zero/engine_rings.h`, written once for the shared attention:
+  - `att_hi_`, the positions written to the rings + 1 (layer_attn; a batched pass at its commit; a verification
+    pass's drafts too), and `att_lo_`, below which they hold nothing of this sequence; both per slot;
+  - `att_floor()`: the first position whose window every ring still holds, so a `rewind` (the server's prefix
+    reuse) goes there and no lower;
+  - a snapshot's window copied to host memory only when a pass is about to overwrite it (`att_guard`, from
+    `ring_guard`), and put back by position (`att_restore`); a host snapshot or a prompt checkpoint keeps no copy;
+  - a saved conversation keeps the window before its resume point (`att_save_lo`), placed by position when loaded, so
+    a run with another chunk (another cap) loads it while the window fits.
+  Every call goes through the engine's own (`rewind`, `snapshot`, `restore`, `rewind_floor`, the saved state's
+  layout), so each shard of a split keeps its own through the mirrored calls. Gemma 4 (`swa_rings`) and Inkling 2
+  (`ink_ring_*`) keep theirs until they move onto it. `tests/test_fa.cpp` checks the int8 attention over a ring
+  against a flat cache; `runz --snap-test` checks the window's copy, the rewind and a saved conversation on a ring
+  model.
 
 **DeltaNet in detail** (zero/engine_qwen.h `layer_gdn`). It has three parts that can go further.
 

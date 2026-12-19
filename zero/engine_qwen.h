@@ -821,6 +821,7 @@
       size_t gws[2] = {(size_t)(nh + nkv) * 16, (size_t)T}, lws[2] = {16, 1};
       v4w_arg(kp, L);
       run("attn_prep", kp, 2, gws, lws);
+      if (L.att.ring) att_wrote(pos + T);  // (a ring's slots taken: engine_rings.h; a batch's, at its commit)
     }
     const bool qsa = batch_.empty() && L.qr > 0 && qsa_prepare(L, T, Mp, a_in);
     // (the route and its values: the attention plan, zero/gemm/strategies/attn.h; the same order as before: the float

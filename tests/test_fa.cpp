@@ -3,7 +3,9 @@
 // attn_fa_gh (KB 1 and 2), heads of 128 and 256, global (causal) and sliding with a ring cache smaller than the
 // positions. The forms that are meant to be bit-identical (attn_fa_g, FA_ROWS, attn_fa_gh) are compared byte for
 // byte too. Then attn_prep sized to the heads (the attention plan's AttnPrep::Sized: -DPREP_HD, -DROPE_NORM, a layer
-// without RoPE, -DPREP_RING; its float and int8 rows) and attn_gate_quant at 128-dim heads.
+// without RoPE, -DPREP_RING; its float and int8 rows), attn_gate_quant at 128-dim heads, and the int8 attention
+// (attn_q8, attn_split) over a ring smaller than the positions against a flat cache, with a window and chunks longer
+// than it.
 // usage: test_fa [kernel_file]
 #include "../src/clrt.h"
 #include "../src/quants.h"
@@ -409,6 +411,141 @@ int main(int argc, char** argv) {
     for (int b = 0; b < 3; ++b) ok = ok && out[0][b] == out[1][b] && out[2][b] == out[1][b];
     printf("attn_gate_quant GATE_HD 128 act32 %d, interleaved and a gate of its own: %s\n", act32,
            ok ? "byte for byte the 256-dim build's, OK" : "FAIL");
+    fails += !ok;
+  }
+  // The int8 attention over a ring (the shared attention's ring layers, Muse Glimmer: Engine::att_cap, 2026-12-19):
+  // a window of 100 keys, prompt chunks of 160 (longer than the window), the ring's rows the window and a chunk
+  // (272), so it wraps twice over 600 prompt positions and the decoded rows after them. Each step writes its keys as
+  // the prep does (slot p % cap; a flat cache: slot p), then runs the prompt's attn_q8 or the decode's attn_split +
+  // attn_combine (one, two and four rows, Engine::attn_decode_rows' split). HD 128, 16 q heads a kv head, one scale a
+  // row: Glimmer's shape. The ring's output must be the flat cache's byte for byte; against the CPU's attention over
+  // the same int8 values within 5e-3 (P goes through DP4a in 8 bits, gemm/tile.h.cl: ~2e-3), and at least twice
+  // closer than a window one key shorter or longer, so the window's ends are the right keys
+  {
+    const int HD = 128, nh = 32, nkv = 2, hpg = nh / nkv, win = 100, chunk = 160, NP = 600;
+    const int cap = (win + chunk + 15) / 16 * 16, flat = 1024, hs = 2, nsp = hpg / hs, tpw = 32 / nsp;
+    std::vector<int8_t> kf((size_t)1024 * nkv * HD), vf(kf.size());
+    std::vector<float> ks((size_t)1024 * nkv), vs(ks.size());
+    for (auto& x : kf) x = (int8_t)std::clamp((int)std::lrint(nd(rng) * 40.0f), -127, 127);
+    for (auto& x : vf) x = (int8_t)std::clamp((int)std::lrint(nd(rng) * 40.0f), -127, 127);
+    for (auto& x : ks) x = 0.002f + 0.001f * std::fabs(nd(rng));
+    for (auto& x : vs) x = 0.01f + 0.005f * std::fabs(nd(rng));
+    // the blocked layouts (K [blk][HD/4 words][16 keys], V [blk][HD dims][16 keys], scales [blk][16]) of keys [0, hi)
+    auto cache = [&](int c, int hi, std::vector<uint32_t>& kb, std::vector<uint8_t>& vb, std::vector<float>& ksb,
+                     std::vector<float>& vsb) {
+      kb.assign((size_t)nkv * c * HD / 4, 0);
+      vb.assign((size_t)nkv * c * HD, 0);
+      ksb.assign((size_t)nkv * c, 0.0f);
+      vsb.assign((size_t)nkv * c, 0.0f);
+      for (int p = 0; p < hi; ++p)
+        for (int g = 0; g < nkv; ++g) {
+          const int slot = p % c;
+          const size_t blk = (size_t)g * (c / 16) + slot / 16, r = (size_t)p * nkv + g;
+          for (int w = 0; w < HD / 4; ++w) memcpy(&kb[(blk * (HD / 4) + w) * 16 + slot % 16], &kf[r * HD + 4 * w], 4);
+          for (int d = 0; d < HD; ++d) vb[(blk * HD + d) * 16 + slot % 16] = (uint8_t)vf[r * HD + d];
+          ksb[blk * 16 + slot % 16] = ks[r];
+          vsb[blk * 16 + slot % 16] = vs[r];
+        }
+    };
+    const std::string o8 = "-cl-std=CL3.0 -cl-mad-enable -DHD=128 -DHPG=" + std::to_string(hpg) + " -DSB=1 -DHS=" +
+                           std::to_string(hs);
+    cl_kernel kq8 = cl.kernel(cl.build(src, o8 + " -DTPW=" + std::to_string(tpw)), "attn_q8");
+    cl_kernel kcomb = cl.kernel(cl.build(src, "-cl-std=CL3.0 -cl-mad-enable"), "attn_combine");
+    const size_t apart_n = (size_t)4 * 512 * nh * (HD + 2);
+    cl_mem bpart = cl.buffer(CL_MEM_READ_WRITE, apart_n * 4);
+    int bad_ring = 0, bad_ref = 0, steps = 0;
+    double worst = 0, nearest_off = 1e30;
+    // steps: the prompt's chunks, then decoded rows (1, 2, 4 at a time)
+    std::vector<std::pair<int, int>> st;
+    for (int p0 = 0; p0 < NP; p0 += chunk) st.push_back({p0, std::min(chunk, NP - p0)});
+    st.push_back({NP, 1});
+    st.push_back({NP + 1, 2});
+    st.push_back({NP + 3, 4});
+    for (auto [p0, T] : st) {
+      const bool prompt = p0 < NP;
+      std::vector<int8_t> qi((size_t)T * nh * HD);
+      std::vector<float> qsc((size_t)T * nh);
+      for (auto& x : qi) x = (int8_t)std::clamp((int)std::lrint(nd(rng) * 40.0f), -127, 127);
+      for (auto& x : qsc) x = 0.002f + 0.001f * std::fabs(nd(rng));
+      auto in = [&](size_t n, const void* p) { return cl.buffer(CL_MEM_READ_ONLY, n, const_cast<void*>(p)); };
+      cl_mem bqi = in(qi.size(), qi.data()), bqs = in(qsc.size() * 4, qsc.data());
+      cl_mem bo = cl.buffer(CL_MEM_READ_WRITE, (size_t)T * nh * HD * 4);
+      std::vector<float> outs[2];
+      for (int r = 0; r < 2; ++r) {  // (the flat cache, then the ring)
+        const int c = r ? cap : flat;
+        std::vector<uint32_t> kb;
+        std::vector<uint8_t> vb;
+        std::vector<float> ksb, vsb;
+        cache(c, p0 + T, kb, vb, ksb, vsb);
+        cl_mem bk = in(kb.size() * 4, kb.data()), bv = in(vb.size(), vb.data());
+        cl_mem bks = in(ksb.size() * 4, ksb.data()), bvs = in(vsb.size() * 4, vsb.data());
+        int cp = c, nn = nh, pp = p0, TT = T, w = win, nlo = -1, nhi = -1;
+        if (prompt) {
+          set_args(kq8, 0, bqi, bqs, bk, bks, bv, bvs, cp, nn, pp, TT, bo, w, nlo, nhi);
+          const size_t lsz = (size_t)16 * nsp * tpw;
+          size_t gws[2] = {(size_t)(T + tpw - 1) / tpw * lsz, (size_t)nkv}, lws[2] = {lsz, 1};
+          CL_CHECK(clEnqueueNDRangeKernel(cl.queue, kq8, 2, nullptr, gws, lws, 0, nullptr, nullptr));
+        } else {  // (attn_decode_rows at 16 * nsp >= 128: attn_split over up to 4 rows, attn_combine a row)
+          int dt = 1;
+          while (dt < T && dt < 4 && 16 * nsp * dt * 2 <= 512) dt *= 2;
+          cl_kernel ksp = cl.kernel(cl.build(src, o8 + " -DTPW=" + std::to_string(dt)), "attn_split");
+          const int lsz = 16 * nsp * dt, plast = p0 + T - 1, lo = std::max(0, p0 - win + 1);
+          int S = 256;
+          while (S > 32 && ((plast - lo / S * S) / S + 1) * nkv * (lsz / 16) < 512) S /= 2;
+          int kstart = lo / S * S, ns = (plast - kstart) / S + 1, q0 = 0;
+          set_args(ksp, 0, bqi, bqs, bk, bks, bv, bvs, cp, nn, pp, TT, bpart, w, kstart, S, ns, q0);
+          size_t gws[2] = {(size_t)ns * lsz, (size_t)nkv}, lws[2] = {(size_t)lsz, 1};
+          CL_CHECK(clEnqueueNDRangeKernel(cl.queue, ksp, 2, nullptr, gws, lws, 0, nullptr, nullptr));
+          for (int m = 0; m < T; ++m) {
+            int hdd = HD, orow = m, prow = m;
+            set_args(kcomb, 0, bpart, ns, nn, bo, orow, hdd, prow);
+            size_t g1 = (size_t)nh * HD, l1 = 64;
+            CL_CHECK(clEnqueueNDRangeKernel(cl.queue, kcomb, 1, nullptr, &g1, &l1, 0, nullptr, nullptr));
+          }
+        }
+        outs[r].resize((size_t)T * nh * HD);
+        CL_CHECK(clEnqueueReadBuffer(cl.queue, bo, CL_TRUE, 0, outs[r].size() * 4, outs[r].data(), 0, nullptr,
+                                     nullptr));
+        for (cl_mem m : {bk, bv, bks, bvs}) clReleaseMemObject(m);
+      }
+      bad_ring += memcmp(outs[0].data(), outs[1].data(), outs[0].size() * 4) != 0;
+      // the CPU's attention over the int8 values: keys pos - w + 1 .. pos (the window, and one key less and more)
+      auto cpu = [&](int w) {
+        std::vector<double> ref((size_t)T * nh * HD, 0.0);
+        for (int m = 0; m < T; ++m) {
+          const int pos = p0 + m, lo = std::max(0, pos - w + 1);
+          for (int h = 0; h < nh; ++h) {
+            const int g = h / hpg;
+            std::vector<double> sc(pos - lo + 1);
+            double mx = -1e300, z = 0;
+            for (int p = lo; p <= pos; ++p) {
+              long a = 0;
+              const int8_t* qr = &qi[((size_t)m * nh + h) * HD];
+              const int8_t* kr = &kf[((size_t)p * nkv + g) * HD];
+              for (int d = 0; d < HD; ++d) a += (long)qr[d] * kr[d];
+              mx = std::max(mx, sc[p - lo] = (double)a * qsc[(size_t)m * nh + h] * ks[(size_t)p * nkv + g]);
+            }
+            for (double& x : sc) z += x = std::exp(x - mx);
+            for (int p = lo; p <= pos; ++p)
+              for (int d = 0; d < HD; ++d)
+                ref[((size_t)m * nh + h) * HD + d] +=
+                    sc[p - lo] / z * vf[((size_t)p * nkv + g) * HD + d] * vs[(size_t)p * nkv + g];
+          }
+        }
+        return ref;
+      };
+      const double er = rel_err(outs[1], cpu(win));
+      const double off = std::min(rel_err(outs[1], cpu(win - 1)), rel_err(outs[1], cpu(win + 1)));
+      worst = std::max(worst, er);
+      nearest_off = std::min(nearest_off, off);
+      bad_ref += er > 5e-3 || 2 * er > off;
+      ++steps;
+      for (cl_mem m : {bqi, bqs, bo}) clReleaseMemObject(m);
+    }
+    const bool ok = !bad_ring && !bad_ref;
+    printf("HD 128 int8 attention, window %d, chunks of %d, a ring of %d: %d steps (attn_q8, attn_split 1 / 2 / 4 "
+           "rows), %d not the flat cache's bytes, %d off the CPU (worst rel err %.2e; a window one key off: %.2e at "
+           "best) %s\n", win, chunk, cap, steps, bad_ring, bad_ref, worst, nearest_off, ok ? "OK" : "FAIL");
     fails += !ok;
   }
   printf(fails ? "test_fa: %d FAILED\n" : "test_fa: all passed\n", fails);

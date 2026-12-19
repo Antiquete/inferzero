@@ -1,0 +1,125 @@
+// A part of class Engine (zero/engine.h), included inside the class body at the place it was cut from (the class is
+// the same text), not a header of its own: the shared attention's rings (gemm::AttnLayer::ring, Muse Glimmer's
+// sliding layers; their rows Engine::att_cap, the window and a prompt chunk). Which positions they still hold, a
+// rewind into them, a snapshot's window copied to host memory before the rings overwrite it and put back by position,
+// and the window a saved conversation keeps. The engine's own functions call these (rewind, snapshot, restore,
+// ring_guard, rewind_floor, the saved state's layout); every state is per engine, so each shard of a split keeps its
+// own through the mirrored calls. Gemma 4 (swa_rings, ring_segs) and Inkling 2 (ink_ring_*) keep their own until
+// they move onto this one (QUEUE, Muse Glimmer's G4).
+
+  int att_hi_ = 0;  // positions written to the ring layers + 1 (a verification pass's drafts, a cancelled chunk's)
+  int att_lo_ = 0;  // the rings hold nothing of this sequence below it (a snapshot's window put back: att_restore)
+
+ public:
+  bool att_rings() const {  // (the server: a prefix is reused by rewind(), not by snapshots alone)
+    for (const gemm::AttnLayer& a : hp.attn_layers)
+      if (a.ring) return true;
+    return false;
+  }
+  int att_ring_rows() const { return att_rings() ? att_ring_cap() : 0; }  // (runz --snap-test: tokens to wrap them)
+
+ private:
+  // the ring layers' longest window and fewest rows (Glimmer: one of each, 2,048 keys and att_cap)
+  int att_ring_win() const {
+    int w = 0;
+    for (const gemm::AttnLayer& a : hp.attn_layers)
+      if (a.ring) w = std::max(w, a.window);
+    return w;
+  }
+  int att_ring_cap() const {
+    int c = ctx;
+    for (const gemm::AttnLayer& a : hp.attn_layers)
+      if (a.ring) c = std::min(c, att_cap(a, ctx));
+    return c;
+  }
+  // the first position P whose window [P - window, P) every ring still holds: a ring holds the positions from
+  // att_hi_ - its rows on (later writes took the slots of earlier ones), and none of this sequence below att_lo_
+  int att_floor() const {
+    if (!att_rings()) return 0;
+    const int w = att_ring_win();
+    return std::max({0, att_hi_ - att_ring_cap() + w, att_lo_ > 0 ? att_lo_ + w : 0});
+  }
+  void att_wrote(int hi) { att_hi_ = std::max(att_hi_, hi); }  // (layer_attn: a ring layer's keys of [pos, hi) written)
+
+  // whether the rings still hold the window before P, at or below the position (a restore without its copy)
+  bool att_holds(int P) const { return P >= 0 && P <= pos && P >= att_floor(); }
+  // back to position P (rewind): while every ring still holds the window before it. Not with recurrent layers, whose
+  // state goes back only through a snapshot (restore)
+  bool att_rewind(int P) {
+    for (const Layer& L : layers_)
+      if (hp.recurrent(L.il)) return false;
+    if (!att_holds(P)) return false;
+    pos = P;
+    last_drafts_.clear();  // (a verification pass's drafts past P: not this sequence's any more)
+    return true;
+  }
+  // the device ranges of the ring layers' slots for positions [p - window, p), whole 16-key blocks, in state_segs'
+  // order; the other layers keep every position and need none
+  std::vector<Seg> att_segs(int p) {
+    const auto kl = kv_layers();
+    const int lo = std::max({0, p - att_ring_win(), att_lo_}) / 16;
+    std::vector<std::pair<int, int>> br;
+    for (const KvGeom& k : kl)
+      br.push_back(k.L->att.ring ? std::pair{lo, std::max(lo, (p + 15) / 16)} : std::pair{0, 0});
+    return state_segs(kl, br, {}, true);
+  }
+  // a snapshot at pos (snapshot): its window's copy is taken only when a pass is about to overwrite it (att_guard);
+  // most turns never get that far. Not for slot 1, the prompt's end: the next request diverges at a turn start (slot
+  // 0 or 2) or within what a rewind reaches
+  void att_snapshot(Snap& s, int slot) {
+    s.att.clear();
+    s.att_ok = false;
+    s.att_want = att_rings() && slot != 1 && pos > 0 && pos >= att_floor();
+  }
+  // before a pass writes positions [pos, pos + T) (ring_guard): a snapshot whose window those writes would overwrite
+  // gets its copy now, if the rings still hold it (else it is no longer usable)
+  void att_guard(int T) {
+    if (!att_rings()) return;
+    const int w = att_ring_win(), cap = att_ring_cap();
+    for (Snap& s : snaps_) {
+      if (s.pos < 0 || !s.att_want || s.att_ok) continue;
+      if (pos + T - 1 - cap < s.pos - w) continue;  // (not reached yet)
+      s.att_want = false;
+      if (s.pos < att_floor()) continue;  // (gone)
+      const auto segs = att_segs(s.pos);
+      s.att.resize(segs.size());
+      for (size_t i = 0; i < segs.size(); ++i) {
+        s.att[i].resize(segs[i].n);
+        CL_CHECK(clEnqueueReadBuffer(cl_.queue, segs[i].b, CL_FALSE, segs[i].off, segs[i].n, s.att[i].data(), 0,
+                                     nullptr, nullptr));
+      }
+      clFinish(cl_.queue);
+      s.att_ok = true;
+    }
+  }
+  // restore: the window's copy back to its slots (by position, as att_segs places it), or, with none taken yet, the
+  // rings as they are while they still hold it; restore() then puts the position and any recurrent state back. False:
+  // neither (the caller processes the conversation again)
+  bool att_restore(Snap& s) {
+    if (!s.att_ok) {
+      if (!s.att_want || !att_holds(s.pos)) return false;
+      last_drafts_.clear();
+      return true;
+    }
+    const auto segs = att_segs(s.pos);
+    if (segs.size() != s.att.size()) return false;
+    for (size_t i = 0; i < segs.size(); ++i)  // (every size first: nothing written when one does not match)
+      if (segs[i].n != s.att[i].size()) return false;
+    for (size_t i = 0; i < segs.size(); ++i)
+      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, segs[i].b, CL_FALSE, segs[i].off, segs[i].n, s.att[i].data(), 0,
+                                    nullptr, nullptr));
+    clFinish(cl_.queue);
+    att_hi_ = s.pos;  // (the slots past it hold a later sequence's positions: never rewound into)
+    // (the rings hold [s.pos - window, s.pos) of this sequence now, from its block: the slots below hold the abandoned
+    //  one, so no rewind, snapshot or save may reach below it; lower or higher than the floor before)
+    att_lo_ = std::max(0, s.pos - att_ring_win()) / 16 * 16;
+    last_drafts_.clear();
+    return true;
+  }
+  // a saved conversation (save_layout): the first position the ring layers keep, the window before keep_from (the
+  // earliest position it should be resumable at), block-aligned, no older than what the rings still hold
+  int att_save_lo(int keep_from) const {
+    const int need = std::max(0, std::min(keep_from, pos) - att_ring_win()) / 16 * 16;
+    const int held = (std::max(0, std::max(pos, att_hi_) - att_ring_cap()) + 15) / 16 * 16;
+    return std::max({need, held, (att_lo_ + 15) / 16 * 16});
+  }
