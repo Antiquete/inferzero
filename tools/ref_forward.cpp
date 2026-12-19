@@ -1,5 +1,6 @@
 // CPU reference forward for Qwen3.5 (f32 activations, dequantized weights), mirroring llama.cpp's graph; also
-// Qwen3 dense, Gemma 4, Flash Next (qwen4exp), DeepSeek-V4.1 below and Inkling 2 (tools/ref_inkling2.h).
+// Qwen3 dense, Gemma 4, Flash Next (qwen4exp), DeepSeek-V4.1 below, Inkling 2 (tools/ref_inkling2.h) and Muse
+// Glimmer (tools/ref_glimmer.h).
 // Used to measure how close inferzero and llama.cpp are to the unquantized-activation result.
 // usage: ref_forward model.gguf 1,2,3|@ids_file [out_logprobs_file|-] [compare_logprobs_file]
 #include "../src/gguf.h"
@@ -1568,6 +1569,7 @@ static void softcap(std::vector<float>& l) {
 
 static int emb_first = 0, emb_rows = 0;  // (the rows REF_EMB set)
 #include "ref_inkling2.h"  // (Inkling 2: inkling2_layers)
+#include "ref_glimmer.h"   // (Muse Glimmer: glimmer_layers)
 
 // The output head on n rows of xs: the logits, soft-capped, V per row. Inkling 2's head has more rows than its
 // vocabulary (vocab_size, padded); llama.cpp drops the padding, and so does this. Other models: V = its rows, as is.
@@ -1575,6 +1577,10 @@ static void head(const std::vector<float>& xs, int n, int V, std::vector<float>&
   matmul(F->find("output.weight") ? "output.weight" : "token_embd.weight", xs, n, out);
   if (const GgufTensor* s = F->find("output.scale"); s && (A == "inkling2" || A == "inkling2_loop")) {
     const float c = vecf("output.scale")[0];  // (llama's build_lora_mm: a 2D weight's .scale on its output)
+    for (auto& y : out) y *= c;
+  }
+  if (A == "muse-glimmer") {  // (the output multiplier, before the softcap)
+    const float c = (float)F->get_float(A + ".logit_scale", 1.0);
     for (auto& y : out) y *= c;
   }
   softcap(out);
@@ -1590,8 +1596,8 @@ int main(int argc, char** argv) {
   if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
     printf("%s"
            "The f32 CPU reference forward pass (dequantized weights, f32 activations) for runz's KL checks; Qwen3 /\n"
-           "Qwen3.5 / Qwen3.6 (dense and MoE), Gemma 4, Flash Next, DeepSeek-V4.1 and Inkling 2 GGUFs and inferzero\n"
-           "packages.\n"
+           "Qwen3.5 / Qwen3.6 (dense and MoE), Gemma 4, Flash Next, DeepSeek-V4.1, Inkling 2 and Muse Glimmer GGUFs\n"
+           "and inferzero packages.\n"
            "Prints the next token's top 10.\n"
            "  IDS            the prompt's token ids, \"1,2,3\", or @FILE holding them\n"
            "  OUT.logprobs   writes the next token's log-probs (f32 x vocab); - for none\n"
@@ -1657,7 +1663,9 @@ int main(int argc, char** argv) {
   if (A == "qwen4exp") qwen4exp_layers(toks, x);
   if (A == "deepseek41") deepseek41_layers(toks, x);
   if (ink) inkling2_layers(toks, x);  // (x: the output norm's result)
-  for (int il = 0; il < nl && A != "gemma4" && A != "qwen4exp" && A != "deepseek41" && !ink; ++il) {
+  const bool glim = A == "muse-glimmer";
+  if (glim) glimmer_layers(toks, x);  // (x: the output norm's result)
+  for (int il = 0; il < nl && A != "gemma4" && A != "qwen4exp" && A != "deepseek41" && !ink && !glim; ++il) {
     const std::string p = "blk." + std::to_string(il) + ".";
     auto an = vecf(p + "attn_norm.weight");
     h = x;
@@ -1875,7 +1883,8 @@ int main(int argc, char** argv) {
     zlog::eprintf("\rlayer %d/%d", il + 1, nl);
   }
   // (qwen4exp: no output norm, the final hyper-connection mixer is one)
-  const std::vector<float> on = f.find("output_norm.weight") && !ink ? vecf("output_norm.weight") : std::vector<float>();
+  const std::vector<float> on =
+      f.find("output_norm.weight") && !ink && !glim ? vecf("output_norm.weight") : std::vector<float>();
   auto out_norm = [&](float* v) { if (!on.empty()) rmsnorm(v, E, on.data(), eps); };
   if (getenv("REF_PPL")) {
     // perplexity-style scoring of this chunk: negative log-likelihood of tokens T/2+1 .. T-1
