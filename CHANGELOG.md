@@ -5,6 +5,11 @@
 - **Arc 140T: two defaults from its owner's runs (#127):** Qwen4's prompts run the mixers' down product at 128
   registers (`ARC_HC_DOWN_GRF=128`, bit for bit, fast pp4096 +2.7 %), and Inkling 2's larger prompt products in H8 on
   XMX (`ARC_H8_DENSE`, pp4096 +4.4 %, generation unchanged). `ARC_HC_DOWN2` stays off there (slower on its DP4a).
+- **B-series: four defaults from a Pro B70's runs (#122), all bit for bit:** a Qwen4 token's mixers quantize their
+  rows themselves (`ARC_HC_UP1_QUANT`, generation after 16K +1.1 %); one token's Q4_K expert gate / up read ahead
+  (`ARC_MOE_T1_AHEAD`, -20 % for them; Q5_K matrices keep the plain form, which measured faster there); the prompt
+  expert tile reads ahead on the per-16 layout's gate / up (`ARC_MOE_TILE_AHEAD`, -5 / -4 %); and the prompt expert
+  down uses the lean tile's 2D form (as `ARC_MOE_LEAN=2`, -3 %). `ARC_MOE_W8_INLINE` stays off (slower there).
 
 ## 2026-12-19: released as 2026.12.19.04
 

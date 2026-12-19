@@ -147,6 +147,18 @@ int main() {
   def("hc_down at 128 registers on the 140T alone (2026-12-19)",
       d(K::XeLPGPlus, 1024).hc_down_grf128 && !d(K::XeLPG, 896).hc_down_grf128 && !d(K::XeHPG, 4096).hc_down_grf128 &&
           !d(K::Xe2HPG, 2048).hc_down_grf128 && !d(K::Xe3LPG, 0).hc_down_grf128 && !d(K::XeLP, 0).hc_down_grf128);
+  def("hc_up1 quantizes its rows on Xe-LPG and the B-series (2026-12-19)",
+      d(K::XeLPG, 896).hc_up1_quant && d(K::Xe2HPG, 2048).hc_up1_quant && !d(K::XeLPGPlus, 1024).hc_up1_quant &&
+          !d(K::XeHPG, 4096).hc_up1_quant && !d(K::Xe3LPG, 0).hc_up1_quant && !d(K::XeLP, 0).hc_up1_quant);
+  def("one token's experts ahead: every type on Xe-LPG, Q4_K alone on the B-series (2026-12-19)",
+      d(K::XeLPG, 896).moe_t1_ahead && !d(K::XeLPG, 896).moe_t1_ahead_q4k && !d(K::Xe2HPG, 2048).moe_t1_ahead &&
+          d(K::Xe2HPG, 2048).moe_t1_ahead_q4k && !d(K::XeHPG, 4096).moe_t1_ahead_q4k &&
+          !d(K::XeLPGPlus, 1024).moe_t1_ahead_q4k && !d(K::Xe3LPG, 0).moe_t1_ahead_q4k);
+  def("the expert tile ahead on per-16 gate / up and the 2D down on the B-series alone (2026-12-19)",
+      d(K::Xe2HPG, 2048).moe_tile_ahead_gu16 && d(K::Xe2HPG, 2048).moe_lean_dn2d &&
+          !d(K::Xe2HPG, 2048).moe_tile_ahead &&
+          !d(K::XeHPG, 4096).moe_tile_ahead_gu16 && !d(K::XeHPG, 4096).moe_lean_dn2d &&
+          !d(K::XeLPG, 896).moe_tile_ahead_gu16 && !d(K::XeLPG, 896).moe_lean_dn2d && !d(K::Xe3LPG, 0).moe_lean_dn2d);
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;
 }

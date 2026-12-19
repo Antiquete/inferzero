@@ -273,20 +273,21 @@ $overrides["HC_DOWN2"] = "opt-in everywhere (bit for bit, hc_down's two int8 pas
 $overrides["GDN_ROWS"] = "opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, " +
   "then the default where it wins"
 $overrides["MOE_T1_AHEAD"] = "the default on Xe-LPG since 2026-12-19 (bit for bit: one token's expert gate / up " +
-  "loop unrolled, Q4_K / Q5_K experts on the vector decoders; the laptop +1.0 % tg), =0 off; =1 elsewhere to try " +
-  "(the B70 / A770 to measure), then the default where it wins"
+  "loop unrolled, Q4_K / Q5_K experts on the vector decoders; the laptop +1.0 % tg); on the B-series for the Q4_K " +
+  "matrices alone (a B70's Q4_K gate / up -20 %, its Q5_K down +5 %, #122); =0 off, =1 every type; the A770 to measure"
 $overrides["QSA_SCAN"] = "the default on every kind since 2026-12-19 (bit for bit: qsa_select's bins counted in " +
   "runs and found by a scan; the laptop's qsa_select -55 % at 29K, generation +1.7 %); =0 off"
-$overrides["HC_UP1_QUANT"] = "the default on Xe-LPG since 2026-12-19 (bit for bit: hc_up1 writes a token's int8 " +
-  "rows itself, one launch fewer a mixer; the laptop +1.8 % tg), =0 off; =1 elsewhere to try (the B70 / A770 to " +
-  "measure), then the default where it wins"
-$overrides["MOE_TILE_AHEAD"] = "opt-in everywhere (bit for bit: the lean XMX expert tile reads the next step's " +
-  "activation rows before its DPAS): the B-series' kit and prompt runs to measure, then the default where it wins"
+$overrides["HC_UP1_QUANT"] = "the default on Xe-LPG and the B-series since 2026-12-19 (bit for bit: hc_up1 writes a " +
+  "token's int8 rows itself, one launch fewer a mixer; the laptop +1.8 % tg, a B70 +1.1 % after 16K, #122), =0 off; " +
+  "=1 elsewhere to try (the A770 to measure)"
+$overrides["MOE_TILE_AHEAD"] = "the default on the B-series for the per-16 layout's gate / up since 2026-12-19 (bit " +
+  "for bit: the lean XMX expert tile reads the next step's activation rows before its DPAS; a B70's kit -5 / -4 %, " +
+  "the per-32 gate and the down slower, #122); =1 every lean tile, =0 off"
 $overrides["GV_SGNMASK"] = "opt-in everywhere (bit for bit): the A770 / B70 / B60 to measure, then the default where it wins"
 $overrides["PLE_WARM"] = "auto (2026-12-19): the PLE table read into the page cache after load where the RAM " +
   "free less the planned growth holds it (bit for bit); =1 always, =0 never"
-$overrides["MOE_W8_INLINE"] = "opt-in everywhere (bit for bit, kit C; the laptop slower): " +
-  "the B70 / B60 / A770 to measure, then the default where it wins"
+$overrides["MOE_W8_INLINE"] = "opt-in everywhere (bit for bit, kit C): slower on the laptop and on a B70 at every " +
+  "width (+5 / +7 / +29 %, #122); the A770 to measure"
 $overrides["MOE_W8I_WY"] = $hid
 # (feat/b60-gemv-forms: the B60's one-token GEMV forms, opt-in until its gemv_probe --shapes table and an A B decide)
 # (2026-12-15: the residual's outlier channel kept exact, zero/engine_outch.h; accuracy only, at a cost)
