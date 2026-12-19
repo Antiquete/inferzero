@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-19: released as 2026.12.19.03
 
 - **Qwen4 and Flash Next: one launch fewer per mixer in generation, bit for bit (Xe-LPG by default):**
   `ARC_HC_UP1_QUANT` lets `hc_up1` (the hyper-connection mixer's up projection for one token) quantize its own
