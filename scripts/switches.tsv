@@ -309,6 +309,7 @@ ARC_MOE_W8_INLINE	the experts	yes	docs	opt-in everywhere (bit for bit, kit C; th
 ARC_MOE_W8I_WY	the experts	yes	docs	stays hidden: test / log / profile
 ARC_MOE_WY	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_X8	the experts	yes	sweep,kind	catalog + tuner
+ARC_MOE_XEMU	tests	no	docs	stays hidden: test / log / profile
 ARC_MOE_XW8	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_XW8_TEST	tests	no	kind	stays hidden: test / log / profile
 ARC_MTP_AUTO	drafting	no	docs	stays: the server's drafting guard, on by default since 2026-12-10 (a slot drafts only while drafting is faster than plain decoding, measured per slot); =0 drafts at every step, as before
