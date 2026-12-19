@@ -81,6 +81,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, Muse Glimmer 1.5 over 2 GPUs, the tensor split** (`zero/mgpu/tp_rules.h` AttnGate,
+  `zero/mgpu/engine_tp_shard.h` tp_setup / tp_blocks / tp_attn_idle, `zero/engine_qwen.h` post_norm_add;
+  `zero/runz.cpp` run_snap_test). Refused before, so no before. The laptop (Core Ultra 5 125H), both parts on its GPU
+  (`ARC_TP_SIM=1 --gpus 2`), Muse-Glimmer-1.5-30B-UD-IQ4_XS, chunk 512:
+  - the first 256 tokens of tests/gemm_golden_prompt.txt against `tools/ref_forward` (f32): prompt path KL 0.00190
+    (max 0.031), without near-ties 242 / 244 (99.2 %); token by token 0.00092 (max 0.0073), 243 / 244 (99.6 %);
+    one GPU 0.00194 (max 0.025) / 0.00090 (max 0.0084), the same agreement.
+  - `runz --snap-test --gpus 2` (docs/architecture.md): a snapshot restored after 2,562 other tokens and a rewind
+    after 64: the next 826 tokens' logits bit for bit.
+  - the greedy text: one GPU's for 8 tokens, then a near tie (0.443 / 0.423, 0.045 nats) taken the other way.
+  - 7.41 GiB of buffers a part at ctx 1024 (one GPU 14.74); without `--chunk`, chunks of 4,096 and rings of 6,144
+    rows (8.44 GiB a part at ctx 8192). A B60's plan (`--plan-for 24 --kind b60 --gpus 2`): chunks of 4,096, rings
+    of 6,144, 12.83 of 24 GiB.
+  - bit for bit against main (352a3391): the Qwen3.5 4B's split (E0A0F497DD1F5D1C) and Glimmer on one GPU
+    (A3D09ED30B5D589D), the golden prompt, 16 tokens.
+
 - **2026-12-20, `--ctx auto` counts a streamed MoE's least expert cache, and a start that cannot hold it is refused
   with the figures** (`zero/engine.h` the dry load's cache, `zero/engine_stream.h` expert_floor_bytes /
   expert_beside_bytes, `tools/server_load.h` the refusal, `tools/server_catalog.h` AutoCtx::xfloor and the key's

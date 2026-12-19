@@ -139,8 +139,10 @@ static void report(const std::string& model, const EngineOptions& eo, const Serv
   Engine p(model, pe);
   const Engine::PlanReport& R = p.plan_;
   const bool mtp_head = pe.mtp && pe.mtp_block && pe.dflash.empty();
-  printf("  context %d tokens%s, prompt chunks of %d tokens, drafting %s%s\n", p.ctx,
-         so.ctx_auto ? " (--ctx auto)" : "", p.max_chunk,
+  // (the shared attention's rings, Muse Glimmer: a sliding layer's rows, its window and a chunk)
+  const std::string rings = p.att_rings() ? " (rings of " + std::to_string(p.att_ring_rows()) + " rows)" : "";
+  printf("  context %d tokens%s, prompt chunks of %d tokens%s, drafting %s%s\n", p.ctx,
+         so.ctx_auto ? " (--ctx auto)" : "", p.max_chunk, rings.c_str(),
          !pe.mtp ? "off" : mtp_head ? "with the MTP head" : "with DFlash",
          so.gpus > 1 ? ", GPU 0's share of a tensor split" : "");
   // (the GPU's memory as the load counts it: before the cache (the dry load's own estimate of the cache is not counted

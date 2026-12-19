@@ -731,6 +731,154 @@ static int run_tp_spill_scan(const std::string& model, const EngineOptions& eo, 
   return 0;
 }
 
+// --snap-test (DeepSeek-V4.1, or any model with snapshots; Gemma: the device snapshot only, as the server): the prompt
+// to an odd position a, a snapshot (the device one, then the host one), an even number of other tokens fed past it,
+// at least a window's worth (they overwrite every window-ring slot, the pending compressor rows, the token history),
+// the snapshot restored, then the prompt's next tokens: their logits against the same pieces fed after a fresh
+// start, bit for bit
+// split: a tensor split's shard 0 driven as the server's engine (TpEngine::serve), every call mirrored on the other
+// shards, each keeping its own rings, snapshots and windows; no saved conversation there (serverz --gpus keeps none:
+// save_state would hold shard 0's part only)
+static int run_snap_test(Engine& eng, const std::vector<int>& toks, bool split) {
+  // (the shared attention's rings, Muse Glimmer: enough other tokens to take every slot, so the snapshot's window is
+  //  copied before they overwrite it and put back by position, engine_rings.h)
+  const int n = (int)toks.size(), a = std::max(1, n / 3) | 1;
+  const int mid = std::max({n / 3, eng.ds_window() + 2, eng.att_ring_rows() + 2}) / 2 * 2, tail = n - a - mid;
+  const bool att = eng.att_rings();
+  if (tail < 4) { zlog::eprintf("--snap-test: a prompt of at least %d tokens\n", a + mid + 4); return 1; }
+  auto feed = [&](const int* t, int n) {
+    std::vector<float> l;
+    for (int p = 0; p < n;) {
+      const int k = std::min(eng.max_chunk, n - p);
+      l = eng.forward(t + p, k);
+      p += k;
+    }
+    return l;
+  };
+  std::vector<int> other(toks.rbegin(), toks.rbegin() + mid);  // (other tokens: the prompt's end reversed)
+  eng.reset();
+  feed(toks.data(), a);
+  const std::vector<float> want = feed(toks.data() + a, tail);
+  bool all = true;
+  for (int host = 0; host < (eng.hp.swa_rings || att ? 1 : 2); ++host) {  // (ring models: no host snapshot)
+    eng.reset();
+    feed(toks.data(), a);
+    if (host) eng.snapshot_host(); else eng.snapshot(0);
+    feed(other.data(), mid);
+    const bool ok = (host ? eng.restore_host() : eng.restore(0)) && eng.pos == a;
+    const std::vector<float> got = ok ? feed(toks.data() + a, tail) : std::vector<float>();
+    const bool same = ok && got.size() == want.size() && memcmp(got.data(), want.data(), got.size() * 4) == 0;
+    printf("%s snapshot at %d, %d other tokens, restore %s; the next %d tokens' logits %s\n", host ? "host" : "device",
+           a, mid, ok ? "ok" : "FAILED", tail, same ? "bit-identical" : "DIFFER");
+    all = all && same;
+    if (host) eng.drop_host_snapshot(); else eng.drop_snapshot(0);
+  }
+  if (att) {  // (the shared attention's rings: a rewind within them, as the server reuses a prefix)
+    eng.reset();
+    feed(toks.data(), a);
+    feed(other.data(), std::min(mid, 64));
+    const bool ok = eng.rewind(a) && eng.pos == a;
+    const std::vector<float> got = ok ? feed(toks.data() + a, tail) : std::vector<float>();
+    const bool same = ok && got.size() == want.size() && memcmp(got.data(), want.data(), got.size() * 4) == 0;
+    printf("rewind to %d after %d other tokens %s; the next %d tokens' logits %s\n", a, std::min(mid, 64),
+           ok ? "ok" : "FAILED", tail, same ? "bit-identical" : "DIFFER");
+    all = all && same;
+  }
+  // Flash Next verification embeds directly: forward() after restore would hide stale host PLE IDs.
+  // Fixed draft IDs keep this independent of the drafter's predictions; every vocabulary logit is compared.
+  // Both snapshots: the device one (restore(slot)) had the same gap as the host one.
+  if (eng.hp.ple_layer >= 0 && eng.has_mtp) {
+    const std::vector<int> drafts{toks[a + 1]};
+    eng.reset();
+    feed(toks.data(), a);
+    const std::vector<float> cold = eng.verify(toks[a], drafts);
+    eng.verify_done(0);
+    for (int host = 0; host < 2; ++host) {
+      eng.reset();
+      feed(toks.data(), a);
+      if (host) eng.snapshot_host(); else eng.snapshot(0);
+      feed(other.data(), mid);
+      const bool ok = (host ? eng.restore_host() : eng.restore(0)) && eng.pos == a;
+      const std::vector<float> back = ok ? eng.verify(toks[a], drafts) : std::vector<float>();
+      const bool same = ok && back.size() == cold.size() && memcmp(back.data(), cold.data(), back.size() * 4) == 0;
+      if (ok) eng.verify_done(0);
+      if (host) eng.drop_host_snapshot(); else eng.drop_snapshot(0);
+      printf("%s snapshot followed directly by verify: %s\n", host ? "host" : "device",
+             same ? "bit-identical" : "DIFFER");
+      all = all && same;
+    }
+  }
+  // a saved conversation: the prompt to a and a snapshot there, saved to a file; the engine's caches then overwritten
+  // by other tokens (reset() leaves the caches' contents), reset, the file loaded: the next tokens, then the loaded
+  // snapshot restored after other tokens and the next tokens again. A file cut in half must be refused. (Gemma: a
+  // loaded snapshot has no ring copy, so not for it; a model whose state cannot be saved: skipped)
+  if (split) {
+    printf("saved conversation: not on a split (serverz --gpus keeps none), skipped\n");
+    return all ? 0 : 1;
+  }
+  if (!eng.hp.swa_rings) {
+    eng.reset();
+    feed(toks.data(), a);
+    eng.snapshot(0);
+    const std::string tmp = (std::filesystem::temp_directory_path() / "runz_snap_test.state").string();
+    FILE* fo = fopen(tmp.c_str(), "wb");
+    const bool saved = fo && eng.save_state(fo, a);
+    if (fo) fclose(fo);
+    if (!saved) {
+      printf("saved conversation: not supported here, skipped\n");
+      std::remove(tmp.c_str());
+      return all ? 0 : 1;
+    }
+    std::vector<int> scramble(toks.rbegin(), toks.rbegin() + std::min(n, a + mid));
+    eng.reset();
+    feed(scramble.data(), (int)scramble.size());
+    eng.reset();
+    eng.drop_snapshot(0);
+    bool cut_refused = false;
+    {  // (the first half of the file: refused, the engine left at position 0)
+      std::vector<char> all_bytes;
+      if (FILE* fr = fopen(tmp.c_str(), "rb")) {
+        char buf[65536];
+        for (size_t k; (k = fread(buf, 1, sizeof buf, fr)) > 0;) all_bytes.insert(all_bytes.end(), buf, buf + k);
+        fclose(fr);
+      }
+      const std::string half = tmp + ".half";
+      if (FILE* fh = fopen(half.c_str(), "wb")) {
+        fwrite(all_bytes.data(), 1, all_bytes.size() / 2, fh);
+        fclose(fh);
+      }
+      FILE* fh = fopen(half.c_str(), "rb");
+      cut_refused = fh && !eng.load_state(fh) && eng.pos == 0;
+      if (fh) fclose(fh);
+      std::remove(half.c_str());
+    }
+    FILE* fi = fopen(tmp.c_str(), "rb");
+    const bool loaded = fi && eng.load_state(fi) && eng.pos == a;
+    if (fi) fclose(fi);
+    std::remove(tmp.c_str());
+    const std::vector<float> g1 = loaded ? feed(toks.data() + a, tail) : std::vector<float>();
+    bool ok2 = false;
+    std::vector<float> g2;
+    // (the shared attention's rings: a loaded snapshot holds no copy of their window, as Gemma's; not used then)
+    if (loaded && !att) {
+      feed(other.data(), mid);
+      ok2 = eng.restore(0) && eng.pos == a;
+      if (ok2) g2 = feed(toks.data() + a, tail);
+    }
+    auto eq = [&](const std::vector<float>& g) {
+      return g.size() == want.size() && memcmp(g.data(), want.data(), g.size() * 4) == 0;
+    };
+    const bool s1 = loaded && eq(g1), s2 = att || (ok2 && eq(g2));
+    printf("saved conversation at %d: half the file %s; load %s; the next %d tokens %s; ", a,
+           cut_refused ? "refused" : "ACCEPTED", loaded ? "ok" : "FAILED", tail, s1 ? "bit-identical" : "DIFFER");
+    if (att) printf("its snapshot not restored (a loaded snapshot keeps no copy of the rings' window)\n");
+    else printf("its snapshot restored after %d other tokens %s, the next tokens %s\n", mid, ok2 ? "ok" : "FAILED",
+                s2 ? "bit-identical" : "DIFFER");
+    all = all && s1 && s2 && cut_refused;
+  }
+  return all ? 0 : 1;
+}
+
 static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, const std::vector<int>& toks, int n_gen,
                   int bench_pp, const std::string& dump_logits, bool show, const std::string& kl_ref, int bench_batch,
                   bool prof = false, bool prof_gen = false, bool must_fit = false) {
@@ -740,6 +888,9 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
   printf("loaded: %d GPUs, %d layers, n_embd %d, vocab %d | GPU buffers %.2f GiB per GPU | W8 %s | chunk %d | ctx %d | load %.0f ms (GPU 0)\n",
          gpus, e0.hp.n_layer, e0.hp.n_embd, tp.vocab(), e0.gpu_bytes / 1073741824.0,
          e0.w8_resident ? "resident" : "just-in-time", e0.max_chunk, e0.ctx, e0.load_ms);
+  if (e0.att_rings())  // (the shared attention's rings, Muse Glimmer: a sliding layer's rows, its window and a chunk)
+    printf("rings: %d rows a sliding layer, each GPU (its window and a chunk of %d)\n", e0.att_ring_rows(),
+           e0.max_chunk);
   print_tp_block_bytes(tp, gpus);
   fflush(stdout);
   {  // (as one GPU's check: a line per GPU that does not fit; --must-fit exits with code 6 then)
@@ -1085,7 +1236,8 @@ static int run_main(int argc, char** argv) {
             "                        prompt), the next tokens' logits against a fresh run, bit for bit\n"
             "  --snap-test           a snapshot (device, then host) restored after other tokens, the next tokens' logits\n"
             "                        against a fresh run, bit for bit (DeepSeek-V4.1's rings and pending rows; the\n"
-            "                        shared attention's rings, Muse Glimmer: the window copied, put back; a rewind)\n"
+            "                        shared attention's rings, Muse Glimmer: the window copied, put back; a rewind).\n"
+            "                        With --gpus N (the tensor split): on every shard, as serverz --gpus drives them\n"
             "  --mtp                 speculative decoding (MTP block / Gemma drafter)\n"
             "  --mtp-drafts N        drafts per step, 2..7 (default: 27B 7 on iGPUs, 4 on the A770 / B60 / B65 / B580, 3 on\n"
             "                        the B70; 35B-A3B 5; Qwen 4B and\n"
@@ -1113,8 +1265,8 @@ static int run_main(int argc, char** argv) {
             "                        context leaves (ARC_W8_PARTIAL_GB=0: off, a number: that many GB; on other iGPUs only\n"
             "                        a number works). --budget 0: just in time\n"
             "  --gpus N              the model split over N GPUs (Qwen3.5 / 3.6 / 3.8, the 35B-A3B, Flash Next,\n"
-            "                        DeepSeek-V4.1): the prompt or --bench-pp, then greedy generation (ARC_TP_SIM=1: N\n"
-            "                        shards on GPU 0, to test the split)\n"
+            "                        DeepSeek-V4.1, Inkling 2, Muse Glimmer over 2): the prompt or --bench-pp, then\n"
+            "                        greedy generation (ARC_TP_SIM=1: N shards on GPU 0, to test the split)\n"
             "  --split tensor|layer  with --gpus: tensor (the default) splits each layer's matrices over the GPUs, with\n"
             "                        sums every layer; layer gives each GPU whole layers, one hand-off a token\n"
             "                        (--mtp drafts on the last stage, all stages verify): no sums, so slow links\n"
@@ -1466,6 +1618,11 @@ static int run_main(int argc, char** argv) {
                   must_fit);
   }
   if (gpus > 1) {
+    if (snap_test) {  // (run_snap_test on shard 0, as the server drives a split: its calls mirrored on every shard)
+      TpEngine tp(model, eo, gpus);
+      tp.serve();
+      return run_snap_test(tp.shard(0), toks, true);
+    }
     if (bench_batch > 1) eo.slots = std::min(bench_batch, Engine::kMaxSlots);  // (a split model's slots: made at load)
     return run_tp(model, eo, gpus, toks, n_gen, bench_pp, dump_logits, show, kl_ref, bench_batch, prof || prof_gen, prof_gen, must_fit);
   }
@@ -1527,6 +1684,8 @@ static int run_main(int argc, char** argv) {
   printf("loaded: %d layers, n_embd %d, vocab %d | GPU buffers %.2f GiB | W8 %s | chunk %d | ctx %d | load %.0f ms\n",
          eng.hp.n_layer, eng.hp.n_embd, eng.hp.n_vocab, eng.gpu_bytes / 1073741824.0,
          eng.w8_resident ? "resident" : "just-in-time", eng.max_chunk, eng.ctx, eng.load_ms);
+  if (eng.att_rings())  // (the shared attention's rings, Muse Glimmer: a sliding layer's rows, its window and a chunk)
+    printf("rings: %d rows a sliding layer (its window and a chunk of %d)\n", eng.att_ring_rows(), eng.max_chunk);
   {  // (the model's words for scripts/options.tsv's applies column, as serverz --list-models gives them (model_words,
      //  tools/server_catalog.h): bench/contrib_kit's spill scan takes only the switch sets that apply to this model)
     const std::string& ar = eng.hp.arch;
@@ -1745,143 +1904,7 @@ static int run_main(int argc, char** argv) {
            host / 1048576.0, mid, mid_ms, rest_ms);
     return same && !below && before == 0 && host > 0 ? 0 : 1;
   }
-  // --snap-test (DeepSeek-V4.1, or any model with snapshots; Gemma: the device snapshot only, as the server): the prompt
-  // to an odd position a, a snapshot (the device one, then the host one), an even number of other tokens fed past it,
-  // at least a window's worth (they overwrite every window-ring slot, the pending compressor rows, the token history),
-  // the snapshot restored, then the prompt's next tokens: their logits against the same pieces fed after a fresh
-  // start, bit for bit
-  if (snap_test) {
-    // (the shared attention's rings, Muse Glimmer: enough other tokens to take every slot, so the snapshot's window is
-    //  copied before they overwrite it and put back by position, engine_rings.h)
-    const int n = (int)toks.size(), a = std::max(1, n / 3) | 1;
-    const int mid = std::max({n / 3, eng.ds_window() + 2, eng.att_ring_rows() + 2}) / 2 * 2, tail = n - a - mid;
-    const bool att = eng.att_rings();
-    if (tail < 4) { zlog::eprintf("--snap-test: a prompt of at least %d tokens\n", a + mid + 4); return 1; }
-    auto feed = [&](const int* t, int n) {
-      std::vector<float> l;
-      for (int p = 0; p < n;) {
-        const int k = std::min(eng.max_chunk, n - p);
-        l = eng.forward(t + p, k);
-        p += k;
-      }
-      return l;
-    };
-    std::vector<int> other(toks.rbegin(), toks.rbegin() + mid);  // (other tokens: the prompt's end reversed)
-    eng.reset();
-    feed(toks.data(), a);
-    const std::vector<float> want = feed(toks.data() + a, tail);
-    bool all = true;
-    for (int host = 0; host < (eng.hp.swa_rings || att ? 1 : 2); ++host) {  // (ring models: no host snapshot)
-      eng.reset();
-      feed(toks.data(), a);
-      if (host) eng.snapshot_host(); else eng.snapshot(0);
-      feed(other.data(), mid);
-      const bool ok = (host ? eng.restore_host() : eng.restore(0)) && eng.pos == a;
-      const std::vector<float> got = ok ? feed(toks.data() + a, tail) : std::vector<float>();
-      const bool same = ok && got.size() == want.size() && memcmp(got.data(), want.data(), got.size() * 4) == 0;
-      printf("%s snapshot at %d, %d other tokens, restore %s; the next %d tokens' logits %s\n", host ? "host" : "device", a,
-             mid, ok ? "ok" : "FAILED", tail, same ? "bit-identical" : "DIFFER");
-      all = all && same;
-      if (host) eng.drop_host_snapshot(); else eng.drop_snapshot(0);
-    }
-    if (att) {  // (the shared attention's rings: a rewind within them, as the server reuses a prefix)
-      eng.reset();
-      feed(toks.data(), a);
-      feed(other.data(), std::min(mid, 64));
-      const bool ok = eng.rewind(a) && eng.pos == a;
-      const std::vector<float> got = ok ? feed(toks.data() + a, tail) : std::vector<float>();
-      const bool same = ok && got.size() == want.size() && memcmp(got.data(), want.data(), got.size() * 4) == 0;
-      printf("rewind to %d after %d other tokens %s; the next %d tokens' logits %s\n", a, std::min(mid, 64),
-             ok ? "ok" : "FAILED", tail, same ? "bit-identical" : "DIFFER");
-      all = all && same;
-    }
-    // Flash Next verification embeds directly: forward() after restore would hide stale host PLE IDs.
-    // Fixed draft IDs keep this independent of the drafter's predictions; every vocabulary logit is compared.
-    // Both snapshots: the device one (restore(slot)) had the same gap as the host one.
-    if (eng.hp.ple_layer >= 0 && eng.has_mtp) {
-      const std::vector<int> drafts{toks[a + 1]};
-      eng.reset();
-      feed(toks.data(), a);
-      const std::vector<float> cold = eng.verify(toks[a], drafts);
-      eng.verify_done(0);
-      for (int host = 0; host < 2; ++host) {
-        eng.reset();
-        feed(toks.data(), a);
-        if (host) eng.snapshot_host(); else eng.snapshot(0);
-        feed(other.data(), mid);
-        const bool ok = (host ? eng.restore_host() : eng.restore(0)) && eng.pos == a;
-        const std::vector<float> back = ok ? eng.verify(toks[a], drafts) : std::vector<float>();
-        const bool same = ok && back.size() == cold.size() && memcmp(back.data(), cold.data(), back.size() * 4) == 0;
-        if (ok) eng.verify_done(0);
-        if (host) eng.drop_host_snapshot(); else eng.drop_snapshot(0);
-        printf("%s snapshot followed directly by verify: %s\n", host ? "host" : "device", same ? "bit-identical" : "DIFFER");
-        all = all && same;
-      }
-    }
-    // a saved conversation: the prompt to a and a snapshot there, saved to a file; the engine's caches then overwritten
-    // by other tokens (reset() leaves the caches' contents), reset, the file loaded: the next tokens, then the loaded
-    // snapshot restored after other tokens and the next tokens again. A file cut in half must be refused. (Gemma: a
-    // loaded snapshot has no ring copy, so not for it; a model whose state cannot be saved: skipped)
-    if (!eng.hp.swa_rings) {
-      eng.reset();
-      feed(toks.data(), a);
-      eng.snapshot(0);
-      const std::string tmp = (std::filesystem::temp_directory_path() / "runz_snap_test.state").string();
-      FILE* fo = fopen(tmp.c_str(), "wb");
-      const bool saved = fo && eng.save_state(fo, a);
-      if (fo) fclose(fo);
-      if (!saved) {
-        printf("saved conversation: not supported here, skipped\n");
-        std::remove(tmp.c_str());
-        return all ? 0 : 1;
-      }
-      std::vector<int> scramble(toks.rbegin(), toks.rbegin() + std::min(n, a + mid));
-      eng.reset();
-      feed(scramble.data(), (int)scramble.size());
-      eng.reset();
-      eng.drop_snapshot(0);
-      bool cut_refused = false;
-      {  // (the first half of the file: refused, the engine left at position 0)
-        std::vector<char> all_bytes;
-        if (FILE* fr = fopen(tmp.c_str(), "rb")) {
-          char buf[65536];
-          for (size_t k; (k = fread(buf, 1, sizeof buf, fr)) > 0;) all_bytes.insert(all_bytes.end(), buf, buf + k);
-          fclose(fr);
-        }
-        const std::string half = tmp + ".half";
-        if (FILE* fh = fopen(half.c_str(), "wb")) {
-          fwrite(all_bytes.data(), 1, all_bytes.size() / 2, fh);
-          fclose(fh);
-        }
-        FILE* fh = fopen(half.c_str(), "rb");
-        cut_refused = fh && !eng.load_state(fh) && eng.pos == 0;
-        if (fh) fclose(fh);
-        std::remove(half.c_str());
-      }
-      FILE* fi = fopen(tmp.c_str(), "rb");
-      const bool loaded = fi && eng.load_state(fi) && eng.pos == a;
-      if (fi) fclose(fi);
-      std::remove(tmp.c_str());
-      const std::vector<float> g1 = loaded ? feed(toks.data() + a, tail) : std::vector<float>();
-      bool ok2 = false;
-      std::vector<float> g2;
-      // (the shared attention's rings: a loaded snapshot holds no copy of their window, as Gemma's; not used then)
-      if (loaded && !att) {
-        feed(other.data(), mid);
-        ok2 = eng.restore(0) && eng.pos == a;
-        if (ok2) g2 = feed(toks.data() + a, tail);
-      }
-      auto eq = [&](const std::vector<float>& g) { return g.size() == want.size() && memcmp(g.data(), want.data(), g.size() * 4) == 0; };
-      const bool s1 = loaded && eq(g1), s2 = att || (ok2 && eq(g2));
-      printf("saved conversation at %d: half the file %s; load %s; the next %d tokens %s; ", a,
-             cut_refused ? "refused" : "ACCEPTED", loaded ? "ok" : "FAILED", tail, s1 ? "bit-identical" : "DIFFER");
-      if (att) printf("its snapshot not restored (a loaded snapshot keeps no copy of the rings' window)\n");
-      else printf("its snapshot restored after %d other tokens %s, the next tokens %s\n", mid, ok2 ? "ok" : "FAILED",
-                  s2 ? "bit-identical" : "DIFFER");
-      all = all && s1 && s2 && cut_refused;
-    }
-    return all ? 0 : 1;
-  }
+  if (snap_test) return run_snap_test(eng, toks, false);  // (--snap-test: run_snap_test, above)
   if (bench_batch > 1) {  // batched decoding (forward_batch) over 1..N slots holding the prompt, against one slot alone
     const int NS = bench_batch;
     if ((int)toks.size() < NS + 8) { zlog::eprintf("--bench-batch %d: the prompt needs at least %d tokens\n", NS, NS + 8); return 1; }

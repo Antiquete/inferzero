@@ -16,6 +16,7 @@ enum class Block {
   Attention,     // full attention, split by kv-head groups (or by q-head: ARC_TP_ATT_QSPLIT)
   InkAttention,  // Inkling 2's attention beside Attention's q / k / v / output: its gate, relative buckets, sinks,
                  // clips and K / V convolutions, by the same heads
+  AttnGate,      // the attention's output gate as a matrix of its own (Hparams::attn_gate_sep, Muse Glimmer), by q-head
   SharedExpert,  // a MoE layer's shared expert, by its FFN columns where the split divides it
   DenseFfn,      // a dense model's FFN, by FFN columns
 };
@@ -70,6 +71,8 @@ inline constexpr Rule kRules[] = {
     {Block::InkAttention, "attn_v_conv.weight", false, Unit::KvHeads, Per::Head},
     {Block::InkAttention, "attn_q_clip.weight", false, Unit::QHeads, Per::One},
     {Block::InkAttention, "attn_rel_clip.weight", false, Unit::QHeads, Per::One},
+    // (Muse Glimmer, 2026-12-20: the gate's rows a q-head's head_dim each, as attn_q's without a gate in them)
+    {Block::AttnGate, "attn_gate.weight", false, Unit::QHeads, Per::One},
     {Block::SharedExpert, "ffn_gate_shexp.weight", false, Unit::ShFfn, Per::One},
     {Block::SharedExpert, "ffn_up_shexp.weight", false, Unit::ShFfn, Per::One},
     {Block::SharedExpert, "ffn_down_shexp.weight", true, Unit::ShFfn, Per::One},

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Muse Glimmer 1.5 splits over 2 GPUs** (`--gpus 2`, the tensor split). Each GPU holds one of its 2 kv-heads with
+  its 16 q-heads (their rows of the output gate too), half the FFN's columns and half the vocabulary. The attention's
+  and the FFN's outputs are summed over the GPUs before the norms Glimmer applies to them, and each GPU keeps its own
+  sliding-window rings, snapshots and rewinds. Against an f32 reference over 256 positions (both parts on one GPU,
+  `ARC_TP_SIM=1`): KL 0.00190 on the prompt path and 0.00092 token by token, against one GPU's 0.00194 / 0.00090;
+  snapshots and rewinds bit for bit (`runz --snap-test --gpus 2`, which now runs on a split). 3 or 4 GPUs are
+  refused for now. runz prints a model's ring rows ("rings:"), and `serverz --plan-for` its chunk's line too. The
+  other models give the same results bit for bit.
+
 - **`--ctx auto` no longer picks a context that leaves a MoE model's expert cache no room; where none does, the start
   is refused with the figures.** The context was chosen as if the expert cache could shrink to whatever was left, but
   the load gives it at least one layer's experts, and 0.1 GiB beside it, whatever the room. On a small card next to the
@@ -31,7 +40,7 @@
   the shared ops). Against an f32 reference over 256 positions on the laptop: KL 0.00194 (prompt path) and 0.00090
   (token by token), the top token the same at 99.2 % / 99.6 % of the positions without near-ties; generation 4.41
   tok/s, 89 % of the laptop's bandwidth. Rewinds, snapshots and saved conversations keep the rings' windows
-  (`runz --snap-test`, bit for bit). Not yet: the other quants, a split over several GPUs (refused), drafting,
+  (`runz --snap-test`, bit for bit). Not yet: the other quants, a split over 3 or 4 GPUs (refused), drafting,
   pictures, the server's chat format and the B-series fast path. The other models give the same results bit for bit.
 
 - **GGUF files that store every tensor with 4 dims are read with the dims that count:** unsloth's Muse Glimmer writes
