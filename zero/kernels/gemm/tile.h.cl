@@ -193,6 +193,20 @@ inline float8 tile_f16_r8(short8 a, int8 b, float8 acc) {
   }
   return (float8)(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
 }
+// (4 rows: tile_f16_r8's products and sums, rows 0-3; DPAS at repeat count 4, gdn_ahead.cl -DGS_R=4)
+inline float4 tile_f16_r4(short4 a, int8 b, float4 acc) {
+  const int bw[8] = {b.s0, b.s1, b.s2, b.s3, b.s4, b.s5, b.s6, b.s7};
+  float c[4] = {acc.s0, acc.s1, acc.s2, acc.s3};
+  const uint ar[4] = {as_ushort(a.s0), as_ushort(a.s1), as_ushort(a.s2), as_ushort(a.s3)};
+#pragma unroll
+  for (int k = 0; k < 16; ++k) {
+    const half2 bh = as_half2(bw[k >> 1]);
+    const float bk = (k & 1) ? (float)bh.s1 : (float)bh.s0;
+#pragma unroll
+    for (int r = 0; r < 4; ++r) c[r] = fma((float)as_half((ushort)intel_sub_group_shuffle(ar[r], k)), bk, c[r]);
+  }
+  return (float4)(c[0], c[1], c[2], c[3]);
+}
 inline float8 tile_f16_sg8(int8 a, int8 b, float8 acc) {
   const int bw[8] = {b.s0, b.s1, b.s2, b.s3, b.s4, b.s5, b.s6, b.s7};
   float c[8] = {acc.s0, acc.s1, acc.s2, acc.s3, acc.s4, acc.s5, acc.s6, acc.s7};
@@ -211,11 +225,14 @@ inline float8 tile_f16_sg8(int8 a, int8 b, float8 acc) {
 }
 #else
 #define tile_f16_r8(a, b, acc) intel_sub_group_f16_f16_matrix_mad_k16((a), (b), (acc))
+#define tile_f16_r4(a, b, acc) intel_sub_group_f16_f16_matrix_mad_k16((a), (b), (acc))
 #define tile_f16_sg8(a, b, acc) intel_sub_group_f16_f16_matrix_mad_k16((a), (b), (acc))
 #endif
 // x = hi + lo in f16, ~22 bits (A operands: 8 values a lane; B operands: 16 values a lane as 8 pairs)
 inline short8 tile_hi8(float8 x) { return as_short8(convert_half8_rte(x)); }
 inline short8 tile_lo8(float8 x) { return as_short8(convert_half8_rte(x - convert_float8(convert_half8_rte(x)))); }
+inline short4 tile_hi4(float4 x) { return as_short4(convert_half4_rte(x)); }
+inline short4 tile_lo4(float4 x) { return as_short4(convert_half4_rte(x - convert_float4(convert_half4_rte(x)))); }
 inline int8 tile_hi16(float16 x) { return as_int8(convert_half16_rte(x)); }
 inline int8 tile_lo16(float16 x) { return as_int8(convert_half16_rte(x - convert_float16(convert_half16_rte(x)))); }
 // acc += a b with both split, through the product MAD (tile_f16_r8 or tile_f16_sg8): hi*hi + hi*lo + lo*hi
