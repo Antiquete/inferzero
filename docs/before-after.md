@@ -81,6 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, Muse Glimmer's rings in the tight plan's KV estimate** (`zero/engine_sessions.h` plan_tight's
+  kv_est: a layer the shared attention plan keeps in a ring at the window and the tight chunk, as att_cap allocates
+  it, not at the whole context). `serverz -m Muse-Glimmer-1.5-30B-UD-IQ4_XS --plan-for` on the laptop, main
+  (59b28a0e) / the fix:
+  - B70 or B60, 24 GiB, --ctx auto's 1,048,576 tokens: 7.92 GiB of the weights in RAM (as many as the RAM allowed
+    beside their CPU copies) / none; GPU memory 14.83 / 22.75 of 24 GiB; chunks 1,024 both.
+    The server's three forms said 1,048,576 tokens with every weight on the card (23.38 GiB with the context, main
+    too); the load's own plan at that context counted the 39 sliding layers' keys at 1,048,576 positions each. B70
+    32 GiB the same; 48 GiB: chunks 1,024 / 4,096 (22.75 / 23.88 GiB).
+  - 16 GiB (B70, B60, A770): 24,576 tokens both; chunks 512 / 1,024 (the small plan's spill no longer there).
+  - 12 GiB (B70, B60, B580): 12,288 / 4,096 tokens, 3.89 / 3.63 GiB of the weights in RAM; B70 8 GiB: 12,288 /
+    4,096, 7.89 / 7.63. The overcount at the probe's 16K had left room for 12,288 tokens; the 27B's plan at 12 GiB
+    is 4,096 tokens with 2.47 GiB in RAM. xe-lpg (16 / 32 / 64 GiB of RAM): the same.
+  - the other models on C: (Gemma 4 E4B, Qwen3.8 27B GSQ-RCO, Inkling 2 Mini, Qwen3.5 4B / 9B, Qwen3.6 35B-A3B,
+    Qwen4 35B-A3B, Xiaomi OCR), b70 8-48, b60 12-24, b580 12, a770 16, xe-lpg 16-64: the same plans line for line.
+  - speed not measured (no B-series card here): weights in RAM are read over PCIe on every token (~13 GB/s against
+    a B60's 456 GB/s).
+
 - **2026-12-20, Muse Glimmer 1.5 over 2 GPUs, the tensor split** (`zero/mgpu/tp_rules.h` AttnGate,
   `zero/mgpu/engine_tp_shard.h` tp_setup / tp_blocks / tp_attn_idle, `zero/engine_qwen.h` post_norm_add;
   `zero/runz.cpp` run_snap_test). Refused before, so no before. The laptop (Core Ultra 5 125H), both parts on its GPU

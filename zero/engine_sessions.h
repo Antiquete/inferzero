@@ -689,12 +689,20 @@
         const bool sw = hp.swa_rings && il < (int)hp.swa.size() && hp.swa[il];
         const int nkv = il < (int)hp.kv_heads.size() && hp.kv_heads[il] > 0 ? hp.kv_heads[il] : hp.n_head_kv;
         const int hd = hp.swa_rings ? (sw ? hp.hd_swa : hp.hd_full) : hp.head_dim;
+        // (the shared attention plan's rings, Muse Glimmer's sliding layers: the window and a chunk's rows, as att_cap
+        //  allocates them (the tight chunk here). They were counted at the whole context: a B60's Glimmer at --ctx
+        //  auto's 1,048,576 tokens put 7.92 GiB of its weights in RAM (as much as the RAM allowed) where none were
+        //  needed, 2026-12-20. The old rule's form as Gemma 4's: the window and 2,048)
+        const gemm::AttnLayer al = hp.swa_rings ? gemm::AttnLayer{} : attn_layer(il);
         if (!exact) {
-          n += (sw ? std::min(c, (double)hp.n_swa + 2048) : c) * nkv * (hd * 6.0);
+          n += (sw ? std::min(c, (double)hp.n_swa + 2048) : al.ring ? std::min(c, (double)al.window + 2048) : c) * nkv *
+               (hd * 6.0);
           continue;
         }
         if (!hp.swa_rings) {
-          n += std::ceil(c / 16) * 16 * nkv * (double)kv_pos_bytes();
+          const double rows = std::ceil(c / 16) * 16;
+          n += (al.ring ? std::min(rows, (double)((al.window + ch_est + 15) / 16 * 16)) : rows) * nkv *
+               (double)kv_pos_bytes();
           continue;
         }
         const bool i8 = !q2_est || (opt.mtp && (il == g4_kv_layer(hp.n_layer - 2) || il == g4_kv_layer(hp.n_layer - 1))) ||
