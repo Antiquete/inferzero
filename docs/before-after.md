@@ -624,17 +624,26 @@ That property is what every speed change is held to:
   The same 256 tokens and 183 of 211 drafts accepted in all six. The rows' forms spilled at 128 registers (128-2,880
   bytes a thread) and ran rebuilt at 256. Stays off everywhere until a B-series card measures it (64-byte registers).
 
-- **2026-12-18, expert cache: skip the unused MTP block without a drafter** (`zero/engine_stream.h`,
-  `tests/test_xcache_pools.cpp`)
-  - Before: the cache planned all n_layer + 1 layers, including the MTP block when no `--mtp` was loaded. After:
-    `keep[hp.n_layer] = 0` when `!opt.mtp`; its record leaves the pool plan, RAM tier and SSD fill.
-  - A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB VRAM: 39.06 -> 39.71 tok/s.
+- **2026-12-20, a MoE model's expert cache: pools planned by the slots a layer can use; no MTP slots without a
+  drafter** (#232, Antiquete; `zero/xcache.h`, `zero/engine_stream.h`, `tests/test_xcache_pools.cpp`)
+  - Arc A750 8 GB, Windows, Qwen4 IQ3, 64K precise, pinned 6.5 GiB, prompt 698 tokens then 512 generated, main /
+    branch / branch / main, tok/s:
 
-- **2026-12-18, expert cache pools chosen by usable slots per layer** (`zero/xcache.h`,
-  `tests/test_xcache_pools.cpp`)
-  - Before: the grouping with the most total slots won; single-layer pools could starve the many-layer pool. After:
-    score by usable slots per layer (up to 32), then total slots, bytes and pool count.
-  - A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB VRAM: 29.62 -> 39.08 tok/s. Bit for bit.
+    | expert cache | main | branch | |
+    |---|---|---|---|
+    | 1.5 GiB | 24.86 / 24.50 | 29.72 / 30.69 | +22 % |
+    | automatic (2.14 GiB) | 26.19 / 26.88 | 32.16 / 32.23 | +21 % |
+    | 4 GiB (ctx 4,096, unpinned) | 36.88 / 37.39 | 39.68 / 40.15 | +8 % |
+  - The laptop (125H), Qwen4 UD-IQ4_XS, 1.5 GiB cache, 32 tokens: expert hits 47.3 % -> 58.1 %.
+  - Same logits: Antiquete's four modes (precise and fast, with and without `--mtp`), and on the laptop precise
+    and fast at 1.5 GiB and automatic, and precise with `--mtp`.
+
+- **2026-12-20, Alchemist: a two-pass verification's gemv_mt passes in one launch** (#244, lact-lab;
+  `zero/kernels/decode.cl`, `zero/gemm/strategies/gemv.h`, `ARC_GEMV_MT_Q2F`, default on XeHPG)
+  - Two Arc A770s, Windows, Qwen4 precise with MTP: +5.5 to +10.9 % generation (#241).
+  - Same logits: lact-lab's runs (Gemma 4 E4B two-pass, Qwen4 precise on two GPUs, `--slots-check`); on the laptop
+    Qwen4 precise and fast with MTP and Gemma 4 E4B two-pass, switch on against main; `gemm_check`'s Q2F section 30
+    of 30 equal to the two passes.
 
 - **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
   the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:

@@ -311,11 +311,22 @@
   `ARC_ATTN_XEMU=8`): code 0.00444 -> 0.00380, prose 0.00450 -> 0.00474. It becomes Alchemist's default once an A770
   has timed whole prompts with it. Every other GPU: unchanged bit for bit.
 
-- **Streamed MoE leaves the in-file MTP block's experts out of the cache when no drafter is loaded.** A750, Qwen4
-  IQ3 64K precise, pinned 6.5 GiB VRAM: 39.06 -> 39.71 tok/s. `tests/test_xcache_pools.cpp` covers the mix.
+- **A MoE model's expert cache holds more of the experts a token uses (#232, Antiquete).** Two changes in how
+  its pools are planned:
+  - Without a drafter, the MTP block's experts no longer take slots. Before, Qwen4's MTP layer (larger records)
+    set the size of a pool that 16 ordinary layers shared.
+  - Among the pool groupings, the one whose layers can use the most slots now wins (up to 32 a layer, four tokens'
+    distinct experts), not the one with the most slots in all: a small cache no longer starves the pool most
+    layers share.
 
-- **Expert cache pools are chosen by usable slots per layer, not total slots.** A750, Qwen4 IQ3 64K precise,
-  pinned 6.5 GiB VRAM: 29.62 -> 39.08 tok/s. Bit for bit; `tests/test_xcache_pools.cpp` covers it.
+  On an 8 GB A750 (Qwen4 IQ3, 64K precise), generation goes from 24.5-24.9 to 29.7-30.7 tok/s with a 1.5 GiB
+  cache, 26.2-26.9 to 32.2 at the automatic size and 36.9-37.4 to 39.7-40.2 at 4 GiB. On the laptop's 1.5 GiB cache
+  the hit rate goes from 47 % to 58 %. The logits are the same bit for bit.
+
+- **Alchemist fuses a two-pass verification's two GEMV passes into one launch (#244, lact-lab).** gemv_mt with
+  -DQ2F does both passes of the 2-4 row verification at once (`ARC_GEMV_MT_Q2F`: -1 / unset the kind's default, 0
+  off, 1 on); on by default on Alchemist only. Two A770s, Qwen4 precise with MTP: +5.5 to +10.9 %. The logits are
+  the same bit for bit.
 
 - **`pp_kit moe`: the experts' work-group tiles, and 8-lane XMX** (testers' kit). Two new forms share their operands
   in local memory, laid out for the DPAS: 64 slots x 64 columns (A) and 16 slots x 128 columns (B), each beside
