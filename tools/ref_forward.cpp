@@ -1602,7 +1602,8 @@ int main(int argc, char** argv) {
            "  IDS            the prompt's token ids, \"1,2,3\", or @FILE holding them\n"
            "  OUT.logprobs   writes the next token's log-probs (f32 x vocab); - for none\n"
            "  REF.logprobs   prints KL(REF || this) against such a file\n"
-           "Environment: REF_ALL=1 writes the log-probs of every position (T x vocab), REF_ALL_FROM=N of positions\n"
+           "Environment: REF_ALL=1 writes the log-probs of every position (T x vocab), REF_COMPACT=K only each\n"
+           "one's top K (runz --kl-ref's compact form), REF_ALL_FROM=N of positions\n"
            "N..T-1 only; REF_PPL=1 prints the negative log-likelihood of the prompt's second half instead. The other\n"
            "REF_* switches (debugging, simulated roundings) are described in tools/ref_forward.cpp.\n",
            usage);
@@ -1934,13 +1935,35 @@ int main(int argc, char** argv) {
       std::vector<float> xs(x.begin() + (size_t)from * E, x.end()), all;
       for (int t = 0; t < n; ++t) out_norm(&xs[(size_t)t * E]);
       head(xs, n, V, all);
+      // (REF_COMPACT=K, 2026-12-20: runz --kl-ref's compact form, "IZKL" (zero/runz.cpp read_kl_ref): per position its
+      //  K most likely tokens, their log-probs and the log of the rest's probability; ~4 KB a position at K = 512
+      //  against a full row's ~1 MB, for references of thousands of positions)
+      const int K = getenv("REF_COMPACT") ? std::clamp(atoi(getenv("REF_COMPACT")), 1, V - 1) : 0;
+      if (K > 0) {
+        const uint32_t hdr[4] = {1u, (uint32_t)V, (uint32_t)n, (uint32_t)K};
+        fwrite("IZKL", 1, 4, fo);
+        fwrite(hdr, 4, 4, fo);
+      }
+      std::vector<int32_t> idx(K > 0 ? V : 0);
+      std::vector<float> top(K > 0 ? K : 0);
       for (int t = 0; t < n; ++t) {
         const float* l = &all[(size_t)t * V];
         double m2 = l[0], z2 = 0;
         for (int i = 0; i < V; ++i) m2 = std::max(m2, (double)l[i]);
         for (int i = 0; i < V; ++i) z2 += std::exp(l[i] - m2);
         for (int i = 0; i < V; ++i) lp[i] = (float)(l[i] - m2 - std::log(z2));
-        fwrite(lp.data(), 4, V, fo);
+        if (K == 0) {
+          fwrite(lp.data(), 4, V, fo);
+          continue;
+        }
+        for (int i = 0; i < V; ++i) idx[i] = i;
+        std::partial_sort(idx.begin(), idx.begin() + K, idx.end(), [&](int32_t p, int32_t q) { return lp[p] > lp[q]; });
+        double ptop = 0;
+        for (int k = 0; k < K; ++k) top[k] = lp[idx[k]], ptop += std::exp((double)top[k]);
+        const float tail = (float)std::log(std::max(1.0 - ptop, 1e-30));
+        fwrite(idx.data(), 4, K, fo);
+        fwrite(top.data(), 4, K, fo);
+        fwrite(&tail, 4, 1, fo);
       }
     } else {
       for (int i = 0; i < V; ++i) lp[i] = (float)(logits[i] - mx - std::log(z));

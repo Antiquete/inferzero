@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Long-prompt KL references in a compact form** (tools). `ref_forward` with `REF_ALL=1 REF_COMPACT=K` writes
+  each position's K most likely tokens and the rest's probability, the form `runz --kl-ref` already reads: ~4 KB a
+  position instead of ~1 MB, so a 3,584-token reference takes 15 MB instead of 3.5 GB. On 64 tokens at K = 512 the KL
+  read 0.00013 against the full reference's 0.00014, with the same top tokens. `runz --kl-ref` now also prints the
+  position of the largest KL. Used for Flash Next's check of its precise mode without the f32 alpha / beta
+  (2026-12-21, docs/before-after.md): no gain on any of three 3,584-token texts, so precise keeps them.
+
 - **`ARC_ZE_UNORDERED=1` (off by default) now works with recorded command lists (`ARC_BATCH`)** (lact-lab, #246,
   #234). Before, the switch turned the recorded lists off; now the launch groups go inside them, with the immediate
   list kept in order while batching. Two A770s, Windows, A B B A with the switch on: Qwen3.5 9B +1.7 % generation

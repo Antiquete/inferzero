@@ -2923,6 +2923,7 @@ static int run_main(int argc, char** argv) {
         int agree = 0;  // (positions whose top token is the reference's)
         // (the logits' size against the reference's, each row's mean taken out: log-probs and logits differ by a constant)
         double d2 = 0, r2 = 0, worst_cos = 1, top5 = 0;
+        size_t mx_at = 0;  // (the position of the largest KL)
         std::vector<int> ia(V), ib(V);
         for (size_t r = kl_from; r < toks.size(); ++r) {
           const std::vector<float>& l = eng.logits_at((int)(r - kl_c0));
@@ -2959,13 +2960,13 @@ static int run_main(int argc, char** argv) {
             }
           }
           sum += k;
-          mx = std::max(mx, k);
+          if (k > mx) mx = k, mx_at = r;
           agree += std::max_element(l.begin(), l.end()) - l.begin() == std::max_element(rr, rr + V) - rr;
           kl_flip(r, l.data(), rr, V);
         }
         const size_t n = toks.size() - kl_from;
-        printf("\nKL(ref || inferzero) = %.5f (mean over %zu positions, max %.5f), top token agrees %d / %zu%s",
-               sum / n, n, mx, agree, n, kl_ties().c_str());
+        printf("\nKL(ref || inferzero) = %.5f (mean over %zu positions, max %.5f at position %zu), top token agrees "
+               "%d / %zu%s", sum / n, n, mx, mx_at, agree, n, kl_ties().c_str());
         if (g_ref_tail.empty())  // (a compact reference has no full rows to compare: read_kl_ref)
           printf("\nlogits against the reference: relative L2 %.3f %%, worst cosine %.6f, top-5 overlap %.3f",
                  100.0 * std::sqrt(d2 / r2), worst_cos, top5 / (double)n);
