@@ -83,7 +83,7 @@ That property is what every speed change is held to:
 
 - **2026-12-20, the 140V: two-pass experts through decode + GEMM by default; the XMX speed check after a warm-up**
   (`zero/gemm/kind_defaults.h` moe_q2_gemm on Xe2-LPG; `zero/engine_setup.h` the speed check).
-  - `ARC_MOE_Q2_GEMM` on Lunar Lake: a1ex4's 140V (#128, release 2026.12.18.06, Qwen4 UD-IQ4_XS precise pp4096, plain
+  - `ARC_MOE_Q2_GEMM` on Lunar Lake: a1ex4's 140V (#128, release 2026.12.20.01, Qwen4 UD-IQ4_XS precise pp4096, plain
     X Y Y X plain): 290.8 -> 333.6 tok/s (+14.7 %), moe_gateup 4,331 ms on DP4a -> 1,898 ms on XMX. The logits, the
     laptop, a 2,596-token prompt at chunk 4,096, `runz --dump-logits`, with the switch off and on: the same SHA-256 on
     DP4a and on the XMX kernels with DP4a for DPAS (`ARC_XMX_TRY=2`), four runs; moe_gateup 3,429 -> 1,448 ms there.
