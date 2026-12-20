@@ -1002,7 +1002,21 @@ class Server {
         const int p = eng_.snapshot_pos(s);
         if (eng_.snapshot_usable(s) && (size_t)p <= L && p > bp) { best = s; bp = p; }
       }
-      if (best >= 0 && eng_.restore(best)) {
+      // (the shared attention's rings, Muse Glimmer: the host snapshot at the system prompt's end and the prompt
+      //  checkpoints carry their window too, as best kSnaps / kSnaps + 1 below; Gemma 4 takes neither)
+      int nc = 0;
+      if (eng_.att_rings()) {
+        const int hpos = eng_.host_snapshot_pos();
+        if (hpos > (int)L) eng_.drop_host_snapshot();  // the request diverges inside the system prompt
+        else if (hpos >= 0 && hpos > bp) { best = kSnaps; bp = hpos; }
+        eng_.ckpt_drop_after((int)L);
+        nc = eng_.ckpt_count();
+        if (nc > 0 && eng_.ckpt_pos(nc - 1) > bp) { best = kSnaps + 1; bp = eng_.ckpt_pos(nc - 1); }
+      }
+      if (best >= 0 && (best > kSnaps    ? eng_.ckpt_restore(nc - 1)
+                        : best == kSnaps ? eng_.restore_host()
+                                         : eng_.restore(best))) {
+        eng_.ckpt_drop_after(bp);
         for (int s = 0; s < kSnaps; ++s) if (eng_.snapshot_pos(s) > bp) eng_.drop_snapshot(s);
         cached_.resize(bp);
         return bp;
@@ -1082,14 +1096,17 @@ class Server {
   // how much of P a state could keep: the largest resume point within the common prefix
   int usable(const std::vector<int>& P, const std::vector<int>& tokens, const std::vector<int>& resume, int floor) const {
     const int L = (int)std::min(common_prefix(P, tokens), P.size() - 1);
-    if (rings_) return L >= floor ? L : 0;
+    // (the shared attention's rings, Muse Glimmer: below the floor, the host snapshot, resume[0], carries its window)
+    if (rings_)
+      return L >= floor ? L : eng_.att_rings() && !resume.empty() && resume[0] >= 0 && resume[0] <= L ? resume[0] : 0;
     int u = 0;
     for (int r : resume)
       if (r <= L) u = std::max(u, r);
     return u;
   }
   std::vector<int> current_resume() const {
-    std::vector<int> r = {eng_.host_snapshot_pos()};
+    // (the shared attention's rings: a host snapshot is saved only with its window's copy, Engine::hsnap_saved)
+    std::vector<int> r = {eng_.hsnap_saved(true) ? eng_.host_snapshot_pos() : -1};
     for (int s = 0; s < kSnaps; ++s) r.push_back(eng_.snapshot_pos(s));
     if ((int)cached_.size() == eng_.pos) r.push_back(eng_.pos);
     return r;
