@@ -92,6 +92,8 @@ That property is what every speed change is held to:
     bits in every line of the kit. In n005's engine profile (Qwen4 UD-IQ4_XS fast, 4K) moe_gateup + moe_down were
     27 % of the prompt at ~50 % of the bandwidth.
   - The engine's prompt speed not measured yet: asked of n005 (#126). No other kind changes; no extra memory.
+  - The laptop's 125H, `pp_kit moe` with PK_EMU=1 (16 lanes, DPAS emulated): a + b ahead at 128 registers "same
+    bits" against DP4a's results in all five sections (gate / down per 32, gate / up situ / down per 16).
 
 - **2026-12-20, the 140V: two-pass experts through decode + GEMM by default; the XMX speed check after a warm-up**
   (`zero/gemm/kind_defaults.h` moe_q2_gemm on Xe2-LPG; `zero/engine_setup.h` the speed check).
