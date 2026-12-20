@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A real long-prompt test, up to 1M tokens** (`tests\needle.ps1`). Until now the 1M-token contexts were only
+  planned: no prompt that long had run. The test builds a prompt of real text from the sources, hides coded facts at
+  spread depths (the first and last 1 % included), asks the server for each through the chat API and reports found /
+  asked per depth, the load's context and chunk, the prompt's time and speed, generation's speed at that depth and
+  the memory used. `bench\long_ctx.ps1 -Text FILE` times each depth on real text instead of `--bench-pp`'s made-up
+  tokens, which route a mixture-of-experts model to few experts.
+
 - **Muse Glimmer keeps a conversation's start in RAM, saves conversations and takes prompt checkpoints.** The host
   snapshot now carries the sliding-window layers' last 2,048 positions with it (written in position order, so it does
   not depend on the ring's size), and so do saved conversations and the checkpoints inside a long prompt, ~42 MB each.
