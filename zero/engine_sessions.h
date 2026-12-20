@@ -357,10 +357,11 @@
       if (hp.swa_rings) {
         if (L.kv_src < 0) v.push_back({&L, L.nkv, L.hd, L.cap, L.hd / 64});
       } else if (!hp.recurrent(L.il) && (L.kq || L.kc)) {  // (an idle shard's attention layers hold no cache, #202)
-        v.push_back({&L, hp.n_head_kv, hp.head_dim, att_cap(L.att, ctx), 1});  // (a ring's rows: att_cap)
+        // (a ring's rows: att_cap)
+        v.push_back({&L, hp.n_head_kv, hp.head_dim, att_cap(L.att, ctx), kv8_sb(hp.head_dim)});
       }
     }
-    if (mtp_block_) v.push_back({&mtp_, std::max(hp.n_head_kv, mtp_g_nkv_), hp.head_dim, ctx, 1});
+    if (mtp_block_) v.push_back({&mtp_, std::max(hp.n_head_kv, mtp_g_nkv_), hp.head_dim, ctx, kv8_sb(hp.head_dim)});
     return v;
   }
   int kv_hi() const { return hp.swa_rings ? std::max(pos, written_hi_) : pos; }  // positions the caches hold

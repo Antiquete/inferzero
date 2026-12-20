@@ -877,6 +877,8 @@
     //  attention, the sparse masks, up to 8 rows, attn_ps past its start, attn_fx where built, attn_q8)
     gemm::AttnRoute ar = batch_.empty() ? attn_route(qsa, T, pos) : gemm::AttnRoute::Dec;
     const gemm::AttnPlan& ap = attn_plan();
+    // (attn_fx / attn_fxq read one scale a row: Qwen4 KV8 with ARC_KV8_SB=4 keeps to attn_q8 / attn_ps / attn_decode)
+    if (kv8_sb(hd) > 1 && ar == gemm::AttnRoute::Fx) ar = gemm::AttnRoute::Q8;
     // (attn_ps whose work-group the built kernel cannot take: its keys go off, and the chunk takes the next route)
     cl_kernel kps = ar == gemm::AttnRoute::Ps ? attn_ps_kernel(hd) : nullptr;
     if (ar == gemm::AttnRoute::Ps && !kps) ar = attn_route(qsa, T, pos);
@@ -889,7 +891,7 @@
       const bool fg = ap.fa_fgate && v4r_opt().empty() && (hp.hc || !h8_out_ok(L.wo, nh * hd, Mp, T));
       gated = qsa_float_attention(L, T, pos, qsa, Mp, fg ? act32_for(true) : -1);
     } else if (qsa) {
-      cl_kernel kfx = T > 8 ? attnfxq_kernel(L.qr) : nullptr;
+      cl_kernel kfx = T > 8 && kv8_sb(hd) == 1 ? attnfxq_kernel(L.qr) : nullptr;
       attn_note(kfx ? gemm::AttnRoute::Fxq : ar, T, "sparse masks");
       qsa_attention(L, T, pos, kfx);
     } else if (ar == gemm::AttnRoute::Dec) {

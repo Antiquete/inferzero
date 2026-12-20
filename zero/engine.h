@@ -2350,13 +2350,14 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // (the W8 form's header bytes per row and superblock, decode.cl HSTR: 8 words for the per-32 Q8_0 form, 10 else)
   static uint64_t w8_hdr_bytes(int gemm_qtype) { return gemm_qtype == (int)GGML_Q8_0 ? 32 : 40; }
   // (--prof's bytes of int8 attention: a position's K and V in one kv head, hd int8 values each and their f32 scales,
-  //  one a row (Qwen, SB = 1) or hd / 64 (Gemma 4's rings, sb_opt). A launch reads each kv head's positions in its
+  //  one a row (Qwen, SB = 1) or one per 64 dims (Gemma 4's rings and Qwen4's KV8 cache, sb_opt). A launch reads each
+  //  kv head's positions in its
   //  range at least once, its rows' int8 queries and scales, and writes its output: the split partials (o and the two
   //  softmax terms a split, head and row) or o_'s floats)
   //  (ARC_KV_V4R: V in 4 bits, hd / 2 bytes)
   uint64_t kv_pos_bytes(int hd) const {
     if (kv_v4r() && hd == 256) return (uint64_t)hd + hd / 2 + 8;
-    return 2ull * ((uint64_t)hd + 4ull * (hp.swa_rings ? hd / 64 : 1));
+    return 2ull * ((uint64_t)hd + 4ull * (uint64_t)kv8_sb(hd));
   }
   // (--prof's operations of attention, 2026-12-08: the (row, key) pairs of rows p0 .. p0 + T - 1, each seeing keys
   //  0 .. its position, at most keep of them (the sparse masks' top keys; 0: all), and per pair and query head 2 x hd

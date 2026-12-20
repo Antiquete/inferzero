@@ -1654,8 +1654,10 @@
         }
         // (a layer's rows: the context's, or its ring's, att_cap: Muse Glimmer's sliding layers)
         const size_t cap = (size_t)att_cap(L.att, ctx), kvb = (size_t)hp.n_head_kv * cap * hp.head_dim * 2;
-        // int8 attention: K/V int8 in 16-key blocks + per-row scales (Qwen: SB = 1, sb_opt); f32 attention: f16 K/V rows
-        const size_t kvi = opt.attn_int8 ? kvb : 64, scb = opt.attn_int8 ? (size_t)hp.n_head_kv * cap * 4 : 64;
+        // int8 attention: K/V int8 in 16-key blocks + scales (Qwen: SB = 1, Qwen4 KV8: 4; sb_opt);
+        // f32 attention: f16 K/V rows
+        const size_t kvi = opt.attn_int8 ? kvb : 64;
+        const size_t scb = opt.attn_int8 ? (size_t)hp.n_head_kv * cap * kv8_sb(hp.head_dim) * 4 : 64;
         L.kc = buf(opt.attn_int8 ? 64 : kvb);
         L.vc = buf(opt.attn_int8 ? 64 : kvb);
         // (ARC_KV_V4R: V in 4 bits, half of K's bytes; zeros are its empty nibbles, read with a zero scale)

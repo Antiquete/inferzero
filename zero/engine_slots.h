@@ -21,13 +21,22 @@
     }
     return n;
   }
+  static bool kv8_precise_on() {
+    static const bool on = getenv("ARC_KV8_PRECISE") && atoi(getenv("ARC_KV8_PRECISE")) != 0;
+    return on;
+  }
+  // int8 attention scale blocks per row: Gemma 4's rings and Qwen4's KV8 cache use one per 64 dims; other Qwen
+  // int8 caches keep one a row
+  int kv8_sb(int hd) const {
+    return hp.swa_rings ? hd / 64 : (hp.qwen4 && kv8_precise_on() ? 4 : 1);
+  }
   // KV cache bytes of the MTP block's attention layer (allocated with the block)
   // Qwen KV bytes per position and kv head: K and V int8 + their scales
   size_t kv_pos_bytes() const {
     if (!opt.attn_int8) return 4 * (size_t)hp.head_dim;  // (--attn-f32: f16 K and V rows, load_attn's kc / vc)
     if (hp.qwen3) return (size_t)(kc_bytes() + 2) * hp.head_dim;  // (Qwen3 dense: f16 (or f32) K and f16 V rows only)
     if (kv_v4r()) return (size_t)hp.head_dim + hp.head_dim / 2 + 8;  // (ARC_KV_V4R: V in 4 bits, load_attn)
-    return 2 * (size_t)hp.head_dim + 8;
+    return 2 * (size_t)hp.head_dim + 2 * (size_t)kv8_sb(hp.head_dim) * 4;
   }
   size_t mtp_kv_bytes(int c) const {
     c = (c + 15) / 16 * 16;
