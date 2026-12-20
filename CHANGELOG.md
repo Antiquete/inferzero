@@ -9,6 +9,14 @@
   `gpu_failed`, restart the server), and so do `/v1/completions`, `/v1/responses`, the Anthropic `/v1/messages` and
   Ollama's routes, each in its own error format.
 
+- **Dense models that nearly fill a card take 4,096-token prompt chunks on cards of 11 GiB or more.** They took
+  1,024 so the buffers left room for the context. Now 4,096, as on a card with room to spare, wherever that keeps every
+  weight on the card. Where it would put weights in RAM, the plan keeps 1,024. Under `--ctx auto`, the context gives
+  way a little instead: Muse Glimmer on a 24 GB B60 or B70 gets 1,019,904 tokens instead of 1,048,576; Qwen3.5 9B on a
+  12 GB B580, 184,320 instead of 204,800. A `--ctx` or `--chunk` you give is kept. The same results bit for bit
+  (chunk 1,024 against 4,096: Glimmer, the 27B). The 16 GB cards' Glimmer and 27B, the B580's Glimmer and 27B, and
+  the iGPUs plan as before. The prompt's speed at 4,096 against 1,024 on these cards is still to be measured.
+
 ## 2026-12-20: released as 2026.12.20.01
 
 - **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual

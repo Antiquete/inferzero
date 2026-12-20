@@ -81,6 +81,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, 4,096-token chunks for dense models that nearly fill a card of 11 GiB or more**
+  (`zero/engine_sessions.h` plan_tight's tight_chunk_ (tight_chunk_default, with 1,024 again where 4,096 would put
+  weights in RAM), `zero/engine.h` max_chunk, `tools/server_catalog.h` fit: the context halved down to the most that
+  keeps 4,096 with no more weights in RAM). `serverz --plan-for` on the laptop, `--ctx auto`, before / after:
+  - Muse Glimmer 1.5 30B UD-IQ4_XS: B60 / B70 24 GB, 1,048,576 tokens at chunk 1,024, 22.75 GiB / 1,019,904 tokens at
+    4,096, 23.69 GiB; B70 32 GB, 1,048,576 tokens, 22.75 / 23.88 GiB at 4,096. No weights in RAM either way.
+  - Qwen3.8 27B GSQ IQ3_S: B60 / B70 24 and 32 GB, 262,144 tokens, 22.58 GiB at 1,024 / 23.76 at 4,096.
+  - Qwen3.5 9B UD-Q4_K_XL: B70 / A770 16 GB, 262,144 tokens, 12.02 / 12.86 GiB at 4,096; B580 12 GB, 204,800 tokens
+    / 184,320 at 4,096, 11.11 / 11.63 GiB.
+  - Qwen3.5 4B UD-Q4_K_XL: B580, A770 and B70 16 GB, 262,144 tokens, chunk 4,096, 0.65-0.68 GiB more.
+  - The same plans: Glimmer and the 27B on 16 GB cards and the B580 (1,024, weights in RAM as before), Gemma 4 E4B,
+    the iGPUs.
+  - Logits: `runz --dump-logits` on a 9,000-token prompt (docs/server.md), `--chunk 1024` against `--chunk 4096`:
+    Glimmer 457D0F1F2AA47E35 both, the 27B 4AA622A1396C29DA both; the laptop's default path against main bit for bit
+    (Glimmer, Qwen3.5 4B). Speed at 4,096 against 1,024 on the cards: not measured yet (asked of the owners).
+
 - **2026-12-20, `--plan-for` plans the RAM the cards may map** (`zero/clrt.h` video_budget / video_budget_this
   under PlanAs::map, `tools/server_plan.h` `--plan-ram`). Qwen4 35B UD-IQ4_XS, `--ctx 1048576`, planned on the
   laptop, before / after:
