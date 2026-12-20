@@ -484,6 +484,9 @@ struct GpuDefaults {
   bool moe_lean_dn2d = false;
   // a 2-8 row pass's stacked matrices in one gemv_mt launch (-DMT_SPLIT, ARC_MT_STACK; set in defaults_for)
   bool mt_stack = false;
+  // the W8 tile's tokens for the products of f32 activations (ACT32), where not tile_tm (0: tile_tm; set in
+  // defaults_for; ARC_GEMM_TM decides over it)
+  int tile_tm_act32 = 0;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -661,6 +664,14 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  0.771 against a + b's 0.794 ms and 0.824 against 0.850 in its two sections (WitcherWanderer, #122, .04))
   d.moe_lean_dn2d = k == Kind::Xe2HPG;
   d.mt_stack = k == Kind::XeHPG;  // (two A770s: +2.3-5.5 % with MTP on the 35B MoE models, #228)
+  // (2026-12-20, bit for bit: 32-token tiles for the DP4a products of f32 activations. On on the 140T: its kernel kit
+  //  (pengsolaris, #127, Qwen4 UD-Q4_K_XL, chunk 4096, Linux), against 16 tokens: gemm_qkv -7.6 %, gemm_q -7.0 %,
+  //  gemm_z -9.9 %, gemm_ssm_out -10.0 %, gemm_o -11.7 %, gemm_v -8.9 %, qsa_ix -3.5 %, ~180 ms of a 12,917 ms pass.
+  //  The small products are mixed with no shape to tell them apart (gemm_up_sh -12.4 % and gemm_gate_sh +10.1 % have
+  //  the same shape, gemm_v and gemm_k +7.2 % too), together about even: all take it. hc_up (not ACT32, +9 %) and
+  //  hc_down (its own 128-register form) keep 16. The 140T preset's forms (Qwen dense) keep theirs; the other kinds
+  //  until measured)
+  d.tile_tm_act32 = k == Kind::XeLPGPlus ? 32 : 0;
   return d;
 }
 

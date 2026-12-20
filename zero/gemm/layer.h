@@ -234,7 +234,7 @@ gemm::Plan plan_dense(const GpuWeight& w, int Mp, int acc, bool act32) const {
   } else {
     p.route = gemm::Route::Tile;
     p.why = x16_ ? "the W8 tile (x16_ on: the f16 GEMM where it takes the shape)" : "the W8 tile";
-    plan_tile(w, Mp, acc, p.tile);
+    plan_tile(w, Mp, acc, act32, p.tile);
   }
   return p;
 }

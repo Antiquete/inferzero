@@ -19,8 +19,8 @@ int tile_cg_for(int N) const {
 }
 
 // A chunk's W8 tile: the 140T preset's forms where it takes the GEMM (p140_take), else the GPU's default; the tile's
-// tokens, column groups, split-K pieces, token tiles a work-group and the row sweep
-void plan_tile(const GpuWeight& w, int Mp, int acc, gemm::TileParams& t) const {
+// tokens, column groups, split-K pieces, token tiles a work-group and the row sweep. act32: the activations in f32
+void plan_tile(const GpuWeight& w, int Mp, int acc, bool act32, gemm::TileParams& t) const {
   // (the 140T preset: XMX with 32 tokens, 2 column groups and 128 registers for H8R, 256 for the other layouts (p140_g128) where it takes the GEMM, else the DP4a
   //  default: 16 tokens, 256 registers, one column group)
   const bool pt = p140_take(w, Mp);
@@ -31,7 +31,10 @@ void plan_tile(const GpuWeight& w, int Mp, int acc, gemm::TileParams& t) const {
   static const bool cg_set = getenv("ARC_GEMM_CG") != nullptr, tm_set = getenv("ARC_GEMM_TM") != nullptr;
   const int cg_def = gd.tile_cg > 0 && (w.N / 16) % gd.tile_cg == 0 ? gd.tile_cg : 1;
   t.cg = pt ? 2 : p140_ ? 1 : cg_set ? tile_cg_for(w.N) : cg_def;
-  t.tm = pt ? 32 : p140_ ? 16 : tm_set ? gemm_tm() : gd.tile_tm;
+  // (the kind's tokens for f32 activations, gemm::GpuDefaults::tile_tm_act32, where the chunk is a whole number of
+  //  such tiles; else tile_tm)
+  const int tm_a32 = act32 && gd.tile_tm_act32 > 0 && Mp % gd.tile_tm_act32 == 0 ? gd.tile_tm_act32 : gd.tile_tm;
+  t.tm = pt ? 32 : p140_ ? 16 : tm_set ? gemm_tm() : tm_a32;
   static const int rg_env = getenv("ARC_GEMM_RG") ? std::max(1, atoi(getenv("ARC_GEMM_RG"))) : 0;
   static const bool wgy_set = getenv("ARC_GEMM_WGY") != nullptr;
   static const int wgy_env = wgy_set ? atoi(getenv("ARC_GEMM_WGY")) : 0;
@@ -100,9 +103,12 @@ void mm_tile(const char* name, const GpuWeight& w, const gemm::TileParams& t, in
   const int cg = t.cg, tm = t.tm;
   const bool f0 = t.form == 0;
   const bool dn128 = hc_down_grf128() && !strcmp(name, "hc_down") && t.form != 1 && !gemm_on_xmx(w.gemm_qtype, t.form);
-  cl_kernel k = dn128 ? gemm_kernel(w.gemm_qtype, act32, 0, f0 ? 1 : cg, f0 ? 16 : 0, 1, "-DKEEP_GRF128 ")
+  // (the plan's tokens passed on: the default form's kernel was built with gemm_tm()'s until 2026-12-20, the same 16
+  //  (or ARC_GEMM_TM's) unless the kind's tile_tm_act32 chose another, the same build)
+  cl_kernel k = dn128 ? gemm_kernel(w.gemm_qtype, act32, 0, f0 ? 1 : cg, f0 ? 16 : tm, 1, "-DKEEP_GRF128 ")
                 : t.form == 1 ? gemm_kernel(w.gemm_qtype, act32, 1, 2, 32, p140_g128(w.gemm_qtype))
-                : t.form == 0 ? gemm_kernel(w.gemm_qtype, act32, 0, 1, 16, 0) : gemm_kernel(w.gemm_qtype, act32, -1, cg);
+                : t.form == 0 ? gemm_kernel(w.gemm_qtype, act32, 0, 1, 16, 0)
+                : gemm_kernel(w.gemm_qtype, act32, -1, cg, tm);
   int M = Mp, N = w.N, K = w.K;
   // (the grid covers whole 16-column groups and tm-token tiles: other shapes would leave rows or columns out)
   if (Mp % tm || N % 16 || K % 256)
