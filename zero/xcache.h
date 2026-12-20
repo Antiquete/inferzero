@@ -365,14 +365,32 @@ struct XCache {
   // takes slots away (a launch that ran out of memory), so the engine checks it at each layer, not only at the token's
   // start. The layers that skip ensure() leave the LRU order as it was; with every expert cached it is never used.
   bool all_in_ok = false;
-  static bool xhost_env() {
-    static const bool v = getenv("ARC_XHOST") && atoi(getenv("ARC_XHOST")) != 0;
+  static int xhost_mode() {
+    static const int v = getenv("ARC_XHOST") ? atoi(getenv("ARC_XHOST")) : 0;
     return v;
   }
+  static bool xhost_env() { return xhost_mode() == 1; }
   // (never in complement mode, 2026-12-18: the tier is then smaller than the experts, its records come and go with the
   //  cache, and one the load read in at its own size was given back at the slot's (ExpertStore::tier_bytes), over its
   //  neighbour. The load says so, zero/engine_stream.h)
   bool xhost() const { return xhost_env() && !comp(); }
+  // (ARC_XHOST=2: hybrid zero-copy in complement mode; 1st RAM-tier hit reads over PCIe, 2nd promotes to VRAM.
+  //  Lifetime: a published record handed to xaddr is pinned in xh_pin_ for the active layer and never unhooked by
+  //  tier_evict / commit_front / settle_pf / queue_copy until the next blocking routing read / zrt::sync() calls
+  //  xh_release(), which clears xh_pin_ and restores xaddr_def_ so no dangling host pointer remains.)
+  bool xhost_hyb() const { return xhost_mode() == 2 && comp() && st.ram_capacity() > 0; }
+  std::vector<uint8_t> ram_seen_;
+  uint64_t xaddr_def_ = 0;
+  std::vector<uint8_t> xh_pin_;
+  std::vector<size_t> xh_held_;
+  bool xh_busy(size_t key) const { return key < xh_pin_.size() && xh_pin_[key] != 0; }
+  void xh_release() {
+    for (size_t k : xh_held_) {
+      if (k < xh_pin_.size()) xh_pin_[k] = 0;
+      if (k < where.size() && where[k] < 0 && xaddr && xaddr_def_) xaddr[k] = xaddr_def_;
+    }
+    xh_held_.clear();
+  }
   // (ARC_XHOST: layer l's experts ids[0..n) used by the token before, its routing read without a wait: the cached
   //  ones to the LRU front, the others copied into slots in the background (fill: from the tier, every expert there))
   void xhost_note(int l, const int* ids, size_t n) {
@@ -438,6 +456,8 @@ struct XCache {
     wait_ens(0);
     wait_ens(1);
     zrt::sync();
+    // (keep xh_held_ pinned across shrink(): oom_hook retries the active layer's kernel, which still reads host-RAM
+    //  records from xaddr; shrink() only frees a VRAM pool chunk outside those addresses until ensure() / comp_reset())
     settle_imm();  // (complement mode: the demotions out of the slots given back below have run; nothing waits now)
     Pool* P = nullptr;
     for (auto& Q : pools) {
@@ -528,6 +548,9 @@ struct XCache {
     plan(n_layers, n_expert, stage_records, keep);
     where.assign((size_t)NL * NE, -1);
     fresh_.assign((size_t)NL * NE, 0);
+    ram_seen_.assign((size_t)NL * NE, 0);
+    xh_pin_.assign((size_t)NL * NE, 0);
+    xh_held_.clear();
     seg.in.assign((size_t)NL * NE, 0);
     // (+ one row: an expert id of NE, which the routing kernel leaves when a row's logits are NaN, reads the next
     // row's entry; every entry always holds a valid address, see set_cache)
@@ -605,7 +628,8 @@ struct XCache {
     // OpenCL buffers of the former OpenCL engine did, instead of faulting
     const Pool* big = &pools[0];
     for (auto& P : pools) if (P.rec > big->rec) big = &P;
-    for (size_t i = 0; i < (size_t)(NL + 1) * NE; ++i) xaddr[i] = (uint64_t)big->addr[0];
+    xaddr_def_ = (uint64_t)big->addr[0];
+    for (size_t i = 0; i < (size_t)(NL + 1) * NE; ++i) xaddr[i] = xaddr_def_;
     for (const Pin& p : pins_) set_pin_row(p);  // (pinned layers keep their own records)
   }
   // A layer whose experts all sit in one device buffer of their own, `rec` bytes each from `base` (Qwen3.8 Flash Next's
@@ -1065,7 +1089,7 @@ struct XCache {
           if (pf_.joinable()) break;
           const int h = l % 2;
           if (stage_layer[h] == l && std::find(stage_e[h].begin(), stage_e[h].end(), e) != stage_e[h].end()) continue;
-          if (st.ram_src(l, e) == F.src[j])
+          if (st.ram_src(l, e) == F.src[j] && !xh_busy((size_t)key))
             if (char* r = st.unhook(l, e)) st.give_back(st.layers[l].rec, r), ++st.comp_reused;
         }
       for (auto [key, s] : F.ent) {
@@ -1147,6 +1171,8 @@ struct XCache {
   void comp_reset() {
     tc_live_ = false;
     tc_dem_.clear(), tc_free_.clear(), pf_dem_.clear(), pf_hits_.clear(), tq_.clear();
+    ram_seen_.assign(ram_seen_.size(), 0);
+    xh_release();
   }
   // ensure's demotions and freed records settled: the host waits for the compute list to pass them (it has, nearly
   // always: they were queued before the layers that came since), then they enter the tier / become free
@@ -1165,7 +1191,7 @@ struct XCache {
       for (const Demo& d : pf_dem_) tier_publish(d.l, d.e, d.rec);
       for (auto& [key, src] : pf_hits_) {
         const int l = key / NE, e = key % NE;
-        if (fill_busy((size_t)key) || st.ram_src(l, e) != src) continue;
+        if (fill_busy((size_t)key) || xh_busy((size_t)key) || st.ram_src(l, e) != src) continue;
         if (char* r = st.unhook(l, e)) st.give_back(st.layers[l].rec, r), ++st.comp_reused;
       }
     }
@@ -1188,7 +1214,9 @@ struct XCache {
   }
   void tier_publish(int l, int e, char* rec) {
     if (!st.publish(l, e, rec)) return;
-    tq_.push_back({l * NE + e, rec});
+    const size_t key = (size_t)l * NE + e;
+    if (key < ram_seen_.size()) ram_seen_[key] = 0;
+    tq_.push_back({(int)key, rec});
     if (tq_.size() > 2 * (size_t)NL * NE)  // (stale entries swept now and then: the list stays near the tier's size)
       for (auto it = tq_.begin(); it != tq_.end();)
         it = st.ram_src(it->first / NE, it->first % NE) == it->second ? std::next(it) : tq_.erase(it);
@@ -1206,8 +1234,8 @@ struct XCache {
         ++scanned;
         const int h = l % 2;
         const bool staged = stage_layer[h] == l && std::find(stage_e[h].begin(), stage_e[h].end(), e) != stage_e[h].end();
-        if ((pass == 0 && st.tier_bytes(st.layers[l].rec) != st.tier_bytes(rec)) || l == ens_l_ || l == last_l || (pf_.joinable() && l == pf_layer_) ||
-            fill_busy((size_t)key) || staged) {
+        if ((pass == 0 && st.tier_bytes(st.layers[l].rec) != st.tier_bytes(rec)) || l == ens_l_ || l == last_l ||
+            (pf_.joinable() && l == pf_layer_) || fill_busy((size_t)key) || xh_busy((size_t)key) || staged) {
           ++it;
           continue;
         }
@@ -1653,6 +1681,7 @@ struct XCache {
     const zrt::WhyDefault why_("expert cache: ensure");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
     trace_ensure(l, ids, n, prompt);
     ens_l_ = l;  // (complement mode: tier_evict leaves this layer's records alone)
+    xh_release();  // (prior layer's routing read / zrt::sync() already drained any kernel reading old xh_held_ ptrs)
     prompt_now_.store(prompt, std::memory_order_relaxed);
     // (a deep prefetch of another layer keeps running, unless it uses this layer's staging half)
     if (pf_layer_ < 0 || pf_layer_ == l || pf_layer_ % 2 == l % 2) join();
@@ -1677,12 +1706,34 @@ struct XCache {
     // takes every new expert to the front then loses the next layers' experts each time (Qwen3.6 35B, 97 % cached:
     // 7637 records read for a 9000-token prompt instead of 846). The same for what a layer-major segment brought in,
     // until it ends: SegmentOrder
+    const bool xh_hyb = !prompt && !dummy_rest && xhost_hyb();
+    if (xh_hyb) settle_imm();
     for (size_t i = 0; i < n; ++i) {
       const int e = ids[i];
       if (!mine(e) || seen[e]) continue;
       seen[e] = 1;
       const int s = where[(size_t)l * NE + e];
-      if (s < 0) { miss.push_back(e); continue; }
+      if (s < 0) {
+        if (xh_hyb) {
+          const size_t key = (size_t)l * NE + e;
+          if (!fill_busy(key)) {
+            if (const void* rm = st.ram_src(l, e)) {
+              if (!ram_seen_[key]) {
+                ram_seen_[key] = 1;
+                xh_pin_[key] = 1;
+                xh_held_.push_back(key);
+                ++misses;
+                ++st.ram_hits;
+                xa[e] = (uint64_t)rm;
+                continue;
+              }
+              ram_seen_[key] = 0;
+            }
+          }
+        }
+        miss.push_back(e);
+        continue;
+      }
       if (prompt) ++p_hits; else ++hits;
       uint8_t& fr = fresh_[(size_t)l * NE + e];
       unlink(P, s);
@@ -1828,7 +1879,7 @@ struct XCache {
         ZE_CHECK(zeCommandListAppendMemoryCopy(cl_copy(), P.addr[c.slot], src, st.layers[l].rec, nullptr, 0, nullptr));
         if (cm) {  // (copied from the tier: the expert leaves it, its record free for this call's next demotions)
           const int e = P.key[c.slot] % NE;
-          if (!fill_busy((size_t)l * NE + e) && src == st.ram_src(l, e))
+          if (!fill_busy((size_t)l * NE + e) && !xh_busy((size_t)l * NE + e) && src == st.ram_src(l, e))
             if (char* r = st.unhook(l, e)) chain[st.tier_bytes(st.layers[l].rec)].push_back(r), ++st.comp_reused;
         }
       };
