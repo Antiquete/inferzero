@@ -1066,7 +1066,7 @@ std::string moe_gemm_grf(int qtype = -1, bool xmx16 = false, bool gu = false, bo
                          bool situ = false) const {
   static const char* e = getenv("ARC_MOE_GRF");  // (read once)
   if (lean && qtype != (int)GGML_Q8_0)
-    return (e ? std::string(e) == "128" : gemm::moe_lean_grf128(gu, situ)) ? std::string() : kGrf256;
+    return (e ? std::string(e) == "128" : gemm::moe_lean_grf128(gemm_kind(), gu, situ)) ? std::string() : kGrf256;
   const bool fits = !xmx16 || qtype < 0 || xmx_fits128(qtype, true, true) ||
                     gemm::moe_tiles_spill_ok(gemm_kind(), qtype, gu, hp.inkling);
   const bool grf128 = e ? std::string(e) == "128" : gemm_defaults().moe_grf128 && fits;

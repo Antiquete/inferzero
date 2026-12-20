@@ -143,8 +143,10 @@ inline bool moe_tiles_spill_ok(Kind k, int qtype, bool gu, bool inkling) {
 //  pass (situ), 256 for the gate and a plain up, both layouts. A B580, Windows, `pp_kit moe` (CNBFTSDE, #123): gate
 //  per 32 0.914 ms at 256 / 1.184 at 128, down per 32 1.217 / 1.181, gate per 16 1.204 / 1.241, up situ per 16 1.960 /
 //  1.559, down per 16 1.551 / 1.271 (spilling 896 B a thread at 128 and still faster). Measured on that chip alone (the
-//  B60's); the other kinds take the same rule until theirs is timed. ARC_MOE_GRF decides on any GPU)
-inline bool moe_lean_grf128(bool gu, bool situ) { return !gu || situ; }
+//  B60's); the other kinds take the same rule until theirs is timed. ARC_MOE_GRF decides on any GPU.
+//  Xe3-LPG (the B390) at 128 in every pass since 2026-12-20: n005's `pp_kit moe` (#126), form a + b ahead, 128 the
+//  fastest same-bits line of every section, 256 slower)
+inline bool moe_lean_grf128(Kind k, bool gu, bool situ) { return k == Kind::Xe3LPG || !gu || situ; }
 
 // A kind's one-token MoE layer keys (zero/gemm/moe_plan.h, ARC_MOE_PLAN; plan-b60-generation step 2, 2026-12-11)
 struct KindMoe {
@@ -287,7 +289,7 @@ inline const KindEntry& kind_entry(Kind k) {
        16, {}, true, true},
       {Kind::Xe2LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXmx16, true, 16, false, false, true},
       {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, true, true, true, 16, {},
-       true, true},
+       true, true, 0, false, false, true},
       {Kind::XeHPG, true, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeHPG, true, 16, false, false, true, 16, {},
        true, true},
       {Kind::Xe2HPG, true, true, 1280, 16, 1, 17, 4, 8, 1, 4, 1, true, kAttnXe2HPG, true, 16, true, true, true, 16, {},
@@ -659,8 +661,11 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.hc_up1_quant = k == Kind::XeLPG || k == Kind::Xe2HPG;
   // (2026-12-19, bit for bit: the lean expert tile reads the next step's activation rows before this step's DPAS. A
   //  B70's gate tile ran at 16.7 % of XMX in the kit, each DPAS pair waiting on rows read ~25 instructions earlier
-  //  (ocloc 26.40). Off until the kit's line is measured)
-  d.moe_tile_ahead = false;
+  //  (ocloc 26.40). Off until the kit's line is measured. On on Xe3-LPG since 2026-12-20, with the lean tile at 128
+  //  registers: the B390's `pp_kit moe` (n005, Linux, #126), ms a launch, today's tile at 128 -> a + b ahead at 128:
+  //  gate per 32 2.65 -> 1.83, down per 32 3.63 -> 2.78, gate per 16 3.73 -> 2.18, up situ per 16 4.70 -> 2.66; the
+  //  engine's prompt time for n005 to measure)
+  d.moe_tile_ahead = k == Kind::Xe3LPG;
   // (2026-12-19, bit for bit: hc_down at 128 registers, twice the threads, the other products at 256. On on the 140T:
   //  Qwen4 fast pp4096 622 / 637 -> 653.6 / 653.5 tok/s, +2.7 % (pengsolaris, #127); the other kinds until measured)
   d.hc_down_grf128 = k == Kind::XeLPGPlus;
