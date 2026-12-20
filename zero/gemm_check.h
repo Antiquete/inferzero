@@ -1361,5 +1361,129 @@
       }
       rows.push_back(r);
     }
+    // 8. fused two-pass gemv_mt (-DQ2F, ARC_GEMV_MT_Q2F), plain and -DMT_SPLIT, T = 2..4, vs two unfused passes
+    if (!q2mm_ || q2_off_) {
+      GcRow r = row("two-pass gemv_mt (-DQ2F, plain / mt_split)", 0, 0, 0, 2);
+      r.status = "not taken";
+      r.note = "not a two-pass model (needs q2mm_ on, e.g. Gemma 4 with ARC_G4_Q2MM=1)";
+      rows.push_back(r);
+    } else {
+      struct Q2Back {
+        Engine* e;
+        cl_mem a, s, b;
+        bool f, fd;
+        ~Q2Back() { e->aq_ = a, e->asc_ = s, e->absum_ = b, e->q2_fuse_ = f, e->q2_fused_ = fd; }
+      } qb{this, aq_, asc_, absum_, q2_fuse_, q2_fused_};
+      const uint32_t q2types[] = {GGML_Q4_K, GGML_Q5_K, GGML_Q8_0, GGML_Q2_K, GGML_Q3_K};
+      static const char* grf_env = getenv("ARC_GEMV_MT_GRF");
+      const bool grf_no128 = !(grf_env && std::string(grf_env) == "128");
+      auto fix_grf = [&](gemm::GemvMtParams& mp) {
+        mp.grf256 = gemv_mt_grf256();
+        const int from = gemm_defaults().gemv_mt_grf256_from;
+        if (from > 0 && mp.rows * mp.tb >= from && grf_no128) mp.grf256 = true;
+      };
+      for (uint32_t type : q2types) {
+        if (std::find(types.begin(), types.end(), type) == types.end()) continue;
+        for (int T = 2; T <= 4; ++T) {
+          const int Mp = mp_of(T);
+          if (Mp > mmax) continue;
+          const int acc = T == 3 ? 1 : 0;
+          const int K = e_sizes[gc_below(e_sizes.size())];
+          const int N1 = 16 * (int)(1 + gc_below(64)), N2 = 16 * (int)(1 + gc_below(64)),
+                    N3 = 16 * (int)(1 + gc_below(4));
+          GcRow rp = row("two-pass gemv_mt (-DQ2F plain)", type, N1, K, T);
+          GcRow rs = row("two-pass gemv_mt (-DQ2F mt_split)", type, N1 + N2 + N3, K, T);
+          try {
+            const std::vector<uint8_t> r1 = gc_rows(type, N1, K), r2 = gc_rows(type, N2, K), r3 = gc_rows(type, N3, K);
+            std::vector<uint8_t> rall(r1);
+            rall.insert(rall.end(), r2.begin(), r2.end());
+            rall.insert(rall.end(), r3.begin(), r3.end());
+            GcW w1(this, type, N1, K, 0, &r1), w2(this, type, N2, K, 1, &r2), w3(this, type, N3, K, 2, &r3),
+                ws(this, type, N1 + N2 + N3, K, 0, &rall);
+            const std::vector<float> xs = gc_randf((size_t)Mp * K, -2, 2), nws = gc_randf(K, 0.5f, 1.5f);
+            GcBuf x(this, xs.size() * 4, xs.data()), nw(this, nws.size() * 4, nws.data());
+            cur_T_ = T;
+            q2_fuse_ = true;
+            const int a32 = act32_for(false);
+            rmsnorm_quant(x.m, 0, nw.m, K, Mp, T, a32);
+            auto fill = [&](GcBuf& b, const std::vector<float>& v) {
+              if (!v.empty())
+                CL_CHECK(clEnqueueWriteBuffer(cl_.queue, b.m, CL_TRUE, 0, v.size() * 4, v.data(), 0, nullptr, nullptr));
+            };
+            const std::vector<float> p1 = acc ? gc_randf((size_t)Mp * N1, -1, 1) : std::vector<float>();
+            const std::vector<float> p2 = acc ? gc_randf((size_t)Mp * N2, -1, 1) : std::vector<float>();
+            const std::vector<float> p3 = acc ? gc_randf((size_t)Mp * N3, -1, 1) : std::vector<float>();
+            gemm::GemvMtParams mf, mu;
+            plan_gemv_mt(w1.w, acc, mf);
+            mf.vk = false, mf.fused = true;
+            mf.rows = std::min(mf.rows, 16 / (2 * T));
+            mf.tb = 2 * T;
+            fix_grf(mf);
+            mu = mf;
+            mu.fused = false, mu.tb = T;
+            fix_grf(mu);
+            const cl_mem a0 = qb.a, s0 = qb.s, b0 = qb.b;
+            const cl_mem a1 = from(a0, q2_aq_), s1 = from(s0, q2_sc_), b1 = from(b0, q2_ab_);
+            // plain: fused -DQ2F vs two unfused gemv_mt passes
+            {
+              GcBuf cf(this, (size_t)Mp * N1 * 4), cr(this, (size_t)Mp * N1 * 4);
+              fill(cf, p1), fill(cr, p1);
+              aq_ = a0, asc_ = s0, absum_ = b0;
+              mm_gemv_mt("gemm_q2f", w1.w, mf, Mp, cf.m, N1, 0, acc);
+              mm_gemv_mt("gemm_q2r0", w1.w, mu, Mp, cr.m, N1, 0, acc);
+              aq_ = a1, asc_ = s1, absum_ = b1;
+              mm_gemv_mt("gemm_q2r1", w1.w, mu, Mp, cr.m, N1, 0, 1);
+              aq_ = a0, asc_ = s0, absum_ = b0;
+              gc_cmpf(gc_read<float>(cf.m, (size_t)T * N1), gc_read<float>(cr.m, (size_t)T * N1), rp);
+            }
+            // mt_split: fused -DQ2F -DMT_SPLIT vs two unfused passes on separate matrices
+            {
+              gemm::GemvMtParams mfs = mf, mus = mu;
+              plan_gemv_mt(ws.w, acc, mfs);
+              mfs.vk = false, mfs.fused = true;
+              mfs.rows = std::min(mfs.rows, 16 / (2 * T));
+              mfs.tb = 2 * T;
+              fix_grf(mfs);
+              mus = mfs;
+              mus.fused = false, mus.tb = T;
+              fix_grf(mus);
+              GcBuf cf1(this, (size_t)Mp * N1 * 4), cf2(this, (size_t)Mp * N2 * 4), cf3(this, (size_t)Mp * N3 * 4);
+              GcBuf cr1(this, (size_t)Mp * N1 * 4), cr2(this, (size_t)Mp * N2 * 4), cr3(this, (size_t)Mp * N3 * 4);
+              fill(cf1, p1), fill(cf2, p2), fill(cf3, p3);
+              fill(cr1, p1), fill(cr2, p2), fill(cr3, p3);
+              aq_ = a0, asc_ = s0, absum_ = b0;
+              {
+                const MtSplitScope ms(*this, {cf2.m, N2, cf3.m, N3, N1, N1, N1 + N2});
+                mm_gemv_mt("gemm_q2f_sp", ws.w, mfs, Mp, cf1.m, N1, 0, acc);
+              }
+              mm_gemv_mt("gemm_q2r0_1", w1.w, mus, Mp, cr1.m, N1, 0, acc);
+              mm_gemv_mt("gemm_q2r0_2", w2.w, mus, Mp, cr2.m, N2, 0, acc);
+              mm_gemv_mt("gemm_q2r0_3", w3.w, mus, Mp, cr3.m, N3, 0, acc);
+              aq_ = a1, asc_ = s1, absum_ = b1;
+              mm_gemv_mt("gemm_q2r1_1", w1.w, mus, Mp, cr1.m, N1, 0, 1);
+              mm_gemv_mt("gemm_q2r1_2", w2.w, mus, Mp, cr2.m, N2, 0, 1);
+              mm_gemv_mt("gemm_q2r1_3", w3.w, mus, Mp, cr3.m, N3, 0, 1);
+              aq_ = a0, asc_ = s0, absum_ = b0;
+              std::vector<float> got = gc_read<float>(cf1.m, (size_t)T * N1);
+              const std::vector<float> g2 = gc_read<float>(cf2.m, (size_t)T * N2),
+                                       g3 = gc_read<float>(cf3.m, (size_t)T * N3);
+              got.insert(got.end(), g2.begin(), g2.end());
+              got.insert(got.end(), g3.begin(), g3.end());
+              std::vector<float> exp = gc_read<float>(cr1.m, (size_t)T * N1);
+              const std::vector<float> e2 = gc_read<float>(cr2.m, (size_t)T * N2),
+                                       e3 = gc_read<float>(cr3.m, (size_t)T * N3);
+              exp.insert(exp.end(), e2.begin(), e2.end());
+              exp.insert(exp.end(), e3.begin(), e3.end());
+              gc_cmpf(got, exp, rs);
+            }
+          } catch (const std::exception& e) {
+            rp.status = rs.status = "ERROR";
+            rp.note = rs.note = e.what();
+          }
+          rows.push_back(rp);
+          rows.push_back(rs);
+        }
+      }
+    }
   }
  public:

@@ -491,6 +491,9 @@ struct GpuDefaults {
   // a verification pass's GDN gates fused, its conv history saved in the update (ARC_GDN_SPEC_FUSE; set in
   // defaults_for)
   bool gdn_spec_fuse = false;
+
+  // a 2-4 row two-pass verification's gemv_mt fused (-DQ2F, ARC_GEMV_MT_Q2F; set in defaults_for)
+  bool gemv_mt_q2f = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -682,6 +685,8 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  42.1 -> 48.4, two A770s Qwen4 35B fast 64.8 -> 80.3), the same logits on eight setups (one GPU, both splits).
   //  The other kinds until their owners' runs (#125, #131))
   d.gdn_spec_fuse = k == Kind::XeHPG;
+
+  d.gemv_mt_q2f = k == Kind::XeHPG;  // (two A770s: +5.5-6.6 % Qwen4 precise MTP, 0 spills, #241)
   return d;
 }
 
