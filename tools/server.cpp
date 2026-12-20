@@ -21,6 +21,7 @@
 #include "../src/tokenizer.h"
 #include "../src/chat.h"
 #include "../src/chat_gemma4.h"
+#include "../src/chat_glimmer.h"  // (Muse Glimmer)
 #include "../src/chat_inkling.h"  // (Inkling 2)
 #include "../src/chat_deepseek.h"  // (DeepSeek-V4.1)
 #include "../src/chat_jinja.h"
@@ -308,7 +309,8 @@ class Server {
     // (Qwen4: its own template, src/chat.h render_qwen4; reasoning kept in earlier turns by default, preserve_thinking
     //  false drops it)
     q4_ = e.hp.qwen4;
-    q38_ = !q4_ && g.get_str("tokenizer.chat_template").find("reasoning_effort") != std::string::npos;
+    glim_ = e.hp.arch == "muse-glimmer";
+    q38_ = !q4_ && !glim_ && g.get_str("tokenizer.chat_template").find("reasoning_effort") != std::string::npos;
     can_preserve_ = q4_ || (!q38_ && g.get_str("tokenizer.chat_template").find("preserve_thinking") != std::string::npos);
     defaults_.temperature = (float)g.get_float("general.sampling.temp", 1.0);
     defaults_.top_p = (float)g.get_float("general.sampling.top_p", 0.95);
@@ -336,6 +338,13 @@ class Server {
       const int tid = tok_.token("<|content_model_end_sampling|>");
       if (tid >= 0) stop_ids_.push_back(tid);
       think_close_ = "<|content_text|>";  // (the answer has begun: a text message)
+    } else if (glim_) {
+      // Muse Glimmer: its own format (src/chat_glimmer.h); messages <|start|>ROLE<|message|>...; the model's turn ends
+      // with <|eot|> (<|eom|> ends one of its messages and the turn goes on); the answer is a message to=user
+      im_start_ = tok_.token("<|start|>");
+      const int tid = tok_.token("<|eot|>");
+      if (tid >= 0) stop_ids_.push_back(tid);
+      think_close_ = "to=user<|message|>";
     } else if (e.hp.ds41) {
       // DeepSeek-V4.1: its own format (src/chat_deepseek.h); the answer ends with the end-of-sentence token
       ds41_ = true;
@@ -393,12 +402,15 @@ class Server {
       for (const Json& t : body["tools"].items()) tools = tools || t["function"]["name"].str() == "read_file";
       if (any) body.set("messages", files::expand_files(body["messages"], tools, eng_.ctx));
     }
-    // (special tokens written in user and tool contents, the files' text included: plain text, see defuse_contents)
-    if (!body["__raw_prompt"].is_string()) body.set("messages", chatinput::defuse_contents(tok_, body["messages"]));
+    // (special tokens written in user and tool contents, the files' text included: plain text, see defuse_contents;
+    //  Muse Glimmer's template does it for every message, its esc(): "<|" becomes "< |", as Hugging Face renders it)
+    if (!body["__raw_prompt"].is_string() && !glim_)
+      body.set("messages", chatinput::defuse_contents(tok_, body["messages"]));
     // (an OCR model: its own task prompt, tools/server_ocr.h; after the saved files became image parts: the web UI
     //  sends its images as files)
     if (ocr_) body = ocr_request(body);
-    return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .ds41 = ds41_,
+    return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .ds41 = ds41_, .glimmer = glim_,
+                                          .bos = glim_ && tok_.bos >= 0 ? tok_.piece(tok_.bos) : std::string(),
                                           .qwen38 = q38_, .qwen4 = q4_,
                                           .can_preserve = can_preserve_, .default_preserve = default_preserve_});
   }
@@ -567,6 +579,7 @@ class Server {
   std::string model_id_, webui_;
   bool q38_ = false, gemma_ = false, ink_ = false;  // (ink_: Inkling 2, src/chat_inkling.h)
   bool ds41_ = false;  // (DeepSeek-V4.1, src/chat_deepseek.h)
+  bool glim_ = false;  // (Muse Glimmer, src/chat_glimmer.h)
   int user_tok_ = -1;  // (Inkling 2, DeepSeek-V4.1: the token that opens a user message)
   bool rings_ = false;  // (ring caches, no recurrent state: a prefix is reused by rewind(), not snapshots)
 

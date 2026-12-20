@@ -1,6 +1,7 @@
 #pragma once
 #include "../src/chat.h"
 #include "../src/chat_deepseek.h"
+#include "../src/chat_glimmer.h"
 #include "../src/chat_inkling.h"
 #include "../src/chat_jinja.h"
 #include "../src/tokenizer.h"
@@ -86,6 +87,8 @@ namespace chatinput {
   struct ModelTemplate {
     const JinjaChat* gemma = nullptr;
     bool inkling = false, ds41 = false;
+    bool glimmer = false;  // (Muse Glimmer, src/chat_glimmer.h)
+    std::string bos;       // (Muse Glimmer: its BOS token's text, which its template writes first)
     bool qwen38 = false, qwen4 = false;
     bool can_preserve = false, default_preserve = false;
   };
@@ -98,11 +101,13 @@ namespace chatinput {
     p.offer_tools = !tools.is_null();
     // tool_choice "none": the tools stay in the prompt (it is the same as the turns before, so the prompt cache holds:
     // the web UI's last answer after its tool rounds processed the whole chat again without them), and the call's
-    // open marker is never drawn (no_call_tok, below)
+    // open marker is never drawn (no_call_tok, below). Muse Glimmer's call opens with a header in plain text, no
+    // single token: its tools are left out
     const bool no_calls = body["tool_choice"].str() == "none";
     if (no_calls && tools.is_array() && tools.size()) {
       const auto o = tokenizer.encode(model.gemma ? "<|tool_call>" : model.inkling ? "<|content_invoke_tool_json|>"
-                                      : model.ds41 ? deepseek::kDsml : "<tool_call>", true);
+                                      : model.ds41 ? deepseek::kDsml : model.glimmer ? "<atem:function_calls>"
+                                      : "<tool_call>", true);
       if (o.size() == 1) p.no_call_tok = o[0];
       else p.offer_tools = false;  // (not one token: the tools left out, as before)
       if (model.inkling) {
@@ -120,7 +125,7 @@ namespace chatinput {
     if (kw["enable_thinking"].is_bool()) co.enable_thinking = kw["enable_thinking"].as_bool();
     const std::string effort = body["reasoning_effort"].str(kw["reasoning_effort"].str());
     if (effort == "none" || effort == "minimal" || effort == "off") co.enable_thinking = false;
-    else if (model.qwen4) co.reasoning_effort = effort;  // render_qwen4 maps the word, high by default
+    else if (model.qwen4 || model.glimmer) co.reasoning_effort = effort;  // (their renderers map the word)
     else if (effort == "low") co.reasoning_effort = "low";
     else if (effort == "medium") co.reasoning_effort = "medium";
     else if (!effort.empty()) co.reasoning_effort = "xhigh";
@@ -143,6 +148,15 @@ namespace chatinput {
         const Json level = re.is_number() || (re.is_string() && !re.as_string().empty()) ? re : Json();
         if (model.ds41) return deepseek::render(msgs, rendered_tools, co.enable_thinking, level);
         return inkling::render(msgs, rendered_tools, co.enable_thinking ? level : Json("none"));
+      }
+      if (model.glimmer) {
+        glimmer::Options go;
+        go.thinking = co.enable_thinking;
+        go.effort = co.reasoning_effort;
+        go.bos = model.bos;
+        if (kw["current_date"].is_string()) go.current_date = kw["current_date"].as_string();
+        if (kw["cutoff_date"].is_string()) go.cutoff_date = kw["cutoff_date"].as_string();
+        return glimmer::render(msgs, rendered_tools, body["response_format"], go);
       }
       if (model.gemma) return model.gemma->render(gemma_msgs, rendered_tools, true, co.enable_thinking);
       if (model.qwen4) return chat::render_qwen4(msgs, rendered_tools, co);

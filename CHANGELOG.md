@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Muse Glimmer's chat format in the server** (`src/chat_glimmer.h`). Its GGUF template is written out in C++ and
+  renders the same text as llama.cpp's Jinja engine does with the template (8 cases byte for byte: plain turns,
+  reasoning strength, escapes, tools, a tool round, a response schema). The model's addressed messages come back
+  split: its reasoning to `self` as `reasoning_content`, `commentary` and `user` as content, a tool call as
+  `tool_calls`, in streams too. `reasoning_effort` low / medium / high / xhigh sets the template's reasoning
+  strength; thinking off opens the answer directly. Tool calls are not forced or held to their schema yet. A long
+  system prompt is kept and resumed at its end, as for the other models.
+
 - **A split model with a failed GPU answers chat requests with 503 before anything streams.** With `--gpus`, once a
   GPU's shard failed (a hang, a lost device), `/health` said 503, but a new streamed chat request still got 200 and its
   stream started, then the shard's error came as an event ("200 213 B" in the access log, #242). Clients took that as
