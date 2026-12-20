@@ -76,6 +76,7 @@ $rules = @(
   @('^MOE_XEMU$', 'tests', 'no'),  # (the B-series' expert tiles, DPAS emulated: gemm/strategies/expert.h)
   @('^(VIS_LM|VIS_EMB|VIS_STATE|VIS_TEXT|VIS_CTX|AUDIO_)', 'tests', 'no'),  # (the test tools' own: vision_testz, the audio harness)
   @('^(DBG_|DEBUG_|DUMP_|INK_DUMP|DSP_DUMP|PROF|LAUNCH_STATS|GEMM_PLAN|XTRACE|XHIST|LOG_|BENCH_RUNS|KL_|KLIST|GC_)', 'logs, profiles and the KL tools', 'no'),
+  @('^KIT_', 'logs, profiles and the KL tools', 'no'),  # (runz --kernel-kit's own)
   @('^PP_MARKS$', 'logs, profiles and the KL tools', 'no'),
   @('^(ARG_CACHE)', 'command submission', 'no'),  # (the launches' argument cache, not a form)
   @('^(140T|GEMM_XW|X8_W|XMX_|NO_XMX|NO_SG8)', 'the wide-tile XMX GEMM and the GPU kind', 'yes'),

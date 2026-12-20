@@ -4,8 +4,10 @@
 
 - **`runz --kernel-kit` refuses on discrete cards for now.** It hung every B-series card it ran on (two B70s on Linux,
   a B70 on Windows, a B580 with a GPU page fault, #123), right after the load. One of its forms of the prompt's W8
-  product reads and writes past its buffers. Integrated GPUs, which ran it, still can. A fix follows; until it is
-  checked on a card, the kit says why and stops.
+  product reads and writes past its buffers: 2 column groups were offered where a product has an odd number of
+  16-column groups, which the kernel does not allow. The kit now offers only the forms the kernel allows and names
+  each one before it runs. Until that is checked on a card, it says why and stops on discrete GPUs
+  (`ARC_KIT_DISCRETE=1` runs it, for that check); integrated GPUs, which ran it, still can.
 
 ## 2026-12-20: released as 2026.12.20.01
 
