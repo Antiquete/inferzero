@@ -189,12 +189,15 @@
     } catch (const std::exception& e) {
       return rs.send(400, "application/json", err(std::string("media: ") + e.what()).dump());
     }
+    // (an image or audio in a system message moved the rows after it: its end is looked for in the tokens, as before)
+    for (const auto& s2 : spans)
+      if (s2.start < input.sys_tokens) input.sys_tokens = 0;
     if (P.empty()) return rs.send(400, "application/json", err("the prompt is empty (no tokens)").dump());
     if (!prompt_fits(P.size())) return overflow(rs, P.size());
     if (max_tokens <= 0 || (int)P.size() + max_tokens > eng_.ctx) max_tokens = eng_.ctx - (int)P.size();
 
     if (!lock.owns_lock()) acquire(lock);
-    const int my_slot = claim_slot(lock, P);
+    const int my_slot = claim_slot(lock, P, input.sys_tokens);
     struct SlotFree {  // (the lock is still held when this runs: declared after it)
       Server& s;
       int k;
@@ -215,7 +218,7 @@
     const auto t_prompt = clk::now();
     // end of the system prompt (the start of the second turn; Gemma's first turn follows <bos>): every conversation
     // of a client (Pi: its system prompt and tool list, ~4K tokens) shares it
-    const size_t sys_cut = system_end(P);
+    const size_t sys_cut = system_end(P, input.sys_tokens);
     // ("cache_prompt": false, llama.cpp's request option, e.g. for benchmarks: the whole prompt evaluated; no cached
     //  prefix, saved conversation or prefix file is used, and this slot's state and snapshots are dropped first.
     //  Before, it was ignored and a repeated prompt came back from the cache: a user's report, 2026-11-11)

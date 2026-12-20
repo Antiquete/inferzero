@@ -704,7 +704,10 @@ class Server {
   }
   // end of the system prompt (the start of the second turn; Gemma's first turn follows <bos>): every conversation of
   // a client (Pi: its system prompt and tool list, ~4K tokens) shares it
-  size_t system_end(const std::vector<int>& P) const {
+  // known: the end the renderer found (chatinput::Prompt::sys_tokens), which a system message quoting a template
+  // cannot move; 0: looked for in the tokens below
+  size_t system_end(const std::vector<int>& P, size_t known = 0) const {
+    if (known && known <= P.size()) return known;
     // (Inkling 2, DeepSeek-V4.1: the tool list, the system messages and the effort come before the first user message)
     if (ink_ || ds41_) {
       for (size_t i = 0; i < P.size(); ++i)
@@ -725,11 +728,11 @@ class Server {
   // A free slot for the request (waits while every slot is in use): the one whose conversation it continues (shares
   // more than the system prompt), else an empty one, else the one used longest ago (its conversation goes to the
   // session cache when the request does not continue it).
-  int claim_slot(std::unique_lock<std::mutex>& lk, const std::vector<int>& P) {
+  int claim_slot(std::unique_lock<std::mutex>& lk, const std::vector<int>& P, size_t sys_known = 0) {
     if (slots_.size() < 2) {
       // (one slot: another conversation when it shares no more than the system prompt, as below. Until 2026-12-12 it
       //  kept the last one's: a text that drafts badly left drafting off for the next answer's first 136 steps; #122)
-      if (common_prefix(P, cached_) <= system_end(P) + 8) slots_[0].dg.new_conversation();
+      if (common_prefix(P, cached_) <= system_end(P, sys_known) + 8) slots_[0].dg.new_conversation();
       return 0;
     }
     slot_cv_.wait(lk, [&] {
@@ -737,7 +740,7 @@ class Server {
         if (!x.busy) return true;
       return false;
     });
-    const size_t sys = system_end(P);
+    const size_t sys = system_end(P, sys_known);
     int cont = -1, empty = -1, lru = -1;
     size_t cl = 0;
     for (int k = 0; k < (int)slots_.size(); ++k) {

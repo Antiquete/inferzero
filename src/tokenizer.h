@@ -177,6 +177,11 @@ class Tokenizer {
     encode_plain(text.substr(start), out);
     return out;
   }
+  // The length of the special token written at text[i] (as encode() reads it), 0 when none starts there
+  size_t special_len_at(const std::string& text, size_t i) const {
+    size_t len = 0;
+    return special_head(text, i) && special_at(text, i, len) >= 0 ? len : 0;
+  }
   // text in which encode() finds no special token: a zero-width space (U+200B) after the first sign of each one in
   // it, so that it is read as plain text (a chat message's content: a user's text or a fetched web page cannot forge
   // a turn, a tool response or an image placeholder). Text without one comes back unchanged.

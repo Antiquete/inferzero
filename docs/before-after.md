@@ -81,6 +81,15 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, the system prompt's end from the renderer** (`tools/chat_input.h` render: Prompt::sys_chars /
+  sys_tokens, `tools/server.cpp` system_end, `src/tokenizer.h` special_len_at). `tests/needle.ps1 -Tokens 32768
+  -Facts 4` on the laptop, the text (the repository's docs, which quote `<|im_start|>`) as the system prompt, main
+  / the fix:
+  - Qwen3.5 4B Q4_K_XL, 32,592 tokens: each later question resumed at 30,725 / 32,559 tokens, 4.0 / 0.7 s; 4 / 4
+    found both.
+  - Qwen4 35B IQ4_XS, 32,604 tokens: 32,573 cached, 1.3 s a question (main at 128K: 120,850 of 121,801, ~7.9 s).
+  - The tokens: the same (`test_chat_input`: the golden prompts, and a system message quoting `<|im_start|>assistant`
+    and `<|im_start|>user` whose end is the user turn's start).
 - **2026-12-20, Muse Glimmer's memory tiers: the host snapshot, saved conversations and checkpoints with the window**
   (`zero/engine_rings.h` att_take / att_put, `zero/engine_sessions.h` state_segs' position-ordered units,
   `zero/engine_slots.h`, `zero/engine_prompt.h`, `tools/server.cpp` prepare_prefix). Glimmer IQ4_XS on the laptop:

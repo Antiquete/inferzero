@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A system prompt that quotes a chat template resumes at its end.** The server keeps a long system prompt (a
+  codebase, a document) and processes only the new turn of a later request. A system message's text keeps its
+  special tokens (it is the client's own), so one quoting a template, `<|im_start|>assistant` in a document about
+  chat formats, put turn tokens inside it, and the end found by looking for them came early: every later request
+  processed again the system prompt's text after the quote. The end now comes from the renderer: the system
+  messages rendered alone part from the whole prompt there. The prompt's tokens are the same. A 32,592-token
+  document (the repository's docs) on Qwen3.5 4B: a later question resumed at 32,559 tokens instead of 30,725, 0.7 s
+  instead of 4.0 s on the laptop; Qwen4 35B: 32,573 of 32,604, 1.3 s.
+
 - **Muse Glimmer keeps a conversation's start in RAM, saves conversations and takes prompt checkpoints.** The host
   snapshot now carries the sliding-window layers' last 2,048 positions with it (written in position order, so it does
   not depend on the ring's size), and so do saved conversations and the checkpoints inside a long prompt, ~42 MB each.

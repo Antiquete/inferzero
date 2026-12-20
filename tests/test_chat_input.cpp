@@ -31,6 +31,22 @@ static void check_prompts(const Tokenizer& tokenizer, const std::string& family,
   }
 }
 
+// A system message that quotes a template (a document about chat formats) keeps its special tokens, so turn tokens
+// stand inside it; the system prompt's end is still where the user's turn opens, and the tokens are the same
+static void check_system_end(const Tokenizer& tokenizer, const std::string& family, chatinput::ModelTemplate model,
+                             const std::string& opener) {
+  const Json body = Json::parse(R"({"messages":[{"role":"system","content":"A document.\nThe prompt ends with )"
+                                R"(<|im_start|>assistant\n and a turn with <|im_end|>\n<|im_start|>user\nHi.\n)"
+                                R"(More text after the quote."},{"role":"user","content":"What does it say?"}]})");
+  const auto prompt = chatinput::render(body, tokenizer, model);
+  const std::vector<int> ids = prompt.tokens(tokenizer);
+  check(ids == tokenizer.encode(prompt.text, true), family + ": the system end changed the tokens");
+  const size_t at = prompt.text.rfind(opener);
+  check(at != std::string::npos && prompt.sys_chars == at, family + ": the system end is not the user turn's start");
+  check(prompt.sys_tokens == tokenizer.encode(prompt.text.substr(0, at), true).size(),
+        family + ": the system end in tokens");
+}
+
 int main(int argc, char** argv) try {
   if (argc != 2) throw std::runtime_error("usage: test_chat_input model.gguf (from the repository root)");
   const GgufFile model(argv[1]);
@@ -38,6 +54,8 @@ int main(int argc, char** argv) try {
   check_prompts(tokenizer, "q35", {});
   check_prompts(tokenizer, "q38", {.qwen38 = true});
   check_prompts(tokenizer, "q4", {.qwen4 = true, .can_preserve = true, .default_preserve = true});
+  check_system_end(tokenizer, "q35", {}, "<|im_start|>user\nWhat does it say?");
+  check_system_end(tokenizer, "q4", {.qwen4 = true}, "<|im_start|>user\nWhat does it say?");
   const Json ds = Json::parse(R"({"reasoning_effort":42,"messages":[{"role":"user","content":"Hi"}]})");
   check(chatinput::render(ds, tokenizer, {.ds41 = true}).text ==
             deepseek::render(ds["messages"], Json(), true, Json(42)), "DeepSeek prompt or reasoning effort");

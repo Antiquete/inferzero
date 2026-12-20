@@ -65,7 +65,22 @@ namespace chatinput {
     bool offer_tools = false, constrain_tools = false, render_tools = false;
     int no_call_tok = -1, no_call_tok2 = -1;
     std::string text;
-    std::vector<int> tokens(const Tokenizer& tokenizer) const { return tokenizer.encode(text, true); }
+    // where the system messages' turns end in text (0: not known), and in tokens once tokens() ran: the server's
+    // system prompt end. A system message's text is the client's own and keeps its special tokens, so one quoting a
+    // template ("<|im_start|>assistant" in a document) put turn tokens inside it, and the end found by looking for
+    // them came early: a 32K-token document resumed 1,850 tokens before its end, 2026-12-20
+    size_t sys_chars = 0;
+    mutable size_t sys_tokens = 0;
+    // The same tokens as encode(text) in one piece: a special token starts at sys_chars, so the halves split there
+    std::vector<int> tokens(const Tokenizer& tokenizer) const {
+      if (!sys_chars || sys_chars >= text.size() || !tokenizer.special_len_at(text, sys_chars))
+        return tokenizer.encode(text, true);
+      std::vector<int> ids = tokenizer.encode(text.substr(0, sys_chars), true);
+      sys_tokens = ids.size();
+      const std::vector<int> rest = tokenizer.encode(text.substr(sys_chars), true);
+      ids.insert(ids.end(), rest.begin(), rest.end());
+      return ids;
+    }
   };
 
   struct ModelTemplate {
@@ -122,15 +137,52 @@ namespace chatinput {
     if (raw_prompt) co.enable_thinking = false;
     const Json no_tools;
     const Json& rendered_tools = p.render_tools ? tools : no_tools;
-    if (raw_prompt) p.text = body["__raw_prompt"].str();
-    else if (model.inkling || model.ds41) {
-      const Json& re = body["reasoning_effort"].is_null() ? kw["reasoning_effort"] : body["reasoning_effort"];
-      const Json level = re.is_number() || (re.is_string() && !re.as_string().empty()) ? re : Json();
-      if (model.ds41) p.text = deepseek::render(messages, rendered_tools, co.enable_thinking, level);
-      else p.text = inkling::render(messages, rendered_tools, co.enable_thinking ? level : Json("none"));
-    } else if (model.gemma) p.text = model.gemma->render(rmsgs, rendered_tools, true, co.enable_thinking);
-    else if (model.qwen4) p.text = chat::render_qwen4(messages, rendered_tools, co);
-    else p.text = chat::render(messages, rendered_tools, co, model.qwen38);
+    auto render_msgs = [&](const Json& msgs, const Json& gemma_msgs) -> std::string {
+      if (model.inkling || model.ds41) {
+        const Json& re = body["reasoning_effort"].is_null() ? kw["reasoning_effort"] : body["reasoning_effort"];
+        const Json level = re.is_number() || (re.is_string() && !re.as_string().empty()) ? re : Json();
+        if (model.ds41) return deepseek::render(msgs, rendered_tools, co.enable_thinking, level);
+        return inkling::render(msgs, rendered_tools, co.enable_thinking ? level : Json("none"));
+      }
+      if (model.gemma) return model.gemma->render(gemma_msgs, rendered_tools, true, co.enable_thinking);
+      if (model.qwen4) return chat::render_qwen4(msgs, rendered_tools, co);
+      return chat::render(msgs, rendered_tools, co, model.qwen38);
+    };
+    if (raw_prompt) {
+      p.text = body["__raw_prompt"].str();
+      return p;
+    }
+    p.text = render_msgs(messages, rmsgs);
+    // the system messages' end (Prompt::sys_chars): the leading system messages rendered alone part from the whole
+    // prompt at the next turn's opening special token (ChatML's <|im_start|> before "user" / "assistant", Gemma's
+    // <|turn>, Inkling's message tokens); the end is where that token starts
+    size_t ns = 0;
+    auto is_system = [&](size_t i) {
+      const std::string r = messages[i]["role"].str();
+      return r == "system" || r == "developer";
+    };
+    while (ns < messages.size() && is_system(ns)) ++ns;
+    if (ns && ns < messages.size()) {
+      Json head = Json::array();
+      for (size_t i = 0; i < ns; ++i) head.push(messages[i]);
+      std::string alone;
+      try {
+        alone = render_msgs(head, model.gemma ? gemma_history(head) : head);
+      } catch (const std::exception&) {
+        alone.clear();  // (a template that wants a user message: the end is found in the tokens, as before)
+      }
+      size_t lcp = 0;
+      const size_t lim = std::min(alone.size(), p.text.size());
+      while (lcp < lim && alone[lcp] == p.text[lcp]) ++lcp;
+      // the special token that starts at lcp, or the one lcp ends or falls in (they part after its first signs)
+      for (size_t i = lcp + 1; i-- > 0 && lcp - i < 64;) {
+        const size_t len = tokenizer.special_len_at(p.text, i);
+        if (len && (i == lcp || i + len >= lcp)) {
+          p.sys_chars = i;
+          break;
+        }
+      }
+    }
     return p;
   }
 }  // namespace chatinput
