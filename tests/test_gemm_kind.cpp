@@ -147,6 +147,11 @@ int main() {
   def("hc_down at 128 registers on the 140T alone (2026-12-19)",
       d(K::XeLPGPlus, 1024).hc_down_grf128 && !d(K::XeLPG, 896).hc_down_grf128 && !d(K::XeHPG, 4096).hc_down_grf128 &&
           !d(K::Xe2HPG, 2048).hc_down_grf128 && !d(K::Xe3LPG, 0).hc_down_grf128 && !d(K::XeLP, 0).hc_down_grf128);
+  def("32-token tiles for f32 activations on the 140T alone (2026-12-20)",
+      d(K::XeLPGPlus, 1024).tile_tm_act32 == 32 && d(K::XeLPGPlus, 1024).tile_tm == 16 &&
+          d(K::XeLPG, 896).tile_tm_act32 == 0 && d(K::XeHPG, 4096).tile_tm_act32 == 0 &&
+          d(K::Xe2HPG, 2048).tile_tm_act32 == 0 && d(K::Xe2LPG, 0).tile_tm_act32 == 0 &&
+          d(K::Xe3LPG, 0).tile_tm_act32 == 0 && d(K::XeLP, 0).tile_tm_act32 == 0);
   def("hc_up1 quantizes its rows on Xe-LPG and the B-series (2026-12-19)",
       d(K::XeLPG, 896).hc_up1_quant && d(K::Xe2HPG, 2048).hc_up1_quant && !d(K::XeLPGPlus, 1024).hc_up1_quant &&
           !d(K::XeHPG, 4096).hc_up1_quant && !d(K::Xe3LPG, 0).hc_up1_quant && !d(K::XeLP, 0).hc_up1_quant);

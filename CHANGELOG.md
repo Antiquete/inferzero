@@ -17,6 +17,12 @@
   (chunk 1,024 against 4,096: Glimmer, the 27B). The 16 GB cards' Glimmer and 27B, the B580's Glimmer and 27B, and
   the iGPUs plan as before. The prompt's speed at 4,096 against 1,024 on these cards is still to be measured.
 
+- **The Arc 140T's prompt products take 32-token tiles where their activations are f32.** pengsolaris's kernel kit
+  (#127, Qwen4 UD-Q4_K_XL, 4,096-token chunks) timed the 32-token form of the DP4a tile 7-12 % faster than the 16-token
+  default on the big products (`gemm_qkv`, `gemm_q`, `gemm_z`, `gemm_ssm_out`, `gemm_o`), with the same results:
+  ~180 ms of a 12.9 s pass, about 1.4 % of the prompt. The small products came out about even. Other GPUs and the
+  140T's own XMX preset (Qwen dense models) are unchanged; `ARC_GEMM_TM` still decides when set.
+
 ## 2026-12-20: released as 2026.12.20.01
 
 - **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual

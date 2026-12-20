@@ -97,6 +97,21 @@ That property is what every speed change is held to:
     Glimmer 457D0F1F2AA47E35 both, the 27B 4AA622A1396C29DA both; the laptop's default path against main bit for bit
     (Glimmer, Qwen3.5 4B). Speed at 4,096 against 1,024 on the cards: not measured yet (asked of the owners).
 
+- **2026-12-20, the 140T's W8 tile at 32 tokens for f32 activations** (`zero/gemm/kind_defaults.h` tile_tm_act32,
+  `zero/gemm/strategies/tile.h` plan_tile; mm_tile builds the default form with the plan's tokens). pengsolaris's
+  `runz --kernel-kit` on a 140T (#127, Linux, release 2026.12.19.05, Qwen4 35B-A3B UD-Q4_K_XL, chunk 4,096), each
+  product's default (DP4a, 16 tokens) against "DP4a tm 32 cg 1", ms a launch, same bits:
+  - gemm_qkv 13.18 / 12.18 (-7.6 %), gemm_q 13.17 / 12.25 (-7.0 %), gemm_z 6.47 / 5.82 (-9.9 %), gemm_ssm_out 6.34 /
+    5.71 (-10.0 %), gemm_o 6.47 / 5.72 (-11.7 %), gemm_v 1.10 / 1.00 (-8.9 %), qsa_ix 1.08 / 1.04 (-3.5 %);
+  - gemm_up_sh 1.05 / 0.92 (-12.4 %), gemm_down_sh 1.03 / 1.01 (-2.0 %), gemm_gate_sh 0.89 / 0.98 (+10.1 %), gemm_k
+    0.92 / 0.98 (+7.2 %): mixed at equal shapes, about even together;
+  - ~180 ms of a 12,917 ms pass, ~1.4 % of the prompt (estimated from the kit; the owner's A B to come).
+  - hc_up (not f32 activations, +9 % at 32) and hc_down (its 128-register form) keep 16.
+  - Logits (the laptop, which cannot run as a 140T): Qwen4 UD-IQ4_XS, a 9,000-token prompt, chunk 4,096, `--n 8`:
+    the DP4a tile at 32 tokens (`ARC_GEMM_TM=32`) against 16 bit for bit, precise 917CB875D8D087B1 and fast
+    0DE46646A5013DAB both; the branch against main bit for bit
+    (Xe-LPG keeps 16).
+
 - **2026-12-20, `--plan-for` plans the RAM the cards may map** (`zero/clrt.h` video_budget / video_budget_this
   under PlanAs::map, `tools/server_plan.h` `--plan-ram`). Qwen4 35B UD-IQ4_XS, `--ctx 1048576`, planned on the
   laptop, before / after:
