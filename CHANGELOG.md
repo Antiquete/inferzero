@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`runz --kernel-kit` refuses on discrete cards for now.** It hung every B-series card it ran on (two B70s on Linux,
+  a B70 on Windows, a B580 with a GPU page fault, #123), right after the load. One of its forms of the prompt's W8
+  product reads and writes past its buffers. Integrated GPUs, which ran it, still can. A fix follows; until it is
+  checked on a card, the kit says why and stops.
+
 ## 2026-12-20: released as 2026.12.20.01
 
 - **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual

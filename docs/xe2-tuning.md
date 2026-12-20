@@ -480,6 +480,9 @@ hour the first time. Phase X in the model adds ~1-2 hours with 32K and the max c
 
 ## 0b. Each kernel's forms at its real launch: `runz --kernel-kit` (2026-12-19)
 
+**Since 2026-12-20, integrated GPUs only:** on discrete cards it hung the GPU (B-series, #123) and refuses there until
+the fix is checked on a card.
+
 ```powershell
 bin\runz.exe MODEL.gguf --text-file docs\architecture.md --kernel-kit
 ```
