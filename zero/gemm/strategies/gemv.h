@@ -720,8 +720,9 @@ void mm_gemv_mt(const char* name, const GpuWeight& w, const gemm::GemvMtParams& 
   int N = w.N, K = w.K, M = Mp, T = cur_T_;
   rd_bytes += raw_bytes(w);
   set_args(k, 0, w.raw, N, K, tabs_, aq_, asc_, absum_, M, T, C, ldc, c_off, a);
-  if (!sp) gemv_group_note(w.raw, C, ldc, c_off, N, T);  // (a stacked MT_SPLIT launch writes other buffers too: no note, so
-                                                         //  the check takes its outputs as whole-buffer writes)
+  // (a stacked MT_SPLIT launch writes other buffers too: no note, so the check takes its outputs as whole-buffer
+  //  writes)
+  if (!sp) gemv_group_note(w.raw, C, ldc, c_off, N, T);
   if (sp) {  // (decode.cl MT_SPLIT_ARG: the stacked rows' other two destinations and their row bounds)
     mt_split_.used = true;
     set_args(k, 13, mt_split_.C1, mt_split_.ldc1, mt_split_.C2, mt_split_.ldc2, mt_split_.n1, mt_split_.s1,

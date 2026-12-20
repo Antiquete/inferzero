@@ -820,7 +820,8 @@
       const int qn = hp.attn_gate_sep ? nh * hd : nh * hd * 2;
       // (no group with a separate gate (Muse Glimmer): #135's groups cover the Qwen / Qwen4 / Flash Next layers only)
       std::optional<zrt::LaunchGroup> lg;
-      if (!hp.attn_gate_sep && (dense_group_ok(T, {&L.wq, &L.wk, &L.wv}) || (T > 8 && group_h8_test()))) dense_group(lg);
+      if (!hp.attn_gate_sep && (dense_group_ok(T, {&L.wq, &L.wk, &L.wv}) || (T > 8 && group_h8_test())))
+        dense_group(lg);
       linear("gemm_q", L.wq, Mp, big_, ldq, 0, false, a_in);
       linear("gemm_k", L.wk, Mp, big_, ldq, qn, false, a_in);
       linear("gemm_v", L.wv, Mp, big_, ldq, qn + nkv * hd, false, a_in);
