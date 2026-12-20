@@ -189,12 +189,15 @@
     } catch (const std::exception& e) {
       return rs.send(400, "application/json", err(std::string("media: ") + e.what()).dump());
     }
+    // (an image or audio in a system message moved the rows after it: its end is looked for in the tokens, as before)
+    for (const auto& s2 : spans)
+      if (s2.start < input.sys_tokens) input.sys_tokens = 0;
     if (P.empty()) return rs.send(400, "application/json", err("the prompt is empty (no tokens)").dump());
     if (!prompt_fits(P.size())) return overflow(rs, P.size());
     if (max_tokens <= 0 || (int)P.size() + max_tokens > eng_.ctx) max_tokens = eng_.ctx - (int)P.size();
 
     if (!lock.owns_lock()) acquire(lock);
-    const int my_slot = claim_slot(lock, P);
+    const int my_slot = claim_slot(lock, P, input.sys_tokens);
     struct SlotFree {  // (the lock is still held when this runs: declared after it)
       Server& s;
       int k;
@@ -215,7 +218,7 @@
     const auto t_prompt = clk::now();
     // end of the system prompt (the start of the second turn; Gemma's first turn follows <bos>): every conversation
     // of a client (Pi: its system prompt and tool list, ~4K tokens) shares it
-    const size_t sys_cut = system_end(P);
+    const size_t sys_cut = system_end(P, input.sys_tokens);
     // ("cache_prompt": false, llama.cpp's request option, e.g. for benchmarks: the whole prompt evaluated; no cached
     //  prefix, saved conversation or prefix file is used, and this slot's state and snapshots are dropped first.
     //  Before, it was ignored and a repeated prompt came back from the cache: a user's report, 2026-11-11)
@@ -478,7 +481,9 @@
     bool ok = true;  // the prompt was processed up to where the stage aimed
     if (sys_cut > done && sys_cut < gen_cut) {
       ok = feed(sys_cut);
-      if (ok && !rings_) eng_.snapshot_host();  // (ring models resume anywhere in their cache: rewind())
+      // (Gemma 4's rings resume anywhere in their cache, rewind(); the shared attention's, Muse Glimmer, also from a
+      //  host snapshot carrying their window, once the rings have moved past the system prompt's)
+      if (ok && (!rings_ || eng_.att_rings())) eng_.snapshot_host();
       if (ok) save_prefix(P, sys_cut, folder);
     }
     // prompt checkpoints (#147): a DeltaNet hybrid resumes only where its recurrent states were kept, so a request
@@ -492,8 +497,9 @@
     // with media (the token path only) or layer-major just in time (each piece would read every matrix again);
     // w8_jit_chunked (ARC_W8_RESIDENT=0) takes them: its pieces are the chunks below, the same forwards as without
     // the checkpoints, so the snapshots cost nothing extra there
-    if (ok && !client_gone() && !rings_ && spans.empty() && (eng_.w8_resident || eng_.w8_jit_chunked) &&
-        eng_.ckpt_cap() > 0) {
+    // (ring models: the shared attention's, Muse Glimmer, whose checkpoints carry the window; Gemma 4's none)
+    if (ok && !client_gone() && (!rings_ || eng_.att_rings()) && spans.empty() &&
+        (eng_.w8_resident || eng_.w8_jit_chunked) && eng_.ckpt_cap() > 0) {
       const size_t mc = (size_t)std::max(1, eng_.max_chunk);
       grid.lim = P.size();
       if (turn_cut > done && turn_cut < gen_cut) grid.lim = turn_cut;

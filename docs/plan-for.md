@@ -45,6 +45,7 @@ its own size gives what a real load of Qwen4 35B-A3B gives: 131,072 tokens, chun
 | `--plan-for 8,12,16` | the sizes, GiB: a card's memory; for an integrated GPU the system RAM |
 | `--kind K` | the GPU kind: `b70`, `b60`, `b580`, `a770`, `140t`, `140v`, `b390`, `xe-lpg` (default: this computer's GPU) |
 | `--ram GB` | a discrete card's system RAM (default: this computer's) |
+| `--plan-ram GB` | the RAM Windows lets the cards map (Task Manager, GPU, "Shared GPU memory"; default: half the RAM). A MoE model's experts kept in RAM and the pinned staging count against it |
 | `--trace FILE` | an expert trace (`ARC_XTRACE=file` on a run) replayed through each size's cache |
 | `--gpus N` | a tensor split over N cards of that size: GPU 0's share, as `--ctx auto`'s probe (`--split layer` is not planned) |
 | others | as for a start: `--mtp`, `--slots`, `--fast`, `--ctx N` (that context, not auto), `--mmproj -`, ... |
@@ -53,6 +54,9 @@ Assumptions, said in the lines:
 
 - The RAM free at load is the total less 4 GiB (or a quarter of a smaller RAM).
 - Windows' budget for a card is its whole memory: what other programs hold there is not counted.
+- The RAM Windows lets the cards map is half the RAM (its usual "Shared GPU memory"), or `--plan-ram`; a split's
+  expert tier in RAM is sized from it as on a real start. Before 2026-12-20 it was read from the computer the plan ran
+  on: a B60 split planned on a laptop got none.
 - An integrated GPU's memory from its driver is a share of the RAM: this computer's share when it is an iGPU, else
   the laptop's (20.4 of 31.7 GiB, 64 %).
 

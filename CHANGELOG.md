@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual
+  "Shared GPU memory"; the line says which). It was read from the computer the plan ran on: two B60s planned on a
+  laptop got 0.0 GiB, so no expert tier in RAM. A MoE model's experts kept in RAM count against it, as on a real
+  start: Qwen4 35B at 1M tokens on one B70 32 GB with 32 GB of RAM plans 11.53 GiB of experts in RAM (14.22 before,
+  past what Windows would let the card map); two B60s with 64 GB of RAM 1.66 GiB a GPU.
+
+- **A system prompt that quotes a chat template resumes at its end.** The server keeps a long system prompt (a
+  codebase, a document) and processes only the new turn of a later request. A system message's text keeps its
+  special tokens (it is the client's own), so one quoting a template, `<|im_start|>assistant` in a document about
+  chat formats, put turn tokens inside it, and the end found by looking for them came early: every later request
+  processed again the system prompt's text after the quote. The end now comes from the renderer: the system
+  messages rendered alone part from the whole prompt there. The prompt's tokens are the same. A 32,592-token
+  document (the repository's docs) on Qwen3.5 4B: a later question resumed at 32,559 tokens instead of 30,725, 0.7 s
+  instead of 4.0 s on the laptop; Qwen4 35B: 32,573 of 32,604, 1.3 s.
+
+- **Muse Glimmer keeps a conversation's start in RAM, saves conversations and takes prompt checkpoints.** The host
+  snapshot now carries the sliding-window layers' last 2,048 positions with it (written in position order, so it does
+  not depend on the ring's size), and so do saved conversations and the checkpoints inside a long prompt, ~42 MB each.
+  Restoring one gives the same logits bit for bit as the uninterrupted prompt (`runz --snap-test`, `--ckpt-check`).
+  The server takes and uses them for Glimmer as for Qwen; the resume at the system prompt's end waits for Glimmer's own
+  chat template in the server, still to do. Other models: unchanged, bit for bit.
+
+- **Heads with a logit softcap stay on the GPU** (Muse Glimmer, Gemma 4 E2B / E4B). With `ARC_HOST_CPU` or host
+  weights, their output head went to the CPU's GEMV, which has no softcap: Gemma 4 E4B's next-token KL with 1.5 GiB
+  of host weights was 1.907, Glimmer's 1.117. Now 0.00395 and 0.00194; the rest of the CPU's share is unchanged.
+  `ARC_XCPU` is untouched.
+
 - **A real long-prompt test, up to 1M tokens** (`tests\needle.ps1`). Until now the 1M-token contexts were only
   planned: no prompt that long had run. The test builds a prompt of real text from the sources, hides coded facts at
   spread depths (the first and last 1 % included), asks the server for each through the chat API and reports found /

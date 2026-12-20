@@ -29,11 +29,12 @@ static const Kind kKinds[] = {
     {"xe-lpg", 0x7D55, true, true, false, false, "Arc (Meteor Lake, Xe-LPG)"},
 };
 
-// the options of a plan (serverz's command line: --plan-for, --kind, --ram, --trace)
+// the options of a plan (serverz's command line: --plan-for, --kind, --ram, --plan-ram, --trace)
 struct Opts {
   std::vector<double> sizes;  // (GiB: a discrete card's memory; an iGPU's: the system RAM)
   std::string kind, trace;
   double ram_gb = 0;  // (a discrete card's system RAM; 0: this machine's)
+  double map_gb = 0;  // (--plan-ram: the RAM Windows lets the cards map, GiB; 0: half the planned RAM)
   bool ctx_given = false;  // (--ctx N given: that context planned, not --ctx auto)
 };
 
@@ -212,6 +213,8 @@ static int run(const std::string& model, const std::string& alias, ServeOpts so,
   }
   if (k.integrated && o.ram_gb > 0)
     throw std::runtime_error("--ram: an integrated GPU's sizes are the RAM already (--plan-for 16,32,...)");
+  if (k.integrated && o.map_gb > 0)
+    throw std::runtime_error("--plan-ram: for a discrete card (an iGPU's memory is local)");
   // (an iGPU: the memory its driver gives is a share of the RAM: this machine's share where it is an iGPU, else the
   //  laptop's 125H on Windows, 20.4 of 31.6 GiB)
   const double igpu_ratio = zrt::integrated() && real_ram ? (double)real_mem / (double)real_ram : 0.646;
@@ -229,6 +232,17 @@ static int run(const std::string& model, const std::string& alias, ServeOpts so,
            k.integrated ? " of RAM (the iGPU's memory)" : "", ram / G, os);
     if (k.integrated)
       printf("  the iGPU's memory from its driver taken as %.2f GiB (%.0f %% of the RAM)\n", mem / G, igpu_ratio * 100);
+    // (the RAM a card may map, Windows' non-local budget: the MoE experts' RAM tier and the pinned staging count
+    //  against it. Read from this machine's adapters before 2026-12-20, so a B60 split planned on the laptop got
+    //  0.0 GiB and no RAM tier. Planned: the given size, else half the RAM, as Windows' "shared GPU memory" usually
+    //  is (one measured machine had more: 818 of 1,024 GiB, #100); Linux has no such budget)
+    const uint64_t map = k.integrated ? 0 : o.map_gb > 0 ? (uint64_t)(o.map_gb * G) : ram / 2;
+#ifdef _WIN32
+    if (map)
+      printf("  RAM the GPUs may map: %.2f GiB (%s; Task Manager's \"Shared GPU memory\" is yours)\n", map / G,
+             o.map_gb > 0 ? "--plan-ram" : "half the RAM, Windows' usual share; --plan-ram N for another");
+#endif
+    zrt::plan_as.map = map;
     zrt::plan_as.on = true, zrt::plan_as.pci_id = k.id, zrt::plan_as.integrated = k.integrated;
     zrt::plan_as.sg8 = k.sg8, zrt::plan_as.xmx = k.xmx, zrt::plan_as.block2d = k.block2d;
     zrt::plan_as.mem = mem, zrt::plan_as.name = k.name;

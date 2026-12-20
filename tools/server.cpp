@@ -704,7 +704,10 @@ class Server {
   }
   // end of the system prompt (the start of the second turn; Gemma's first turn follows <bos>): every conversation of
   // a client (Pi: its system prompt and tool list, ~4K tokens) shares it
-  size_t system_end(const std::vector<int>& P) const {
+  // known: the end the renderer found (chatinput::Prompt::sys_tokens), which a system message quoting a template
+  // cannot move; 0: looked for in the tokens below
+  size_t system_end(const std::vector<int>& P, size_t known = 0) const {
+    if (known && known <= P.size()) return known;
     // (Inkling 2, DeepSeek-V4.1: the tool list, the system messages and the effort come before the first user message)
     if (ink_ || ds41_) {
       for (size_t i = 0; i < P.size(); ++i)
@@ -725,11 +728,11 @@ class Server {
   // A free slot for the request (waits while every slot is in use): the one whose conversation it continues (shares
   // more than the system prompt), else an empty one, else the one used longest ago (its conversation goes to the
   // session cache when the request does not continue it).
-  int claim_slot(std::unique_lock<std::mutex>& lk, const std::vector<int>& P) {
+  int claim_slot(std::unique_lock<std::mutex>& lk, const std::vector<int>& P, size_t sys_known = 0) {
     if (slots_.size() < 2) {
       // (one slot: another conversation when it shares no more than the system prompt, as below. Until 2026-12-12 it
       //  kept the last one's: a text that drafts badly left drafting off for the next answer's first 136 steps; #122)
-      if (common_prefix(P, cached_) <= system_end(P) + 8) slots_[0].dg.new_conversation();
+      if (common_prefix(P, cached_) <= system_end(P, sys_known) + 8) slots_[0].dg.new_conversation();
       return 0;
     }
     slot_cv_.wait(lk, [&] {
@@ -737,7 +740,7 @@ class Server {
         if (!x.busy) return true;
       return false;
     });
-    const size_t sys = system_end(P);
+    const size_t sys = system_end(P, sys_known);
     int cont = -1, empty = -1, lru = -1;
     size_t cl = 0;
     for (int k = 0; k < (int)slots_.size(); ++k) {
@@ -1002,7 +1005,21 @@ class Server {
         const int p = eng_.snapshot_pos(s);
         if (eng_.snapshot_usable(s) && (size_t)p <= L && p > bp) { best = s; bp = p; }
       }
-      if (best >= 0 && eng_.restore(best)) {
+      // (the shared attention's rings, Muse Glimmer: the host snapshot at the system prompt's end and the prompt
+      //  checkpoints carry their window too, as best kSnaps / kSnaps + 1 below; Gemma 4 takes neither)
+      int nc = 0;
+      if (eng_.att_rings()) {
+        const int hpos = eng_.host_snapshot_pos();
+        if (hpos > (int)L) eng_.drop_host_snapshot();  // the request diverges inside the system prompt
+        else if (hpos >= 0 && hpos > bp) { best = kSnaps; bp = hpos; }
+        eng_.ckpt_drop_after((int)L);
+        nc = eng_.ckpt_count();
+        if (nc > 0 && eng_.ckpt_pos(nc - 1) > bp) { best = kSnaps + 1; bp = eng_.ckpt_pos(nc - 1); }
+      }
+      if (best >= 0 && (best > kSnaps    ? eng_.ckpt_restore(nc - 1)
+                        : best == kSnaps ? eng_.restore_host()
+                                         : eng_.restore(best))) {
+        eng_.ckpt_drop_after(bp);
         for (int s = 0; s < kSnaps; ++s) if (eng_.snapshot_pos(s) > bp) eng_.drop_snapshot(s);
         cached_.resize(bp);
         return bp;
@@ -1082,14 +1099,17 @@ class Server {
   // how much of P a state could keep: the largest resume point within the common prefix
   int usable(const std::vector<int>& P, const std::vector<int>& tokens, const std::vector<int>& resume, int floor) const {
     const int L = (int)std::min(common_prefix(P, tokens), P.size() - 1);
-    if (rings_) return L >= floor ? L : 0;
+    // (the shared attention's rings, Muse Glimmer: below the floor, the host snapshot, resume[0], carries its window)
+    if (rings_)
+      return L >= floor ? L : eng_.att_rings() && !resume.empty() && resume[0] >= 0 && resume[0] <= L ? resume[0] : 0;
     int u = 0;
     for (int r : resume)
       if (r <= L) u = std::max(u, r);
     return u;
   }
   std::vector<int> current_resume() const {
-    std::vector<int> r = {eng_.host_snapshot_pos()};
+    // (the shared attention's rings: a host snapshot is saved only with its window's copy, Engine::hsnap_saved)
+    std::vector<int> r = {eng_.hsnap_saved(true) ? eng_.host_snapshot_pos() : -1};
     for (int s = 0; s < kSnaps; ++s) r.push_back(eng_.snapshot_pos(s));
     if ((int)cached_.size() == eng_.pos) r.push_back(eng_.pos);
     return r;
@@ -1211,7 +1231,8 @@ static int server_main(int argc, char** argv) {
       {"--whisper-device", "gpu or npu"}, {"--whisper-max-minutes", "minutes, 1..600"}, {"--no-terminal", ""}, {"--no-webui", ""}, {"--trust-local-proxy", ""},
       {"--no-prefix-cache", ""}, {"--prefix-cache-gb", "GiB"}, {"--list-models", ""}, {"--help", ""}, {"--help-all", ""},
       {"--plan-for", "GiB sizes, e.g. 8,12,16,24"}, {"--kind", "b70, b60, b580, a770, 140t, 140v, b390 or xe-lpg"},
-      {"--ram", "GiB of system RAM"}, {"--trace", "an expert trace (ARC_XTRACE)"},
+      {"--ram", "GiB of system RAM"}, {"--plan-ram", "GiB of RAM the GPUs may map"},
+      {"--trace", "an expert trace (ARC_XTRACE)"},
       {"--log-verbosity", "0 errors, 1 warnings, 2 info, 3 debug (or error / warn / info / debug)"},
       {"--log-timestamps", "on or off"}, {"--log-colors", "auto, on or off"}, {"--log-file", "a file"}, {"--log-dir", "a folder"}, {"--log-disable", ""}};
   auto takes = [&](std::string o) {  // (what option o takes, as " (...)")
@@ -1236,6 +1257,7 @@ static int server_main(int argc, char** argv) {
     else if (a == "--plan-for") plan_o.sizes = plan::parse_sizes(next());
     else if (a == "--kind") plan_o.kind = next();
     else if (a == "--ram") plan_o.ram_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
+    else if (a == "--plan-ram") plan_o.map_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
     else if (a == "--trace") so.plan_trace = next();
     else if (a == "--log-verbosity" || a == "-lv") {  // (the log: src/log.h)
       const std::string v = next();
@@ -1715,8 +1737,8 @@ static int server_main(int argc, char** argv) {
     if (alias.empty()) alias = std::filesystem::path(model).stem().string();
     return plan::run(model, alias, so, plan_o);
   }
-  if (!plan_o.kind.empty() || plan_o.ram_gb > 0 || !so.plan_trace.empty())
-    throw std::runtime_error("--kind, --ram and --trace are options of --plan-for");
+  if (!plan_o.kind.empty() || plan_o.ram_gb > 0 || plan_o.map_gb > 0 || !so.plan_trace.empty())
+    throw std::runtime_error("--kind, --ram, --plan-ram and --trace are options of --plan-for");
   if (so.webui.empty()) so.webui = finddir::find_dir(exe_dir, cwd, "webui");
   slog::open_default(log_dir_opt);  // (the log file by default: logs/server.log, src/server_log.h)
   srvstart::print(exe_dir, false);  // (the log's first lines: build, system, switches; tools/server_startup.h)
