@@ -1053,6 +1053,28 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
       if (need(c) <= budget) ctx = c;
     if (trained % 4096 && need(trained) <= budget) ctx = trained;
     if (asked > ctx && need(asked) <= budget) ctx = asked;  // (a --ctx given: past the trained context too)
+    // (a dense model at 4096-token chunks on one GPU: past the probe's context its own plan may be tight (the room it
+    //  keeps grows with the context) and put weights in RAM for them, then take 1024, Engine::tight_chunk_default.
+    //  The context gives way instead, to the largest that keeps 4096 and every weight the probe kept on the card,
+    //  found by halving between the two. A --ctx or --chunk given is kept as it is. Each step a dry load, ~0.1 s; one
+    //  where the context chosen keeps them, about 8 at 1M where it does not)
+    if (!probe.hp.moe && e2.tp_size <= 1 && e2.pp_size <= 1 && probe.max_chunk >= 4096 && eo.chunk <= 0 &&
+        ctx > e2.ctx && ctx != asked) {
+      auto keeps = [&](int c) {
+        EngineOptions e3 = e2;
+        e3.ctx = c;
+        Engine p(model, e3);
+        return p.max_chunk >= 4096 && p.host_weight_bytes() <= probe.host_weight_bytes();
+      };
+      if (!keeps(ctx)) {
+        int lo = e2.ctx / 4096, hi = ctx / 4096;  // (lo keeps: the probe's; hi does not)
+        while (hi - lo > 1) {
+          const int mid = lo + (hi - lo) / 2;
+          (keeps(mid * 4096) ? lo : hi) = mid;
+        }
+        ctx = lo * 4096;
+      }
+    }
     const int cc = std::max(ctx, probe.tight() ? 1024 : 4096);  // (the numbers shown: the context chosen)
     {
       mo.host_gb = (double)probe.host_weight_bytes() / gib;

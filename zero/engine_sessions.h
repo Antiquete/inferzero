@@ -643,8 +643,19 @@
       LOG_WRN("inferzero: the tight plan's KV estimate %.3f GiB against %.3f GiB allocated (%+.1f %%): plan_tight's copy "
               "of the load's rules has drifted (please report)\n", kv_est_tight_ / 1073741824.0, real / 1073741824.0, 100 * d);
   }
+  // A tight model's prompt chunk: 4096 on a discrete card of 11 GiB or more, as the dense rule gives the others there
+  // (engine.h, res_long), and --ctx auto takes the context the card's memory leaves at that chunk ("set chunk to 4096,
+  // auto fits what's vram left unless user override", the user, 2026-12-20; --chunk N is the override). It was 1024
+  // there too, for a longer context: Muse Glimmer at 1,048,576 tokens on a B60, the 27B on a B580. Else 1024.
+  // The chunk gives way to the weights, not they to it: where 4096 would put more of them in RAM than 1024 at this
+  // context (each token reads them over PCIe), plan_tight takes 1024 (tight_chunk_), and --ctx auto lowers the context
+  // until 4096 needs none of that (tools/server_catalog.h, auto_ctx); a 16 GB card's Glimmer, whose weights leave no
+  // room for 4096 at any context, keeps 1024 and its 24,576 tokens
+  int tight_chunk_default() const { return !zrt::integrated() && zrt::D().global_mem >= (11ull << 30) ? 4096 : 1024; }
+  int tight_chunk_ = 1024;  // (plan_tight's: tight_chunk_default(), or 1024 where 4096 would cost weights in RAM)
   void plan_tight() {
     small_plan_ = false;
+    tight_chunk_ = tight_chunk_default();
     host_plan_ = {};
     small_chunk_ = 512, small_seg_ = 8192;
     if (opt.tp_size > 1 || hp.moe || stream_) return;
@@ -702,7 +713,8 @@
     const bool q2_est = hp.gemma || (hp.hc && fn_precise());  // (q2_init's q2_, which runs after this)
     const bool frows_est = (q2_est && hp.gemma) || hp.qwen3;
     const bool att8_est = q2_est && hp.gemma && hp.n_ple > 0 && !(getenv("ARC_G4_ATT8") && atoi(getenv("ARC_G4_ATT8")) == 0);
-    const int ch_est = opt.chunk > 0 ? (std::max(opt.chunk, opt.min_chunk) + 127) / 128 * 128 : 1024;  // (the tight chunk)
+    // (the tight chunk; 1024 below where 4096 would cost weights in RAM, which kv_est then reads)
+    int ch_est = opt.chunk > 0 ? (std::max(opt.chunk, opt.min_chunk) + 127) / 128 * 128 : tight_chunk_;
     auto kv_est = [&](double c, bool exact = false) {
       double n = 0;
       const int ci = (int)std::min(c, 1e9);
@@ -760,8 +772,10 @@
     //  smaller one below)
     auto room_for = [&](double ch_in, double seg_cap, bool quiet) {
       if (!disc) return keep_old;
-      // (the chunk the tight model gets: 1024, or the one asked)
-      const double ch = ch_in > 0 ? ch_in : opt.chunk > 0 ? (double)((std::max(opt.chunk, opt.min_chunk) + 127) / 128 * 128) : 1024.0;
+      // (the chunk the tight model gets: tight_chunk_, or the one asked)
+      const double ch = ch_in > 0 ? ch_in
+                      : opt.chunk > 0 ? (double)((std::max(opt.chunk, opt.min_chunk) + 127) / 128 * 128)
+                                      : (double)tight_chunk_;
       // (the just-in-time staging: one W8 copy per matrix role, each the size of that role's largest matrix)
       std::map<std::string, double> role_max;
       for (const GgufTensor& t : f_.tensors)
@@ -861,12 +875,24 @@
       const double per_byte = host_cpu_on() && total > 0 ? 1.0 + cpu_copy / total : 1.0;
       host_plan_ = host_want(total - (budget - keep), per_byte, 4.0 * GiB, (double)plat::ram_available());
       want = host_plan_.want;
+      // (4096-token chunks that put weights in RAM: 1024, as before 2026-12-20, whose smaller room keeps more of them
+      //  on the card. Not compared by the weights in RAM: those are capped by the RAM, so a B580's Glimmer had as many
+      //  at either chunk and its plan went past the card at 4096)
+      if (want > 0 && tight_chunk_ > 1024 && keep == keep_auto && opt.chunk <= 0) {
+        tight_chunk_ = ch_est = 1024;
+        host_plan_ = host_want(total - (budget - room_for(0, 16384.0, true)), per_byte, 4.0 * GiB,
+                               (double)plat::ram_available());
+        want = host_plan_.want;
+        kv_est_tight_ = kv_est(ctx, true);  // (the rings at the smaller chunk)
+      }
       // (a small spill, at most 0.5 GiB, where 512-token chunks and an 8K residual segment leave room for every weight:
       //  those instead. Weights in RAM cost every token (skipzx-lab's A770, the 27B at 92K, #45: 0.39 GiB in RAM, 10.0
       //  tok/s against 22.4 with none), the smaller chunk ~5-10 % of the prompt. Only with the automatic room, no chunk
       //  asked; ARC_TIGHT_SMALL=0: the weights in RAM as before. The Researcher's #45 item 1, 2026-11-23)
       const char* ts = getenv("ARC_TIGHT_SMALL");
-      if (want > 0 && want <= 0.5 * GiB && keep == keep_auto && opt.chunk <= 0 && !(ts && atoi(ts) == 0)) {
+      // (not where the tight chunk is 4096: the chunk stays, the user's rule above)
+      if (want > 0 && want <= 0.5 * GiB && keep == keep_auto && opt.chunk <= 0 && tight_chunk_ < 4096 &&
+          !(ts && atoi(ts) == 0)) {
         // (two steps, the first that leaves every weight on the card: 512-token chunks and 8K segments, then 256 and
         //  4K (skipzx-lab's 27B at 92,688, #45: 0.39 GiB in RAM, the first step short; generation 10.0 tok/s against
         //  22.4 with none, so a slower prompt is the better trade). ARC_FIT_PARTS says each step's room)
@@ -907,6 +933,12 @@
       want = host_plan_.want;
     }
     if (const char* e = getenv("ARC_HOST_WEIGHTS_GB")) want = std::max(0.0, atof(e)) * GiB;  // (tests: 0 turns it off)
+    // (and weights in RAM given (the server's load takes its --ctx auto probe's, opt.host_weights_gb) or asked: 1024
+    //  as well, as the probe had; the real load kept 4096 with them and its plan went past a B580's memory)
+    if (want > 0 && tight_ && disc && tight_chunk_ > 1024 && opt.chunk <= 0) {
+      tight_chunk_ = ch_est = 1024;
+      kv_est_tight_ = kv_est(ctx, true);
+    }
     host_left_ = (size_t)want;
   }
   // MTP block and speculative-decoding state
