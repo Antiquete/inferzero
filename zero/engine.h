@@ -1200,6 +1200,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     ds_hist_.clear();
     if (hp.inkling) ink_reset();  // (the slots' conv states)
     written_hi_ = 0;
+    kv8_ring_from_ = 0;
     swa_lo_ = 0;
     att_hi_ = att_lo_ = 0;  // (the shared attention's rings, engine_rings.h)
     pend_toks_.clear();
@@ -1998,6 +1999,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       pend_toks_.clear();
     }
     pos = s.pos;
+    kv8_ring_from_ = pos;  // (the f16 ring is not snapshotted: restored keys read from int8)
     // (Flash Next: the token ids before pos from the restored PLE state, as restore_host does; verify() embeds without
     //  forward()'s ple_sync. The read follows the copy above on the same in-order queue)
     if (has_ple()) ple_sync();
@@ -2350,8 +2352,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // (the W8 form's header bytes per row and superblock, decode.cl HSTR: 8 words for the per-32 Q8_0 form, 10 else)
   static uint64_t w8_hdr_bytes(int gemm_qtype) { return gemm_qtype == (int)GGML_Q8_0 ? 32 : 40; }
   // (--prof's bytes of int8 attention: a position's K and V in one kv head, hd int8 values each and their f32 scales,
-  //  one a row (Qwen, SB = 1) or one per 64 dims (Gemma 4's rings and Qwen4's KV8 cache, sb_opt). A launch reads each
-  //  kv head's positions in its
+  //  one a row (Qwen, SB = 1) or hd / 64 (Gemma 4's rings, sb_opt). A launch reads each kv head's positions in its
   //  range at least once, its rows' int8 queries and scales, and writes its output: the split partials (o and the two
   //  softmax terms a split, head and row) or o_'s floats)
   //  (ARC_KV_V4R: V in 4 bits, hd / 2 bytes)
@@ -2730,11 +2731,24 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         const int sgs = hpg / hg * nsub, lsz = 16 * sgs;
         const int lo = win ? std::max(0, pos0 + r0 - win + 1) : 0, plast = pos0 + r0 + n - 1;
         const int qs_len = ap.ds_len;  // (ARC_QWEN_DS_S, at least 256: apart_ holds ctx / 256 + 1 splits)  // (experiment)
-        const int S = qs_len, kstart = lo / S * S, ns = (plast - kstart) / S + 1;
+        int S = qs_len, kstart = lo / S * S, ns = (plast - kstart) / S + 1;
+        int wsplit = -1, wstart = 0;
+        const bool kw8 = kv8_ring() > 0 && left == 1 && win == 0 && !drafter;
+        if (kw8) {
+          const int W = kv8_win(), p = pos0 + r0;
+          wstart = p + 1 > W ? ((p + 1 - W + S - 1) / S) * S : 0;
+          const int rv = (kv8_ring_from_ + S - 1) / S * S;
+          if (rv > wstart) wstart = rv;
+          kstart = 0;
+          ns = wstart / S + 1;
+          wsplit = ns - 1;
+        }
         int p0 = pos0 + r0, nv = n, q0 = r0, SS = S, ks = kstart, nss = ns;
         cl_kernel k = kernel("ops", opts(1) + " -DHG=" + std::to_string(hg) + " -DNSUB=" + std::to_string(nsub) +
-                                        " -DTR=" + std::to_string(tr) + " -DROWVMT", "attn_dsplit");
+                                        " -DTR=" + std::to_string(tr) + " -DROWVMT" + kv8_ring_opt(), "attn_dsplit");
         set_args(k, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cp, nn, p0, nv, apart_, w, ks, SS, nss, q0);
+        if (kv8_ring() > 0)
+          set_args(k, 16, qrope_, L.kc, L.vc, kv8_ring(), wsplit, wstart);
         size_t gws[2] = {(size_t)ns * lsz, (size_t)nkv}, lws[2] = {(size_t)lsz, 1};
         launch_bytes(attn_bytes(nkv, hd, plast - lo + 1, n, nn, ns), attn_ops(nn, hd, pos0 + r0, n, win));
         v4w_arg(k, L);

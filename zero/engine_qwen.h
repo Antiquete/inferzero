@@ -452,10 +452,10 @@
     const int hs = kv_v4r() ? 1 : attn_hs_for(hpg), nsp = hpg / hs, nsp_s = hpg / attn_hs_for(hpg);
     // (the plan's qsl: the split over the row's seen tiles, qsa_tl_, toward dec_sg sub-groups, at most apart_'s 512
     //  splits; 0: the earlier key ranges, 32-256 keys a split toward 512 sub-groups)
-    const bool qlist = qsa_listed_;
-    cl_kernel kd = kernel("ops", "-cl-intel-256-GRF-per-thread -DHD=" + std::to_string(hd) + " -DHPG=" + std::to_string(hpg) +
-                                     " -DHS=" + std::to_string(hs) + " -DTPW=1" + sb_opt(hd) + q + (qlist ? " -DQLIST" : ""),
-                          "attn_decode");
+    const bool qlist = qsa_listed_ && kv8_win() == 0;
+    cl_kernel kd = kernel("ops", "-cl-intel-256-GRF-per-thread -DHD=" + std::to_string(hd) +
+                                     " -DHPG=" + std::to_string(hpg) + " -DHS=" + std::to_string(hs) + " -DTPW=1" +
+                                     sb_opt(hd) + q + (qlist ? " -DQLIST" : "") + kv8_ring_opt(), "attn_decode");
     int nn = nh, hdd = hd, cp = ctx, w = 0;
     if (qlist && attn_plan().qsl == 2) qsa_list_check(L, T, pos0);
     for (int t = 0; t < T; ++t) {
@@ -463,11 +463,23 @@
       int S = 256;
       while (S > 32 && (p / S + 1) * nkv * nsp_s < 512) S /= 2;
       int kstart = 0, ns = p / S + 1, pp = p, row = t, prow = 0;
-      if (qlist) {
+      int wsplit = -1, wstart = 0;
+      if (kv8_ring() > 0) {
+        const int W = kv8_win(), SW = 256;
+        int old_end = p + 1 > W ? ((p + 1 - W + SW - 1) / SW) * SW : 0;
+        const int rv = (kv8_ring_from_ + SW - 1) / SW * SW;
+        if (rv > old_end) old_end = rv;
+        S = SW;
+        kstart = 0;
+        ns = old_end / SW + 1;
+        wsplit = ns - 1;
+        wstart = old_end;
+      } else if (qlist) {
         const int tiles = std::min(p / 16 + 1, hp.qsa_topk / std::max(1, L.qr) + 2), gs = nkv * nsp_s;  // (as attn_fa's)
         ns = std::clamp((qsa_dec_sg() + gs - 1) / gs, 1, std::max(1, std::min(512, tiles / 2)));  // (2 tiles a split at least)
       }
       set_args(kd, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cp, nn, pp, apart_, row, w, kstart, S, qsa_mask_, qmw);
+      if (kv8_ring() > 0) set_args(kd, 16, qrope_, L.kc, L.vc, kv8_ring(), wsplit, wstart);
       if (qlist) {
         int tls = qsa_tls(ctx);
         set_args(kd, 16, qsa_tl_, tls, ns);
@@ -877,7 +889,7 @@
     //  attention, the sparse masks, up to 8 rows, attn_ps past its start, attn_fx where built, attn_q8)
     gemm::AttnRoute ar = batch_.empty() ? attn_route(qsa, T, pos) : gemm::AttnRoute::Dec;
     const gemm::AttnPlan& ap = attn_plan();
-    // (attn_fx / attn_fxq read one scale a row: Qwen4 KV8 with ARC_KV8_SB=4 keeps to attn_q8 / attn_ps / attn_decode)
+    // (attn_fx / attn_fxq read one scale a row: Qwen4 KV8's four scale blocks keep to attn_q8 / attn_ps / attn_decode)
     if (kv8_sb(hd) > 1 && ar == gemm::AttnRoute::Fx) ar = gemm::AttnRoute::Q8;
     // (attn_ps whose work-group the built kernel cannot take: its keys go off, and the chunk takes the next route)
     cl_kernel kps = ar == gemm::AttnRoute::Ps ? attn_ps_kernel(hd) : nullptr;

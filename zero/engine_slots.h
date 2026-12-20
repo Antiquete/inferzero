@@ -30,6 +30,10 @@
   int kv8_sb(int hd) const {
     return hp.swa_rings ? hd / 64 : (hp.qwen4 && kv8_precise_on() ? 4 : 1);
   }
+  // Qwen4 KV8 decode: the last 128 tokens' K/V stay in f16 in a ring of 1024 rows per kv head (single-slot only;
+  // multiple conversation slots keep int8 only)
+  int kv8_win() const { return hp.qwen4 && kv8_precise_on() && opt.slots <= 1 ? 128 : 0; }
+  int kv8_ring() const { return kv8_win() > 0 ? 1024 : 0; }
   // KV cache bytes of the MTP block's attention layer (allocated with the block)
   // Qwen KV bytes per position and kv head: K and V int8 + their scales
   size_t kv_pos_bytes() const {
@@ -370,6 +374,7 @@
     if (hp.ds41) {
       ds_load(hsnap_.ds, hsnap_.dsh);
       pos = hsnap_.pos;
+      kv8_ring_from_ = pos;
       return true;
     }
     // (the shared attention's rings: the window the snapshot copied, put back by position; without a copy (the rings
@@ -387,6 +392,7 @@
       pend_toks_.clear();
     }
     pos = hsnap_.pos;
+    kv8_ring_from_ = pos;  // (the f16 ring is not snapshotted: restored keys read from int8)
     // verify() embeds directly, without forward()'s PLE predecessor refresh.
     // The restored convolution state owns the history for this checkpoint.
     if (has_ple()) ple_sync();

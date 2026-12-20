@@ -358,9 +358,9 @@
   //  ARC_QWEN_PS="pns,phg,ptt,tpw[,from]" (bench/attn_bench ATT_PS / ATT_TPW for the search))
   // (tokens a work-group: 32 / nsp by default, 512 work-items; the plan's tpw key for Qwen)
   int attn_tpw() const { return hp.gemma ? 32 / attn_nsp() : attn_plan().tpw; }
-  // int8 attention scale blocks per row: Gemma 4 one per 64 dims (its V rows have a few large dims, which a single
-  // row scale lets swamp the others: measured against an f32 reference), Qwen one per row (as accurate there, faster)
+  // int8 attention scale blocks per row: Gemma 4 and Qwen4 KV8 one per 64 dims, other Qwen caches one per row
   std::string sb_opt(int hd) const { return " -DSB=" + std::to_string(kv8_sb(hd)); }
+  std::string kv8_ring_opt() const { return kv8_ring() > 0 ? " -DKV8_RING=" + std::to_string(kv8_ring()) : ""; }
   // ARC_KV_V4R=1 (opt-in, KL-checked): the int8 cache's V rotated per head (a fixed sign per dim, then Walsh-Hadamard)
   // and stored in 4 bits, half its bytes (kernels/ops_attn.cl -DV4R): K / V 520 -> 392 bytes a position and kv head.
   // Only where V is the int8 cache of the Qwen attention with one scale a row and 256-dim heads: Qwen3.5 / 3.6 / 3.8

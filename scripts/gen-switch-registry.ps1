@@ -320,9 +320,9 @@ $overrides["GDN_SPEC_FUSE"] = ("the default on Alchemist and the 140T since 2026
 # (phase2/attn-plan: the attention plan by hand, zero/gemm/attn_plan.h; the three switches it replaces are its aliases
 #  for a release, each with a one-line note, then retired)
 $overrides["ATTN_PLAN"] = "catalog + tuner: the attention plan by hand (route,key=value; zero/gemm/attn_plan.h)"
-# (PR #233: Qwen4 precise mode keeps the int8 KV cache, opt-in; changes the logits)
-$overrides["KV8_PRECISE"] = ("opt-in (changes the logits; Qwen4 precise mode keeps the int8 KV cache): " +
-  "the A750's KL and A B B A, then the owners")
+# (PR #233: Qwen4 precise mode keeps the int8 KV cache, SB=4 and a f16 recent window; opt-in, changes the logits)
+$overrides["KV8_PRECISE"] = ("opt-in (changes the logits; Qwen4 precise mode keeps the int8 KV cache, SB=4 and a " +
+  "f16 recent window): IQ4_XS KL prompt 0.01107/98.0 %, decode 0.00738/98.3 %; A750 33.8-35.0 tok/s vs 25.2-27.3 off")
 # (feat/kv-v4r: the int8 cache's V rotated per head and stored in 4 bits, opt-in until KL-checked and measured)
 $overrides["KV_V4R"] = "opt-in (KL-checked: the int8 cache's V rotated per head and stored in 4 bits): the laptop's KL and A B B A at depth, then the owners"
 # (2026-12-10: with ARC_KV_V4R, the last N keys' V also kept as int8 for the decode attention)
