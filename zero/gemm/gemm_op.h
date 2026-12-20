@@ -254,7 +254,7 @@ struct ExpertParams {
   // ... and its slab form (gemm.cl -DW8I_SLAB, ARC_MOE_W8_INLINE=2): a superblock at a time, all work-items decoding,
   // slab_cg column groups a work-group
   bool slab = false;
-  int slab_cg = 4;
+  int slab_cg = 1;
 };
 
 // The planner's pick for one product (design 3.5): the route, the shape class it was chosen for, why, and the route's

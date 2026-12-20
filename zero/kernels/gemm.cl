@@ -289,14 +289,20 @@ __kernel void gemm(__global const uchar* restrict raw, __global const uint* rest
 #endif
   const int nsb = W8I_NSB, s_begin = 0, s_end = nsb, lane = get_sub_group_local_id();
 #ifdef W8I_SLAB  // (W8I_CG column groups a work-group side by side: its 16 W8I_CG rows)
-  const int cgi = get_local_id(0) / SG, gc = get_group_id(0) * W8I_CG + cgi, e = e0 + get_group_id(1),
-            sgi = get_local_id(1);
+  // (W8I_NR work-groups an expert and column groups along y, group rr taking its rounds rr, rr + W8I_NR, ...: a hot
+  //  expert's rounds side by side instead of one after another in one group)
+  const int cgi = get_local_id(0) / SG, gc = get_group_id(0) * W8I_CG + cgi, e = e0 + get_group_id(1) / W8I_NR,
+            rr = get_group_id(1) % W8I_NR, sgi = get_local_id(1);
 #else
   const int gc = get_group_id(0), e = e0 + get_group_id(1), sgi = get_local_id(1);
 #endif
   // (the expert's tiles, read once: the same for the whole work-group, which leaves together before any barrier)
   const int t_beg = tstart[e], t_end = tstart[e + 1];
+#ifdef W8I_SLAB
+  if (t_beg + rr * W8I_WY >= t_end) return;  // (no round for this group)
+#else
   if (t_beg == t_end) return;
+#endif
 #ifdef GRID_OFF
   __local uint lgrid[GRID_N];
   for (int i = get_local_id(1) * SG + lane; i < GRID_N; i += SG * W8I_WY) lgrid[i] = tabs[GRID_OFF + i];
@@ -345,7 +351,7 @@ __kernel void gemm(__global const uchar* restrict raw, __global const uint* rest
     w8_decode_blk((const uchar*)(rawl + slot * (W8I_CG * SG * W8S_RW) + rs * W8S_RW), u & 7, grid, aux,        \
                   wl + (slot * W8I_CG + cgr) * 4 * DPJ * SG, hl + (slot * W8I_CG + cgr) * HDR * SG, rs % SG);  \
   }
-  for (int tr = t_beg; tr < t_end; tr += W8I_WY) {
+  for (int tr = t_beg + rr * W8I_WY; tr < t_end; tr += W8I_WY * W8I_NR) {
   const int t = tr + sgi, tc = min(t, t_end - 1);
   const bool tv = t < t_end;  // (a sub-group past the expert's tiles decodes and waits with the others)
   const int r0 = tiles[2 + 3 * tc], nr = tiles[3 + 3 * tc];
