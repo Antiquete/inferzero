@@ -54,6 +54,15 @@ bool host_cpu_on() const {
   static const int e = getenv("ARC_HOST_CPU") ? (atoi(getenv("ARC_HOST_CPU")) != 0 ? 1 : 0) : -1;
   return e < 0 ? !zrt::integrated() : e == 1;
 }
+// (load_head: an output head with a logit softcap stays on the GPU, which reads it from host memory and caps it in
+//  its GEMV's epilogue; the CPU's copy is freed. The CPU's GEMV has no cap: Gemma 4 E2B / E4B (one pass) and Muse
+//  Glimmer with the head in host memory and ARC_HOST_CPU=1 got logits without it, Glimmer's KL 1.12 (the user,
+//  2026-12-20: "make them run on GPU no CPU anymore")
+void host_cpu_head_off() {
+  if (hp.softcap <= 0.0f || !lm_head_.raw) return;
+  host_mat_.erase(lm_head_.raw);
+  host_raw_.erase(lm_head_.raw);
+}
 // (upload_padded: a matrix it put in host memory; its rows are `data` (nbytes of GGUF `type`), valid during the call)
 void host_src_note(cl_mem m, uint32_t type, const uint8_t* data, size_t nbytes, size_t nsb) {
   if (!host_cpu_on() || !m || opt.dry) return;
@@ -198,6 +207,7 @@ static float host_dot_iq3s(const uint8_t* row, int ns, const int8_t* a, const fl
 // alone, no state touched, so the shared layer's planner (plan_dense) picks this route before any GEMV value is chosen
 bool host_cpu_takes(const GpuWeight& w, int acc) const {
   if (!host_cpu_on() || acc > 1 || q2mm_) return false;
+  if (&w == &lm_head_ && hp.softcap > 0.0f) return false;  // (host_cpu_head_off: on the GPU)
   const auto it = host_mat_.find(w.raw);
   const auto itr = it == host_mat_.end() ? host_raw_.find(w.raw) : host_raw_.end();
   if (it == host_mat_.end() && itr == host_raw_.end()) return false;

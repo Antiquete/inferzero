@@ -478,7 +478,9 @@
     bool ok = true;  // the prompt was processed up to where the stage aimed
     if (sys_cut > done && sys_cut < gen_cut) {
       ok = feed(sys_cut);
-      if (ok && !rings_) eng_.snapshot_host();  // (ring models resume anywhere in their cache: rewind())
+      // (Gemma 4's rings resume anywhere in their cache, rewind(); the shared attention's, Muse Glimmer, also from a
+      //  host snapshot carrying their window, once the rings have moved past the system prompt's)
+      if (ok && (!rings_ || eng_.att_rings())) eng_.snapshot_host();
       if (ok) save_prefix(P, sys_cut, folder);
     }
     // prompt checkpoints (#147): a DeltaNet hybrid resumes only where its recurrent states were kept, so a request
@@ -492,8 +494,9 @@
     // with media (the token path only) or layer-major just in time (each piece would read every matrix again);
     // w8_jit_chunked (ARC_W8_RESIDENT=0) takes them: its pieces are the chunks below, the same forwards as without
     // the checkpoints, so the snapshots cost nothing extra there
-    if (ok && !client_gone() && !rings_ && spans.empty() && (eng_.w8_resident || eng_.w8_jit_chunked) &&
-        eng_.ckpt_cap() > 0) {
+    // (ring models: the shared attention's, Muse Glimmer, whose checkpoints carry the window; Gemma 4's none)
+    if (ok && !client_gone() && (!rings_ || eng_.att_rings()) && spans.empty() &&
+        (eng_.w8_resident || eng_.w8_jit_chunked) && eng_.ckpt_cap() > 0) {
       const size_t mc = (size_t)std::max(1, eng_.max_chunk);
       grid.lim = P.size();
       if (turn_cut > done && turn_cut < gen_cut) grid.lim = turn_cut;

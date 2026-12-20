@@ -66,6 +66,7 @@
     size_t n = qsa_tail_buf_ ? qsa_tail_buf_->size : 0;
     for (const auto& L : layers_)
       if (hp.recurrent(L.il)) n += state_bytes() + conv_bytes();
+    if (att_rings()) n += att_take_bytes();  // (the shared attention's rings: their window, engine_rings.h)
     return n + (has_mtp ? mtp_hw() * 4 : 0);
   }
   // (runz --ckpt-check: the checkpoints moved out, and the first difference between two of them, empty when equal)

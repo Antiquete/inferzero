@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Muse Glimmer keeps a conversation's start in RAM, saves conversations and takes prompt checkpoints.** The host
+  snapshot now carries the sliding-window layers' last 2,048 positions with it (written in position order, so it does
+  not depend on the ring's size), and so do saved conversations and the checkpoints inside a long prompt, ~42 MB each.
+  Restoring one gives the same logits bit for bit as the uninterrupted prompt (`runz --snap-test`, `--ckpt-check`).
+  The server takes and uses them for Glimmer as for Qwen; the resume at the system prompt's end waits for Glimmer's own
+  chat template in the server, still to do. Other models: unchanged, bit for bit.
+
+- **Heads with a logit softcap stay on the GPU** (Muse Glimmer, Gemma 4 E2B / E4B). With `ARC_HOST_CPU` or host
+  weights, their output head went to the CPU's GEMV, which has no softcap: Gemma 4 E4B's next-token KL with 1.5 GiB
+  of host weights was 1.907, Glimmer's 1.117. Now 0.00395 and 0.00194; the rest of the CPU's share is unchanged.
+  `ARC_XCPU` is untouched.
+
 - **A real long-prompt test, up to 1M tokens** (`tests\needle.ps1`). Until now the 1M-token contexts were only
   planned: no prompt that long had run. The test builds a prompt of real text from the sources, hides coded facts at
   spread depths (the first and last 1 % included), asks the server for each through the chat API and reports found /
