@@ -416,10 +416,13 @@ ARC_TP_WEIGHTS	multi-GPU	no	docs	registry row
 ARC_VCVARS	the kernels' build and cache	no	userdoc	stays: a user option
 ARC_VIS_CTX	tests	no	none	stays hidden: test / log / profile
 ARC_VIS_EMB	tests	no	docs	stays hidden: test / log / profile
+ARC_VIS_GEN	tests	no	none	stays hidden: test / log / profile
 ARC_VIS_LM	tests	no	userdoc	stays: a documented diagnostic
 ARC_VIS_LM_FORCE	tests	no	docs	stays hidden: test / log / profile
 ARC_VIS_LM_REF	tests	no	docs	stays hidden: test / log / profile
+ARC_VIS_LOGITS	tests	no	none	stays hidden: test / log / profile
 ARC_VIS_STATE	tests	no	docs	stays hidden: test / log / profile
+ARC_VIS_STEPS	tests	no	none	stays hidden: test / log / profile
 ARC_VIS_TEXT	tests	no	none	stays hidden: test / log / profile
 ARC_VIT_ATTN_XMX	the encoders (vision, audio, speech)	yes	kind	B-series on (Qwen images, 2026-12-18); others to measure (KindEntry::vit_attn_xmx)
 ARC_VIT_F32	the encoders (vision, audio, speech)	yes	docs	registry row

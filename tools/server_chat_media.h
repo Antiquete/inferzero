@@ -121,10 +121,13 @@
       }
       const int beg = image ? img_beg_ : aud_beg_, end = image ? img_end_ : aud_end_;
       if (beg >= 0) append(beg);
-      // (Inkling 2: a picture's rows take positions like text's, no grid)
+      // (Inkling 2 and Muse Glimmer: a picture's rows take positions like text's, no grid. Glimmer's took Qwen's
+      //  M-RoPE grid until 2026-12-20, before it was released: the text after a picture sat n - max(gw, gh)
+      //  positions back, over the picture's, and the answers ignored the question and looped)
+      const bool plain_pos = ink_ || glim_;
       if (spans)
-        spans->push_back({count, m.rows, m.e, !image || qvision_ != nullptr || eng_.hp.n_ple != 0, ink_ ? 0 : m.gw,
-                          ink_ ? 0 : m.gh});
+        spans->push_back({count, m.rows, m.e, !image || qvision_ != nullptr || eng_.hp.n_ple != 0,
+                          plain_pos ? 0 : m.gw, plain_pos ? 0 : m.gh});
       // placeholder ids: identical media (encoded to the same token count) match in the prefix cache. Each row takes
       // other bits of the 64-bit hash, so two pictures do not match by chance in 30 bits
       for (int r = 0; r < m.rows; ++r) {

@@ -606,13 +606,14 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   srv.split_ = L->tp ? "tensor" : L->pp ? "layer" : "";
   std::string mmproj = so.mmproj;
   if (!eng.hp.gemma && mmproj != "-") {
-    // Qwen (dense and MoE) and Inkling 2: --mmproj, or the model's own mmproj-*.gguf next to it (model_mmprojs) with a
-    // projector inferzero runs
+    // Qwen (dense and MoE), Inkling 2 and Muse Glimmer: --mmproj, or the model's own mmproj-*.gguf next to it
+    // (model_mmprojs) with a projector inferzero runs
     if (mmproj.empty()) mmproj = own_mmproj(model);
     if (!mmproj.empty()) {
       try {
         std::unique_ptr<ImageGridEncoder> v;
         if (eng.hp.inkling) v = std::make_unique<VisionInkling2>(mmproj, eng);
+        else if (eng.hp.arch == "muse-glimmer") v = std::make_unique<VisionGlimmer>(mmproj, eng);
         else v = std::make_unique<VisionQwen3VL>(mmproj, eng);
         if (v->n_out != eng.hp.n_embd)  // (a projector of another model size)
           throw std::runtime_error("the projector outputs " + std::to_string(v->n_out) + " values per token, the model takes " +
@@ -621,7 +622,8 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
         if (so.img_max > 0) v->max_tokens = so.img_max;
         v->min_tokens = std::min(v->min_tokens, v->max_tokens);
         zlog::eprintf("vision: %s (%s, %d layers, %d..%d tokens per image, encoded on the GPU)\n", mmproj.c_str(),
-                eng.hp.inkling ? "Inkling 2" : "Qwen3-VL", v->n_layer, v->min_tokens, v->max_tokens);
+                eng.hp.inkling ? "Inkling 2" : eng.hp.arch == "muse-glimmer" ? "Muse Glimmer" : "Qwen3-VL", v->n_layer,
+                v->min_tokens, v->max_tokens);
         srv.set_qvision(std::move(v));
       } catch (const std::exception& e) {
         zlog::eprintf("vision disabled: %s\n", e.what());

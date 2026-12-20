@@ -4,6 +4,7 @@
 #pragma once
 #include "audio_gemma4a.h"
 #include "vision_gemma4v.h"
+#include "vision_glimmer.h"
 #include "vision_inkling2.h"
 #include "vision_qwen3vl.h"
 
@@ -18,6 +19,8 @@ inline size_t encoder_gpu_bytes(const std::string& arch, const GgufFile& g, int 
     b += VisionQwen3VL::gpu_bytes(g, img_max > 0 ? img_max : 2048);
   if ((arch == "inkling2" || arch == "inkling2_loop") && VisionInkling2::usable(g))
     b += VisionInkling2::gpu_bytes(g, img_max > 0 ? img_max : 2048);
+  if (arch == "muse-glimmer" && VisionGlimmer::usable(g))
+    b += VisionGlimmer::gpu_bytes(g, img_max > 0 ? img_max : 1024);
   if (arch == "gemma4") {
     if (g.get_str("clip.vision.projector_type", "") == "gemma4v")
       b += VisionGemma4V::gpu_bytes(g, img_max > 0 ? img_max : 1120);

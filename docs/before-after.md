@@ -86,6 +86,32 @@ That property is what every speed change is held to:
   UD-Q4_K_XL precise, `runz --mtp --text-file tests/draft_prompt_code.txt --n 128`), off / on / on / off: 19.00 /
   20.25 / 20.19 / 19.06 tok/s, 19.03 -> 20.22 (+6.3 %); 125 drafts, 74 accepted, 53 passes in all four (the same
   output).
+
+- **2026-12-20, Muse Glimmer's image encoder on the GPU** (`zero/vision_glimmer.h`; `zero/encoder.h` run_layers_by:
+  each layer's spans; `src/image.h` resize_lanczos; the server's rows at plain positions, `tools/server_chat_media.h`;
+  the rows RMS-normed as tokens, `zero/engine.h` embd_norm_row; the f32 reference `tools/glimmer_vit_ref.cpp`).
+  Measured on the laptop (125H), the 30B UD-IQ4_XS and its Q8_0 mmproj, a 1,200 x 900 page of small text
+  (`bench/small-text.png`) and a 1,003 x 633 photo:
+  - The products' form: int8 in two passes by default (half the memory: the plan's reserve on a 24 GB B70 2.4 GiB,
+    f16's 3.99; the context 655,360 tokens, f16's 417,792, none 1,019,904), f16 with `ARC_VIT_Q2=0`.
+  - The encoder against the f32 reference, f16 products: the page at 972 tokens, every token's cosine
+    0.999 or more but one at 0.951; at 1,064 tokens (the cap at 1,100) the worst 0.994, mean 0.99998. The weak tokens
+    are faint ones (the 0.951 one: norm 18.6 against a mean of 158, its absolute error below the 99th percentile):
+    the reference with its q / K / V rounded to f16 alone puts that token at 0.978 and the median error at 0.29
+    (the GPU's 0.31); with the weights rounded to f16, 0.08. Int8 in two passes: the worst token 0.595 at 972 tokens.
+    The photo, int8: mean 0.9995, worst 0.943.
+  - The answer, 200 tokens greedy on the reference's rows, then the same tokens scored on the encoder's rows
+    ("Describe this image in detail", thinking off): 972 tokens, f16 KL mean 0.0017 / max 0.038, the same top token
+    100 %; int8 0.0039 / 0.061, 98.5 %. 1,064 tokens: f16 0.0015 / 0.022, 99.5 %; int8 0.0028 / 0.061, 99.5 %.
+  - The encoder's time (the iGPU, GPU part): 972 tokens 8.6 s in f16 / 5.3 s int8; 1,064 tokens 9.4 / 5.9 s;
+    the photo at 770 tokens, int8, 4.2 s.
+  - serverz, int8 and f16 alike (the answers word for word the same): the page's sensor part number (KX-4471) and
+    the cabinet's five spare parts right; the extension read "3088" (the page: 3068, its smallest print, 972
+    tokens); the photo described right; two pictures in one message, both used. Before the positions' fix (the rows on Qwen's M-RoPE grid, the text after the picture 936 positions
+    back) the answers ignored the question and looped.
+  - The other encoders unchanged: Qwen3.5 4B's rows on the 1,003 x 633 photo (resized, 620 tokens) bit for bit
+    against main (the same hash twice each, A B A B).
+
 - **2026-12-20, 4,096-token chunks for dense models that nearly fill a card of 11 GiB or more**
   (`zero/engine_sessions.h` plan_tight's tight_chunk_ (tight_chunk_default, with 1,024 again where 4,096 would put
   weights in RAM), `zero/engine.h` max_chunk, `tools/server_catalog.h` fit: the context halved down to the most that

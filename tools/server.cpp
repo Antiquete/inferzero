@@ -31,6 +31,7 @@
 #include "../src/vision_gemma4.h"
 #include "../zero/vision_gemma4v.h"
 #include "../zero/audio_gemma4a.h"
+#include "../zero/vision_glimmer.h"
 #include "../zero/vision_inkling2.h"
 #include "../zero/vision_qwen3vl.h"
 #include "../zero/encoder_bytes.h"
@@ -592,11 +593,13 @@ class Server {
   }
   // Qwen3-VL (Qwen3.5 / 3.6 / 3.8 mmproj): the template already writes <|vision_start|> ... <|vision_end|> around
   // each <|image_pad|>, which becomes the image's embedding rows (causal, M-RoPE positions). Inkling 2: its own
-  // placeholder, its rows causal at plain positions
+  // placeholder, its rows causal at plain positions. Muse Glimmer: its template's <|patch|> becomes
+  // <|image_start|>, the rows (causal, plain positions), <|image_end|>, as llama.cpp's mtmd writes them
   void set_qvision(std::unique_ptr<ImageGridEncoder> v) {
     qvision_ = std::move(v);
-    img_tok_ = tok_.token(ink_ ? inkling::kImageToken : "<|image_pad|>");
-    img_beg_ = img_end_ = -1;
+    img_tok_ = tok_.token(ink_ ? inkling::kImageToken : glim_ ? glimmer::kImageToken : "<|image_pad|>");
+    img_beg_ = glim_ ? tok_.token("<|image_start|>") : -1;
+    img_end_ = glim_ ? tok_.token("<|image_end|>") : -1;
   }
   void set_audio(std::unique_ptr<GemmaAudioEncoder> a) {
     audio_ = std::move(a);
@@ -1629,7 +1632,7 @@ static int server_main(int argc, char** argv) {
             "  --image-min-tokens N  an image becomes at least N tokens (smaller images are scaled up; Qwen: 32x32 pixels\n"
             "                        per token, default 256; Gemma 4 12B: 48x48 pixels, default 1120)\n"
             "  --image-max-tokens N  at most N tokens per image (larger images are scaled down; Qwen default 2048, Gemma\n"
-            "                        4 12B 1120, the most it was trained with)\n"
+            "                        4 12B 1120, the most it was trained with; Muse Glimmer 1024)\n"
             "                        A Qwen image goes through the layers with its prompt's text in one pass (models\n"
             "                        without an MTP block or drafter, e.g. Flash Next; ARC_MEDIA_PASSES=1: a pass each)\n"
             "  --budget GB           keep decoded weights resident when the model and its decoded copy fit in GB\n"
