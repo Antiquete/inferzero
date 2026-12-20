@@ -325,8 +325,8 @@
 
 - **Alchemist fuses a two-pass verification's two GEMV passes into one launch (#244, lact-lab).** gemv_mt with
   -DQ2F does both passes of the 2-4 row verification at once (`ARC_GEMV_MT_Q2F`: -1 / unset the kind's default, 0
-  off, 1 on); on by default on Alchemist only. Two A770s, Qwen4 precise with MTP: +5.5 to +10.9 %. The logits are
-  the same bit for bit.
+  off, 1 on); on by default on Alchemist only. Two A770s, Qwen4 precise with MTP: +5.5 % (code) and +6.6 % (story)
+  with Alchemist's defaults, +10.9 % with `ARC_BATCH=0`. The logits are the same bit for bit.
 
 - **`pp_kit moe`: the experts' work-group tiles, and 8-lane XMX** (testers' kit). Two new forms share their operands
   in local memory, laid out for the DPAS: 64 slots x 64 columns (A) and 16 slots x 128 columns (B), each beside

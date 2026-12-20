@@ -640,7 +640,8 @@ That property is what every speed change is held to:
 
 - **2026-12-20, Alchemist: a two-pass verification's gemv_mt passes in one launch** (#244, lact-lab;
   `zero/kernels/decode.cl`, `zero/gemm/strategies/gemv.h`, `ARC_GEMV_MT_Q2F`, default on XeHPG)
-  - Two Arc A770s, Windows, Qwen4 precise with MTP: +5.5 to +10.9 % generation (#241).
+  - Two Arc A770s, Windows, Qwen4 precise with MTP, off / on / on / off: 49.5 -> 52.2 tok/s on code (+5.5 %) and
+    41.2 -> 43.9 on a story (+6.6 %) with Alchemist's defaults; 22.7 -> 25.2 (+10.9 %) with `ARC_BATCH=0` (#241).
   - Same logits: lact-lab's runs (Gemma 4 E4B two-pass, Qwen4 precise on two GPUs, `--slots-check`); on the laptop
     Qwen4 precise and fast with MTP and Gemma 4 E4B two-pass, switch on against main; `gemm_check`'s Q2F section 30
     of 30 equal to the two passes.
