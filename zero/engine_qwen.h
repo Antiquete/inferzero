@@ -6,7 +6,7 @@
   //  fused in gdn_recur as a plain token's (-DFUSE_GATES), the qkv / ab GEMVs writing straight into the rows
   //  verify_done replays from (no copies back) and conv_state_update saving the old history as it writes the new one;
   //  verify_done replays from what the pass saved, ops.cl -DCONV_SRC. Unset: the kind's default
-  //  (gemm::GpuDefaults::gdn_spec_fuse, Alchemist since 2026-12-20); =0 off, =1 on)
+  //  (gemm::GpuDefaults::gdn_spec_fuse, Alchemist and the 140T since 2026-12-20); =0 off, =1 on)
   bool gdn_spec_fuse_on() const {
     static const int env = getenv("ARC_GDN_SPEC_FUSE") ? (atoi(getenv("ARC_GDN_SPEC_FUSE")) != 0 ? 1 : 0) : -1;
     return env >= 0 ? env == 1 : gemm_defaults().gdn_spec_fuse;

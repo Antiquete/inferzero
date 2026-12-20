@@ -102,7 +102,7 @@ ARC_GDN_L1PF	DeltaNet	yes	sweep,kind	catalog + tuner
 ARC_GDN_NORM_EPI	DeltaNet	yes	sweep,kind,test	opt-in everywhere: flat on Xe-LPG (2026-12-07); the B-series to measure (bit for bit)
 ARC_GDN_PF	DeltaNet	yes	sweep,kind	catalog + tuner
 ARC_GDN_ROWS	DeltaNet	yes	docs	opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, then the default where it wins
-ARC_GDN_SPEC_FUSE	DeltaNet	yes	kind	the default on Alchemist since 2026-12-20 (bit for bit: A770s +15-31 % generation with MTP, #223); other kinds to measure before default
+ARC_GDN_SPEC_FUSE	DeltaNet	yes	kind	the default on Alchemist and the 140T since 2026-12-20 (bit for bit: A770s +15-31 % generation with MTP, #223; a 140T +6.3 %, #127); other kinds to measure before default
 ARC_GDN_XEMU	tests	no	kind,test	stays hidden: test / log / profile
 ARC_GEMM_2D	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_2D_PF	the prompt GEMMs	yes	sweep,kind	catalog + tuner

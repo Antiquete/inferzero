@@ -305,9 +305,9 @@ $overrides["GEMV_MT_Q2F"] = ("the default on Alchemist since 2026-12-20 (bit for
   "activations fused in one gemv_mt launch; two A770s +5.5-6.6 % Qwen4 precise MTP, 0 spills, #241); " +
   "other kinds to measure before default")
 # (feat/gdn-spec-fuse: a MTP verification pass's GDN gates fused with the conv history saved in the update;
-#  bit for bit, the default on Alchemist since 2026-12-20, opt-in elsewhere until the owners measure)
-$overrides["GDN_SPEC_FUSE"] = ("the default on Alchemist since 2026-12-20 (bit for bit: A770s +15-31 % generation " +
-  "with MTP, #223); other kinds to measure before default")
+#  bit for bit, the default on Alchemist and the 140T since 2026-12-20, opt-in elsewhere until the owners measure)
+$overrides["GDN_SPEC_FUSE"] = ("the default on Alchemist and the 140T since 2026-12-20 (bit for bit: A770s +15-31 % " +
+  "generation with MTP, #223; a 140T +6.3 %, #127); other kinds to measure before default")
 # (phase2/attn-plan: the attention plan by hand, zero/gemm/attn_plan.h; the three switches it replaces are its aliases
 #  for a release, each with a one-line note, then retired)
 $overrides["ATTN_PLAN"] = "catalog + tuner: the attention plan by hand (route,key=value; zero/gemm/attn_plan.h)"

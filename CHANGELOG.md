@@ -31,11 +31,13 @@
   ~180 ms of a 12.9 s pass, about 1.4 % of the prompt. The small products came out about even. Other GPUs and the
   140T's own XMX preset (Qwen dense models) are unchanged; `ARC_GEMM_TM` still decides when set.
 
-- **Faster generation with MTP on Alchemist (A770 / A750 / A580): `ARC_GDN_SPEC_FUSE` is on by default there.**
+- **Faster generation with MTP on Alchemist (A770 / A750 / A580) and the Arc 140T: `ARC_GDN_SPEC_FUSE` is on by default
+  there.**
   lact-lab's change (#223): a verification pass's DeltaNet layers make their gates in the same kernel as a plain token,
   and write their rows where a rejected draft is rebuilt from, so the pass has no copies back and fewer launches. On
   lact-lab's A770s (Windows), generation with MTP: Qwen3.5 9B code 77.3 -> 91.7 tok/s, the 27B 42.1 -> 48.4, two A770s
-  Qwen4 35B fast 64.8 -> 80.3 and Tiel-Coder 35B 80.0 -> 100.7 (+15 to +31 %), the same logits on eight setups. Other
+  Qwen4 35B fast 64.8 -> 80.3 and Tiel-Coder 35B 80.0 -> 100.7 (+15 to +31 %), the same logits on eight setups. On a
+  140T (pengsolaris, #127), Qwen4 35B precise 19.0 -> 20.2 tok/s (+6.3 %), the same output. Other
   GPUs keep it off until their owners have timed it (#125, #131); `ARC_GDN_SPEC_FUSE=1` turns it on anywhere, `=0` off.
 
 - **`runz --kernel-kit` refuses on discrete cards for now.** It hung every B-series card it ran on (two B70s on Linux,

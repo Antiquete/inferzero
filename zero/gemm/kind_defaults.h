@@ -683,8 +683,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   // (2026-12-20, bit for bit: a verification pass's GDN gates fused, no copies back. Alchemist: lact-lab's A770s
   //  (#223, Windows, ARC_BATCH=64), generation with MTP +15 to +31 % (Qwen3.5 9B code 77.3 -> 91.7 tok/s, the 27B
   //  42.1 -> 48.4, two A770s Qwen4 35B fast 64.8 -> 80.3), the same logits on eight setups (one GPU, both splits).
-  //  The other kinds until their owners' runs (#125, #131))
-  d.gdn_spec_fuse = k == Kind::XeHPG;
+  //  On the 140T too: pengsolaris (#127, Linux, Qwen4 UD-Q4_K_XL precise, --mtp --n 128, A B B A) 19.03 -> 20.22
+  //  tok/s, +6.3 %, the same output. The other kinds until their owners' runs (#121, #125, #131))
+  d.gdn_spec_fuse = k == Kind::XeHPG || k == Kind::XeLPGPlus;
 
   d.gemv_mt_q2f = k == Kind::XeHPG;  // (two A770s: +5.5-6.6 % Qwen4 precise MTP, 0 spills, #241)
   return d;
