@@ -2,7 +2,8 @@
 
 `runz --gpus N` splits a dense Qwen3.5 / 3.6 / 3.8 model (the 27B, the 9B, the 4B), the Qwen3.6 35B-A3B MoE
 (and fine-tunes of it such as Ornith 1.5 35B), Qwen3.8 Flash Next or DeepSeek-V4.1-Flash over N GPUs with tensor
-parallelism; see "Mixture of experts", "Flash Next" and "DeepSeek-V4.1-Flash" below. Each GPU reads 1/N of the weights per token, so token generation can get up to N times faster.
+parallelism, Inkling 2 and Muse Glimmer 1.5 too (Glimmer over 2); see "Mixture of experts", "Flash Next",
+"DeepSeek-V4.1-Flash", "Inkling 2" and "Muse Glimmer" below. Each GPU reads 1/N of the weights per token, so token generation can get up to N times faster.
 Generation is bound by memory bandwidth, so this is the only kind of split that speeds it up; a layer split only adds
 capacity. The server uses it too: `serverz --gpus N` (see "The server" below).
 
@@ -713,6 +714,48 @@ and acceptance (102 drafts, 29 accepted), the logits bit for bit; by tensors on 
 plain text word for word. The tensor split's logits are not one GPU's bit for bit, so its text can leave one GPU's
 at a near tie and the acceptance with it (27 / 27 / 28 of 108 / 108 / 105 here); where the text is one GPU's, the
 drafts are one GPU's. `serverz` gives the same answers.
+
+## Muse Glimmer (muse-glimmer, 2026-12-20, the tensor split)
+
+Muse Glimmer 1.5 splits by tensors over 2 GPUs. As for Qwen's dense models, the split's code names it only in its
+rules:
+- **Attention by kv-head.** Its 2 kv-heads have 16 q-heads each, so each GPU holds one kv-head: its rows of q / k / v,
+  its rows of the output gate, a matrix of its own here (the block kind `AttnGate` in `zero/mgpu/tp_rules.h`, rows
+  by q-head), and its columns of `attn_output`. The q / k norms' weights are shared by the heads and stay whole.
+- **FFN by columns:** 9,984 of the 19,968 columns of gate / up on each GPU, and the same columns of down.
+- **The output norms after the sum.** Glimmer norms each block's output before adding it to the stream
+  (`post_attention_norm`, `post_ffw_norm`), and a norm needs the whole output: the GPUs' partial outputs of
+  `attn_output` and down are summed into `big_` first, and every GPU norms the sum into its stream
+  (`block_out`). Two sums a layer, 104 a token, as for a dense Qwen model.
+- **Rings on every GPU.** Each GPU keeps its kv-head's sliding-window rings (the window and one chunk: 6,144 rows at
+  the 4,096-token chunk) and its full layers' cache. Snapshots and rewinds are mirrored calls, so each GPU copies and
+  puts back its own window.
+- **Whole on every GPU:** the stream, the norms, the embeddings' norm. The head divides by vocabulary rows; its
+  softcap is in the GEMV's epilogue, row by row.
+
+3 or 4 GPUs are refused ("try 2"): with 2 kv-heads, they would need a kv-head copied to two GPUs (queue).
+
+Checked under `ARC_TP_SIM=1`, Muse-Glimmer-1.5-30B-UD-IQ4_XS, the first 256 tokens of tests/gemm_golden_prompt.txt
+against the f32 reference (`--kl-ref`, chunk 512):
+
+| GPUs | KL, prompt path | KL, token by token | max | same top token without near-ties |
+|---|---|---|---|---|
+| 1 | 0.00194 | 0.00090 | 0.025 / 0.008 | 99.2 / 99.6 % |
+| 2 | 0.00190 | 0.00092 | 0.031 / 0.007 | 99.2 / 99.6 % |
+
+- `runz --snap-test --gpus 2` (which runs on a split since 2026-12-20, as `serverz --gpus` drives it): a snapshot
+  restored after 2,562 other tokens, and a rewind, give the next 826 tokens' logits bit for bit. A split keeps no
+  saved conversations (the server turns them off for `--gpus`).
+- The greedy text leaves one GPU's at its 9th token, a near tie: one GPU's top two 0.443 / 0.423 (0.045 nats), the
+  split's the other way round, 0.439 / 0.409. The sums' order differs, so the logits are not one GPU's bit for bit.
+- Each GPU's products keep one GPU's routes and rows (`ARC_GEMM_PLAN=1`; q / the gate 2,048 rows, k / v 128,
+  gate / up 9,984, down's K 9,984): only down's W8 tile splits its K 3 ways instead of 5. On B-series cards the
+  shapes fit the XMX prompt GEMM (K a multiple of 256) and the wide tile's columns (32 on a B60, 64 on a B70); k / v's
+  128 rows fill a tenth of a B60's 1,280 threads.
+- A B60's plan of GPU 0's part (`serverz -m ... --plan-for 24 --kind b60 --gpus 2`): chunks of 4,096, rings of 6,144
+  rows, 12.83 of 24 GiB at --ctx auto's 1,048,576 tokens.
+
+**Not yet:** the speed, which needs two cards; 3 or 4 GPUs (by layers first); what Glimmer lacks on one GPU too.
 
 ## Experts in RAM (GPUs with memory of their own)
 

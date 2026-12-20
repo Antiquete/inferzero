@@ -81,6 +81,102 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, Muse Glimmer's rings in the tight plan's KV estimate** (`zero/engine_sessions.h` plan_tight's
+  kv_est: a layer the shared attention plan keeps in a ring at the window and the tight chunk, as att_cap allocates
+  it, not at the whole context). `serverz -m Muse-Glimmer-1.5-30B-UD-IQ4_XS --plan-for` on the laptop, main
+  (59b28a0e) / the fix:
+  - B70 or B60, 24 GiB, --ctx auto's 1,048,576 tokens: 7.92 GiB of the weights in RAM (as many as the RAM allowed
+    beside their CPU copies) / none; GPU memory 14.83 / 22.75 of 24 GiB; chunks 1,024 both.
+    The server's three forms said 1,048,576 tokens with every weight on the card (23.38 GiB with the context, main
+    too); the load's own plan at that context counted the 39 sliding layers' keys at 1,048,576 positions each. B70
+    32 GiB the same; 48 GiB: chunks 1,024 / 4,096 (22.75 / 23.88 GiB).
+  - 16 GiB (B70, B60, A770): 24,576 tokens both; chunks 512 / 1,024 (the small plan's spill no longer there).
+  - 12 GiB (B70, B60, B580): 12,288 / 4,096 tokens, 3.89 / 3.63 GiB of the weights in RAM; B70 8 GiB: 12,288 /
+    4,096, 7.89 / 7.63. The overcount at the probe's 16K had left room for 12,288 tokens; the 27B's plan at 12 GiB
+    is 4,096 tokens with 2.47 GiB in RAM. xe-lpg (16 / 32 / 64 GiB of RAM): the same.
+  - the other models on C: (Gemma 4 E4B, Qwen3.8 27B GSQ-RCO, Inkling 2 Mini, Qwen3.5 4B / 9B, Qwen3.6 35B-A3B,
+    Qwen4 35B-A3B, Xiaomi OCR), b70 8-48, b60 12-24, b580 12, a770 16, xe-lpg 16-64: the same plans line for line.
+  - speed not measured (no B-series card here): weights in RAM are read over PCIe on every token (~13 GB/s against
+    a B60's 456 GB/s).
+
+- **2026-12-20, Muse Glimmer 1.5 over 2 GPUs, the tensor split** (`zero/mgpu/tp_rules.h` AttnGate,
+  `zero/mgpu/engine_tp_shard.h` tp_setup / tp_blocks / tp_attn_idle, `zero/engine_qwen.h` post_norm_add;
+  `zero/runz.cpp` run_snap_test). Refused before, so no before. The laptop (Core Ultra 5 125H), both parts on its GPU
+  (`ARC_TP_SIM=1 --gpus 2`), Muse-Glimmer-1.5-30B-UD-IQ4_XS, chunk 512:
+  - the first 256 tokens of tests/gemm_golden_prompt.txt against `tools/ref_forward` (f32): prompt path KL 0.00190
+    (max 0.031), without near-ties 242 / 244 (99.2 %); token by token 0.00092 (max 0.0073), 243 / 244 (99.6 %);
+    one GPU 0.00194 (max 0.025) / 0.00090 (max 0.0084), the same agreement.
+  - `runz --snap-test --gpus 2` (docs/architecture.md): a snapshot restored after 2,562 other tokens and a rewind
+    after 64: the next 826 tokens' logits bit for bit.
+  - the greedy text: one GPU's for 8 tokens, then a near tie (0.443 / 0.423, 0.045 nats) taken the other way.
+  - 7.41 GiB of buffers a part at ctx 1024 (one GPU 14.74); without `--chunk`, chunks of 4,096 and rings of 6,144
+    rows (8.44 GiB a part at ctx 8192). A B60's plan (`--plan-for 24 --kind b60 --gpus 2`): chunks of 4,096, rings
+    of 6,144, 12.83 of 24 GiB.
+  - bit for bit against main (352a3391): the Qwen3.5 4B's split (E0A0F497DD1F5D1C) and Glimmer on one GPU
+    (A3D09ED30B5D589D), the golden prompt, 16 tokens.
+
+- **2026-12-20, `--ctx auto` counts a streamed MoE's least expert cache, and a start that cannot hold it is refused
+  with the figures** (`zero/engine.h` the dry load's cache, `zero/engine_stream.h` expert_floor_bytes /
+  expert_beside_bytes, `tools/server_load.h` the refusal, `tools/server_catalog.h` AutoCtx::xfloor and the key's
+  m32). `serverz --plan-for 4,4.5,5,5.5,6,6.5,7 --kind b70`, with and without `--mmproj -`, main (4613263a) / the fix:
+  - Qwen4 35B-A3B UD-IQ4_XS with its encoders: main past the card at 5.5 / 6 / 6.5 GiB (6.51 / 6.93 / 6.93 GiB; at
+    6 GiB 32,768 tokens, then the cache at its floor, 0.92 GiB, on top). The fix refuses 4-6 GiB ("needs 6.18 GiB";
+    `--mmproj -` less than what is short at 4 / 4.5, covers it at 5-6) and plans 6.50 of 6.5 and 7.00 of 7. Without
+    encoders main 4.91 of 4 up to 5.65 of 5.5; the fix refuses 4 / 4.5 and plans exactly the card from 5 GiB.
+  - Qwen3.6 35B-A3B UD-IQ4_XS with its encoders: main 5.55 of 5 and 5.59 of 5.5; the fix refuses 4-5 ("needs 5.22",
+    `--mmproj -` covers it) and plans exactly 5.5-7. Without encoders main 4.32 of 4; the fix 4.00 of 4.
+  - Inkling 2 Mini UD-IQ4_XS (no encoders): main 4.77 of 4, 5.02 of 4.5 and of 5; the fix refuses 4 ("needs 4.15")
+    and plans exactly from 4.5.
+  - the last 0.02-0.10 GiB of the first try came from the 0.1 GiB the cache's size keeps beside it (with the staging on
+    an iGPU), which the cache cannot give back at its floor: counted with the floor now.
+  - 8, 12, 16, 24 and 32 GiB and the laptop's own size: the same plans line for line, the three models.
+  - logits bit for bit, a real load on the laptop: Qwen4 UD-IQ4_XS fast 73B43D2E7F77DB23, as main, with the same
+    expert cache (16.19 GiB, 10,136 slots).
+  - Linux: serverz builds (WSL, g++), its line says "the driver gives the GPU". Flash Next GSQ-RCO's own plan waits for
+    a copy of the file on C:.
+
+- **2026-12-20, the expert cache's two pools within the cache when one gets less than a layer (`zero/xcache.h`
+  size_shares)** (`tests/test_xcache_pools.cpp`). `serverz --plan-for 8,12,16,24,32 --kind b70` and at the
+  laptop's own size (Core Ultra 5 125H, 32 GB), main (0d610e43) / the fix:
+  - Qwen4 35B-A3B UD-IQ4_XS, the GPU's memory planned: 8.45 / 8.00 GiB of 8, 12.35 / 12.00 of 12, 16.26 / 16.00 of
+    16, 24.05 / 24.00 of 24, 32.05 / 32.00 of 32; the laptop 20.78 / 20.61 of 20.61. Only the expert cache changes:
+    8 GiB 2.45 -> 1.99 GiB (1,473 -> 1,187 slots), 16 GiB 8.57 -> 8.31, the laptop 11.52 -> 11.35 GiB (7,189 -> 7,084
+    slots); the MTP layer's pool keeps its 256 slots.
+  - Qwen4 UD-IQ2_XXS (four record sizes, the other sizing), Qwen3.6 35B-A3B UD-IQ4_XS and Inkling 2 Mini UD-IQ4_XS:
+    the same plans line for line at all six sizes.
+  - logits bit for bit, a real load on the laptop, the golden prompt: Qwen4 UD-IQ4_XS fast 73B43D2E7F77DB23 and
+    precise 9AA50FBB9DF72536, as main.
+  - `tests/test_xcache_pools`: the two-size case gets the floor and the rest of the bytes; a case without a floor
+    keeps the old arithmetic; from 0.25 to 16 GiB the pools never add up past the bytes given (or min_bytes).
+
+- **2026-12-20, Muse Glimmer 1.5 30B on one GPU, first form** (`zero/engine_glimmer.h` load_hparams_glimmer;
+  `zero/engine_qwen.h` block_out with `zero/kernels/ops.cl` post_norm_add, the output norms in
+  `Layer::attn_out_norm` / `ffn_out_norm`; `zero/engine.h` embed's norm; `zero/engine_stream.h` the gate;
+  `zero/engine_load_gemma.h` load_head, logit_scale in output_norm). A new model, so no before. The laptop (Core
+  Ultra 5 125H), Muse-Glimmer-1.5-30B-UD-IQ4_XS, the first 256 tokens of tests/gemm_golden_prompt.txt against
+  `tools/ref_forward` (tools/ref_glimmer.h, f32):
+  - prompt path: KL 0.00194 (max 0.0254), top token 249 / 256, without near-ties 242 / 244 (99.2 %); relative L2
+    3.41 %. The max at position 113 ("When the scale and the"): the text's next token " weights" is our top (p 0.459);
+    the reference's is " iron" (0.541, " weights" 0.351), a margin of 0.43 nats, not a near-tie.
+  - token by token (`--kl-decode`): KL 0.00090 (max 0.0084), 254 / 256, without near-ties 243 / 244 (99.6 %);
+    positions 128-255 KL 0.00084 (max 0.0081), 122 / 122.
+  - `runz --snap-test` (docs/architecture.md, chunk 512: rings of 2,560 positions): a snapshot restored after 2,562
+    other tokens, a rewind after 64, a saved conversation: the next 826 tokens' logits bit for bit.
+  - 16.06 GiB of buffers (W8 just in time; ctx 1024, chunk 4,096), a 31 s load, generation 4.41 tok/s (66 GB/s, 89 %
+    of the laptop's measured 74). Launches 886 a token (floor 261), 1,822 a 512 chunk; no kernel spills.
+  - the other models bit for bit against main: Qwen3.5 4B / 9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4 fast / precise,
+    Inkling 2 Mini, Gemma 4 E4B (`--dump-logits`, the golden prompt, chunk 512, 16 tokens).
+
+- **2026-12-20, GGUFs with every tensor stored in 4 dims** (`src/gguf.h`): unsloth's Muse Glimmer writes
+  [6656, 4096, 1, 1]. `plan_weights` counts matrices of exactly 2 dims, so it planned 0 bytes and kept every decoded
+  copy: 41.27 GiB on the laptop's 20.42 GiB share ("does not fit", paging), generation 4.20 tok/s, a 138 s load. With
+  the trailing 1s dropped past the second dim: 16.06 GiB, just in time, 4.41 tok/s, a 31 s load (Glimmer's forward,
+  the next commit). What else it could change, checked by reading every GGUF on the laptop with main's reader: of 22
+  files (Qwen3.5 4B / 9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4 35B UD-IQ4_XS / UD-IQ2_XXS, Inkling 2 Mini, Gemma 4 E4B, the
+  Flash Next MTP and Inkling DSpark drafters, 8 vision / speech encoders, Qwen3-ASR), only Glimmer's has a tensor
+  stored with more than 2 dims ending in 1 (its 731); the others' 3- and 4-dim tensors (MoE experts, convolutions,
+  position tables) end in a dim above 1 and read as before. The 8 test models' logits bit for bit against main.
+
 - **2026-12-19, opt-in: a MoE layer's gate / up decoded once per layer-major segment (`ARC_MOE_SEG=1`)**
   (`zero/engine_moe_seg.h`; `zero/engine.h` forward_layer_major, run_layer; `zero/engine_moe.h`;
   `zero/gemm/strategies/expert.h` moe_gemm; `zero/xcache.h` real_row). Measured on the laptop (Core Ultra 5 125H),

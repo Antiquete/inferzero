@@ -27,3 +27,5 @@ Inkling-2-Mini-UD-IQ4_XS.gguf	Intel(R) Arc(TM) Graphics 0x7d55	-	-	0	the model o
 # the prompt GEMM of its K-quant matrices with their mins (W8 layout 103, precise mode), as before the change.
 Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf	Intel(R) Arc(TM) Graphics 0x7d55	gemm	-cl-std=CL3.0 -cl-mad-enable -cl-intel-256-GRF-per-thread -DQTYPE=103 -DACT32	1920	-
 Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf	Intel(R) Arc(TM) Graphics 0x7d55	-	-	0	the model on this card: every form above, none other spills
+# 2026-12-20: Muse Glimmer 1.5 30B scanned on its first form (feat/muse-glimmer): nothing spills.
+Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf	Intel(R) Arc(TM) Graphics 0x7d55	-	-	0	the model on this card: every form above, none other spills

@@ -35,6 +35,12 @@
 // (they read the whole residual streams, which every shard holds). A block's output (ssm_out, attn_output, the MoE
 // combine) goes to hco_, not x_: split, its partial sums are summed into hco_ (tp_out_hc / tp_reduce_hc) and
 // hc_combine adds it to the streams as on one GPU. docs/multi-gpu.md, "Flash Next".
+//
+// Muse Glimmer (muse-glimmer, 2026-12-20): dense, attention on every layer, over 2 GPUs (2 kv-heads): each GPU one
+// kv-head with its 16 q-heads, their rows of q / k / v and of the separate output gate (tp_rules' AttnGate), their
+// columns of attn_output; FFN columns as above. The output norms (post_norms) need the whole output: block_out sums
+// the partial outputs into big_ and every GPU norms the sum into x_. Each shard keeps its own sliding-window rings
+// and their snapshots' windows through the mirrored calls (zero/engine_rings.h). docs/multi-gpu.md, "Muse Glimmer".
 
  public:
   TpComm* tp_ = nullptr;  // (set by TpEngine before the first forward)
@@ -262,14 +268,18 @@
     //  ink_ao_ / ink_mo_); the mixes, the loop's controllers and the router whole on every shard, which holds the
     //  whole stream and blocks)
     const bool ink = hp.inkling && moe;
+    // (Muse Glimmer, 2026-12-20: dense, attention on every layer, by kv-heads as Qwen's, its separate output gate by
+    //  q-head (tp_rules' AttnGate); each block's output summed before its output norm (block_out); each shard keeps
+    //  its own rings, their snapshots and rewinds through the mirrored calls (engine_rings.h))
+    const bool glim = hp.arch == "muse-glimmer";
     if (hp.inkling && !ink)
       throw std::runtime_error("multi-GPU (--gpus): Inkling 2 splits with its experts streamed (the default); "
                                "ARC_INK_RESIDENT=1 and ARC_ZERO_NO_STREAM run on one GPU");
-    if ((hp.arch != "qwen35" && !(hp.arch == "qwen35moe" && moe) && !fn && !ds && !ink) || (hp.hc && !fn) || hp.gemma ||
-        hp.qwen3)
+    if ((hp.arch != "qwen35" && !(hp.arch == "qwen35moe" && moe) && !fn && !ds && !ink && !glim) || (hp.hc && !fn) ||
+        hp.gemma || hp.qwen3)
       throw std::runtime_error("multi-GPU (--gpus) runs Qwen3.5 / 3.6 / 3.8 models (dense, the 35B-A3B MoE, Flash "
-                               "Next), DeepSeek-V4.1 and Inkling 2 (its experts streamed) only for now (this is " +
-                               hp.arch + ")");
+                               "Next), DeepSeek-V4.1, Inkling 2 (its experts streamed) and Muse Glimmer only for now "
+                               "(this is " + hp.arch + ")");
     if (r < 0 || r >= N) throw std::runtime_error("tensor parallel: bad rank");
     tpg_ = {hp.ssm_nk, hp.ssm_nv, hp.n_head, hp.n_head_kv, hp.n_ff, hp.n_ff_shexp, hp.n_vocab};
     auto need = [&](bool ok, const char* what) {
@@ -278,7 +288,7 @@
                                  "); try " + (N > 2 ? "2" : "1"));
     };
     // (k-heads in pairs: a pair's 2 x 128 v-values are one 256-value block of ssm_out's columns)
-    if (!ds && !ink)
+    if (!ds && !ink && !glim)
       need(hp.ssm_nk > 0 && hp.ssm_nk % 2 == 0 && hp.ssm_nk / 2 >= N && hp.ssm_nv % hp.ssm_nk == 0, "DeltaNet heads");
     // (MoE: fewer kv-heads than GPUs keeps the attention whole on every shard, it is a small part of the weights; or
     //  divides it by q-head where that splits evenly, see tp_att_qsplit_)
@@ -388,9 +398,15 @@
               r, N, tp_weights_label(N).c_str(), hp.ssm_nk, tpg_.nk, hp.n_head_kv, tpg_.nkv,
               tp_att_whole_ ? " (whole on every GPU)" : tp_att_idle_ ? " (not used here: the attention runs on the first GPUs)" : tp_att_qsplit_ ? (" (q-heads " + std::to_string(tpq_.first) + "-" + std::to_string(tpq_.second - 1) + " of " + std::to_string(tpg_.nh) + ")").c_str() : "",
               (long long)tpe_.first, (long long)tpe_.second - 1, hp.n_expert, (long long)(tpv_.second - tpv_.first), tpg_.vocab);
-    else
-      zlog::eprintf("inferzero: GPU %d of %d (tensor split weights %s): %d of %d DeltaNet k-heads, %d of %d kv-heads, %d of %d FFN columns, %lld of %d vocabulary rows\n",
-              r, N, tp_weights_label(N).c_str(), hp.ssm_nk, tpg_.nk, hp.n_head_kv, tpg_.nkv, hp.n_ff, tpg_.ff, (long long)(tpv_.second - tpv_.first), tpg_.vocab);
+    else {
+      // (Muse Glimmer: no DeltaNet, no k-heads to name)
+      const std::string dn =
+          tpg_.nk > 0 ? std::to_string(hp.ssm_nk) + " of " + std::to_string(tpg_.nk) + " DeltaNet k-heads, " : "";
+      zlog::eprintf("inferzero: GPU %d of %d (tensor split weights %s): %s%d of %d kv-heads, %d of %d FFN columns, "
+                    "%lld of %d vocabulary rows\n",
+                    r, N, tp_weights_label(N).c_str(), dn.c_str(), hp.n_head_kv, tpg_.nkv, hp.n_ff, tpg_.ff,
+                    (long long)(tpv_.second - tpv_.first), tpg_.vocab);
+    }
   }
   bool stream_experts_ok() const { return opt.stream_experts && !getenv("ARC_ZERO_NO_STREAM"); }
   bool tp_moe() const { return tp_on() && tpe_.second > tpe_.first; }
@@ -483,6 +499,7 @@
     else if (!tp_att_whole_ && (plan ? tpg_.nkv > 0 : il <= hp.n_layer)) {
       out[n++] = B::Attention;
       if (hp.inkling) out[n++] = B::InkAttention;
+      if (hp.attn_gate_sep) out[n++] = B::AttnGate;
     }
     if (il < hp.n_layer && tp_sh_split_) out[n++] = B::SharedExpert;
     if (il <= hp.n_layer && !hp.moe) out[n++] = B::DenseFfn;
@@ -616,12 +633,15 @@
   // An output projection into the residual stream: x_ += act * W^T
   void tp_out(const char* name, const GpuWeight& w, int Mp, int act32) { tp_out_to(name, w, Mp, act32, x_, true); }
   // An attention layer on a shard without kv-heads (tp_att_idle_): no part of its own, the other shards' summed
-  // into x_ as everywhere
-  void tp_attn_idle() {
+  // into x_ as everywhere; with the output norms (Hparams::post_norms) summed into big_ and normed into x_ with the
+  // layer's weights post_w, as block_out does on the shards that hold heads
+  void tp_attn_idle(cl_mem post_w) {
     if (!tp_part_) tp_part_ = buf((size_t)max_chunk * hp.n_embd * 4);
     const float z = 0.0f;
     CL_CHECK(clEnqueueFillBuffer(cl_.queue, tp_part_, &z, sizeof z, 0, (size_t)cur_T_ * hp.n_embd * 4, 0, nullptr, nullptr));
-    tp_reduce(cur_T_);
+    if (!hp.post_norms) return tp_reduce(cur_T_);
+    tp_sum_into(big_, cur_T_, true);
+    post_norm_add(post_w, cur_T_);
   }
   // Flash Next's block output (ssm_out, attn_output): into hco_, which hc_combine then adds to the residual streams;
   // split, the shards' partial outputs summed into hco_ (cleared first: the same sums as tp_out's, another destination)

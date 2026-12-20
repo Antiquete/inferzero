@@ -1140,8 +1140,24 @@ inline ze_event_handle_t copy_event(int i) {
   }
   return D().copy_ev[i & 3];
 }
+// The plan calculator's GPU (serverz --plan-for, tools/server_plan.h): a GPU kind (its PCI device ID, integrated or
+// not, its sub-groups and extensions) and its memory, which the memory plans read in place of this GPU's: integrated(),
+// xehpc(), pci_device_id() (the engine's kind and its defaults, gemm/layer.h), ClRt::init's sg8 / xmx / block2d, the
+// WDDM budget, and the device's global_mem, which the plan sets for its dry loads (device_mem() and every rule that
+// reads it). Set only by --plan-for, around dry loads, after the GPU is open: nothing is allocated, launched or built
+// then (a dry load builds no kernels; kind_for, a split's choice over its GPUs, reads the devices' own properties)
+struct PlanAs {
+  bool on = false;
+  uint32_t pci_id = 0;
+  bool integrated = false;
+  bool sg8 = false, xmx = false, block2d = false;  // (the kind's sub-groups and extensions, as ClRt::init reads them)
+  uint64_t mem = 0;  // (bytes: the memory the driver gives; the plan sets the device's global_mem to it too)
+  std::string name;
+};
+inline PlanAs plan_as;
 // this thread's GPU shares the system RAM (an iGPU: ZE_DEVICE_PROPERTY_FLAG_INTEGRATED)
 inline bool integrated() {
+  if (plan_as.on) return plan_as.integrated;
   Dev& d = D();
   if (d.integ < 0) {
     ze_device_properties_t dp{};
@@ -1156,6 +1172,7 @@ inline bool has_copy_engine() { return copy_group() >= 0; }
 // this thread's GPU is a Data Center GPU Max (Ponte Vecchio, Xe-HPC: device IDs 0x0BD0-0x0BDB, the Max 1550 0x0BD5;
 // or its name), 2026-11-21: the defaults hibagus's sweeps measured there (zero/xe2/engine_xe2.h xehpc_on)
 inline bool xehpc() {
+  if (plan_as.on) return plan_as.pci_id >= 0x0BD0 && plan_as.pci_id <= 0x0BDB;
   Dev& d = D();
   if (d.xehpc_dev < 0) {
     ze_device_properties_t dp{};
@@ -1169,6 +1186,7 @@ inline bool xehpc() {
 // this thread's GPU's PCI device ID (Level Zero's deviceId: a Pro B60 0xE211, a Pro B65 0xE222, a Pro B70 0xE223); 0 if
 // not known
 inline uint32_t pci_device_id() {
+  if (plan_as.on) return plan_as.pci_id;
   Dev& d = D();
   if (d.pci_id < 0) {
     ze_device_properties_t dp{};
@@ -1450,6 +1468,18 @@ inline bool video_budget_nonlocal_sum(uint64_t& min_budget, uint64_t& sum_usage,
 // non_local: the RAM the GPU maps instead, where WDDM moves a card's buffers to
 inline bool video_budget_this(uint64_t& budget, uint64_t& usage, std::string& name, bool non_local = false) {
   name.clear();
+  // (the plan calculator's card: its memory the budget, the engine's count the use (nothing allocated: 0); the RAM it
+  //  maps is not planned)
+  if (plan_as.on) {
+#ifdef _WIN32
+    if (non_local || plan_as.integrated) return false;
+    budget = plan_as.mem, usage = D().device_bytes.load(), name = plan_as.name + " (planned)";
+    return true;
+#else
+    (void)budget, (void)usage, (void)non_local;
+    return false;
+#endif
+  }
 #ifndef _WIN32
   (void)budget, (void)usage, (void)non_local;
   return false;
@@ -2513,6 +2543,8 @@ struct ClRt {
         i64max = ext.find("cl_khr_int64_base_atomics") != std::string::npos &&
                  ext.find("cl_khr_int64_extended_atomics") != std::string::npos;
       }
+      if (zrt::plan_as.on)  // (the plan calculator's GPU kind, zrt::PlanAs: its sub-groups and extensions)
+        sg8 = zrt::plan_as.sg8, xmx = zrt::plan_as.xmx, block2d = zrt::plan_as.block2d;
       if (getenv("ARC_NO_XMX") && atoi(getenv("ARC_NO_XMX")) != 0) xmx = false;
     }
     if (!getenv("ARC_NO_KCACHE")) {  // (a folder per driver, swept once per process: src/kcache.h)

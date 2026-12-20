@@ -73,14 +73,33 @@ inline void tally(Plan& P) {
   P.slots = 0;
   for (size_t g = 0; g < P.rec.size(); ++g) P.bytes += (uint64_t)P.n[g] * P.rec[g], P.slots += P.n[g];
 }
-// (one or two sizes) `bytes` split by the pools' share of the expert bytes, at least a layer per pool
+// (one or two sizes) `bytes` split by the pools' share of the expert bytes, at least a layer per pool. A pool whose
+// share is below its one layer takes that floor, and its bytes come off the others: they split the rest by their share
+// of it, again until none is below its floor, so the pools add up to `bytes` at most (unless the floors alone take
+// more: min_bytes, which the engine never asks below). With no share below its floor the arithmetic is as it was.
+// (Before 2026-12-20 the floor came on top of the shares: Qwen4 35B-A3B's MTP layer, a pool of its own, put the cache
+//  0.05-0.45 GiB past its size at 8-32 GiB, serverz --plan-for; 20.78 of 20.61 GiB on the laptop)
 inline void size_shares(Plan& P, int NE, uint64_t bytes) {
+  const size_t G = P.rec.size();
   uint64_t all = 0;
-  for (size_t g = 0; g < P.rec.size(); ++g) all += P.rec[g] * NE * P.layers[g];
+  for (size_t g = 0; g < G; ++g) all += P.rec[g] * NE * P.layers[g];
   bytes = std::min(bytes, all);
-  for (size_t g = 0; g < P.rec.size(); ++g) {
+  std::vector<char> at_floor(G, 0);
+  uint64_t rem = bytes, rest = all;  // (the bytes and the expert bytes of the pools above their floors)
+  for (bool more = true; more;) {
+    more = false;
+    for (size_t g = 0; g < G; ++g) {
+      const uint64_t mine = P.rec[g] * NE * P.layers[g];
+      if (at_floor[g] || (double)rem * mine / rest / P.rec[g] >= NE) continue;
+      at_floor[g] = 1;
+      more = true;
+      rem -= std::min(rem, P.rec[g] * NE);
+      rest -= mine;
+    }
+  }
+  for (size_t g = 0; g < G; ++g) {
     const uint64_t mine = P.rec[g] * NE * P.layers[g];
-    P.n[g] = std::min((int)(mine / P.rec[g]), std::max(NE, (int)((double)bytes * mine / all / P.rec[g])));
+    P.n[g] = at_floor[g] ? NE : std::min((int)(mine / P.rec[g]), (int)((double)rem * mine / rest / P.rec[g]));
   }
   tally(P);
 }
@@ -461,25 +480,15 @@ struct XCache {
     return true;
   }
 
-  // The tables and the staging area; the cache itself comes with set_cache once the rest of the model is loaded.
-  // (keep: a layer split's stage, the layers whose experts it runs; the others get no record, so the pools, the warm
-  //  fill, min_bytes and all_bytes count only its own. The expert file stays the whole model's, one file for all the
-  //  stages)
-  void init(int n_layers, int n_expert, int stage_records, const std::vector<char>* keep = nullptr) {
-    comp_reset();  // (set up once per XCache today, engine_stream.h; a second init must not keep the old tier's list)
+  // The record sizes from the store's layout (st.layers), the pools until set_cache and the staging's size, with
+  // nothing allocated: init's first part, and all the plan calculator needs (Engine::plan_expert_cache, with a cache
+  // that is never initialized). keep: as init's
+  void plan(int n_layers, int n_expert, int stage_records, const std::vector<char>* keep = nullptr) {
     NL = n_layers;
     NE = n_expert;
     lo_ = 0, hi_ = n_expert;
     S = std::max(16, stage_records);
     pool_of.assign(NL, -1);
-    where.assign((size_t)NL * NE, -1);
-    fresh_.assign((size_t)NL * NE, 0);
-    seg.in.assign((size_t)NL * NE, 0);
-    // (+ one row: an expert id of NE, which the routing kernel leaves when a row's logits are NaN, reads the next
-    // row's entry; every entry always holds a valid address, see set_cache)
-    xaddr = (uint64_t*)zrt::host_alloc((size_t)(NL + 1) * NE * 8);
-    memset(xaddr, 0, (size_t)(NL + 1) * NE * 8);
-    for (int l = 0; l < NL; ++l) xtab.push_back(zrt::wrap(xaddr + (size_t)l * NE, (size_t)NE * 8));
     lrec.assign(NL, 0);
     for (int l = 0; l < NL; ++l) {
       lrec[l] = l < (int)st.layers.size() && (!keep || (l < (int)keep->size() && (*keep)[l])) ? st.layers[l].rec : 0;
@@ -490,6 +499,22 @@ struct XCache {
     const auto d = xpools::sizes(lrec);
     use(xpools::group(lrec, d.size() <= 2 ? d : std::vector<uint64_t>(1, stage_rec)));
     stage_bytes = 2 * stage_rec * S;
+  }
+  // The tables and the staging area; the cache itself comes with set_cache once the rest of the model is loaded.
+  // (keep: a layer split's stage, the layers whose experts it runs; the others get no record, so the pools, the warm
+  //  fill, min_bytes and all_bytes count only its own. The expert file stays the whole model's, one file for all the
+  //  stages)
+  void init(int n_layers, int n_expert, int stage_records, const std::vector<char>* keep = nullptr) {
+    comp_reset();  // (set up once per XCache today, engine_stream.h; a second init must not keep the old tier's list)
+    plan(n_layers, n_expert, stage_records, keep);
+    where.assign((size_t)NL * NE, -1);
+    fresh_.assign((size_t)NL * NE, 0);
+    seg.in.assign((size_t)NL * NE, 0);
+    // (+ one row: an expert id of NE, which the routing kernel leaves when a row's logits are NaN, reads the next
+    // row's entry; every entry always holds a valid address, see set_cache)
+    xaddr = (uint64_t*)zrt::host_alloc((size_t)(NL + 1) * NE * 8);
+    memset(xaddr, 0, (size_t)(NL + 1) * NE * 8);
+    for (int l = 0; l < NL; ++l) xtab.push_back(zrt::wrap(xaddr + (size_t)l * NE, (size_t)NE * 8));
     for (int h = 0; h < 2; ++h) {
       stage[h] = (char*)zrt::host_alloc(stage_rec * S);
       stage_e[h].clear();
@@ -682,6 +707,26 @@ struct XCache {
     else std::filesystem::remove(state_path + ".tmp", ec);
     saved_at = std::chrono::steady_clock::now();
   }
+  // The keys pool p of n slots starts with, most recent first: the saved lists' keys that belong to it (want, the
+  // lists of a saved state; its list p first, then the others), then the first experts of every layer of the pool.
+  // Experts lo..hi-1 only (this GPU's). warm() and the plan calculator's trace replay (tools/server_plan.h) take
+  // the same
+  static std::vector<int> warm_keys(size_t p, int n, const std::vector<std::vector<int>>& want,
+                                    const std::vector<int>& pool_of, int NL, int NE, int lo, int hi) {
+    std::vector<uint8_t> have((size_t)NL * NE, 0);
+    std::vector<int> keep;
+    for (size_t q0 = 0; q0 < want.size(); ++q0) {
+      const size_t q = q0 == 0 ? std::min(p, want.size() - 1) : q0 <= std::min(p, want.size() - 1) ? q0 - 1 : q0;
+      for (int k : want[q])  // (saved keys that belong to this pool)
+        if (k >= 0 && k < NL * NE && k % NE >= lo && k % NE < hi && pool_of[k / NE] == (int)p && !have[k] &&
+            (int)keep.size() < n)
+          keep.push_back(k), have[k] = 1;
+    }
+    for (int e = lo; e < hi && (int)keep.size() < n; ++e)  // then the first experts of every layer
+      for (int l = 0; l < NL && (int)keep.size() < n; ++l)
+        if (pool_of[l] == (int)p && !have[(size_t)l * NE + e]) keep.push_back(l * NE + e), have[(size_t)l * NE + e] = 1;
+    return keep;
+  }
   void warm() {
     const zrt::WhyDefault why_("expert cache: warm");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
     const auto t0 = std::chrono::steady_clock::now();
@@ -705,16 +750,7 @@ struct XCache {
     loadp::step(what, 0, fill);
     for (size_t p = 0; p < pools.size(); ++p) {
       Pool& P = pools[p];
-      std::vector<uint8_t> have((size_t)NL * NE, 0);
-      std::vector<int> keep;
-      for (size_t q0 = 0; q0 < want.size(); ++q0) {
-        const size_t q = q0 == 0 ? std::min(p, want.size() - 1) : q0 <= std::min(p, want.size() - 1) ? q0 - 1 : q0;
-        for (int k : want[q])  // (saved keys that belong to this pool)
-          if (k >= 0 && k < NL * NE && mine(k % NE) && pool_of[k / NE] == (int)p && !have[k] && (int)keep.size() < P.n) keep.push_back(k), have[k] = 1;
-      }
-      for (int e = lo_; e < hi_ && (int)keep.size() < P.n; ++e)  // then the first experts of every layer
-        for (int l = 0; l < NL && (int)keep.size() < P.n; ++l)
-          if (pool_of[l] == (int)p && !have[(size_t)l * NE + e]) keep.push_back(l * NE + e), have[(size_t)l * NE + e] = 1;
+      const std::vector<int> keep = warm_keys(p, P.n, want, pool_of, NL, NE, lo_, hi_);
       // slots in LRU order (keep[0] = most recent), records read in file order
       std::vector<int> order(keep.size());
       for (size_t i = 0; i < keep.size(); ++i) order[i] = (int)i;

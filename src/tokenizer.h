@@ -88,7 +88,9 @@ class Tokenizer {
     gpt4o_ = pre == "inkling2";
     // (Qwen4, llama.cpp's pre "qwen4": Qwen3.5's split (pretokenize, the default) with ignore_merges, as Inkling's)
     ignore_merges_ = gpt4o_ || pre == "qwen4";
-    if (gpt4o_) bos = -1;
+    // (Muse Glimmer has the same split with a BOS, tokenizer.ggml.add_bos_token true: llama.cpp takes the file's key;
+    //  Inkling 2's files say false)
+    if (gpt4o_ && f.get_int("tokenizer.ggml.add_bos_token", 0) == 0) bos = -1;
     static const std::vector<std::string> none;
     auto m = f.get_strs("tokenizer.ggml.merges");
     init(m ? *m : none);

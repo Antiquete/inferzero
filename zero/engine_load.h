@@ -92,7 +92,24 @@
         zlog::eprintf("inferzero: ARC_KV_V4R: the KV cache's V rotated per head and stored in 4 bits (%zu bytes a position "
                       "and kv head instead of %zu)\n", kv_pos_bytes(), 2 * (size_t)hp.head_dim + 8);
     }
-    k_attn_prep_ = kernel("ops", sb_opt(256) + v4r_opt(), "attn_prep");
+    // (the attention plan's sized prep, zero/gemm/attn_plan.h AttnPrep::Sized: attn_prep at the model's head size,
+    //  -DPREP_HD, with its rotary form, -DROPE_NORM, and -DPREP_RING where layers keep K / V in a ring; Muse
+    //  Glimmer's. Its routes keep int8 K / V: the float attention (attn_fa) is for 256-dim heads without a window)
+    const bool sized = attn_plan().prep == gemm::AttnPrep::Sized;
+    if (sized && !opt.attn_int8)
+      throw std::runtime_error("the float attention is for 256-dim heads without a window; this model's attention is "
+                               "int8 only");
+    const bool ring = std::any_of(hp.attn_layers.begin(), hp.attn_layers.end(),
+                                  [](const gemm::AttnLayer& a) { return a.ring; });
+    if (ring && kv_v4r())  // (attn_prep: V4R's window copy follows the position, not a ring)
+      throw std::runtime_error("ARC_KV_V4R: not built for a model whose layers keep K / V in a ring");
+    // (a gate of its own, -DGATE_SEP: q's rows without it, and attn_gate_quant reads it after k and v)
+    const std::string gate_sep = sized && hp.attn_gate_sep ? " -DGATE_SEP" : "";
+    const std::string prep_defs = sized ? " -DPREP_HD=" + std::to_string(hp.head_dim) +
+                                              (hp.rope_norm ? " -DROPE_NORM" : "") + (ring ? " -DPREP_RING" : "") +
+                                              gate_sep
+                                        : "";
+    k_attn_prep_ = kernel("ops", sb_opt(256) + v4r_opt() + prep_defs, "attn_prep");
     // (ARC_ROPE_TAB=1 / 0, else the kind's, gemm::GpuDefaults::rope_tab: the rotary angles from one table a pass,
     //  qrope_table, in place of every layer's own cos / sin / pow; bit-identical. Not for a batched pass's rows or an
     //  image's, which have their own positions. Only where n_rot is a multiple of 32 up to 256: attn_prep -DROPE_TAB
@@ -100,12 +117,14 @@
     //  % half_rot does; a file with another rope.dimension_count keeps the old path. Every Qwen file known has 64)
     static const int rope_env = getenv("ARC_ROPE_TAB") ? (atoi(getenv("ARC_ROPE_TAB")) != 0 ? 1 : 0) : -1;
     const bool rope_tab = rope_env >= 0 ? rope_env == 1 : gemm_defaults().rope_tab;
-    if (rope_tab && hp.n_rot % 32 == 0 && hp.n_rot > 0 && hp.n_rot <= 256) {
+    if (rope_tab && !sized && hp.n_rot % 32 == 0 && hp.n_rot > 0 && hp.n_rot <= 256) {
       k_attn_prep_t_ = kernel("ops", sb_opt(256) + v4r_opt() + " -DROPE_TAB", "attn_prep");
       k_rope_tab_q_ = p("rope_table_q");
       qrope_tab_ = buf((size_t)max_chunk * hp.n_rot * 4);  // (n_rot 64: 256 bytes a row, 2 MB at a chunk of 8,192)
     }
-    k_attn_gate_ = kernel("ops", h8f_defs_ + v4r_opt(), "attn_gate_quant");
+    // (the sized prep's heads: the gate read at their size, -DGATE_HD)
+    k_attn_gate_ = kernel("ops", h8f_defs_ + v4r_opt() + (sized ? " -DGATE_HD=" + std::to_string(hp.head_dim) : "") +
+                                     gate_sep, "attn_gate_quant");
     k_gdn_gates_ = p("gdn_gates");
     const std::string big = "-cl-intel-256-GRF-per-thread -DGQ=" + std::to_string(gq());
     k_attn_ = kernel("ops", "-cl-intel-256-GRF-per-thread -DGQ=" + std::to_string(fa_gq()) + fa_vb_def() + fa_u1_def() + attn_fa_defs(), "attn_fa");
@@ -125,7 +144,7 @@
     auto att = [&](int tpw) {
       return "-cl-intel-256-GRF-per-thread -DHPG=" + std::to_string(hp.n_head / hp.n_head_kv) + " -DHS=" +
              std::to_string(attn_hs()) + " -DTPW=" + std::to_string(tpw) + sb_opt(256) +
-             (hp.qwen3 ? " -DHD=" + std::to_string(hp.head_dim) : std::string()) + v4r_opt();
+             (hp.qwen3 || sized ? " -DHD=" + std::to_string(hp.head_dim) : std::string()) + v4r_opt();
     };
     // (a hand-set tpw past the driver's limit for the built kernel goes back to the default here: zero/gemm/strategies/attn.h)
     k_attn_q8_ = attn_q8_kernel(att);
@@ -756,12 +775,14 @@
       throw std::runtime_error("unexpected tensor shape: " + name + " (" + std::to_string(n) + " values expected)");
     return load_f32(name);
   }
-  cl_mem load_f32(const std::string& name) {
+  cl_mem load_f32(const std::string& name, float scale = 1.0f) {  // (scale: each value times it, load_head's)
     const GgufTensor& t = T(name);
     if ((!t.data && t.nbytes) || t.nelements() > (uint64_t)INT32_MAX) throw std::runtime_error("unexpected tensor shape: " + name);
     const size_t n = (size_t)t.nelements();
     std::vector<float> v(opt.dry ? 0 : n);
     if (!opt.dry) dequant_row(t.type, t.data, (int)n, v.data());
+    if (scale != 1.0f)
+      for (float& x : v) x *= scale;
     return buf(n * 4, v.data());
   }
   // A matrix with its rows padded to Np rows of zeros and, for a type of small blocks (32 / 64: Q8_0, IQ4_NL, Q2_0)
@@ -1116,6 +1137,7 @@
     for (int il = lb; il < le; ++il) {
       Layer& L = layers_[il - lb];
       L.il = il;
+      L.att = attn_layer(il);  // (its window, ring and RoPE: layer_attn's)
       const std::string p = "blk." + std::to_string(il) + ".";
       if (hp.hc) {
         for (int b = 0; b < 2; ++b) {
@@ -1138,7 +1160,14 @@
         }
       } else {
         L.attn_norm = load_vec(p + "attn_norm.weight", hp.n_embd);
-        L.post_norm = load_vec(p + (hp.qwen3 ? "ffn_norm.weight" : "post_attention_norm.weight"), hp.n_embd);
+        // (the FFN's input norm: Qwen3.5's post_attention_norm; ffn_norm where post_attention_norm is a norm of the
+        //  attention's output, Hparams::post_norms, loaded with post_ffw_norm into Layer::attn_out_norm / ffn_out_norm)
+        const bool ffn_norm = hp.qwen3 || hp.post_norms;
+        L.post_norm = load_vec(p + (ffn_norm ? "ffn_norm.weight" : "post_attention_norm.weight"), hp.n_embd);
+        if (hp.post_norms) {
+          L.attn_out_norm = load_vec(p + "post_attention_norm.weight", hp.n_embd);
+          L.ffn_out_norm = load_vec(p + "post_ffw_norm.weight", hp.n_embd);
+        }
       }
       if (hp.recurrent(il)) {
         load_gdn_in(L, p);

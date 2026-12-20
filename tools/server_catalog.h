@@ -733,6 +733,14 @@ static uint64_t device_global_mem() {
     const double cap = getenv("ARC_GPU_MEM_GB") ? atof(getenv("ARC_GPU_MEM_GB")) : 0;
     if (cap > 0) dev = std::min<uint64_t>(dev, (uint64_t)(cap * 1073741824.0));
   }
+  // (the plan calculator's card or iGPU share, zrt::PlanAs (serverz --plan-for): as Engine::device_mem counts it)
+  if (zrt::plan_as.on) {
+    g_dev_sg8 = zrt::plan_as.sg8, g_dev_xmx = zrt::plan_as.xmx;
+    uint64_t v = zrt::plan_as.mem;
+    static const double cap = getenv("ARC_GPU_MEM_GB") ? atof(getenv("ARC_GPU_MEM_GB")) : 0;
+    if (cap > 0) v = std::min<uint64_t>(v, (uint64_t)(cap * 1073741824.0));
+    return zrt::plan_as.integrated ? Engine::igpu_share(v) : v;
+  }
   // (an iGPU's RAM floor, as device_mem, #127: each call, not kept, since on Linux it counts the RAM available at the
   //  load (Engine::note_ram_available, before each model's): the same figure the engine counts in that load)
   return dev && zrt::integrated() ? Engine::igpu_share(dev) : dev;
@@ -740,6 +748,7 @@ static uint64_t device_global_mem() {
 // whether GPU 0 is an integrated GPU (after device_global_mem's start of the runtime), for the catalog's copy of the
 // engine's chunk rules
 static bool device_integrated() {
+  if (zrt::plan_as.on) return zrt::plan_as.integrated;  // (the plan calculator's GPU kind)
   static const int v = [] {
     device_global_mem();
     return zrt::integrated() ? 1 : 0;
@@ -806,7 +815,8 @@ static std::string ctx_key(const std::string& model, const EngineOptions& eo) {
          "|k" + std::to_string((long long)(Engine::driver_slack() / 1048576.0)) +
          (eo.prompt_layers < 0 ? std::string() :
           "|pl" + std::to_string(eo.prompt_layers) + (eo.slots > 1 ? "s" : "")) +  // (the segments' buffer)
-         "|m31";  // engine memory layout version (m31: the server's segment buffer only where it is used,
+         "|m32";  // engine memory layout version (m32: a streamed MoE's dry load counts at least the expert
+                  // cache's floor, a row holds it, 2026-12-20; m31: the server's segment buffer only where it is used,
                   // 2026-12-12; m30: a row holds the resident W8 bytes the launchers show, 2026-12-02;
                   // m29: --fit auto, the default: the faster form when it leaves at least
                   // 75 % of the most context, item 3 C, 2026-12-02; m28: a row holds the W8 budget its probe used, so a just-in-time
@@ -841,6 +851,9 @@ struct AutoCtx {
   // (bytes of the decoded W8 copies kept resident beside the model file, Engine::w8_resident_bytes: the launchers'
   //  summary shows them, so the memory they take is never a surprise; the user, 2026-12-02: "user must be aware of this")
   double w8 = 0;
+  // (the expert cache's floor with its margin, counted in weights, Engine::expert_floor: a streamed MoE's least cache,
+  //  said by the refusal when not even the smallest context fits)
+  double xfloor = 0;
 };
 // A tight plan's row (Engine::plan_tight: weights in host memory, or its smaller chunks) has a key of its own, with
 // what only that plan follows: the caller's snapshots (the server 3, the model list none), the plan forced by the
@@ -892,13 +905,14 @@ static bool cached_ctx(const std::string& key, const EngineOptions& eo, AutoCtx&
     for (size_t i = 0; i < 9 && i + 2 < c.size(); ++i) *mem[i] = atof(c[i + 2].c_str());
     if (c.size() > 11) r.budget_gb = atof(c[11].c_str());  // (m28's last column; the key's version keeps older rows out)
     if (c.size() > 12) r.w8 = atof(c[12].c_str());  // (m30's)
+    if (c.size() > 13) r.xfloor = atof(c[13].c_str());  // (m32's)
     if (tight) {  // (a tight plan's: the bytes in host memory, the plan forced, the free RAM it was made for)
-      if (c.size() < 16 || !ctx_ram_holds(atof(c[15].c_str()), (double)plat::ram_available())) {
+      if (c.size() < 17 || !ctx_ram_holds(atof(c[16].c_str()), (double)plat::ram_available())) {
         r = AutoCtx();
         continue;
       }
-      r.host_gb = atof(c[13].c_str()) / 1073741824.0;
-      r.tight = c[14] == "1";
+      r.host_gb = atof(c[14].c_str()) / 1073741824.0;
+      r.tight = c[15] == "1";
     }
     // (a row whose own figures are not this plan's is computed again, never reused as is: its device size or the memory
     //  kept free differ from now (the key holds both since m27; this check catches a row written otherwise). The probe
@@ -967,7 +981,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
   const bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
 #else
   bool dyn_vram = eo.pp_size > 1 && ClRt::use_sysman();
-  if (!dyn_vram && !device_integrated() && sysman_vram::enabled()) {
+  if (!dyn_vram && !device_integrated() && sysman_vram::enabled() && !zrt::plan_as.on) {
     uint64_t free_bytes = 0, total_bytes = 0;
     const bool queried = ze_sysman_mem(zrt::D().dev, free_bytes, total_bytes);
     const uint64_t self_bytes = zrt::D().device_bytes.load();
@@ -975,7 +989,8 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
     dyn_vram = cap < zrt::D().global_mem && zrt::D().global_mem - cap > sysman_vram::kCtxCacheMargin;
   }
 #endif
-  if (!dyn_vram && cached_ctx(key, eo, r)) return r;
+  // (the plan calculator's GPU: never a remembered row, and none written, serverz --plan-for)
+  if (!dyn_vram && !zrt::plan_as.on && cached_ctx(key, eo, r)) return r;
   // (the model list's figures kept for the process too, the ones ctx-auto.txt does not remember included (a model
   //  that nearly fills the card): a rescan, run by a request naming a model the list does not have, repeated their dry
   //  loads each time, and the request waited for them; a benchmark saw tens of seconds of "prompt" now and then,
@@ -1042,6 +1057,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
     {
       mo.host_gb = (double)probe.host_weight_bytes() / gib;
       mo.w8 = probe.w8_resident_bytes();
+      mo.xfloor = (double)probe.expert_floor();
       const Engine::MemParts mp = probe.mem_parts(cc);
       mo.dev = (double)probe.device_mem();
       mo.keep = Engine::driver_slack();  // (what budget above keeps free; it said 1.17 GiB, a figure of an old plan, so the
@@ -1235,7 +1251,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
   const bool tight_row = host || tight;
   const std::string row_key = tight_row ? tight_key(key, eo) : key;
   // (not remembered: dyn_vram, the free VRAM moves; a tight plan short of RAM, or set by hand)
-  if (dyn_vram || row_key.empty() || (tight_row && ram_short)) return r;
+  if (dyn_vram || zrt::plan_as.on || row_key.empty() || (tight_row && ram_short)) return r;
   std::error_code ec;
   fs::create_directories(fs::path(ctx_cache_file()).parent_path(), ec);
   {
@@ -1259,7 +1275,7 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
     std::ofstream o(ctx_cache_file(), std::ios::app);
     o << row_key << "\t" << r.ctx << "\t" << (r.resident ? 1 : 0);
     for (double v : {r.dev, r.keep, r.snap, r.reserve, r.weights, r.mtp, r.buffers, r.context, r.per_1k}) o << "\t" << (long long)v;
-    o << "\t" << r.budget_gb << "\t" << (long long)r.w8;
+    o << "\t" << r.budget_gb << "\t" << (long long)r.w8 << "\t" << (long long)r.xfloor;
     if (tight_row)
       o << "\t" << (long long)(r.host_gb * 1073741824.0) << "\t" << (r.tight ? 1 : 0) << "\t"
         << (long long)std::ceil(ram_need);

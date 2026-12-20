@@ -75,6 +75,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops.cl` | `gdn_gates` | Phase 2 | the DeltaNet chain (its own kernels, prologue / epilogue around them) | golden | old default |
 | `ops.cl` | `gdn_recur` | Phase 2 | the DeltaNet chain (its own kernels, prologue / epilogue around them) | golden | old default |
 | `ops.cl` | `outch_add` | Phase 2 | opt-in (`ARC_OUTCH=1`, accuracy only): a product's missing part, the residual's outlier channel times the weight's column; a GEMM epilogue, or deleted, after the owners' coding task tests | KL against f32 (prompt and decode); the logits bit for bit with it off | old default |
+| `ops.cl` | `post_norm_add` | Muse Glimmer (2026-12-20) | an output norm at its own eps added to the residual (`Hparams::post_norms`, `block_out`); a GEMM epilogue with the next pre-norm later ((1b) of the Glimmer row) | KL against f32 (Glimmer, prompt and decode), golden | new default for models with post_norms |
 | `ops.cl` | `rmsnorm_h8r` | Phase 2 | GEMM prologue / epilogue (norm, quantization, rotation) | golden, gemm_check fused forms | old default |
 | `ops.cl` | `rmsnorm_quant` | Phase 2 | GEMM prologue / epilogue (norm, quantization, rotation) | golden, gemm_check fused forms | old default |
 | `ops.cl` | `swiglu_quant` | Phase 2 | GEMM prologue / epilogue (norm, quantization, rotation) | golden, gemm_check fused forms | old default |
@@ -87,8 +88,8 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops_attn.cl` | `attn_dsplit` | Phase 2 | attention, stays its own kernel (prompt and decode forms) | golden at depth | old default |
 | `ops_attn.cl` | `attn_fa` | Phase 2 | attention, stays its own kernel (prompt and decode forms) | golden at depth | old default |
 | `ops_attn.cl` | `attn_gate_h8r` | Phase 2 | attention, stays its own kernel (prompt and decode forms) | golden at depth | old default |
-| `ops_attn.cl` | `attn_gate_quant` | Phase 2 | attention, stays its own kernel (prompt and decode forms) | golden at depth | old default |
-| `ops_attn.cl` | `attn_prep` | Phase 2 | attention, stays its own kernel (prompt and decode forms) | golden at depth | old default |
+| `ops_attn.cl` | `attn_gate_quant` | Phase 2 | attention, stays its own kernel (prompt and decode forms); `-DGATE_HD=n` for the attention plan's sized prep (heads of n dims, Muse Glimmer's 128); `-DGATE_SEP`, the gate a matrix of its own | golden at depth; `test_fa` (128 and a gate of its own against 256, byte for byte) | old default |
+| `ops_attn.cl` | `attn_prep` | Phase 2 | attention, stays its own kernel (prompt and decode forms); the attention plan's sized prep (`AttnPrep::Sized`: `-DPREP_HD`, `-DROPE_NORM`, `-DPREP_RING`, `-DGATE_SEP`, n_rot 0 in a layer without RoPE) for heads other than Qwen3.5's (Muse Glimmer) | golden at depth; `test_fa` (the sized forms against double) | old default |
 | `ops_attn.cl` | `attn_ps` | Phase 2 | attention, stays its own kernel (prompt and decode forms) | golden at depth | old default |
 | `ops_attn.cl` | `attn_q8` | Phase 2 | attention, stays its own kernel (prompt and decode forms) | golden at depth | old default |
 | `ops_attn.cl` | `attn_split` | Phase 2 | attention, stays its own kernel (prompt and decode forms) | golden at depth | old default |

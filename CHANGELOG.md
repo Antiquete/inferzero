@@ -1,5 +1,82 @@
 # Changelog
 
+## Unreleased
+
+- **Muse Glimmer keeps its weights on a discrete card at long contexts.** The memory plan for a model that nearly
+  fills the card counted the keys of Glimmer's sliding-window layers at the whole context, not at their rings (the
+  window and a chunk). On one 24 GiB B60 at `--ctx auto`'s 1,048,576 tokens it put 7.92 GiB of the weights in RAM
+  (as much as the RAM allowed), read over PCIe on every token; now none (22.75 of 24 GiB). A 48 GiB card takes
+  4,096-token chunks instead of 1,024, a 16 GiB card 1,024 instead of 512 at the same 24,576 tokens. 8 and 12 GiB
+  cards get 4,096 tokens instead of 12,288 and keep 0.26 GiB fewer weights in RAM, as the 27B's plan there. The other
+  models' plans are the same line for line.
+
+- **Muse Glimmer 1.5 splits over 2 GPUs** (`--gpus 2`, the tensor split). Each GPU holds one of its 2 kv-heads with
+  its 16 q-heads (their rows of the output gate too), half the FFN's columns and half the vocabulary. The attention's
+  and the FFN's outputs are summed over the GPUs before the norms Glimmer applies to them, and each GPU keeps its own
+  sliding-window rings, snapshots and rewinds. Against an f32 reference over 256 positions (both parts on one GPU,
+  `ARC_TP_SIM=1`): KL 0.00190 on the prompt path and 0.00092 token by token, against one GPU's 0.00194 / 0.00090;
+  snapshots and rewinds bit for bit (`runz --snap-test --gpus 2`, which now runs on a split). 3 or 4 GPUs are
+  refused for now. runz prints a model's ring rows ("rings:"), and `serverz --plan-for` its chunk's line too. The
+  other models give the same results bit for bit.
+
+- **`--ctx auto` no longer picks a context that leaves a MoE model's expert cache no room; where none does, the start
+  is refused with the figures.** The context was chosen as if the expert cache could shrink to whatever was left, but
+  the load gives it at least one layer's experts, and 0.1 GiB beside it, whatever the room. On a small card next to the
+  image / audio encoders' reserve the start then loaded past the GPU's memory: Flash Next GSQ-RCO on 8 GiB came to
+  9.45 GiB at 4,096 tokens (its plan from the file's header), Qwen4 35B-A3B UD-IQ4_XS on 6 GiB to 6.93 GiB at 32,768
+  (`serverz --plan-for`). Now `--ctx auto` counts the cache at its least, so the context leaves it room. Where not
+  even the smallest context does, the start stops before it takes any GPU memory and says, part by part, what that
+  context needs against what the GPU has, and whether `--mmproj -` (no images or audio) alone covers what is short;
+  the encoders' reserve itself stays, so images and audio always work. Plans that fit already are the same (Qwen4,
+  Qwen3.6 35B-A3B and Inkling 2 Mini at 8-32 GiB and on the laptop), and the logits too; the contexts remembered in
+  `ctx-auto.txt` are worked out again once. [docs/server.md](docs/server.md)
+
+- **The expert cache no longer goes past the GPU's memory when one of its pools gets less than a layer's experts.**
+  A model whose experts come in two record sizes (Qwen4 35B-A3B: its 40 layers' experts and its MTP layer's) splits
+  the cache between them by their share of the expert bytes, at least one layer's experts each. A pool whose share was
+  below that layer got the layer on top of the others' shares, and nothing came off them: Qwen4 UD-IQ4_XS's plan came
+  to 8.45 GiB on an 8 GiB card, 0.05-0.45 GiB past the card from 8 to 32 GiB, 20.78 of 20.61 GiB on the laptop. Now
+  such a pool gets exactly its layer and the others share what is left, again until none is below its layer. Plans
+  that fit already are the same slot for slot (Qwen4 UD-IQ2_XXS, Qwen3.6 35B-A3B, Inkling 2 Mini at 8-32 GiB and on the
+  laptop); the logits are unchanged (Qwen4 fast and precise, bit for bit).
+
+- **New model, first form: Muse Glimmer 1.5 30B on one GPU** (`muse-glimmer` GGUFs; checked on unsloth's
+  UD-IQ4_XS). A dense model of 52 layers: 39 with a sliding window of 2,048 keys and RoPE, 13 with full attention and
+  no positions. It runs on the shared layers with no layer code of its own: the attention's sized prep and rings (a
+  sliding layer keeps its window and one chunk of keys, not the whole context), the output gate as a matrix of its
+  own, and the norms Glimmer adds (the embeddings', and one after the attention and one after the FFN, a new kernel of
+  the shared ops). Against an f32 reference over 256 positions on the laptop: KL 0.00194 (prompt path) and 0.00090
+  (token by token), the top token the same at 99.2 % / 99.6 % of the positions without near-ties; generation 4.41
+  tok/s, 89 % of the laptop's bandwidth. Rewinds, snapshots and saved conversations keep the rings' windows
+  (`runz --snap-test`, bit for bit). Not yet: the other quants, a split over 3 or 4 GPUs (refused), drafting,
+  pictures, the server's chat format and the B-series fast path. The other models give the same results bit for bit.
+
+- **GGUF files that store every tensor with 4 dims are read with the dims that count:** unsloth's Muse Glimmer writes
+  each matrix as [6656, 4096, 1, 1]. The memory plan counts matrices of 2 dims, so it saw none of them and would have
+  kept every matrix's decoded copy on the GPU (41 GiB on the laptop's 20 GiB share). The reader now drops a tensor's
+  trailing 1s past the second dim, as ggml counts them. No other file changes: of the 22 GGUFs on the laptop (every
+  model, encoder, speech model and drafter tested here), only Glimmer's has such a tensor.
+
+- **`serverz --plan-for 8,12,16,24 [--kind b70] [--ram GB] [--trace FILE]`: what the automatic setup would load on
+  GPUs of other sizes, nothing loaded.** For each size the server's own `--ctx auto` runs with that GPU kind, its memory
+  and the RAM, then one more dry load sizes the expert cache the way the load does: the context and chunk, the GPU's
+  memory part by part, the weights kept in RAM, the expert cache with each pool's slots, the RAM tier and the staging.
+  `--trace` replays an expert trace (`ARC_XTRACE`) through each size's cache: the hits, and a token's reads from RAM
+  and from the SSD. Nothing is allocated on the GPU, launched or built. On the laptop the plan at its own size gives
+  what a real Qwen4 35B-A3B load gives (131,072 tokens, an 11.34 GiB cache of 7,074 slots). The expert cache's trace
+  replay moved from `bench/xtrace_sim.cpp` to `zero/xtrace_replay.h` for it; the load's expert sizing is now in
+  functions both use (the logits and the cache's lines unchanged, 8 models). `tests\test_plan_for.ps1` plans every model
+  at every size. [docs/plan-for.md](docs/plan-for.md)
+
+- **Shared attention for heads other than 256 dims (groundwork for Muse Glimmer):** the attention plan now also picks
+  the form of `attn_prep`, the kernel that prepares q, K and V. Qwen3.5's 256-dim heads keep its present form. Any
+  other head size, RoPE on consecutive pairs (NORM), or layers without RoPE get a form built for the model's heads.
+  They then run on `attn_q8` and the decode kernels at that head size, and the output gate is read at that size too.
+  A model whose output gate is a matrix of its own, with a quant type of its own, keeps it apart: its own product, read
+  where it lies, with no reordering at load.
+  Every model so far gives the same results bit for bit (the present forms compile to the same GPU code). No model uses
+  the new forms yet: Muse Glimmer will, in a later step.
+
 ## 2026-12-19: released as 2026.12.19.05
 
 - **Opt-in: Qwen4 / Flash Next long prompts decode a MoE layer's experts once per segment, bit for bit:**

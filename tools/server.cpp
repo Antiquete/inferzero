@@ -317,7 +317,7 @@ class Server {
     ocr_ = ocr_model(g, model_id_);  // (tools/server_ocr.h)
     if (ocr_) zlog::eprintf("OCR mode: requests with an image get this model's own task prompts (tools/server_ocr.h)\n");
     gemma_ = e.hp.gemma;
-    rings_ = e.hp.swa_rings;
+    rings_ = e.hp.swa_rings || e.att_rings();  // (Gemma 4's, or the shared attention's: Muse Glimmer)
     if (gemma_) {
       // Gemma 4: the GGUF template is rendered with minja; turns are <|turn>role ... <turn|>
       jinja_ = std::make_unique<JinjaChat>(g.get_str("tokenizer.chat_template"), "<bos>", "<eos>");
@@ -1109,6 +1109,7 @@ class Server {
 #include "server_catalog.h"  // (model catalog, --ctx auto)
 
 #include "server_load.h"  // (loading a model)
+#include "server_plan.h"  // (--plan-for: the load's plan for other GPUs)
 #include "server_whisper.h"  // (the speech service: Whisper, Qwen3-ASR, the transcript library)
 #include "server_speech.h"  // (starting it, Gemma 4 E4B for transcripts, /v1/audio/*)
 
@@ -1171,6 +1172,7 @@ static int server_main(int argc, char** argv) {
   bool whisper_given = false;  // (--whisper on the command line; without it the cache's model is offered, not loaded)
   double whisper_max_min = 180;
   ServeOpts so;
+  plan::Opts plan_o;  // (--plan-for and its options: tools/server_plan.h)
   so.eo.ctx = 40960;
   so.eo.prompt_layers = prompt_layers_env();
   // A bad option value is a message, not an uncaught std::stoi exception (which aborted the process).
@@ -1208,6 +1210,8 @@ static int server_main(int argc, char** argv) {
       {"--asr", "auto (or on), off, or a Qwen3-ASR .gguf file"}, {"--asr-slots", "1..4"},
       {"--whisper-device", "gpu or npu"}, {"--whisper-max-minutes", "minutes, 1..600"}, {"--no-terminal", ""}, {"--no-webui", ""}, {"--trust-local-proxy", ""},
       {"--no-prefix-cache", ""}, {"--prefix-cache-gb", "GiB"}, {"--list-models", ""}, {"--help", ""}, {"--help-all", ""},
+      {"--plan-for", "GiB sizes, e.g. 8,12,16,24"}, {"--kind", "b70, b60, b580, a770, 140t, 140v, b390 or xe-lpg"},
+      {"--ram", "GiB of system RAM"}, {"--trace", "an expert trace (ARC_XTRACE)"},
       {"--log-verbosity", "0 errors, 1 warnings, 2 info, 3 debug (or error / warn / info / debug)"},
       {"--log-timestamps", "on or off"}, {"--log-colors", "auto, on or off"}, {"--log-file", "a file"}, {"--log-dir", "a folder"}, {"--log-disable", ""}};
   auto takes = [&](std::string o) {  // (what option o takes, as " (...)")
@@ -1229,6 +1233,10 @@ static int server_main(int argc, char** argv) {
       return v;
     };
     if (a == "-m" || a == "--model") model = next();
+    else if (a == "--plan-for") plan_o.sizes = plan::parse_sizes(next());
+    else if (a == "--kind") plan_o.kind = next();
+    else if (a == "--ram") plan_o.ram_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
+    else if (a == "--trace") so.plan_trace = next();
     else if (a == "--log-verbosity" || a == "-lv") {  // (the log: src/log.h)
       const std::string v = next();
       int l = 2;
@@ -1259,6 +1267,7 @@ static int server_main(int argc, char** argv) {
       const std::string v = next();
       // (the last --ctx decides: `--ctx auto ... --ctx 50000` is 50,000, as the launcher passes the user's after its
       //  own auto; before, ctx_auto stayed set and auto won, #39)
+      plan_o.ctx_given = v != "auto";
       if (v == "auto") so.ctx_auto = true;
       else {
         so.ctx_auto = false;
@@ -1513,6 +1522,13 @@ static int server_main(int argc, char** argv) {
             "                        (--speech-reserve BYTES: that much GPU memory kept for speech to text, a running server's\n"
             "                         /props speech_reserve_bytes, as its model switches keep it; --gpus N: as a split\n"
             "                         over N GPUs, shard 0's memory)\n"
+            "       inferzero-server -m FILE --plan-for 8,12,16,24 [--kind K] [--ram GB] [--trace F]\n"
+            "                        what --ctx auto would load on GPUs of those sizes (GiB; an iGPU's: the\n"
+            "                        RAM), nothing loaded: the context, the GPU's memory, the expert cache and its\n"
+            "                        pools, the RAM tier. --kind: b70, b60, b580, a770, 140t, 140v, b390, xe-lpg\n"
+            "                        (default this GPU); --ram: a card's system RAM (default this computer's);\n"
+            "                        --trace: an expert trace (ARC_XTRACE) replayed through each cache; other\n"
+            "                        options as for a start (docs/plan-for.md)\n"
             "  -m, --model FILE      model GGUF; an mmproj-* image projector and an mtp-* drafter next to it are found\n"
             "  --host H, --port P    listen address (default 127.0.0.1:8090). A browser page of another origin (another\n"
             "                        site, or another port of this computer) reaches only the model endpoints: not the\n"
@@ -1695,6 +1711,12 @@ static int server_main(int argc, char** argv) {
   std::error_code cwd_ec;
   const std::filesystem::path cwd = std::filesystem::current_path(cwd_ec);
   so.eo.kernel_dir = finddir::kernel_dir(so.eo.kernel_dir, exe_dir, cwd);
+  if (!plan_o.sizes.empty()) {  // (--plan-for: the plans on stdout, then the end; no server, no log file)
+    if (alias.empty()) alias = std::filesystem::path(model).stem().string();
+    return plan::run(model, alias, so, plan_o);
+  }
+  if (!plan_o.kind.empty() || plan_o.ram_gb > 0 || !so.plan_trace.empty())
+    throw std::runtime_error("--kind, --ram and --trace are options of --plan-for");
   if (so.webui.empty()) so.webui = finddir::find_dir(exe_dir, cwd, "webui");
   slog::open_default(log_dir_opt);  // (the log file by default: logs/server.log, src/server_log.h)
   srvstart::print(exe_dir, false);  // (the log's first lines: build, system, switches; tools/server_startup.h)

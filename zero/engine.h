@@ -87,6 +87,18 @@ struct Hparams {
   int ssm_d_state = 0, ssm_nk = 0, ssm_nv = 0, ssm_d_inner = 0, conv_k = 0, full_attn_interval = 4;
   float eps = 1e-6f, rope_base = 1e7f;
   int rope_sect[4] = {0, 0, 0, 0};  // M-RoPE sections (Qwen3.5 / 3.6 / 3.8 with vision: 11, 11, 10, 0)
+  // (the shared attention's model description, read by the attention plan, zero/gemm/attn_plan.h: RoPE on consecutive
+  //  pairs, LLAMA_ROPE_TYPE_NORM, not NEOX's halves; the output gate a matrix of its own, Layer::wg, not interleaved
+  //  with q; each layer's window, ring and RoPE, attn_layers, Layer::att (empty: every layer full, with RoPE). Muse
+  //  Glimmer has all three)
+  bool rope_norm = false, attn_gate_sep = false;
+  std::vector<gemm::AttnLayer> attn_layers;
+  // (the shared layers' norms past Qwen's, Muse Glimmer's: the embeddings RMS-normed without weights before the first
+  //  layer, embd_norm (embed); the attention's and the FFN's outputs RMS-normed at post_eps with weights of their own,
+  //  Layer::attn_out_norm / ffn_out_norm, before the residual add, post_norms (block_out); the logits times
+  //  logit_scale before the softcap, folded into output_norm's weights (load_head))
+  bool embd_norm = false, post_norms = false;
+  float post_eps = 0.0f, logit_scale = 1.0f;
   // Gemma 4 (head_dim above = the largest head size, for buffer sizing)
   int n_swa = 0, hd_swa = 0, hd_full = 0;
   int n_ple = 0, n_layer_kv = 0;  // per-layer embedding size (E2B/E4B), layers that own a KV cache
@@ -153,6 +165,7 @@ struct EngineOptions {
                               // dflash); true = both, picked per step by how many DFlash2 drafts were taken
   std::string kernel_dir = "zero/kernels";  // (inferzero: its own copy, with the -DXCACHE kernels)
   bool dry = false;  // only add up the GPU memory a load takes (no allocations, uploads or kernels): --ctx auto
+  bool plan = false;  // (with dry: the plan calculator's load, serverz --plan-for: also the expert cache's plan, plan_)
   // gemm_check's load (tools/gemm_check.cpp): the model's matrices are not uploaded, the rest as any load (buffers,
   // kernels, the memory plan's choices). Its checks run on matrices of their own, so a 16 GB card's room is not taken
   // by 11 GiB of the 27B (#117). A matrix left out is a buffer with no memory behind it: any kernel, copy or view
@@ -1072,14 +1085,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (opt.slots > 1) add_slots(opt.slots);  // (before the expert cache takes what is left)
     w8_part_auto();  // (ARC_W8_PARTIAL_GB=auto: resident W8 in the room the context left, engine_load.h)
     if (xc_) {
-      if (lm_late()) {  // (the segments' buffer, where the cache without it holds few enough of the experts)
-        lm_share_ = expert_cache_share();
-        by_chunk_ = lm_off_ = lm_share_ > kLayersShare;
-        const size_t g0 = gpu_bytes;
-        if (!lm_off_) alloc_lm_stream();
-        mem_bufs_ += gpu_bytes - g0;
-      }
+      lm_late_step(*xc_);
       size_expert_cache();
+    } else if (stream_ && opt.dry && opt.plan) {
+      plan_expert_cache();  // (the plan calculator: the same steps on a cache that is only planned, engine_stream.h)
     }
     note_load_memory();
     buffers_placement_check();  // (the model's own large buffers in system memory? #93, engine_stream.h)
@@ -1112,10 +1121,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       //  override, there is where host ram as second tier acts": only the cache's floor, one layer's experts, so
       //  --ctx auto gives the largest context with everything on the GPUs; the load's cache then takes what is left,
       //  and the rest of the experts stream from the RAM tier. One GPU keeps the rule above)
-      if (opt.pp_size > 1)
+      // (at least the cache's floor, which the load takes whatever room is left (size_expert_cache): with less counted
+      //  here --ctx auto chose a context the load then went past the card for. Flash Next GSQ-RCO on 8 GiB with its
+      //  encoders' reserve: 4,096 tokens planned, 9.45 GiB loaded, the floor's 1.36 GiB not counted, 2026-12-20)
+      if (opt.pp_size > 1) {
         gpu_bytes += (size_t)((double)stream_bytes_ / std::max<size_t>(1, layers_.size()));
-      else
-        gpu_bytes += (size_t)std::max(0.0, std::min(0.9 * mine * (double)stream_bytes_, room));
+      } else {
+        xfloor_ = expert_floor_bytes();
+        gpu_bytes += (size_t)std::max((double)xfloor_, std::min(0.9 * mine * (double)stream_bytes_, room));
+      }
     }
     // (a dry shard: the split's sum buffers that the first pass allocates, tp_part_ f32, the f16 rows and the add
     //  buffer, about max_chunk x n_embd x 10 bytes; counted so --ctx auto leaves them room, review 2026-11-12)
@@ -1162,6 +1176,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (hp.inkling) ink_reset();  // (the slots' conv states)
     written_hi_ = 0;
     swa_lo_ = 0;
+    att_hi_ = att_lo_ = 0;  // (the shared attention's rings, engine_rings.h)
     pend_toks_.clear();
     last_drafts_.clear();  // (a verification pass never settled, a batch that threw: nothing left of them)
     vrows_ = dfl_used_ = spec_ = false;
@@ -1793,6 +1808,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // while the sliding-window rings still hold the n_swa positions before P. Qwen3.5 uses snapshot()/restore().
   bool rewind(int P) {
     TP_MIRROR(rewind(P), TpMirror::kNone, 0);
+    if (att_rings()) return att_rewind(P);  // (the shared attention's rings, engine_rings.h)
     if (!hp.swa_rings || P < 0 || P > pos) return false;
     if (written_hi_ - 1 - swa_cap_ >= P - hp.n_swa) return false;  // those slots were overwritten since
     if (swa_lo_ > 0 && P - hp.n_swa < swa_lo_) return false;  // a loaded conversation keeps K/V from there
@@ -1856,10 +1872,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     s.ring.clear();
     s.ring_ok = false;
     s.ring_want = hp.swa_rings && slot != 1 && pos > 0 && pos >= rewind_floor();
+    att_snapshot(s, slot);  // (the shared attention's rings: the same, engine_rings.h)
   }
   // Gemma: before a pass writes positions [pos, pos + T) of the bound slot: a snapshot whose rings' window those
   // writes would overwrite gets its copy now (still intact, else none)
   void ring_guard(int T) {
+    att_guard(T);  // (the shared attention's rings first: engine_rings.h)
     if (!hp.swa_rings) return;
     for (Snap& s : snaps_) {
       if (s.pos < 0 || !s.ring_want || s.ring_ok) continue;
@@ -1881,12 +1899,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   int snapshot_pos(int slot) const { return slot < (int)snaps_.size() ? snaps_[slot].pos : -1; }
   // a snapshot restore() can use (Gemma: with its rings' copy; one of a loaded conversation has none)
   bool snapshot_usable(int slot) const {
-    return snapshot_pos(slot) >= 0 && (!hp.swa_rings || snaps_[slot].ring_ok || snaps_[slot].ring_want);
+    return snapshot_pos(slot) >= 0 && (!hp.swa_rings || snaps_[slot].ring_ok || snaps_[slot].ring_want) &&
+           (!att_rings() || snaps_[slot].att_ok || snaps_[slot].att_want);  // (engine_rings.h)
   }
   size_t snapshot_host_bytes(int slot) const {  // (Gemma: the rings' copy in host memory)
     size_t n = 0;
-    if (slot < (int)snaps_.size())
+    if (slot < (int)snaps_.size()) {
       for (const auto& v : snaps_[slot].ring) n += v.size();
+      for (const auto& v : snaps_[slot].att) n += v.size();  // (the shared attention's rings' window)
+    }
     return n;
   }
   void drop_snapshot(int slot) {
@@ -1894,6 +1915,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (slot < (int)snaps_.size()) {
       snaps_[slot].pos = -1;
       if (hp.inkling) snaps_[slot].ring = {};  // (Inkling 2: its window's host copy, ~168 MB, freed with it)
+      snaps_[slot].att = {};                    // (the shared attention's rings' window, engine_rings.h)
     }
   }
   bool restore(int slot) {
@@ -1906,6 +1928,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       pos = s.pos;
       return true;
     }
+    if (att_rings() && !att_restore(s)) return false;  // (the shared attention's rings, engine_rings.h)
     if (hp.swa_rings && !s.ring_ok) {  // (no copy taken yet: the rings still hold its window, or it cannot be used)
       if (!s.ring_want || !rewind(s.pos)) return false;
       last_drafts_.clear();
@@ -1947,8 +1970,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 
 #include "engine_slots.h"  // (sizing the context)
 #include "engine_sessions.h"  // (saved conversations)
+#include "engine_rings.h"     // (the shared attention's rings: rewind, snapshots, saved windows)
 #include "engine_prompt.h"    // (long prompts layer by layer in the server)
 #include "engine_setup.h"  // (setup)
+#include "engine_glimmer.h"  // (Muse Glimmer's description: the shared layers run it)
 #include "engine_load.h"  // (the kernels the forward passes use)
 #include "engine_stream.h"  // (expert streaming)
 #include "engine_load_gemma.h"  // (the Gemma 4 weights)
@@ -2187,6 +2212,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     // (the output head with a logit softcap: the cap applies to the sum of both passes, not to each; the head GEMVs
     //  cap in their epilogue, so both run without it and softcap_rows caps the sum)
     const bool cap = q2mm_ && !q2_off_ && &w == &lm_head_ && hp.softcap > 0.0f;
+    // (softcap_rows is Gemma 4's kernel (ops_attn_g.cl): another model's two-pass head with a softcap waits for a cap
+    //  pass of the shared ops; Muse Glimmer runs one pass, its cap in the head GEMVs' epilogue)
+    if (cap && !hp.gemma) throw std::logic_error("two-pass output head with a logit softcap outside Gemma 4");
     q2_nocap_ = cap;
     // (one token: the GEMV runs both passes over one read of the weights, -DQ2F; it says so in q2_fused_)
     q2_fuse_ = q2mm_ && !q2_off_ && cur_T_ <= 4;  // (2-4 tokens: gemv_mt_v only, see matmul1)
@@ -2395,6 +2423,13 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         const float sc = std::sqrt((float)hp.n_embd);
         for (int i = 0; i < hp.n_embd; ++i) x_host_[(size_t)t * hp.n_embd + i] *= sc;
       }
+      if (hp.embd_norm) {  // (Muse Glimmer: the token rows RMS-normed without weights; it has no image rows yet)
+        float* r = &x_host_[(size_t)t * hp.n_embd];
+        double ss = 0.0;
+        for (int i = 0; i < hp.n_embd; ++i) ss += (double)r[i] * r[i];
+        const float s = (float)(1.0 / std::sqrt(ss / hp.n_embd + hp.eps));
+        for (int i = 0; i < hp.n_embd; ++i) r[i] *= s;
+      }
       if (hp.n_ple) {  // per-layer token embeddings, scaled by sqrt(n_ple)
         const size_t np = (size_t)hp.n_ple * hp.n_layer, rb = ple_tok_embd_->nbytes / hp.n_vocab;
         float* dst = &ple_host_[(size_t)t * np];
@@ -2494,7 +2529,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       return;
     }
     if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
-    else if (tp_att_idle_) tp_attn_idle();  // (ARC_TP_ATT_KVSPLIT: no attention here, nor its weights or KV cache)
+    else if (tp_att_idle_) tp_attn_idle(L.attn_out_norm);  // (ARC_TP_ATT_KVSPLIT: no attention here, its weights, KV)
     else layer_attn(L, T, Mp);
     if (dbg_rows) dbg_row(T - 1);
     if (hp.moe) layer_moe(L, T, Mp);
@@ -2764,6 +2799,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   void head_rows(int r0, int n, cl_mem normw, cl_mem hout, const GpuWeight* hw = nullptr) {
     const GpuWeight& H = hw ? *hw : lm_head_;
     const int nl = hw ? hw->N : n_logits();
+    // (a logit softcap outside Gemma 4's own head (its two passes and softcap_rows) is the head GEMVs' epilogue,
+    //  head_defs, at most 8 rows: more would take a GEMM route without it. Muse Glimmer's heads today: one row, the
+    //  slots' 8, a verify of 1 + 7 copy drafts; a DFlash block of 16 needs the cap first)
+    if (hp.softcap > 0.0f && !hp.gemma && n > 8)
+      throw std::logic_error("output head with a logit softcap over more than 8 rows");
     const int saved = cur_T_;
     cur_T_ = n;
     if (hp.ds41) {  // DeepSeek-V4.1: the streams collapsed with the last FFN site's pre, then the output norm
