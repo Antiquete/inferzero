@@ -1001,8 +1001,9 @@ A GPU that stops answering would otherwise leave the others at a barrier for goo
 - **After a fault that left a split model unfreed**, no other split model loads in that server process (its threads
   may still run and would set the new model's flags): the server loads on one GPU and says to restart.
 - The request gets the error (HTTP 500), the server stays up, `/health` answers 503 with `"status": "error"` ("restart the
-  server"; also while another model loads, whose own 503 says `"loading"` or `"compiling"`) and later requests fail at
-  once. The way back is a restart: a GPU that hung keeps its memory and usually its fault until the
+  server"; also while another model loads, whose own 503 says `"loading"` or `"compiling"`) and later chat requests
+  get 503 at once, before any stream starts (OpenAI's error shape, code `gpu_failed`; the other API formats in their
+  own; until 2026-12-20 a streamed one got 200 and then the error as an event, #242). The way back is a restart: a GPU that hung keeps its memory and usually its fault until the
   driver resets it, so the server does not load the model again by itself.
 
 After such a fault (a barrier or GPU wait that gave up) the split model is never taken as "in step" again: a call
@@ -1054,7 +1055,7 @@ short of host memory there falls back to one GPU as well. Freeing a half-built s
 `ARC_TP_HANG=r:k` (tests) makes shard r stop for good at its k-th sum; `ARC_TP_HANG=r:k:wait` makes it throw there as
 a GPU wait that gave up. Laptop, `ARC_TP_TIMEOUT=5`: runz ended with
 "GPU 1 did not reach the sum within 5 s" after ~15 s; the server answered that request with HTTP 500 after 17 s,
-`/health` 503, the next requests at once with the error.
+`/health` 503, the next requests at once with the error (since 2026-12-20 a 503, streamed or not).
 
 ## Sums without the CPU in the middle? `bin\event_probe.exe` (2026-11-02)
 

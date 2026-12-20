@@ -3152,6 +3152,17 @@ static int server_main(int argc, char** argv) {
     std::shared_lock<std::shared_mutex> lk(swap_mu, std::defer_lock);
     if (!state_lock(lk, rq, rs)) return;
     if (split_broken() && rq.path == "/health") return rs.send(503, "application/json", kHung);
+    // (and a chat request gets the same 503 before its stream starts, in OpenAI's error shape; the other API formats
+    //  come here as chat requests and their adapters translate it. Before 2026-12-20 a streamed request got 200 and
+    //  then the shard's error as an event: "200 213 B" in the access log, #242)
+    if (split_broken() && chat_post) {
+      Json err = Json::object(), r = Json::object();
+      err.set("message", "a GPU failed or hangs: restart the server (zero-server restart)");
+      err.set("type", "server_error");
+      err.set("code", "gpu_failed");
+      r.set("error", err);
+      return rs.send(503, "application/json", r.dump());
+    }
     if (!cur) {  // (a chat request naming no model, or an unknown one, while none is loaded)
       Json err = Json::object(), r = Json::object();
       err.set("message", "no chat model is loaded (started with -m none, or the last model switch failed): name one in the request (\"model\": an id of /v1/models)");
