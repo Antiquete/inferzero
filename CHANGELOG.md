@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **A split model with a failed GPU answers chat requests with 503 before anything streams.** With `--gpus`, once a
+  GPU's shard failed (a hang, a lost device), `/health` said 503, but a new streamed chat request still got 200 and its
+  stream started, then the shard's error came as an event ("200 213 B" in the access log, #242). Clients took that as
+  an answer. Now `/v1/chat/completions` replies 503 at once, in OpenAI's error shape (`server_error`, code
+  `gpu_failed`, restart the server), and so do `/v1/completions`, `/v1/responses`, the Anthropic `/v1/messages` and
+  Ollama's routes, each in its own error format.
+
 ## 2026-12-20: released as 2026.12.20.01
 
 - **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual
