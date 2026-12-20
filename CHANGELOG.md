@@ -8,6 +8,20 @@
   Now a stop the model draws before writing anything visible after the close is refused (within its next 64 tokens),
   and the most likely other token is taken instead, so the model goes on to its answer or tool call.
 
+- **`ARC_ZE_UNORDERED=1` (off by default) now works with recorded command lists (`ARC_BATCH`)** (lact-lab, #246,
+  #234). Before, the switch turned the recorded lists off; now the launch groups go inside them, with the immediate
+  list kept in order while batching. Two A770s, Windows, A B B A with the switch on: Qwen3.5 9B +1.7 % generation
+  (+2.2 % with MTP), Qwen3.8 27B +5.9 % (+6.1 % with MTP), Qwen4 fast +2.9 % on one card and +1.3 to +2.3 % on two.
+  A B390 measured groups inside recorded lists 9.3 % faster a layer (`order_probe`, #126). The logits are the same bit
+  for bit with it off and on. When a model load would switch the list's order while work is still running, it
+  waits for that work, or keeps the order and says so once; it never stops the load.
+
+- **Faster expert weight decoding for long prompts, every MoE model, both modes, the same results.** The step that
+  unpacks a prompt chunk's expert weights for their GEMM (`decode_w8`, its local-memory form) now copies them in
+  16-byte pieces instead of 4-byte ones. The laptop's 125H, Qwen4 fast, a 4K prompt: the IQ4_XS gate / up decode
+  708 -> 524 ms (-26 %, from ~63 % to ~85 % of the memory bandwidth). The logits are the same bit for bit (Qwen4 fast
+  and precise, Qwen3.6 35B, Inkling 2).
+
 - **The Arc 140V: Qwen4's precise prompt 14.7 % faster.** Its two-pass expert products (Qwen4 and Flash Next in
   precise mode, prompt chunks of 1,280 tokens or more) now go through decode + GEMM on XMX by default, as on the
   laptop iGPUs, the 140T, Alchemist and the B-series: a1ex4's 140V (#128), Qwen4 UD-IQ4_XS precise, 4,096-token
