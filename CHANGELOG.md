@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Server: a reasoning the server closes is now followed by an answer (#215).** Since 2026.12.17.01 the server
+  closes the reasoning when a Qwen model stops inside it (or a thinking budget runs out), so the model can answer.
+  When the model stopped again right after that close, the reply was empty and harnesses showed it as interrupted.
+  Now a stop the model draws before writing anything visible after the close is refused (within its next 64 tokens),
+  and the most likely other token is taken instead, so the model goes on to its answer or tool call.
+
 - **The Arc 140V: Qwen4's precise prompt 14.7 % faster.** Its two-pass expert products (Qwen4 and Flash Next in
   precise mode, prompt chunks of 1,280 tokens or more) now go through decode + GEMM on XMX by default, as on the
   laptop iGPUs, the 140T, Alchemist and the B-series: a1ex4's 140V (#128), Qwen4 UD-IQ4_XS precise, 4,096-token
