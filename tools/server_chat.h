@@ -665,6 +665,11 @@
     bool in_think = co.enable_thinking;
     int think_n = 0;
     std::vector<int> forced;  // tokens to emit instead of sampling (budget-forced end of reasoning)
+    // (the reasoning closed by the server: the answer's first tokens, during which a stop is refused while the answer
+    //  holds nothing but blanks, chat::refuse_early_stop; think_at: where that answer starts in text)
+    static constexpr int kAnswerGuard = 64;
+    int ans_guard = 0;
+    size_t think_at = std::string::npos;
     // Speculative decoding with the MTP block: after a token is chosen, the block drafts the following one and the
     // model processes both in one pass. The next token is still sampled from the model's own distribution; the
     // draft is kept only if it is exactly that token, so the output distribution is unchanged.
@@ -743,9 +748,11 @@
       //  stray "ctlsc" before </think>: the model's 4.4% raised to ~17%) was undone the same day: the 35B then circled
       //  in short lines ("(Done).", "<br>", indented) without closing its reasoning, twice in one chat)
       sampler.set_presence_penalty(in_think ? think_pp : sp.presence_penalty);
+      bool took_forced = false;  // (t is one of the forced tokens, not drawn)
       if (!forced.empty()) {
         t = forced.front();
         forced.erase(forced.begin());
+        took_forced = true;
       } else {
         if (crow >= 0) {  // (the compacted row: the same values set)
           for (int nt : {no_call_tok, no_call_tok2})
@@ -764,6 +771,7 @@
         if (!forced.empty()) {
           t = forced.front();
           forced.erase(forced.begin());
+          took_forced = true;
         } else if (tcc && call_from != std::string::npos && (gemma_ || answering)) {  // (Qwen calls only after reasoning)
           // inside a tool call: a token that keeps the call valid. As the JSON output (#145, 2026-12-10, llama.cpp's
           // order): the whole chain's draw, then one test of the drawn token; the allowed tokens' draw only when it
@@ -916,7 +924,24 @@
         forced = close_think;
         t = forced.front();
         forced.erase(forced.begin());
+        took_forced = true;
         in_think = false;
+        ans_guard = kAnswerGuard;
+      }
+      // (#215: the reasoning closed by the server and nothing written after it yet: a stop is refused, the most likely
+      //  other token taken under the request's sampling)
+      if (!took_forced && ans_guard > 0 && std::find(stop_ids_.begin(), stop_ids_.end(), t) != stop_ids_.end() &&
+          chat::refuse_early_stop(ans_guard, think_at < text.size() ? text.substr(think_at) : std::string())) {
+        const int alt = sampler.sample_allowed(full_logits("the answer after a closed reasoning"), gen, [&](int k) {
+          return std::find(stop_ids_.begin(), stop_ids_.end(), k) == stop_ids_.end();
+        });
+        if (alt >= 0) {
+          static std::atomic<bool> said{false};
+          if (!said.exchange(true))
+            LOG_INF("[%s] a stop right after the closed reasoning: refused, the answer goes on (said once)\n",
+                    id.c_str());
+          t = alt;
+        }
       }
       if (want_lp && std::find(stop_ids_.begin(), stop_ids_.end(), t) == stop_ids_.end()) {
         Json e = lp_entry(t, logits);
@@ -936,6 +961,7 @@
           t = forced.front();
           forced.erase(forced.begin());
           in_think = false;
+          ans_guard = kAnswerGuard;
         }
       }
       bool draft_ok = false;  // t is an accepted draft: already processed by the model
@@ -956,6 +982,12 @@
       gen.push_back(t);
       const size_t before = text.size();
       text += tok_.piece(t);
+      if (ans_guard > 0) {  // (the guard's answer starts after the close's last forced token; it ends at 64 tokens)
+        if (forced.empty() && think_at == std::string::npos) think_at = text.size();
+        else if (think_at != std::string::npos && --ans_guard > 0 &&
+                 !chat::refuse_early_stop(ans_guard, text.substr(think_at)))
+          ans_guard = 0;
+      }
       if (tcc) {  // the open tool call, followed piece by piece (the markers are single tokens; a little slack anyway)
         const size_t from = before > 16 ? before - 16 : 0;
         // (Qwen: a <tool_call> its reasoning writes is no call: taken as one, the answer after </think> failed the

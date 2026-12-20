@@ -610,6 +610,14 @@ inline bool offers_tool(const Json& tools, const std::string& fn) {
   return false;
 }
 
+// After the server closed a reasoning itself (the model stopped inside it, or the thinking budget ran out): whether a
+// stop the model draws now is refused, so that it goes on to its answer or call (#215, 2026-12-20: a stop right after
+// the close left the reply empty, which a harness shows as "Response interrupted"). Refused while the answer after the
+// close holds nothing but blanks and the guard has tokens left (guard: the answer's tokens still guarded)
+inline bool refuse_early_stop(int guard, const std::string& answer) {
+  return guard > 0 && answer.find_first_not_of(" \t\r\n") == std::string::npos;
+}
+
 // Where the calls at the end of a reasoning that never closed start (npos: none): complete <tool_call> blocks of
 // offered tools, nothing but blanks between and after them. Qwen models sometimes end their answer with a call and no
 // </think> before it (#215). A block the reasoning goes on after is reasoning. Unless `final` the text may still

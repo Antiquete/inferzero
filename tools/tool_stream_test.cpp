@@ -338,6 +338,16 @@ int main(int argc, char** argv) {
     }
   }
 
+  // (#215: after the server closed a reasoning, a stop is refused until the answer holds a visible character, within
+  //  the guard's tokens)
+  {
+    struct G { int guard; const char* answer; bool refuse; };
+    const G gs[] = {{64, "", true}, {64, "\n\n", true}, {1, " \t\r\n", true}, {64, "\nOK", false},
+                    {64, "<tool_call>", false}, {0, "", false}, {0, "\n", false}, {-1, "", false}};
+    for (const G& g : gs)
+      if (chat::refuse_early_stop(g.guard, g.answer) != g.refuse)
+        fail("a stop right after a closed reasoning", g.answer, std::strlen(g.answer), std::to_string(g.guard));
+  }
   if (failures) { printf("%d FAILURE(S)\n", failures); return 1; }
   printf("tool call streaming: ALL OK (%zu + %zu cases, %d random)\n", qwen.size(), gemma.size(), iters);
   return 0;

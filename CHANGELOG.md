@@ -8,6 +8,12 @@
   (gate per 32 2.65 -> 1.83 ms, per 16 3.73 -> 2.18). The same results bit for bit; a start check keeps the old
   tile on any difference. The engine's prompt speed is for B390 owners to measure. `ARC_MOE_LEAN=0` turns it off.
 
+- **Server: a reasoning the server closes is now followed by an answer (#215).** Since 2026.12.17.01 the server
+  closes the reasoning when a Qwen model stops inside it (or a thinking budget runs out), so the model can answer.
+  When the model stopped again right after that close, the reply was empty and harnesses showed it as interrupted.
+  Now a stop the model draws before writing anything visible after the close is refused (within its next 64 tokens),
+  and the most likely other token is taken instead, so the model goes on to its answer or tool call.
+
 - **`ARC_ZE_UNORDERED=1` (off by default) now works with recorded command lists (`ARC_BATCH`)** (lact-lab, #246,
   #234). Before, the switch turned the recorded lists off; now the launch groups go inside them, with the immediate
   list kept in order while batching. Two A770s, Windows, A B B A with the switch on: Qwen3.5 9B +1.7 % generation
