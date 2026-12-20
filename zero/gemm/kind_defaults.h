@@ -677,7 +677,7 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  until measured)
   d.tile_tm_act32 = k == Kind::XeLPGPlus ? 32 : 0;
 
-  // (2026-12-20, bit for bit: a verification pass's GDN gates fused, no copies back. On on Alchemist: lact-lab's A770s
+  // (2026-12-20, bit for bit: a verification pass's GDN gates fused, no copies back. Alchemist: lact-lab's A770s
   //  (#223, Windows, ARC_BATCH=64), generation with MTP +15 to +31 % (Qwen3.5 9B code 77.3 -> 91.7 tok/s, the 27B
   //  42.1 -> 48.4, two A770s Qwen4 35B fast 64.8 -> 80.3), the same logits on eight setups (one GPU, both splits).
   //  The other kinds until their owners' runs (#125, #131))
