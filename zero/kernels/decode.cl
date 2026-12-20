@@ -1119,7 +1119,10 @@ __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global con
 #else
     __global const uint* src = (__global const uint*)(raw + (size_t)n0 * nsb * BBP);
 #endif
-    for (int i = lid; i < 16 * SL_NSB * BBP / 4; i += 16 * SL_NSB) sl[i] = src[i];
+    // (16 bytes a work-item and step, 2026-12-20: the copy of 4 bytes ran the laptop's 125H at ~63 % of its bandwidth,
+    //  Qwen4 fast's IQ4_XS gate / up 708 ms of a 4K prompt; 16 bytes 524 ms, the same words. The group's 16 rows are
+    //  16 x SL_NSB x BBP bytes, a multiple of 16)
+    for (int i = lid; i < SL_NSB * BBP; i += 16 * SL_NSB) vstore4(vload4(i, src), i, sl);
   }
   barrier(CLK_LOCAL_MEM_FENCE);
   const int lane = lid % 16, s = lid / 16, n = n0 + lane, g = n / GL;
