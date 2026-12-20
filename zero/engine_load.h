@@ -77,13 +77,16 @@
     // (a prompt chunk's own, over 8 rows, chunk_grf: the same two kernels where it asks for no other register file)
     k_conv_upd_c_ = kernel("ops", chunk_grf(9), "conv_state_update");
     k_gnorm_c_ = kernel("ops", chunk_grf(9) + gn, "gated_norm_quant");
-    // (ARC_MT_STACK=1 / ARC_GDN_SPEC_FUSE=1, both opt-in and off by default: bit for bit, said once on a real load)
+    // (ARC_MT_STACK / ARC_GDN_SPEC_FUSE, both bit for bit, on by default on Alchemist (the kind's entry) and opt-in
+    //  elsewhere: said once on a real load, with where it came from)
     static std::atomic<bool> mt_stack_said{false};
     if (!opt.dry && mt_stack_default() && !mt_stack_said.exchange(true))
       LOG_INF("inferzero: ARC_MT_STACK=1: 2-8 row stacked projections fused in one gemv_mt launch\n");
     static std::atomic<bool> gdn_spec_said{false};
     if (!opt.dry && gdn_spec_fuse_on() && !gdn_spec_said.exchange(true))
-      LOG_INF("inferzero: ARC_GDN_SPEC_FUSE=1: verification GDN gates fused, conv history saved in update\n");
+      LOG_INF("inferzero: %s: verification GDN gates fused, conv history saved in update\n",
+              getenv("ARC_GDN_SPEC_FUSE") ? "ARC_GDN_SPEC_FUSE=1"
+                                          : "ARC_GDN_SPEC_FUSE on by default on this GPU kind (=0: off)");
     // (ARC_KV_V4R: V stored rotated in 4 bits by attn_prep, rotated back by the gate; every V reader built with it too:
     //  att below, attn_ps_kernel, attn_decode_rows, qsa_attention, attnfx_defs, the H8 gate in layer_attn)
     if (kv_v4r()) {

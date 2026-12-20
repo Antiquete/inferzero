@@ -487,6 +487,10 @@ struct GpuDefaults {
   // the W8 tile's tokens for the products of f32 activations (ACT32), where not tile_tm (0: tile_tm; set in
   // defaults_for; ARC_GEMM_TM decides over it)
   int tile_tm_act32 = 0;
+
+  // a verification pass's GDN gates fused, its conv history saved in the update (ARC_GDN_SPEC_FUSE; set in
+  // defaults_for)
+  bool gdn_spec_fuse = false;
 };
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
@@ -672,6 +676,12 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  hc_down (its own 128-register form) keep 16. The 140T preset's forms (Qwen dense) keep theirs; the other kinds
   //  until measured)
   d.tile_tm_act32 = k == Kind::XeLPGPlus ? 32 : 0;
+
+  // (2026-12-20, bit for bit: a verification pass's GDN gates fused, no copies back. On on Alchemist: lact-lab's A770s
+  //  (#223, Windows, ARC_BATCH=64), generation with MTP +15 to +31 % (Qwen3.5 9B code 77.3 -> 91.7 tok/s, the 27B
+  //  42.1 -> 48.4, two A770s Qwen4 35B fast 64.8 -> 80.3), the same logits on eight setups (one GPU, both splits).
+  //  The other kinds until their owners' runs (#125, #131))
+  d.gdn_spec_fuse = k == Kind::XeHPG;
   return d;
 }
 
