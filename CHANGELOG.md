@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Switching the command list's order at a model load cannot stop the load any more.** When `ARC_ZE_UNORDERED=1`
+  meets a change of `ARC_BATCH` at load (#246), the new list is now made before the old one goes, and a wait for the
+  GPU's work that fails or a list that cannot be made keeps the current list (its order already safe) with one
+  warning, instead of an error. The logits are the same bit for bit with the switches unset, `ARC_BATCH=64`,
+  `ARC_ZE_UNORDERED=1` and both (Qwen3.5 4B on the laptop).
+
 - **`ARC_ZE_UNORDERED=1` (off by default) now works with recorded command lists (`ARC_BATCH`)** (lact-lab, #246,
   #234). Before, the switch turned the recorded lists off; now the launch groups go inside them, with the immediate
   list kept in order while batching. Two A770s, Windows, A B B A with the switch on: Qwen3.5 9B +1.7 % generation
