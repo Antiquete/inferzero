@@ -81,6 +81,31 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-21, the expert tile's slab form, opt-in** (`zero/kernels/gemm.cl` -DW8I_SLAB on the decoding tile,
+  `decode.cl`'s `w8_decode_blk`; `zero/gemm/strategies/expert.h` moe_gemm_slab_cg, kSlabNR;
+  `gemm::GpuDefaults::moe_slab`, off on every kind; `ARC_MOE_W8_INLINE=2`). Before: `decode_w8` wrote the experts'
+  rows in the W8 form to memory, then the tile read them. After, with =2: a work-group per (16 rows, expert, one of 8
+  shares of its tiles) copies the raw superblocks into local memory and decodes them a 32-value block a work-item, two
+  slabs, while its 16 sub-groups multiply the other slab; one barrier a superblock. The laptop's Core Ultra 5 125H,
+  logits of 16 tokens: the same bits as =0 and =1 for Qwen4-35B-A3B UD-IQ4_XS fast and precise and for
+  Qwen3.6-35B-A3B UD-IQ4_XS (IQ3_S / IQ4_XS / Q6_K experts), 256- and 4,096-token chunks, on DP4a and with the XMX tile
+  emulated (`ARC_MOE_XEMU=1`); `gemm_check --stage experts` on Qwen3.6 err 0 in its 9 cases (decode + GEMM forced,
+  `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`). Speed, Qwen4 fast, a 4,096-token prompt of real text, `--bench-pp 4096
+  --text-file --prof`:
+
+  | form | tok/s |
+  |---|---|
+  | current path (=0), two turns | 625.6 / 630.4 |
+  | 64 rows a work-group, 8 sub-groups | 299.4 |
+  | the same, a busy expert over 8 work-groups | 328.8 |
+  | 16 rows, 8 sub-groups | 422.4 |
+  | 16 rows, 16 sub-groups (the form's default) | 552.2 / 554.0 |
+  | 16 rows, 32 sub-groups | 311.1 |
+
+  64 rows held ~58 KB of local memory, one work-group an Xe core. The experts' time at the default: 3,233 ms (gate /
+  up 2,109, down 1,124) against 2,341 (`decode_w8` ~980, gate / up 891, down 472): the DP4a tile is limited by its
+  products, so decoding inside it adds. The tiles of 16 slots an expert on this text: max 208, mean 9.6. Off on every
+  kind; the B-series and Xe3-LPG owners to time 0 against 2.
 - **2026-12-21, Flash Next's precise mode without the f32 alpha / beta: checked, not taken** (no code change; the
   check's tools: `ref_forward` `REF_COMPACT=K`, `runz --kl-ref`'s position of the largest KL). Qwen4 35B-A3B
   UD-IQ4_XS, the laptop (125H), `--kl-ref` on the prompt path over 3,584 tokens against an f32 reference (top 512 a
