@@ -933,6 +933,91 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
 #endif  // requantized types
 }
 #undef W8_DST
+#if defined(W8_INLINE) && defined(W8I_SLAB)
+// (-DW8I_SLAB, gemm.cl's slab tile, ARC_MOE_W8_INLINE=2, 2026-12-21: w8_decode_sb split by 32-value block, so a
+//  work-group's every work-item decodes: block ib of the superblock p, row lane of the column group whose superblock
+//  words are at wqs and header at hd. The words and header w8_decode_sb writes, the same operations on each value.
+//  The requantized types' D, the largest of the superblock's 16 ranges, is taken over the 8 blocks on 8 neighbouring
+//  lanes (ib = the lane % 8: the caller's mapping) with fmax, exact in any order. Header bytes written one by one:
+//  blocks share words)
+inline void w8_decode_blk(const uchar* p, int ib, const uint* grid, const uint* aux, __local uint* wqs,
+                          __local uint* hd, int lane) {
+  __local uint* dst = wqs + (ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+  __local uchar* hb = (__local uchar*)hd;
+#if (QT == Q2_K || QT == Q4_K || QT == Q5_K) && !defined(W8_MINS)
+#if QT == Q4_K
+  const float qmax = 15.0f;
+#elif QT == Q5_K
+  const float qmax = 31.0f;
+#else
+  const float qmax = 3.0f;
+#endif
+  uint wv[8];
+  int sc0, sc1, mn0, mn1;
+  float d, dmin;
+  decode32(p, ib, grid, aux, wv, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+  const float fs[2] = {d * sc0, d * sc1}, fm[2] = {dmin * mn0, dmin * mn1};
+  float am[2], D = 0.0f;
+#pragma unroll
+  for (int hh = 0; hh < 2; ++hh) {
+    am[hh] = fmax(fabs(fm[hh]), fabs(fs[hh] * qmax - fm[hh]));
+    D = fmax(D, am[hh]);
+  }
+  D = fmax(D, intel_sub_group_shuffle_xor(D, 1));
+  D = fmax(D, intel_sub_group_shuffle_xor(D, 2));
+  D = fmax(D, intel_sub_group_shuffle_xor(D, 4));
+  D /= 127.0f * 127.0f;
+  float step[2];
+#pragma unroll
+  for (int hh = 0; hh < 2; ++hh) {
+    const int h = 2 * ib + hh;
+    const int sq = D > 0.0f ? clamp((int)ceil(am[hh] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    hb[((2 + h / 4) * GL + lane) * 4 + h % 4] = (uchar)sq;
+    step[hh] = D * sq;
+  }
+#pragma unroll
+  for (int k = 0; k < 8; ++k) {
+    const float inv = step[k / 4] > 0.0f ? 1.0f / step[k / 4] : 0.0f;
+    uint o = 0;
+#pragma unroll
+    for (int b = 0; b < 4; ++b) {
+      const float v = fs[k / 4] * (float)((wv[k] >> (8 * b)) & 0xFF) - fm[k / 4];
+      o |= (uint)(clamp(convert_int_rte(v * inv), -127, 127) & 0xFF) << (8 * b);
+    }
+    dst[k * GL] = o;
+  }
+  if (ib == 0) {
+    hd[0 * GL + lane] = as_uint(D);
+    hd[1 * GL + lane] = 0u;
+#pragma unroll
+    for (int f = 0; f < 4; ++f) hd[(6 + f) * GL + lane] = 0u;
+  }
+#else
+  uint w[8];
+  int sc0, sc1, mn0, mn1;
+  float d, dmin;
+  decode32(p, ib, grid, aux, w, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+#pragma unroll
+  for (int k = 0; k < 8; ++k) dst[k * GL] = w[k];
+#if defined(W8N16)
+  hd[(2 * ib) * GL + lane] = as_uint(d);
+  hd[(2 * ib + 1) * GL + lane] = as_uint(dmin);
+#elif PER32
+  hd[ib * GL + lane] = as_uint(d);
+#else
+  const int b0 = 2 * ib, b1 = 2 * ib + 1;
+  hb[((2 + b0 / 4) * GL + lane) * 4 + b0 % 4] = (uchar)(char)sc0;
+  hb[((2 + b1 / 4) * GL + lane) * 4 + b1 % 4] = (uchar)(char)sc1;
+  hb[((6 + b0 / 4) * GL + lane) * 4 + b0 % 4] = (uchar)mn0;
+  hb[((6 + b1 / 4) * GL + lane) * 4 + b1 % 4] = (uchar)mn1;
+  if (ib == 7) {  // (w8_decode_sb keeps the last block's d / dmin)
+    hd[0 * GL + lane] = as_uint(d);
+    hd[1 * GL + lane] = as_uint(dmin);
+  }
+#endif
+#endif
+}
+#endif
 
 #ifdef H8RDEC
 // ---- H8R straight from the raw rows (zero/engine_h8.h, ARC_H8=1; -DH8RDEC -DHB=<block> -DSRC=<W8 layout 100..103>):
