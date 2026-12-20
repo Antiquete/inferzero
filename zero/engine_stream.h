@@ -36,6 +36,9 @@
     return pre;
   }
   // (a layer split's stage: the cache for its own layers' experts, and the MTP block's on the last stage; empty: all)
+  // (no drafter: the MTP block is not loaded, so its experts take no cache slots. Before, its record stayed in the
+  //  pool plan: Qwen4 (layers 0-23 1.02 MB, 24-39 1.15 MB, MTP 40 1.77 MB) at a 0.84 GiB cache paid a 1.77 MB
+  //  pool for the 16 1.15 MB layers (2.38 GiB padding over all experts), and at 2.08 GiB a 256-slot pool of its own)
   std::vector<char> expert_keep() const {
     std::vector<char> keep;
     if (opt.pp_size > 1) {
@@ -43,6 +46,10 @@
       keep.assign(hp.n_layer + 1, 0);
       for (int il = lb; il < le; ++il) keep[il] = 1;
       keep[hp.n_layer] = pp_last();
+    }
+    if (!opt.mtp) {
+      if (keep.empty()) keep.assign(hp.n_layer + 1, 1);
+      keep[hp.n_layer] = 0;
     }
     return keep;
   }
