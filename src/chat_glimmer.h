@@ -10,7 +10,8 @@
 // to=RECIPIENT<|message|>BODY, and end with <|eom|> (the turn goes on) or <|eot|> (it ends): to=self is its
 // reasoning, to=commentary and to=user what the user sees, to=TOOL a call (an <atem:function_calls> block, one call a
 // message). The prompt ends with <|start|>assistant and the model writes its own " to=...". The client's text goes in
-// through esc(): "<|" becomes "< |", so no text can write a special token (the server's defuse_specials is not used).
+// through esc(): "<|" becomes "< |", so no text can write a special token (the server's defuse_specials is not used:
+// all 2,048 control tokens of Glimmer's vocabulary start with "<|"; test_glimmer_chat walks them with the model).
 #pragma once
 #include "chat.h"
 #include "chat_inkling.h"

@@ -1,7 +1,11 @@
 // Muse Glimmer's chat format (src/chat_glimmer.h): rendered prompts against the GGUF template worked by hand, and
 // model output parsed back (reasoning, content, tool calls), streamed piece by piece as the server feeds it.
-//   .\build.ps1 tests\test_glimmer_chat.cpp; bin\test_glimmer_chat.exe   (no model needed)
+//   .\build.ps1 tests\test_glimmer_chat.cpp; bin\test_glimmer_chat.exe [model.gguf]
+// With a Glimmer GGUF it also walks the vocabulary's special tokens: none survives esc() (the server tokenizes the
+// rendered prompt with special tokens recognized and does not defuse Glimmer's messages, so esc() alone keeps text
+// from writing one). Without a model, only the cases below.
 #include "../src/chat_glimmer.h"
+#include "../src/tokenizer.h"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -43,7 +47,27 @@ static glimmer::Options opts(bool thinking = true, const std::string& effort = "
   return o;
 }
 
-int main() {
+// every special token of the vocabulary written through esc(), alone and inside text: encode() finds none
+static void vocab_specials(const char* path) {
+  GgufFile g(path);
+  const Tokenizer tok(g);
+  int n = 0, bad = 0;
+  for (int id = 0; id < (int)tok.tokens.size(); ++id) {
+    if (!tok.is_special(id)) continue;
+    ++n;
+    for (const std::string& t : {glimmer::esc(tok.tokens[id]), "a" + glimmer::esc(tok.tokens[id]) + "b"}) {
+      bool found = false;
+      for (size_t i = 0; i < t.size() && !found; ++i) found = tok.special_len_at(t, i) > 0;
+      if (found && bad++ < 10) std::printf("FAIL esc() leaves the special token %d %s\n", id, tok.tokens[id].c_str());
+    }
+  }
+  fails += bad > 0;
+  check(n > 0, "the vocabulary has special tokens");
+  std::printf("vocabulary: %d special tokens, %d left whole by esc()\n", n, bad);
+}
+
+int main(int argc, char** argv) {
+  if (argc > 1) vocab_specials(argv[1]);
   const Json none;
   // a system message and a user message, thinking on: the system message's text between the date and the strength
   {
