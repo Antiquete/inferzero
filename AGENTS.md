@@ -29,12 +29,16 @@ Their speed can only be measured by users who have those cards (GitHub issue #4)
     server feature), where its code goes, what not to do, and the order of tests.
 
   How a change is reviewed and merged: [docs/pull-requests.md](docs/pull-requests.md).
-- **Accuracy:** every model's next-token KL against an f32 reference stays at or below **0.015**, with two
-  exceptions:
+- **Accuracy:** every model's next-token KL against an f32 reference stays at or below **0.015**, with
+  three exceptions:
   - speech models stay below 0.01;
   - Flash Next's fast mode (`--fast`, opt-in since 2026-11-22) may reach ~0.05 on markdown and code, while its
-    default, the precise mode, stays under 0.015. A speed change that moves the logits needs a KL check. A change meant to be bit-identical must be
-  checked bit for bit (`runz --dump-logits` before and after).
+    default, the precise mode, stays under 0.015;
+  - the int8 KV cache of the precise mode (`ARC_KV8_PRECISE=1`, #233; the user, 2026-12-20: "like fast mode") is
+    treated as fast mode is: opt-in, its KL stated next to the switch, never a default unless it is under 0.015.
+
+  A speed change that moves the logits needs a KL check. A change meant to be bit-identical must be checked bit for
+  bit (`runz --dump-logits` before and after).
 - **Every speed or accuracy change** gets a row in `docs/before-after.md`, measured the same way before and after,
   and a CHANGELOG entry.
 - **Where code goes:**
