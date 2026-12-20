@@ -88,7 +88,7 @@ $rules = @(
   @('^(GEMM_|IQ3S_TILE|RG_IMUL|W8_MINS|W8SB_|W8_RESIDENT|W8_PARTIAL_GB|WIDE_ROWS)', 'the prompt GEMMs', 'yes'),
   @('^(TIGHT_SMALL|NO_GU_FLT|NO_QKV_FLT|NO_QZ_FLT|NO_QZAB16|GPREP_GRF|CT$)', 'the prompt GEMMs', 'yes'),
   @('^(GEMV|GV|HEAD_Q|MT_STACK)', 'the generation GEMVs and the head', 'yes'),
-  @('^(ATTN_|FA_|QWEN_DSPLIT|QWEN_DS_S|QWEN_PS|KV_V4R|ROPE_TAB)', 'attention', 'yes'),
+  @('^(ATTN_|FA_|QWEN_DSPLIT|QWEN_DS_S|QWEN_PS|KV8_PRECISE|KV_V4R|ROPE_TAB)', 'attention', 'yes'),
   @('^(GDN_|CONV_GRF)', 'DeltaNet', 'yes'),
   @('^(MOE_|TP_RG_GU|G4_RG_GU|G4_RTILE|NVFP4_FOLD)', 'the experts', 'yes'),
   @('^XHOST', 'the expert cache and its file', 'no'),
@@ -320,6 +320,9 @@ $overrides["GDN_SPEC_FUSE"] = ("the default on Alchemist and the 140T since 2026
 # (phase2/attn-plan: the attention plan by hand, zero/gemm/attn_plan.h; the three switches it replaces are its aliases
 #  for a release, each with a one-line note, then retired)
 $overrides["ATTN_PLAN"] = "catalog + tuner: the attention plan by hand (route,key=value; zero/gemm/attn_plan.h)"
+# (PR #233: Qwen4 precise mode keeps the int8 KV cache, opt-in; changes the logits)
+$overrides["KV8_PRECISE"] = ("opt-in (changes the logits; Qwen4 precise mode keeps the int8 KV cache): " +
+  "the A750's KL and A B B A, then the owners")
 # (feat/kv-v4r: the int8 cache's V rotated per head and stored in 4 bits, opt-in until KL-checked and measured)
 $overrides["KV_V4R"] = "opt-in (KL-checked: the int8 cache's V rotated per head and stored in 4 bits): the laptop's KL and A B B A at depth, then the owners"
 # (2026-12-10: with ARC_KV_V4R, the last N keys' V also kept as int8 for the decode attention)

@@ -469,7 +469,8 @@
 
 - **Qwen4 precise mode can keep the int8 KV cache: `ARC_KV8_PRECISE=1`** (off by default). 64K KV 1.25 -> 0.64 GiB;
   A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB VRAM: 39.71 -> 43.81 tok/s, 0.63 GiB VRAM freed. Opt-in: changes the
-  logits. Saved states/cache key carry `-kv8`.
+  logits. Saved states: precise mode has them off without the switch; with it on they use the `-kv8` layout key, so
+  states from either side are not loaded across the toggle (fast mode's are separated by the same key).
 
 - **`pp_kit moe`: the experts' work-group tiles, and 8-lane XMX** (testers' kit). Two new forms share their operands
   in local memory, laid out for the DPAS: 64 slots x 64 columns (A) and 16 slots x 128 columns (B), each beside

@@ -804,8 +804,10 @@ static std::string ctx_key(const std::string& model, const EngineOptions& eo) {
          (eo.h8_q2 >= 0 ? "q2" + std::to_string(eo.h8_q2) + "|" : std::string()) +
          // (--mtp-model: its head's experts are pinned on the GPU, a Q8_0 head about twice a Q4_0 one; audit 2026-11-17)
          (eo.mtp_model.empty() ? std::string() : "mm" + std::filesystem::path(eo.mtp_model).filename().string() + "|") +
-         (eo.min_chunk ? "/" + std::to_string(eo.min_chunk) : std::string()) + "|" + (eo.mtp ? "mtp" : "-") + "|" + (!eo.attn_int8 ? "f32" : precise_model(model, eo.fn_precise) ? "p16" : "i8") +
-         ((getenv("ARC_KV8_PRECISE") && atoi(getenv("ARC_KV8_PRECISE")) != 0) ? "|kv8" : std::string()) + "|" + std::to_string(device_global_mem()) +
+         (eo.min_chunk ? "/" + std::to_string(eo.min_chunk) : std::string()) + "|" + (eo.mtp ? "mtp" : "-") + "|" +
+         (!eo.attn_int8 ? "f32" : precise_model(model, eo.fn_precise) ? "p16" : "i8") +
+         ((getenv("ARC_KV8_PRECISE") && atoi(getenv("ARC_KV8_PRECISE")) != 0) ? "|kv8" : std::string()) +
+         "|" + std::to_string(device_global_mem()) +
          (eo.tp_size > 1 ? "|tp" + std::to_string(eo.tp_size) + sim : std::string()) +  // (a split: shard 0's memory)
          (eo.pp_size > 1 ? "|pp" + std::to_string(eo.pp_begin) + "-" + std::to_string(eo.pp_end) + "/" +
                                std::to_string(eo.pp_size) + sim : std::string()) +  // (a layer split: a stage's)

@@ -854,7 +854,8 @@ That property is what every speed change is held to:
   - Before: precise mode uses f16 K/V rows (1.25 GiB at 64K). After: int8 KV cache (0.64 GiB) with two-pass precise
     experts.
   - A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB VRAM: 0.63 GiB VRAM freed, 39.71 -> 43.81 tok/s. Opt-in: changes
-    the logits.
+    the logits. Saved states: off in precise mode without the switch; with it on they carry the `-kv8` layout key, so
+    neither side loads the other's.
 
 - **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
   the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:

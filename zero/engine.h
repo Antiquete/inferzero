@@ -800,6 +800,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     //  the KV memory (64K: 1.25 -> 0.64 GiB); changes the logits, so opt-in.)
     static const bool kv8_precise = getenv("ARC_KV8_PRECISE") && atoi(getenv("ARC_KV8_PRECISE")) != 0;
     if (hp.hc && ((fn_precise() && !(kv8_precise && hp.qwen4)) || fn_kv16())) opt.attn_int8 = false;
+    if (kv8_precise && !opt.dry) {
+      static std::atomic<bool> said{false};
+      if (!said.exchange(true))
+        LOG_INF("inferzero: ARC_KV8_PRECISE=1: %s\n", hp.qwen4 && fn_precise() && !fn_kv16() && opt.attn_int8
+            ? "Qwen4 precise mode keeps the int8 KV cache" : "ignored (Qwen4 precise mode only, without --attn-f32)");
+    }
     // (Flash Next only: a qwen35 head borrowed from the base model, PR #68, has no QSA)
     // (mtp_own_: the model's own metadata already gave layer n_layer its ratio, load_hparams)
     if (mtp_ext_ && !mtp_own_ && mtp_file_->get_str("general.architecture") == "qwen4exp") {  // (its layer, il = n_layer: full attention, QSA with the file's compress ratio)
