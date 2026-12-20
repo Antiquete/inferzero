@@ -81,6 +81,13 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, `ARC_ZE_UNORDERED=1` inside `ARC_BATCH` recorded lists (off by default; lact-lab, #246)**
+  (`zero/clrt.h`: `batch_max` no longer turns batching off under the switch; `sync_cl_order` keeps the immediate list
+  in order while batching and unordered otherwise). Generation tok/s, A B B A, the switch off / on, lact-lab's two
+  A770s (Windows, driver 32.0.101.9175): Qwen3.5 9B +1.7 % (MTP +2.2 %); Qwen3.8 27B +5.9 % (MTP +6.1 %); Qwen4
+  fast, one card +2.9 %, two cards MTP fast +2.3 % / precise +1.3 %. The laptop (125H), Qwen3.5 4B and Qwen4 fast,
+  3,584 prose tokens, `--dump-logits`: today's main, the branch unset, `ARC_BATCH=64`, `ARC_ZE_UNORDERED=1` and both
+  all give the same logits (EB2035E5... / A0F1C568...). Memory: unchanged.
 - **2026-12-20, `decode_w8_sl`'s copy into local memory 16 bytes at a time** (`zero/kernels/decode.cl`), bit for bit.
   - Before: each work-item copied 4 bytes a step of the group's 16 rows of superblocks. After: 16 bytes (vload4 /
     vstore4); the rows are 16 x SL_NSB x BBP bytes, always a multiple of 16. The decoding after it is unchanged.
