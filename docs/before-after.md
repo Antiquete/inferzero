@@ -81,6 +81,11 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, `ARC_GDN_SPEC_FUSE` the default on the Arc 140T too** (`zero/gemm/kind_defaults.h` gdn_spec_fuse:
+  Kind::XeLPGPlus). pengsolaris's 140T (#127, Linux, driver 26.44.40734.8, release 2026.12.20.01, Qwen4 35B-A3B
+  UD-Q4_K_XL precise, `runz --mtp --text-file tests/draft_prompt_code.txt --n 128`), off / on / on / off: 19.00 /
+  20.25 / 20.19 / 19.06 tok/s, 19.03 -> 20.22 (+6.3 %); 125 drafts, 74 accepted, 53 passes in all four (the same
+  output).
 - **2026-12-20, 4,096-token chunks for dense models that nearly fill a card of 11 GiB or more**
   (`zero/engine_sessions.h` plan_tight's tight_chunk_ (tight_chunk_default, with 1,024 again where 4,096 would put
   weights in RAM), `zero/engine.h` max_chunk, `tools/server_catalog.h` fit: the context halved down to the most that
