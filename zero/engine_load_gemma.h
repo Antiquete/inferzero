@@ -282,5 +282,6 @@
       lm_head_.host = up_host_;  // (before load_draft_head's own upload)
       load_draft_head(lt.type, lt.data, lt.nbytes);
     }
+    host_cpu_head_off();  // (a head with a logit softcap: on the GPU, zero/cpu/engine_hostcpu.h)
   }
 

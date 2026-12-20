@@ -341,6 +341,7 @@
         hsnap_.S.push_back(read_buf(L.S, state_bytes()));
         hsnap_.S.push_back(read_buf(L.conv_state, conv_bytes()));
       }
+    att_take(hsnap_.ring);  // (the shared attention's rings: their window, engine_rings.h)
     if (qsa_tail_buf_) hsnap_.qtail = read_buf(qsa_tail_buf_, qsa_tail_buf_->size);
     if (has_mtp) {
       flush_mtp_pending();
@@ -362,9 +363,9 @@
       pos = hsnap_.pos;
       return true;
     }
-    // (the shared attention's rings keep no copy in a host snapshot or a checkpoint: only while they still hold its
-    //  window, engine_rings.h; the server takes neither for such a model)
-    if (att_rings() && !att_holds(hsnap_.pos)) return false;
+    // (the shared attention's rings: the window the snapshot copied, put back by position; without a copy (the rings
+    //  no longer held it when it was taken) only while they still hold it, engine_rings.h)
+    if (att_rings() && !(hsnap_.ring.empty() ? att_holds(hsnap_.pos) : att_put(hsnap_.pos, hsnap_.ring))) return false;
     size_t k = 0;
     for (auto& L : layers_)
       if (hp.recurrent(L.il)) {
@@ -397,7 +398,8 @@
   //    2 GiB for the system (as a hand-set tier's cap), with a line; the server keeps a slot's checkpoints under it /
   //    the slots.
   uint64_t ckpt_reserve() const {
-    if (opt.ckpt_gb <= 0 || (hp.ssm_d_state <= 0 && !hp.inkling)) return 0;  // (Inkling 2: its conv states and rings)
+    // (Inkling 2: its conv states and rings; the shared attention's rings, Muse Glimmer: their window, att_take)
+    if (opt.ckpt_gb <= 0 || (hp.ssm_d_state <= 0 && !hp.inkling && !att_rings())) return 0;
     const int N = tp_on() ? std::max(1, opt.tp_size) : 1;
     return (uint64_t)(opt.ckpt_gb * 1073741824.0 / N);
   }

@@ -1063,10 +1063,16 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         LOG_INF("inferzero: %d PLE matrices as the file's own weights, not precise mode's f32 rows (the Arc 140T / "
                 "130T: f32 rows lost the GPU in hc_gemm_f32, #127)\n", ple_file_n_);
       tp_loaded();  // (a split model: the host copies of its cut tensors freed)
-      if (host_bytes_ && !opt.dry)
-        zlog::eprintf("inferzero: %.2f GiB of the weights in host memory (outside the GPU share); prompt chunks of %d, "
-                        "sliding-window rings of %d rows; their one-token GEMVs %s\n", host_bytes_ / 1073741824.0, max_chunk,
-                std::min(ctx, (hp.n_swa + max_chunk + swa_margin() + 255) / 256 * 256), host_gemv_note().c_str());
+      if (host_bytes_ && !opt.dry) {
+        // (the rings' rows: Gemma 4's, or the shared attention's (Muse Glimmer); a model without rings names none)
+        const int rr = att_rings()    ? att_ring_rows()
+                       : hp.swa_rings ? std::min(ctx, (hp.n_swa + max_chunk + swa_margin() + 255) / 256 * 256)
+                                      : 0;
+        const std::string rings = rr > 0 ? ", sliding-window rings of " + std::to_string(rr) + " rows" : "";
+        zlog::eprintf("inferzero: %.2f GiB of the weights in host memory (outside the GPU share); prompt chunks of "
+                      "%d%s; their one-token GEMVs %s\n", host_bytes_ / 1073741824.0, max_chunk, rings.c_str(),
+                      host_gemv_note().c_str());
+      }
       if (!opt.dry) loadp::step(loadp::st().what, total, total);
     }
     {
