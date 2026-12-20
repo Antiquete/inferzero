@@ -41,13 +41,14 @@ inline std::string py_float(double v) {
 }
 
 // json.dumps(v, ensure_ascii=False, separators=(",", ":"), sort_keys=sort): the object keys sorted at every level
-// when sort is set, in the given order otherwise (Json keeps the order it read)
-inline void dump_compact(const Json& v, bool sort, std::string& out) {
+// when sort is set, in the given order otherwise (Json keeps the order it read). comma / colon: other separators
+// (Muse Glimmer's template, src/chat_glimmer.h: json.dumps' default ", " and ": ")
+inline void dump_compact(const Json& v, bool sort, std::string& out, const char* comma = ",", const char* colon = ":") {
   if (v.is_array()) {
     out.push_back('[');
     for (size_t i = 0; i < v.size(); ++i) {
-      if (i) out.push_back(',');
-      dump_compact(v[i], sort, out);
+      if (i) out += comma;
+      dump_compact(v[i], sort, out, comma, colon);
     }
     out.push_back(']');
     return;
@@ -58,10 +59,10 @@ inline void dump_compact(const Json& v, bool sort, std::string& out) {
     if (sort) std::stable_sort(e.begin(), e.end(), [](auto* a, auto* b) { return a->first < b->first; });
     out.push_back('{');
     for (size_t i = 0; i < e.size(); ++i) {
-      if (i) out.push_back(',');
+      if (i) out += comma;
       Json::escape(out, e[i]->first);
-      out.push_back(':');
-      dump_compact(e[i]->second, sort, out);
+      out += colon;
+      dump_compact(e[i]->second, sort, out, comma, colon);
     }
     out.push_back('}');
     return;

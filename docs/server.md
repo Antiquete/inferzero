@@ -186,6 +186,15 @@
 - Thinking control: `chat_template_kwargs.enable_thinking`, `enable_thinking`, or `reasoning_effort`
   (`none`/`low`/`medium`/`high`); a reasoning budget (`thinking_token_budget`, `thinking_budget_tokens` or
   `reasoning_budget`, default `--think-budget`) closes the `<think>` block after that many tokens.
+- Muse Glimmer's chat format (`src/chat_glimmer.h`, its GGUF template written out in C++, as Hugging Face renders it):
+  - the model writes addressed messages: its reasoning to `self` (sent as `reasoning_content`), `commentary` and
+    `user` (sent as content), and one tool call a message (sent as `tool_calls`);
+  - `reasoning_effort` `low` / `medium` / `high` / `xhigh` is the template's reasoning strength (8 / 32 / 256 / 512;
+    `xhigh` when none is given); thinking off opens the answer to the user, with no reasoning before it;
+  - the system message holds today's date (`chat_template_kwargs.current_date` sets another), so a client's cached
+    system prompt is processed again once a day;
+  - tool calls are not forced or held to their schema yet (`tool_choice` `required` is taken as `auto`), and
+    `tool_choice` `none` leaves the tools out of the prompt.
 - Prefix reuse: consecutive requests that share a prefix (agent loops) only process the new tokens.
   `"cache_prompt": false` in a request (llama.cpp's option, e.g. for benchmarks) evaluates the whole prompt: no
   cached prefix, saved conversation or prefix file is used for it.

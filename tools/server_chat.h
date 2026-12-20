@@ -55,8 +55,9 @@
         for (const Json& t : offered.items()) known = known || t["function"]["name"].str(t["name"].str()) == fname;
         if (!known) fname.clear();
       }
-      // (Inkling 2: not forced yet; its call is a message of its own, src/chat_inkling.h)
-      if (!ink_ && offered.is_array() && offered.size() && (tc.str() == "required" || !fname.empty() ||
+      // (Inkling 2, Muse Glimmer: not forced yet; their call is a message of its own, src/chat_inkling.h and
+      //  src/chat_glimmer.h)
+      if (!ink_ && !glim_ && offered.is_array() && offered.size() && (tc.str() == "required" || !fname.empty() ||
                                               !tc["function"]["name"].str(tc["name"].str()).empty())) {
         force_tool_on = true;
         force_tool = gemma_ ? "<|tool_call>call:" + (fname.empty() ? std::string() : fname + "{")
@@ -89,8 +90,8 @@
       const char* e = getenv("ARC_TOOL_CONSTRAINT");
       if (input.constrain_tools && offered.is_array() && offered.size() && !no_calls && !(e && std::string(e) == "0")) {
         if (gemma_) tcc = std::make_unique<tcon::GemmaCall>(offered);
-        // Inkling 2 and DeepSeek have no tool constraint yet.
-        else if (!ink_ && !ds41_) tcc = std::make_unique<tcon::QwenCall>(offered);
+        // Inkling 2, DeepSeek and Muse Glimmer have no tool constraint yet.
+        else if (!ink_ && !ds41_ && !glim_) tcc = std::make_unique<tcon::QwenCall>(offered);
         if (tcc && tcc->empty()) tcc.reset();
       }
       // (a tool's parameters keep what cannot be enforced, format "uri" and the like, since harnesses send them: not
@@ -546,6 +547,8 @@
       parser_p = std::make_unique<gemma4::OutputParser>(in_thought, tools);
     }
     else if (ink_) parser_p = std::make_unique<inkling::OutputParser>();  // (Inkling 2: src/chat_inkling.h)
+    // (Muse Glimmer, src/chat_glimmer.h: with thinking off the prompt opened the answer, a message to=user)
+    else if (glim_) parser_p = std::make_unique<glimmer::OutputParser>(co.enable_thinking ? "" : "user", tools);
     else if (ds41_) parser_p = std::make_unique<deepseek::OutputParser>(co.enable_thinking);
     else parser_p = std::make_unique<chat::OutputParser>(co.enable_thinking, tools);
     chat::OutputParserBase& parser = *parser_p;
@@ -655,7 +658,9 @@
       rs.sse_event(chunk(id, created, d0, Json()).dump());
     }
     // (Qwen4, DeepSeek-V4.1: "</think>" alone, as their formats write a closed reasoning: no newlines around it)
+    // (Muse Glimmer: the reasoning message ended, one to the user opened)
     const std::vector<int> close_think = tok_.encode(gemma_ ? "<channel|>" : ink_ ? "<|end_message|><|message_model|><|content_text|>"
+                                                     : glim_ ? "<|eom|><|start|>assistant to=user<|message|>"
                                                      : q4_ || ds41_ ? "</think>" : "\n</think>\n\n", true);
     bool in_think = co.enable_thinking;
     int think_n = 0;
@@ -903,7 +908,7 @@
       }
       // (a Qwen model that ends its answer inside the reasoning, with no call there that counts (chat::calls_at_end):
       //  the reasoning is closed once, as at the end of the thinking budget, and the model goes on to its answer)
-      if (in_think && !gemma_ && !ink_ && !ds41_ && forced.empty() &&
+      if (in_think && !gemma_ && !ink_ && !ds41_ && !glim_ && forced.empty() &&
           std::find(stop_ids_.begin(), stop_ids_.end(), t) != stop_ids_.end() &&
           text.find(think_close_) == std::string::npos &&
           (force_tool_on || chat::calls_at_end(text, tools, true) == std::string::npos)) {
@@ -921,7 +926,10 @@
       if (in_think) {
         // (Inkling 2: a thinking message may be followed by a call alone, no text message: its call ends the reasoning
         //  too, else a thinking budget forced the text message's header into the call's JSON)
-        if (text.find(think_close_) != std::string::npos || (ink_ && text.find("<|content_invoke_tool") != std::string::npos))
+        // (Muse Glimmer likewise: a message to anyone but self, a commentary or a call, ends it)
+        if (text.find(think_close_) != std::string::npos ||
+            (ink_ && text.find("<|content_invoke_tool") != std::string::npos) ||
+            (glim_ && glimmer::past_reasoning(text)))
           in_think = false;
         else if (think_budget >= 0 && ++think_n > think_budget && forced.empty()) {
           forced = close_think;  // budget exhausted: close the reasoning block and let the model answer
