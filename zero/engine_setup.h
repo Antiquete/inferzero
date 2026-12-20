@@ -349,7 +349,11 @@
   //  tpw keys; Gemma 4 keeps the rule of 3, 2, 1 here. The plan's default for Qwen is the 4 above)
   int attn_hs() const {
     const int hpg = hp.n_head / hp.n_head_kv;
-    return hp.gemma ? attn_hs_for(hpg) : attn_plan().hs;
+    if (hp.gemma) return attn_hs_for(hpg);
+    const int hs = attn_plan().hs;
+    // (Qwen4 KV8's SB=4 path spills attn_q8 at HS=4 even at 256 registers (1,408-1,664 B a thread on the A750);
+    //  two q heads a sub-group has no spill and keeps the 512 work-item group with tpw 32 / nsp)
+    return kv8_sb(hp.head_dim) > 1 && hs > 2 ? 2 : hs;
   }
   static int attn_hs_for(int hpg) { return gemm::attn_hs_for(hpg); }
   int attn_nsp() const { return hp.n_head / hp.n_head_kv / attn_hs(); }
@@ -357,7 +361,9 @@
   //  ps_* values since 2026-12-05, off by default (pns 0); ARC_ATTN_PLAN=ps,pns=,phg=,ptt=,ptpw=[,from=], or its alias
   //  ARC_QWEN_PS="pns,phg,ptt,tpw[,from]" (bench/attn_bench ATT_PS / ATT_TPW for the search))
   // (tokens a work-group: 32 / nsp by default, 512 work-items; the plan's tpw key for Qwen)
-  int attn_tpw() const { return hp.gemma ? 32 / attn_nsp() : attn_plan().tpw; }
+  int attn_tpw() const {
+    return hp.gemma || (kv8_sb(hp.head_dim) > 1 && attn_plan().hs > 2) ? 32 / attn_nsp() : attn_plan().tpw;
+  }
   // int8 attention scale blocks per row: Gemma 4 and Qwen4 KV8 one per 64 dims, other Qwen caches one per row
   std::string sb_opt(int hd) const { return " -DSB=" + std::to_string(kv8_sb(hd)); }
   std::string kv8_ring_opt() const { return kv8_ring() > 0 ? " -DKV8_RING=" + std::to_string(kv8_ring()) : ""; }
