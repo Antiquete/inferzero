@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-21: released as 2026.12.21.01
 
 - **The expert tile's slab form, opt-in** (`ARC_MOE_W8_INLINE=2`, off on every kind). Decode + GEMM's expert tile
   decodes its own weights a superblock at a time into local memory, every work-item decoding a 32-value block while the
