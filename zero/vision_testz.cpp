@@ -33,16 +33,19 @@
 //                     [--ask "words"] [--steps N] [--compare]
 //        vision_testz model.gguf mmproj.gguf clip.(wav|mp3|...)
 // An Inkling 2 mmproj: the encoder, its files for tools/inkling2v_ref; ARC_VIS_LM with Inkling 2 itself: inkling_main.
+// A Muse Glimmer mmproj: the encoder, its files for tools/glimmer_vit_ref (glimmer_main).
 #include "engine.h"
 #include "mgpu/engine_pp.h"
 #include "mgpu/engine_tp.h"
 #include "audio_gemma4a.h"
 #include "audio_qwen3a.h"
 #include "vision_gemma4v.h"
+#include "vision_glimmer.h"
 #include "vision_inkling2.h"
 #include "vision_qwen3vl.h"
 #include "encoder_bytes.h"
 #include "../src/audio.h"
+#include "../src/chat_glimmer.h"
 #include "../src/chat_inkling.h"
 #include "../src/tokenizer.h"
 #include <chrono>
@@ -410,6 +413,106 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
   return 0;
 }
 
+// A Muse Glimmer mmproj: the encoder, timed, its files for tools/glimmer_vit_ref (any model that loads will do). With
+// ARC_VIS_LM and Muse Glimmer itself the model run too, its prompt as the server renders it (thinking off, a fixed
+// date), the picture as <|image_start|>, its rows, <|image_end|>; the next token's top 5, and with ARC_VIS_LOGITS=file
+// its logits (f32) for comparing two runs: the encoder's rows and the reference's (ARC_VIS_EMB, REF_VOUT's file).
+// ARC_VIS_GEN=n: n more tokens, greedy, or (ARC_VIS_STEPS=file, written by a run without it) the file's tokens; the
+// logits of every step appended (the KL over a whole answer)
+static int glimmer_main(Engine& eng, const char* mmproj, const ImageRGB& im, const std::string& image, int max_tokens) {
+  VisionGlimmer vis(mmproj, eng);
+  if (max_tokens > 0) vis.max_tokens = max_tokens;
+  int n_tok, gw, gh, W, H;
+  std::vector<float> rows = vis.encode(im, n_tok, gw, gh);
+  eng.profile = getenv("ARC_PROF") != nullptr;
+  rows = vis.encode(im, n_tok, gw, gh);  // (the second run: kernels built)
+  vis.plan(im.w, im.h, W, H, gw, gh);
+  printf("image %dx%d -> %dx%d, %d x %d = %d tokens, GPU encoder %.1f ms\n", im.w, im.h, W, H, gw, gh, n_tok,
+         vis.encode_ms);
+  print_rows_hash(rows);
+  if (eng.profile) print_profile(eng);
+  write_g4v(image, rows, n_tok, vis.n_out, W == im.w && H == im.h ? im : img::resize_lanczos(im, W, H));
+  if (!getenv("ARC_VIS_LM")) return 0;
+  if (eng.hp.arch != "muse-glimmer" || vis.n_out != eng.hp.n_embd)
+    throw std::runtime_error("ARC_VIS_LM: not this projector's model");
+  eng.profile = false;
+  if (const char* ef = getenv("ARC_VIS_EMB")) {
+    FILE* f = fopen(ef, "rb");
+    int hd[3] = {0, 0, 0};
+    const bool ok = f && fread(hd, 4, 3, f) == 3 && hd[0] == n_tok && hd[1] == vis.n_out &&
+                    fread(rows.data(), 4, rows.size(), f) == rows.size();
+    if (f) fclose(f);
+    if (!ok) throw std::runtime_error("ARC_VIS_EMB: not this image's embeddings");
+  }
+  const Tokenizer tok(eng.gguf());
+  const Json msgs = Json::parse(R"([{"role":"user","content":[{"type":"image"},
+                                     {"type":"text","text":"Describe this image in detail."}]}])");
+  glimmer::Options o;
+  o.thinking = false;
+  o.current_date = "2026-12-20";
+  if (tok.bos >= 0) o.bos = tok.piece(tok.bos);
+  std::vector<int> ids;
+  std::vector<const float*> media;
+  const int ph = tok.token(glimmer::kImageToken), beg = tok.token("<|image_start|>"), end = tok.token("<|image_end|>");
+  for (int t : tok.encode(glimmer::render(msgs, Json(), Json(), o), true)) {
+    if (t != ph) {
+      ids.push_back(t);
+      media.push_back(nullptr);
+      continue;
+    }
+    ids.push_back(beg), media.push_back(nullptr);
+    for (int r = 0; r < n_tok; ++r) ids.push_back(t), media.push_back(&rows[(size_t)r * vis.n_out]);
+    ids.push_back(end), media.push_back(nullptr);
+  }
+  eng.reset();
+  eng.set_media(ids.data(), ids.size(), &media, nullptr);
+  const std::vector<float> l = eng.forward(ids.data(), (int)ids.size());
+  eng.clear_media();
+  std::vector<int> top(l.size());
+  for (size_t i = 0; i < top.size(); ++i) top[i] = (int)i;
+  std::partial_sort(top.begin(), top.begin() + 5, top.end(), [&](int a, int b) { return l[a] > l[b]; });
+  printf("%zu positions; the next token's top 5:", ids.size());
+  for (int i = 0; i < 5; ++i) printf(" '%s' %.3f", tok.piece(top[i]).c_str(), l[top[i]]);
+  printf("\n");
+  FILE* lf = getenv("ARC_VIS_LOGITS") ? fopen(getenv("ARC_VIS_LOGITS"), "wb") : nullptr;
+  if (getenv("ARC_VIS_LOGITS") && !lf) throw std::runtime_error("cannot write ARC_VIS_LOGITS");
+  auto put = [&](const std::vector<float>& v) {
+    if (lf && fwrite(v.data(), 4, v.size(), lf) != v.size()) throw std::runtime_error("cannot write ARC_VIS_LOGITS");
+  };
+  put(l);
+  const int n_gen = getenv("ARC_VIS_GEN") ? atoi(getenv("ARC_VIS_GEN")) : 0;
+  if (n_gen > 0) {
+    std::vector<int> steps;
+    const char* sf = getenv("ARC_VIS_STEPS");
+    FILE* fs = sf ? fopen(sf, "rb") : nullptr;
+    if (fs) {
+      int t;
+      while ((int)steps.size() < n_gen && fread(&t, 4, 1, fs) == 1) steps.push_back(t);
+      fclose(fs);
+    }
+    const bool forced = !steps.empty();
+    std::vector<float> cur = l;
+    std::string text;
+    for (int i = 0; i < (forced ? (int)steps.size() : n_gen); ++i) {
+      int t = forced ? steps[i] : (int)(std::max_element(cur.begin(), cur.end()) - cur.begin());
+      if (!forced) steps.push_back(t);
+      text += tok.piece(t);
+      if (i + 1 == (forced ? (int)steps.size() : n_gen)) break;
+      cur = eng.forward(&t, 1);
+      put(cur);
+    }
+    printf("%zu steps%s: %s\n", steps.size(), forced ? " (given)" : "", text.c_str());
+    if (sf && !forced) {
+      FILE* fo = fopen(sf, "wb");
+      if (!fo || fwrite(steps.data(), 4, steps.size(), fo) != steps.size())
+        throw std::runtime_error("cannot write ARC_VIS_STEPS");
+      fclose(fo);
+    }
+  }
+  if (lf) fclose(lf);
+  return 0;
+}
+
 // An Inkling 2 mmproj: the encoder, timed, its files for tools/inkling2v_ref (any model that loads will do). With
 // ARC_VIS_LM and Inkling 2 itself the model run too, its prompt as the server renders it, and <image>.ink.bin / .ids
 // for tools/ref_forward (REF_EMB, REF_ALL_FROM as printed)
@@ -594,7 +697,8 @@ static void check_pair(const GgufFile& model, const GgufFile& proj, bool audio) 
   const bool gemma = arch == "gemma4", qwen = arch.rfind("qwen", 0) == 0;
   if (audio ? (gemma && (sound == "gemma4a" || sound == "gemma4ua")) || (qwen && sound == "qwen3a")
             : (gemma && image == "gemma4v") || (qwen && VisionQwen3VL::usable(proj)) ||
-                  VisionInkling2::usable(proj))  // (Inkling's encoder with any model that loads: inkling_main)
+                  VisionInkling2::usable(proj) ||  // (Inkling's and Glimmer's encoders with any model that loads)
+                  VisionGlimmer::usable(proj))
     return;
   const std::string have = audio ? sound : image;
   throw std::runtime_error("vision_testz has no " + std::string(audio ? "audio" : "image") + " test for this model (" +
@@ -654,6 +758,7 @@ int main(int argc, char** argv) {
     if (VisionQwen3VL::usable(GgufFile(argv[2])))
       return qwen_main(eng, argv[2], im, argv[3], in_text, no_image, img_max);
     if (VisionInkling2::usable(GgufFile(argv[2]))) return inkling_main(eng, argv[2], im, argv[3], img_max, in_text);
+    if (VisionGlimmer::usable(GgufFile(argv[2]))) return glimmer_main(eng, argv[2], im, argv[3], img_max);
     VisionGemma4V vis(argv[2], eng);
     if (img_max > 0) vis.min_tokens = vis.max_tokens = img_max;
     int n_tok, W, H;

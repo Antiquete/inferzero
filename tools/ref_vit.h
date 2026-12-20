@@ -120,6 +120,8 @@ inline void gemm(const float* A, int M, int K, const float* W, int N, float* C) 
   }
 }
 
+// a value rounded to f16 and back (what the GPU encoders' f16 weights and q / K / V keep)
+inline float f16r(float x) { return _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtps_ph(_mm_set_ss(x), 0))); }
 struct Lin {
   Vec w;
   int in = 0, out = 0;
@@ -133,6 +135,8 @@ inline Lin load_lin(const std::string& name) {
   l.out = (int)(t.nelements() / l.in);
   l.w = tensor(name + ".weight");
   if (env_s("REF_VW") == "q8") q8_rows(l.w.data(), l.w.size(), l.in, 1);
+  if (env_s("REF_VW") == "f16")  // (the f16 GPU products' weights)
+    for (float& v : l.w) v = f16r(v);
   if (has(name + ".input_min")) { l.clamp_in = true; l.in_lo = scalar(name + ".input_min"); l.in_hi = scalar(name + ".input_max"); }
   if (has(name + ".output_min")) { l.clamp_out = true; l.out_lo = scalar(name + ".output_min"); l.out_hi = scalar(name + ".output_max"); }
   return l;

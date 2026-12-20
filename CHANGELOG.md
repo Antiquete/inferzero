@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Muse Glimmer reads pictures** (`zero/vision_glimmer.h`, on the shared encoder `zero/encoder.h`). Its mmproj
+  (`muse-glimmer-1.5`) is found next to the model or given with `--mmproj`; a picture becomes up to 1,024 tokens by
+  default (`--image-max-tokens` changes it; one token per 28 x 28 pixels), resized with Lanczos as llama.cpp does. The
+  encoder's 50 layers look inside 32 x 32-patch windows in three layers of four and at the whole picture in the
+  others; the shared layers now take each layer's own windows. Its products run on the int8 GEMM in two passes, as
+  for Qwen's dense models: ~2.1 GiB of GPU memory, where f16 (`ARC_VIT_Q2=0`) takes ~3.8 and answered word for word
+  the same. On a 1,200 x 900 page at 1,064 tokens the answer's KL against the f32 reference's rows over 200 tokens:
+  mean 0.0028, max 0.061, the same top token 99.5 % (f16: 0.0015 / 0.022 / 99.5 %). The server puts the rows between `<|image_start|>` and `<|image_end|>` at plain positions; the
+  language model RMS-norms them as it does its token rows. The encoder takes ~6 s for 1,064 tokens on the laptop's
+  iGPU (no XMX forms for this encoder yet). `--ctx auto` keeps room for it: on a 24 GB B70, 2.4 GiB, the context
+  655,360 tokens instead of 1,019,904 (`--mmproj -` gives the room back).
+
 - **Muse Glimmer's chat format in the server** (`src/chat_glimmer.h`). Its GGUF template is written out in C++ and
   renders the same text as llama.cpp's Jinja engine does with the template (8 cases byte for byte: plain turns,
   reasoning strength, escapes, tools, a tool round, a response schema). The model's addressed messages come back

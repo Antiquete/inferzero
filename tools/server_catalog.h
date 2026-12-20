@@ -479,6 +479,7 @@ static std::vector<ModelInfo> scan_models() {
           const bool qwen = m.arch == "qwen35" || m.arch == "qwen35moe" || m.arch == "qwen4exp";
           mmproj = m.arch == "gemma4" ? pt == "gemma4uv" || (pt == "gemma4v" && g4v_ok)
                    : m.arch == "inkling2" || m.arch == "inkling2_loop" ? VisionInkling2::usable(g)
+                   : m.arch == "muse-glimmer"                          ? VisionGlimmer::usable(g)
                                                                          : qwen && VisionQwen3VL::usable(g);
           if (mmproj) m.projector = mp.string();
           // (audio: the encoders load_model loads, AudioGemma4A for gemma4a, AudioGemma4 for gemma4ua)
@@ -1632,8 +1633,9 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
       if (drafts == 7 && eo.dflash.empty() && !igpu && g_dev_xmx)
         drafts = g_dev_sg8 || (zrt::hw_threads() > 0 && zrt::hw_threads() <= 1280) ? 4 : 3;
       d.set("mtp_drafts", drafts);
-      d.set("image_min", !m.vision || pt == "inkling2v" ? 0 : gemma ? 1120 : 256);
-      d.set("image_max", !m.vision ? 0 : pt == "gemma4v" ? 1120 : 2048);
+      const bool glim_v = pt == "muse-glimmer-1.5" || pt == "muse-glimmer";
+      d.set("image_min", !m.vision || pt == "inkling2v" || glim_v ? 0 : gemma ? 1120 : 256);
+      d.set("image_max", !m.vision ? 0 : pt == "gemma4v" ? 1120 : glim_v ? 1024 : 2048);
       d.set("think_budget", 8192);
       d.set("prefix_cache_gb", 8);
       d.set("prompt_cache_gb", 0);

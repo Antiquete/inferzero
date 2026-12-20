@@ -75,6 +75,7 @@ $rules = @(
   @('^ZE_GROUP_(CHECK|H8_TEST)$', 'tests', 'no'),
   @('^MOE_XEMU$', 'tests', 'no'),  # (the B-series' expert tiles, DPAS emulated: gemm/strategies/expert.h)
   @('^(VIS_LM|VIS_EMB|VIS_STATE|VIS_TEXT|VIS_CTX|AUDIO_)', 'tests', 'no'),  # (the test tools' own: vision_testz, the audio harness)
+  @('^(VIS_GEN|VIS_LOGITS|VIS_STEPS)', 'tests', 'no'),  # (vision_testz's answer runs: Muse Glimmer's KL)
   @('^(DBG_|DEBUG_|DUMP_|INK_DUMP|DSP_DUMP|PROF|LAUNCH_STATS|GEMM_PLAN|XTRACE|XHIST|LOG_|BENCH_RUNS|KL_|KLIST|GC_)', 'logs, profiles and the KL tools', 'no'),
   @('^KIT_', 'logs, profiles and the KL tools', 'no'),  # (runz --kernel-kit's own)
   @('^PP_MARKS$', 'logs, profiles and the KL tools', 'no'),
@@ -124,6 +125,7 @@ $diag = "stays: a documented diagnostic"
 $overrides = @{
   # (the test tools' and the tests' own; logs)
   AUDIO_PREP = $hid; AUDIO_REPLY = $hid; AUDIO_WAV = $hid; VIS_LM_FORCE = $hid; VIS_EMB = $hid
+  VIS_GEN = $hid; VIS_LOGITS = $hid; VIS_STEPS = $hid
   VIS_STATE = $hid; VIS_TEXT = $hid; VIS_CTX = $hid
   # (developer tools and diagnostics users are told about (docs/install.md's tools, docs/logging.md): kept as they are,
   #  not settings a user tunes and not dropped)

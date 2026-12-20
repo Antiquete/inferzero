@@ -18,6 +18,7 @@
 #include "../src/quants.h"
 #include <cfloat>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -75,10 +76,16 @@ class Encoder {
   // them off unless their switch asks (an encoder not compared with them yet)
   virtual bool kind_xmx() const { return false; }
 
-  // ---- the layers over N rows (Mp padded)
+  // ---- the layers over N rows (Mp padded); every layer's attention over the same spans, or (spans_of) each layer's
+  //      own (run_layers_by; Muse Glimmer: windows in most layers, every row in the others)
   void run_layers(int Mp, int N, const std::vector<Span>& spans, int keys) {
+    run_layers_by(Mp, N, [&](int) -> const std::vector<Span>& { return spans; }, keys);
+  }
+  void run_layers_by(int Mp, int N, const std::function<const std::vector<Span>&(int)>& spans_of, int keys) {
     const int E = n_embd, hd = E / n_head;
-    for (const Layer& l : L_) {
+    for (size_t il = 0; il < L_.size(); ++il) {
+      const Layer& l = L_[il];
+      const std::vector<Span>& spans = spans_of((int)il);
       if (d_.clamped) rms(x_, l.ln1w, l.q.in_lo, l.q.in_hi, hn_, N);
       else ln(x_, l.ln1w, l.ln1b, N, hn_);
       if (l.qkv.N) {

@@ -217,6 +217,7 @@ struct EngineOptions {
 
 class VisionQwen3VL;
 class VisionInkling2;
+class VisionGlimmer;
 struct TpComm;
 class TpEngine;
 #include "mgpu/tp_mirror.h"  // (serverz --gpus: shard 0's calls run on every shard)
@@ -225,6 +226,7 @@ class Engine {
   friend class Encoder;  // (the image and audio encoders: they use the engine's context, kernels and products)
   friend class VisionQwen3VL;
   friend class VisionInkling2;
+  friend class VisionGlimmer;
   friend class VisionGemma4V;
   friend class AudioGemma4A;
   friend class AudioQwen3A;
@@ -1532,6 +1534,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   }
   void clear_media() { set_media(nullptr, 0, nullptr, nullptr); }
 
+  // Muse Glimmer's input rows, tokens' and an image's alike (llama.cpp models/muse-glimmer.cpp: every row of
+  // build_inp_embd RMS-normed, no weights), in place
+  void embd_norm_row(float* r) const {
+    double ss = 0.0;
+    for (int i = 0; i < hp.n_embd; ++i) ss += (double)r[i] * r[i];
+    const float s = (float)(1.0 / std::sqrt(ss / hp.n_embd + hp.eps));
+    for (int i = 0; i < hp.n_embd; ++i) r[i] *= s;
+  }
+
   // Feeds n rows of precomputed input embeddings (an image) at the current position as one chunk; with
   // non_causal the rows attend to each other in both directions in the sliding-window layers. Returns the logits
   // after the last row when `logits` is set.
@@ -1576,6 +1587,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       if (hp.inkling) raw_rows_.assign(n, 1);
       std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * hp.n_embd, 0.0f);
       std::copy(embd, embd + (size_t)n * hp.n_embd, x_host_.begin());
+      if (hp.embd_norm)
+        for (int t = 0; t < n; ++t) embd_norm_row(&x_host_[(size_t)t * hp.n_embd]);
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, (size_t)Mp * hp.n_embd * 4, x_host_.data(), 0, nullptr,
                                     nullptr));
     }
@@ -2424,6 +2437,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     for (int t = 0; t < T; ++t) {
       if (med && med[t]) {  // (an image's row as given, as forward_embd copies it)
         std::copy(med[t], med[t] + hp.n_embd, &x_host_[(size_t)t * hp.n_embd]);
+        if (hp.embd_norm) embd_norm_row(&x_host_[(size_t)t * hp.n_embd]);
         continue;
       }
       if (tokens[t] < 0 || tokens[t] >= hp.n_vocab) continue;
@@ -2433,13 +2447,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         const float sc = std::sqrt((float)hp.n_embd);
         for (int i = 0; i < hp.n_embd; ++i) x_host_[(size_t)t * hp.n_embd + i] *= sc;
       }
-      if (hp.embd_norm) {  // (Muse Glimmer: the token rows RMS-normed without weights; it has no image rows yet)
-        float* r = &x_host_[(size_t)t * hp.n_embd];
-        double ss = 0.0;
-        for (int i = 0; i < hp.n_embd; ++i) ss += (double)r[i] * r[i];
-        const float s = (float)(1.0 / std::sqrt(ss / hp.n_embd + hp.eps));
-        for (int i = 0; i < hp.n_embd; ++i) r[i] *= s;
-      }
+      if (hp.embd_norm) embd_norm_row(&x_host_[(size_t)t * hp.n_embd]);
       if (hp.n_ple) {  // per-layer token embeddings, scaled by sqrt(n_ple)
         const size_t np = (size_t)hp.n_ple * hp.n_layer, rb = ple_tok_embd_->nbytes / hp.n_vocab;
         float* dst = &ple_host_[(size_t)t * np];

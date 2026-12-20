@@ -155,19 +155,14 @@ inline ImageRGB decode(const std::vector<uint8_t>& bytes) {
 }
 #endif
 
-// Pillow-compatible separable resampling with the bicubic filter (a = -0.5), 8-bit fixed-point accumulation.
-inline ImageRGB resize_bicubic(const ImageRGB& src, int W, int H) {
+// Pillow-compatible separable resampling with a filter of the given support (Pillow's Resample.c: bicubic 2, Lanczos
+// 3), weights in double, each pass rounded to 8 bits.
+template <class Filter>
+inline ImageRGB resample(const ImageRGB& src, int W, int H, double filter_support, Filter filter) {
   if (src.w == W && src.h == H) return src;
-  auto cubic = [](double x) {
-    const double a = -0.5;
-    x = std::fabs(x);
-    if (x < 1.0) return ((a + 2.0) * x - (a + 3.0)) * x * x + 1.0;
-    if (x < 2.0) return (((x - 5.0) * x + 8.0) * x - 4.0) * a;
-    return 0.0;
-  };
   // per output coordinate: first input index and normalized weights (Pillow's precompute_coeffs)
   auto coeffs = [&](int in, int out, std::vector<int>& bounds, std::vector<double>& k, int& ksize) {
-    const double scale = (double)in / out, fscale = std::max(1.0, scale), support = 2.0 * fscale;
+    const double scale = (double)in / out, fscale = std::max(1.0, scale), support = filter_support * fscale;
     ksize = (int)std::ceil(support) * 2 + 1;
     bounds.assign((size_t)out * 2, 0);
     k.assign((size_t)out * ksize, 0.0);
@@ -178,7 +173,7 @@ inline ImageRGB resize_bicubic(const ImageRGB& src, int W, int H) {
       xmax = std::min(xmax, in) - xmin;
       double ww = 0.0;
       for (int i = 0; i < xmax; ++i) {
-        const double v = cubic((i + xmin - center + 0.5) / fscale);
+        const double v = filter((i + xmin - center + 0.5) / fscale);
         k[(size_t)x * ksize + i] = v;
         ww += v;
       }
@@ -226,6 +221,30 @@ inline ImageRGB resize_bicubic(const ImageRGB& src, int W, int H) {
         }
   }
   return dst;
+}
+
+// the bicubic filter (a = -0.5)
+inline ImageRGB resize_bicubic(const ImageRGB& src, int W, int H) {
+  return resample(src, W, H, 2.0, [](double x) {
+    const double a = -0.5;
+    x = std::fabs(x);
+    if (x < 1.0) return ((a + 2.0) * x - (a + 3.0)) * x * x + 1.0;
+    if (x < 2.0) return (((x - 5.0) * x + 8.0) * x - 4.0) * a;
+    return 0.0;
+  });
+}
+// Lanczos over 3 lobes (Pillow's LANCZOS: sinc(x) sinc(x / 3) for -3 <= x < 3), as llama.cpp resizes Muse Glimmer's
+// pictures
+inline ImageRGB resize_lanczos(const ImageRGB& src, int W, int H) {
+  return resample(src, W, H, 3.0, [](double x) {
+    if (x < -3.0 || x >= 3.0) return 0.0;
+    auto sinc = [](double v) {
+      if (v == 0.0) return 1.0;
+      const double p = v * 3.141592653589793238462643383279502884;
+      return std::sin(p) / p;
+    };
+    return sinc(x) * sinc(x / 3.0);
+  });
 }
 
 // Target size that keeps the aspect ratio, with both sides multiples of `align` and the pixel count within
