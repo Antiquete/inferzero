@@ -575,6 +575,14 @@ std::string gemv1_defs(const GpuWeight& w, const gemm::GemvParams& g) {
                            gv_words_def(w) + gv_mask_def(w, vk) + gv_sgn_def() + (fz ? std::string() : gv_deep_def(w, vk));
   return defs;
 }
+// (ARC_ZE_GROUP_CHECK, zrt::group_note: the next GEMV reads its weight and writes C's columns c_off .. c_off + N - 1
+//  of T rows, ldc floats apart, so that launches writing other columns of the same rows may share a launch group;
+//  nothing outside a checked group)
+void gemv_group_note(cl_mem raw, cl_mem C, int ldc, int c_off, int N, int T) {
+  if (!zrt::grp_chk) return;
+  zrt::group_note(raw, 0, ((ZMem*)raw)->size, false);
+  zrt::group_note(C, (size_t)c_off * 4, (size_t)N * 4, true, (size_t)ldc * 4, T);
+}
 // the one-token GEMV (gemv / gemv_v; a matrix in host memory the CPU does not take: the GEMV in pieces)
 // (g: the plan's values, plan_gemv above: rows per sub-group (gemv1_rows: enough sub-groups for small
 //  N, very tall matrices such as an lm_head of short rows do better with more again), split-K, the reads ahead)
@@ -619,6 +627,7 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
       int n = std::min(rp, N - r0), co = c_off + r0;
       set_args(k, 0, from(w.raw, (size_t)r0 * row_bytes), n, K, tabs_, aq_, asc_, absum_, M, C, co, a);
       if (g.head && !fz) amax_args(k);  // (the pieces' rows by c_off: one slot over all of them)
+      gemv_group_note(from(w.raw, (size_t)r0 * row_bytes), C, 0, co, n, 1);
       const size_t sgp = (size_t)(n + grows - 1) / grows, lp = vk ? 256 : gemv_wg(sgp);
       size_t gp = (sgp * 16 + lp - 1) / lp * lp;
       launch_bytes(gemv_bytes((uint64_t)row_bytes * n, K, n, 1, a));
@@ -637,6 +646,7 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
   if (g.gdn_conv && !gconv) k = w.g1k[fz];
   set_args(k, 0, w.raw, N, K, tabs_, aq_, asc_, absum_, M, C, c_off, a);
   if (g.head && !fz) amax_args(k);
+  gemv_group_note(w.raw, C, 0, c_off, N, 1);
   uint64_t conv_bytes = 0;
   if (gconv) {  // (after gemv's 11 arguments: no -DGU2 or -DHEAD_AMAX with it, decode.cl GDN_ARG)
     const GdnConvEpi& e = gdn_epi_;
@@ -710,6 +720,9 @@ void mm_gemv_mt(const char* name, const GpuWeight& w, const gemm::GemvMtParams& 
   int N = w.N, K = w.K, M = Mp, T = cur_T_;
   rd_bytes += raw_bytes(w);
   set_args(k, 0, w.raw, N, K, tabs_, aq_, asc_, absum_, M, T, C, ldc, c_off, a);
+  // (a stacked MT_SPLIT launch writes other buffers too: no note, so the check takes its outputs as whole-buffer
+  //  writes)
+  if (!sp) gemv_group_note(w.raw, C, ldc, c_off, N, T);
   if (sp) {  // (decode.cl MT_SPLIT_ARG: the stacked rows' other two destinations and their row bounds)
     mt_split_.used = true;
     set_args(k, 13, mt_split_.C1, mt_split_.ldc1, mt_split_.C2, mt_split_.ldc2, mt_split_.n1, mt_split_.s1,

@@ -43,7 +43,11 @@ $from = (Read-Git "merge-base $Base HEAD")[0].Trim()
 # the lines git says were added, to compare with the lines read below: a diff read wrongly must not pass
 $expect = 0
 $files = 0
-foreach ($l in (Read-Git "diff --no-ext-diff --no-renames --numstat $from")) {
+# (-U0 as the diff read below: git aligns a file's changes by their context, so the default context's count can differ
+#  from the -U0 diff's by a few lines, zero/clrt.h on #230: 78 against 76)
+# (newer git, 2.56 on Windows, prints the patch too with -U0 and --numstat: only the count lines are read)
+foreach ($l in (Read-Git "diff --no-ext-diff --no-renames -U0 --numstat $from")) {
+  if ($l -notmatch '^(\d+|-)\t(\d+|-)\t') { continue }
   $f = $l -split "`t", 3
   if ($f.Count -eq 3 -and $f[0] -ne "-" -and (Test-Source $f[2])) { $expect += [int]$f[0]; ++$files }
 }

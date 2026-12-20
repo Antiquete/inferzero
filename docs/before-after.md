@@ -596,6 +596,34 @@ That property is what every speed change is held to:
     (Top token without the reference's near-ties, top-2 margin under 0.08.) The code text in chunks of 256: the same
     16 greedy tokens as one chunk with either tile.
   - The laptop's default path: the golden prompt's logits as before bit for bit.
+- **2026-12-18, launch groups for the Qwen models (`ARC_ZE_UNORDERED=1`, off by default; catduckgnaf, #135)**
+  (`zero/engine_qwen.h` dense_group_ok, `zero/engine_moe.h` the router's and the downs' groups, `Engine::one_gemv`;
+  `zero/clrt.h` group_note and GroupCheck's byte ranges; `tests/test_group_check.sh`). Groups of up to 8 rows, each
+  launch a single GEMV of the input normed before the group: attention's q / k / v with the QSA indexer, DeltaNet's
+  qkv(z) / z / ab, the FFN's gate / up, the MoE router with the shared gate / up, the shared and routed downs. Not with
+  the two-pass activations at 2-8 rows (the second pass adds into the first's output), weights in host memory,
+  ARC_OUTCH, batched passes or split models.
+  - One Pro B50 (Linux, xe, compute runtime 26.44.40734.8), `runz` 256 tokens of `tests/draft_prompt_code.txt`, a fresh
+    process each after one warm-up; off / on / main with the switch, then in reverse, tok/s:
+
+    | Model | Mode | Off | On | Main, switch on | On against off |
+    |---|---|---|---|---|---|
+    | Ornith 1.5 9B Q4_K_M (qwen35) | plain | 35.16 / 34.91 | 35.65 / 35.34 | 34.95 / 34.91 | +1.3 % |
+    | Ornith 1.5 9B Q4_K_M | `--mtp`, 83 % accepted | 58.07 / 57.53 | 58.20 / 58.13 | 57.47 / 57.32 | +0.6 % |
+    | Ornith 1.5 35B-A3B Q4_K_M | plain | 56.53 / 60.68 | 56.96 / 60.73 | 58.25 / 59.64 | none to tell (7 % drift: the first runs read experts from the SSD) |
+    | Ornith 1.5 35B-A3B Q4_K_M | `--mtp`, 56 % | 49.79 / 50.06 | 50.77 / 50.57 | 49.80 / 49.49 | +1.5 % |
+    | Qwen4 35B-A3B UD-IQ4_XS | plain | 43.18 / 44.95 | 44.99 / 44.86 | 44.21 / 44.09 | 0 against the warm off run |
+    | Qwen4 35B-A3B UD-IQ4_XS | `--mtp`, 80 % | 61.03 / 60.87 | 59.97 / 59.99 | 60.26 / 59.95 | -1.6 % |
+
+    The switch alone (main) is no faster than off on this card; the groups take back about what it costs. Qwen4's
+    verification passes run two-pass activations, so its 2-8 row groups stay out.
+  - Bit for bit: the logits of 64 greedy tokens off, on, on with `ARC_ZE_GROUP_CHECK=1` and off again, plain and
+    `--mtp` (`ARC_XCPU=0`), on the 9B, the 35B-A3B, Qwen4 and Flash Next IQ2_XS (plain). Launches a token unchanged
+    against main: 415 / 757 / 896 (9B, 35B, Qwen4).
+  - The check stops a prompt chunk's q / k / v grouped on purpose (`ARC_ZE_GROUP_H8_TEST=1`, `ARC_H8_NORM=0`): on the
+    9B at an H8 rotation (the input's, `h8r_act`, or at a weight's first use the weight's, `h8r_weights`), on the MoE
+    models at the just-in-time weight decode (`decode_w8_*`), which comes first there. Its first version of these groups
+    stopped Qwen4's MTP run at the shared expert's two-pass down, a missed order the logits had not shown.
 
 - **2026-12-18 (later), Inkling 2's DSpark on several GPUs** (`zero/engine_dspark.h` dsp_block_here and the split
   verification, `zero/engine_inkling.h` the taps in the layer split's hand-off, `zero/mgpu/engine_tp_draft.h`
