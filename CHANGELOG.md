@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The launcher: `-Vision off` and `-NoMtp` work on a model file outside the list.** `zero-server start -Model <path>` for a
+  file the model list does not have made an entry of its own, with no vision value and no variants, so `-Vision off`
+  never passed `--no-mmproj` (a projector next to the file still loaded) and `-NoMtp` still passed `--mtp`. Both now
+  count as given. A B580 user on Reddit, release 2026.12.19.05. `zero-launcher.sh` was not affected.
+
 - **Muse Glimmer reads pictures** (`zero/vision_glimmer.h`, on the shared encoder `zero/encoder.h`). Its mmproj
   (`muse-glimmer-1.5`) is found next to the model or given with `--mmproj`; a picture becomes up to 1,024 tokens by
   default (`--image-max-tokens` changes it; one token per 28 x 28 pixels), resized with Lanczos as llama.cpp does. The

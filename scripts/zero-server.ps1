@@ -1398,7 +1398,10 @@ if (-not $Asr -and $Action -in "start", "restart" -and $stAsr) { $Asr = $stAsr }
 if ($AsrSlots -le 0 -and $Action -in "start", "restart" -and $st -and (Get-StateFlags $st) -match "--asr-slots ([0-9]+)") { $AsrSlots = [int]$Matches[1] }
 if ($AsrSlots -lt 0 -or $AsrSlots -gt 4) { throw "-AsrSlots: expected 1 to 4 (got $AsrSlots)" }
 $ctxArg = if ($Ctx) { $Ctx } elseif ($Slots -gt 1 -or $Gpus -gt 1) { "auto" } elseif ($m.ctx) { "$($m.ctx)" } else { "auto" }  # (the listed context is for one slot on one GPU)
-$novision = $(if ($m.vision -eq $false) { "1" } else { "0" })
+# (-Vision off counts as well as the entry's own setting: a file outside the list has an entry of its own with no
+#  vision value and no variants, so the variant search above found nothing and --no-mmproj was never passed; a
+#  projector next to the file still loaded. A B580 user on Reddit, 2026.12.19.05, 2026-12-20)
+$novision = $(if ($Vision -eq "off" -or $m.vision -eq $false) { "1" } else { "0" })
 # the other options, as server arguments (also kept in the state file: a change restarts the server)
 $extra = @()
 if ($MtpDrafts -gt 0) { $extra += @("--mtp-drafts", $MtpDrafts) }
@@ -1513,7 +1516,9 @@ $same = $running -eq $m.alias -and (-not $Ctx -or ($st -and "$($st.ctx)" -eq $ct
 # (Inkling 2: its drafter on or off is one model id either way, so the running server's own --dspark is compared too:
 #  a server started with -Drafter off is restarted by a start with the drafter, and the other way round)
 if ($same -and $isInk) { $same = $st -and $(if ($dspPath) { "$($st.extra)".Contains("--dspark `"$dspPath`"") } else { "$($st.extra)" -notmatch '--dspark ' }) }
-$useMtp = [bool]$m.mtp  # (the variant's setting; -NoMtp picked the variant without it)
+# (the variant's setting; -NoMtp picked the variant without it. -NoMtp counts here too: a file outside the list has no
+#  variant without the MTP block, and its own entry says mtp, so --mtp was passed anyway)
+$useMtp = [bool]$m.mtp -and -not $NoMtp
 # (Start-Process joins its arguments with spaces and quotes none: every value that can hold a space is quoted here,
 #  as the model's path already was; an alias or a drafter path with a space split in two, audit 2026-11-12 #13)
 function Quote-Arg($x) { '"' + ([string]$x).Replace('"', '') + '"' }
