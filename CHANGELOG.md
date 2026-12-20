@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The B390: the MoE models' expert products of long prompts on a leaner XMX tile.** On Xe3-LPG (Panther Lake's
+  Arc B390) the lean expert tile, with the next step's rows read ahead, is now the default, at 128 registers, as
+  n005's `pp_kit moe` measured it fastest in every section (#126): each expert matrix 23-43 % faster in the kit
+  (gate per 32 2.65 -> 1.83 ms, per 16 3.73 -> 2.18). The same results bit for bit; a start check keeps the old
+  tile on any difference. The engine's prompt speed is for B390 owners to measure. `ARC_MOE_LEAN=0` turns it off.
+
 - **The Arc 140V: Qwen4's precise prompt 14.7 % faster.** Its two-pass expert products (Qwen4 and Flash Next in
   precise mode, prompt chunks of 1,280 tokens or more) now go through decode + GEMM on XMX by default, as on the
   laptop iGPUs, the 140T, Alchemist and the B-series: a1ex4's 140V (#128), Qwen4 UD-IQ4_XS precise, 4,096-token

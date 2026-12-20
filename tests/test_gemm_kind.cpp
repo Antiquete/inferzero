@@ -74,10 +74,12 @@ int main() {
     if ((K)k != K::Xe2HPG) others = others || d((K)k, 0).vit_xmx || d((K)k, 0).vit_attn_xmx;
   def("the encoders' XMX forms: both on the B-series, no other kind",
       d(K::Xe2HPG, 1024).vit_xmx && d(K::Xe2HPG, 2048).vit_xmx && d(K::Xe2HPG, 1280).vit_attn_xmx && !others);
-  {  // (2026-12-18, release .05: the lean expert tile, H8_DENSE and MOE_GEMM_Q8's 1, the B-series with DPAS only)
+  {  // (2026-12-18, release .05: the lean expert tile, H8_DENSE and MOE_GEMM_Q8's 1, the B-series with DPAS only;
+     //  the lean tile also on Xe3-LPG since 2026-12-20)
     bool rest = false;
     for (int k = 0; k < (int)K::Count; ++k)
-      if ((K)k != K::Xe2HPG) rest = rest || d((K)k, 0).moe_lean || d((K)k, 0).h8_dense || d((K)k, 0).moe_gemm_q8 != 0;
+      if ((K)k != K::Xe2HPG)
+        rest = rest || ((K)k != K::Xe3LPG && d((K)k, 0).moe_lean) || d((K)k, 0).h8_dense || d((K)k, 0).moe_gemm_q8 != 0;
     const gemm::GpuDefaults nod = gemm::defaults_for(K::Xe2HPG, false, 2048, false);
     def("the lean expert tile, H8_DENSE and MOE_GEMM_Q8=1 by default: the B-series with DPAS, no other kind",
         d(K::Xe2HPG, 1024).moe_lean && d(K::Xe2HPG, 2048).h8_dense && d(K::Xe2HPG, 1280).moe_gemm_q8 == 1 && !rest &&
@@ -170,6 +172,14 @@ int main() {
           !d(K::Xe2HPG, 2048).moe_tile_ahead &&
           !d(K::XeHPG, 4096).moe_tile_ahead_gu16 && !d(K::XeHPG, 4096).moe_lean_dn2d &&
           !d(K::XeLPG, 896).moe_tile_ahead_gu16 && !d(K::XeLPG, 896).moe_lean_dn2d && !d(K::Xe3LPG, 0).moe_lean_dn2d);
+  {  // (2026-12-20: Xe3-LPG's lean expert tile, form a + b with the rows ahead, at 128 registers in every pass)
+    const gemm::GpuDefaults nod = gemm::defaults_for(K::Xe3LPG, false, 0, false);
+    def("the lean expert tile ahead at 128 registers on Xe3-LPG, the B-series' rule kept (2026-12-20)",
+        d(K::Xe3LPG, 0).moe_lean && d(K::Xe3LPG, 0).moe_tile_ahead && !d(K::Xe3LPG, 0).moe_lean_dn2d && !nod.moe_lean &&
+            gemm::moe_lean_grf128(K::Xe3LPG, true, false) && gemm::moe_lean_grf128(K::Xe3LPG, false, false) &&
+            !gemm::moe_lean_grf128(K::Xe2HPG, true, false) && gemm::moe_lean_grf128(K::Xe2HPG, false, false) &&
+            !d(K::XeHPG, 4096).moe_tile_ahead && !d(K::XeLPG, 896).moe_tile_ahead && !d(K::Xe2LPG, 0).moe_lean);
+  }
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;
 }

@@ -81,6 +81,18 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, Xe3-LPG (the B390): the lean expert tile with the rows ahead, at 128 registers, by default**
+  (`zero/gemm/kind_defaults.h`: KindEntry::moe_lean, GpuDefaults::moe_tile_ahead, moe_lean_grf128), bit for bit.
+  - Before: Xe3-LPG ran the expert tile of 2026-12-08 (128 registers). After: `ARC_MOE_LEAN`'s form a + b (a slot's
+    64 bytes in one read, the f32 scale) with `ARC_MOE_TILE_AHEAD`'s reads ahead, 128 registers in every pass (the
+    B-series keep 256 for the gate and a plain up); the down keeps form a + b (not the B-series' 2D form).
+  - n005's B390 (Linux, driver 26.35.39758.21, 2026.12.20.01, #126), `pp_kit moe`, ms a launch, today's tile at
+    128 -> a + b ahead at 128: gate per 32 2.65 -> 1.83 (-31 %), down per 32 3.63 -> 2.78 (-23 %), gate per 16
+    3.73 -> 2.18 (-41 %), up situ per 16 4.70 -> 2.66 (-43 %); "B staged 128" close behind (1.94 / 2.79). The same
+    bits in every line of the kit. In n005's engine profile (Qwen4 UD-IQ4_XS fast, 4K) moe_gateup + moe_down were
+    27 % of the prompt at ~50 % of the bandwidth.
+  - The engine's prompt speed not measured yet: asked of n005 (#126). No other kind changes; no extra memory.
+
 - **2026-12-20, the 140V: two-pass experts through decode + GEMM by default; the XMX speed check after a warm-up**
   (`zero/gemm/kind_defaults.h` moe_q2_gemm on Xe2-LPG; `zero/engine_setup.h` the speed check).
   - `ARC_MOE_Q2_GEMM` on Lunar Lake: a1ex4's 140V (#128, release 2026.12.20.01, Qwen4 UD-IQ4_XS precise pp4096, plain
