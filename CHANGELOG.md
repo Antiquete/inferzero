@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Long-prompt KL references in a compact form** (tools). `ref_forward` with `REF_ALL=1 REF_COMPACT=K` writes
+  each position's K most likely tokens and the rest's probability, the form `runz --kl-ref` already reads: ~4 KB a
+  position instead of ~1 MB, so a 3,584-token reference takes 15 MB instead of 3.5 GB. On 64 tokens at K = 512 the KL
+  read 0.00013 against the full reference's 0.00014, with the same top tokens. `runz --kl-ref` now also prints the
+  position of the largest KL. Used for Flash Next's check of its precise mode without the f32 alpha / beta
+  (2026-12-21, docs/before-after.md): no gain on any of three 3,584-token texts, so precise keeps them.
+
 ## 2026-12-20: released as 2026.12.20.02
 
 - **The B390: the MoE models' expert products of long prompts on a leaner XMX tile.** On Xe3-LPG (Panther Lake's

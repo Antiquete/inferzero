@@ -81,6 +81,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-21, Flash Next's precise mode without the f32 alpha / beta: checked, not taken** (no code change; the
+  check's tools: `ref_forward` `REF_COMPACT=K`, `runz --kl-ref`'s position of the largest KL). Qwen4 35B-A3B
+  UD-IQ4_XS, the laptop (125H), `--kl-ref` on the prompt path over 3,584 tokens against an f32 reference (top 512 a
+  position); KL mean / same top token without the reference's near-ties (top-2 margin < 0.08):
+
+  | text | precise | precise, alpha / beta not f32 | fast |
+  |---|---|---|---|
+  | prose (`qwen-prose-3584`) | 0.0062 / 98.5 % | 0.0062 / 98.1 % | 0.0161 / 96.1 % |
+  | code (`qwen-code-11k`'s first 3,584) | 0.087 / 95.0 % | 0.097 / 94.7 % | 0.198 / 91.1 % |
+  | markdown (`docs/architecture.md`'s first 3,584) | 0.0061 / 98.5 % | 0.0059 / 98.2 % | 0.0186 / 95.4 % |
+
+  The top-token share falls on all three texts and the code KL rises 12 %; the 4K prompt is the same speed (316 / 315
+  against 316 / 316 tok/s, two turns of two runs). Precise keeps the f32 alpha / beta. (The code text is above 0.015 in
+  every mode, as bench/prompts/README.md notes: a few positions in runs of digits and identifiers where the engine,
+  ref_forward and llama.cpp each predict a different token.)
+
 - **2026-12-20, Xe3-LPG (the B390): the lean expert tile with the rows ahead, at 128 registers, by default**
   (`zero/gemm/kind_defaults.h`: KindEntry::moe_lean, GpuDefaults::moe_tile_ahead, moe_lean_grf128), bit for bit.
   - Before: Xe3-LPG ran the expert tile of 2026-12-08 (128 registers). After: `ARC_MOE_LEAN`'s form a + b (a slot's
