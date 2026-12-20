@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Faster generation with MTP on Alchemist (A770 / A750 / A580): `ARC_GDN_SPEC_FUSE` is on by default there.**
+  lact-lab's change (#223): a verification pass's DeltaNet layers make their gates in the same kernel as a plain token,
+  and write their rows where a rejected draft is rebuilt from, so the pass has no copies back and fewer launches. On
+  lact-lab's A770s (Windows), generation with MTP: Qwen3.5 9B code 77.3 -> 91.7 tok/s, the 27B 42.1 -> 48.4, two A770s
+  Qwen4 35B fast 64.8 -> 80.3 and Tiel-Coder 35B 80.0 -> 100.7 (+15 to +31 %), the same logits on eight setups. Other
+  GPUs keep it off until their owners have timed it (#125, #131); `ARC_GDN_SPEC_FUSE=1` turns it on anywhere, `=0` off.
+
 ## 2026-12-20: released as 2026.12.20.01
 
 - **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual

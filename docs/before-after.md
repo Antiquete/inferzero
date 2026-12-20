@@ -81,6 +81,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, `ARC_GDN_SPEC_FUSE` the default on Alchemist** (`zero/gemm/kind_defaults.h` gdn_spec_fuse,
+  `zero/engine_qwen.h` gdn_spec_fuse_on: unset the kind's, `=0` off, `=1` on). lact-lab's numbers (#223, A770 16 GB,
+  Windows, driver 32.0.101.9175, main e3004d7e + the change, `--mtp`, two runs each, off / on, tok/s, `ARC_BATCH=64`, the
+  default there):
+  - Qwen3.5 9B UD-Q4_K_XL, one A770: code 77.25 / 91.71 (+18.7 %), story 55.45 / 68.52 (+23.6 %).
+  - Qwen3.8 27B GSQ IQ3_S, one A770: code 42.06 / 48.42 (+15.1 %), story 29.06 / 34.80 (+19.8 %).
+  - Qwen4 35B-A3B UD-IQ4_XS, two A770s `--split layer`: precise code 47.73 / 57.35 (+20.2 %), story 39.76 / 48.38
+    (+21.7 %); fast code 64.78 / 80.25 (+23.9 %), story 49.48 / 63.71 (+28.8 %).
+  - Tiel-Coder 35B-A3B UD-Q4_K_S, two A770s: code 80.04 / 100.73 (+25.9 %), story 57.19 / 75.01 (+31.2 %).
+  - With `ARC_BATCH=0`: +6.4 to +10.2 % on the same setups.
+  - Logits: `runz --dump-logits --n 16` the same with it off and on, eight setups (the 9B on one GPU, `ARC_TP_SIM=1
+    --gpus 2` and `ARC_GDN_FUSE=0`; the 27B on one GPU and `--split layer`; Tiel-Coder and Qwen4 precise / fast on
+    `--split layer`). The laptop (Xe-LPG, off): Qwen3.5 4B `--mtp --n 64` the branch against main and `=1` against
+    unset, E07753B7092BAD5F all three.
+
 - **2026-12-20, `--plan-for` plans the RAM the cards may map** (`zero/clrt.h` video_budget / video_budget_this
   under PlanAs::map, `tools/server_plan.h` `--plan-ram`). Qwen4 35B UD-IQ4_XS, `--ctx 1048576`, planned on the
   laptop, before / after:

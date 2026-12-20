@@ -2,13 +2,14 @@
 // A part of class Engine (zero/engine.h), included inside the class body at the place it was cut from: not a
 // header of its own. Split out of engine.h unchanged on 2026-10-23 (QUEUE F26.3).
 
-  // (ARC_GDN_SPEC_FUSE=1, 2026-12-17, opt-in, off by default: a verification pass's GDN layers with fewer launches,
-  //  bit-identical — the gates fused in gdn_recur as a plain token's (-DFUSE_GATES), the qkv / ab GEMVs writing
-  //  straight into the rows verify_done replays from (no copies back) and conv_state_update saving the old history
-  //  as it writes the new one; verify_done replays from what the pass saved, ops.cl -DCONV_SRC)
-  static bool gdn_spec_fuse_on() {
-    static const bool on = getenv("ARC_GDN_SPEC_FUSE") && atoi(getenv("ARC_GDN_SPEC_FUSE")) != 0;
-    return on;
+  // (ARC_GDN_SPEC_FUSE, 2026-12-17: a verification pass's GDN layers with fewer launches, bit-identical — the gates
+  //  fused in gdn_recur as a plain token's (-DFUSE_GATES), the qkv / ab GEMVs writing straight into the rows
+  //  verify_done replays from (no copies back) and conv_state_update saving the old history as it writes the new one;
+  //  verify_done replays from what the pass saved, ops.cl -DCONV_SRC. Unset: the kind's default
+  //  (gemm::GpuDefaults::gdn_spec_fuse, Alchemist since 2026-12-20); =0 off, =1 on)
+  bool gdn_spec_fuse_on() const {
+    static const int env = getenv("ARC_GDN_SPEC_FUSE") ? (atoi(getenv("ARC_GDN_SPEC_FUSE")) != 0 ? 1 : 0) : -1;
+    return env >= 0 ? env == 1 : gemm_defaults().gdn_spec_fuse;
   }
   // (ARC_ZE_UNORDERED=1 launch groups, #135: the products of one layer input, normed and quantized before them, run
   //  side by side in a zrt::LaunchGroup when each is a single GEMV launch (one_gemv: one token, or 2-8 rows with the

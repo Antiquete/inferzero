@@ -300,9 +300,9 @@ $overrides["GEMV_WIDE"] = "opt-in everywhere (bit for bit): the B60 to measure (
 $overrides["MT_STACK"] = ("the default on Alchemist since 2026-12-19 (bit for bit: two A770s +2.3-5.5 % with MTP " +
   "on the 35B MoE models, #228); other kinds to measure before default")
 # (feat/gdn-spec-fuse: a MTP verification pass's GDN gates fused with the conv history saved in the update;
-#  bit for bit, opt-in until the owners measure)
-$overrides["GDN_SPEC_FUSE"] = ("opt-in everywhere (bit for bit): measured on A770, " +
-  "other kinds to measure before default")
+#  bit for bit, the default on Alchemist since 2026-12-20, opt-in elsewhere until the owners measure)
+$overrides["GDN_SPEC_FUSE"] = ("the default on Alchemist since 2026-12-20 (bit for bit: A770s +15-31 % generation " +
+  "with MTP, #223); other kinds to measure before default")
 # (phase2/attn-plan: the attention plan by hand, zero/gemm/attn_plan.h; the three switches it replaces are its aliases
 #  for a release, each with a one-line note, then retired)
 $overrides["ATTN_PLAN"] = "catalog + tuner: the attention plan by hand (route,key=value; zero/gemm/attn_plan.h)"
