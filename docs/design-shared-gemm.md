@@ -323,18 +323,14 @@ It is an ops part in front of `ops_attn.cl` (`KernelParts::kOps`) and is put in 
   - `att_floor()`: the first position whose window every ring still holds, so a `rewind` (the server's prefix
     reuse) goes there and no lower;
   - a snapshot's window copied to host memory only when a pass is about to overwrite it (`att_guard`, from
-    `ring_guard`), and put back by position (`att_restore`);
-  - a host snapshot (the server's at the system prompt's end) and a prompt checkpoint copy the whole window when taken
-    (`att_take`, ~42 MB on Glimmer), one piece per KV range in position order, and put it back by position
-    (`att_put`, from `restore_host`); a saved conversation writes that copy after its host snapshot's states, so a
-    run whose rings have another size (another chunk) reads it too;
+    `ring_guard`), and put back by position (`att_restore`); a host snapshot or a prompt checkpoint keeps no copy;
   - a saved conversation keeps the window before its resume point (`att_save_lo`), placed by position when loaded, so
     a run with another chunk (another cap) loads it while the window fits.
   Every call goes through the engine's own (`rewind`, `snapshot`, `restore`, `rewind_floor`, the saved state's
   layout), so each shard of a split keeps its own through the mirrored calls. Gemma 4 (`swa_rings`) and Inkling 2
   (`ink_ring_*`) keep theirs until they move onto it. `tests/test_fa.cpp` checks the int8 attention over a ring
-  against a flat cache; `runz --snap-test` checks the window's copy, the rewind, the host snapshot and a saved
-  conversation (its host snapshot restored) on a ring model, `runz --ckpt-check` the checkpoints.
+  against a flat cache; `runz --snap-test` checks the window's copy, the rewind and a saved conversation on a ring
+  model.
 
 **DeltaNet in detail** (zero/engine_qwen.h `layer_gdn`). It has three parts that can go further.
 

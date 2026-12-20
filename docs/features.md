@@ -82,8 +82,7 @@ A new message processes only itself:
 - **Prompt checkpoints** (since 2026-12-09): for models with DeltaNet layers (Qwen4 among them) the server also keeps
   those states in host RAM at the chunk boundaries of a long prompt (`ARC_PROMPT_CKPT_GB`, default 1; 0 turns them
   off), so a request that changes late in a long prompt resumes near the change. Inkling 2 too since 2026-12-16 (its
-  short convolutions' states and sliding windows, ~164 MiB a checkpoint on Inkling 2 Mini), Muse Glimmer since
-  2026-12-20 (its sliding rings' window, ~42 MB a checkpoint). Qwen4 35B on the
+  short convolutions' states and sliding windows, ~164 MiB a checkpoint on Inkling 2 Mini). Qwen4 35B on the
   laptop, a 10K-token system prompt and a growing user message: the sixth request answered after 9.0 s instead of
   31.8 s.
 - **Qwen4's system and developer messages** count as one system prompt for the cache (2026-12-09): a long system

@@ -17,12 +17,6 @@
     return false;
   }
   int att_ring_rows() const { return att_rings() ? att_ring_cap() : 0; }  // (runz --snap-test: tokens to wrap them)
-  // (runz --ckpt-check: the rings' bytes a host snapshot at p copies, att_take: the positions before p up to a window)
-  size_t att_take_bytes_at(int p) const {
-    if (!att_rings()) return 0;
-    const size_t wb = (size_t)(att_ring_win() + 15) / 16;
-    return att_take_bytes() / wb * std::min(wb, (size_t)std::max(0, p) / 16);
-  }
 
  private:
   // the ring layers' longest window and fewest rows (Glimmer: one of each, 2,048 keys and att_cap)
@@ -60,15 +54,14 @@
     return true;
   }
   // the device ranges of the ring layers' slots for positions [p - window, p), whole 16-key blocks, in state_segs'
-  // order; the other layers keep every position and need none. whole: from p - window even below att_lo_ (a host
-  // snapshot's copy, att_take / att_put, whose window is this sequence's when taken)
-  std::vector<Seg> att_segs(int p, bool whole = false, std::vector<int>* unit = nullptr) {
+  // order; the other layers keep every position and need none
+  std::vector<Seg> att_segs(int p) {
     const auto kl = kv_layers();
-    const int lo = std::max({0, p - att_ring_win(), whole ? 0 : att_lo_}) / 16;
+    const int lo = std::max({0, p - att_ring_win(), att_lo_}) / 16;
     std::vector<std::pair<int, int>> br;
     for (const KvGeom& k : kl)
       br.push_back(k.L->att.ring ? std::pair{lo, std::max(lo, (p + 15) / 16)} : std::pair{0, 0});
-    return state_segs(kl, br, {}, true, unit);
+    return state_segs(kl, br, {}, true);
   }
   // a snapshot at pos (snapshot): its window's copy is taken only when a pass is about to overwrite it (att_guard);
   // most turns never get that far. Not for slot 1, the prompt's end: the next request diverges at a turn start (slot
@@ -122,53 +115,6 @@
     att_lo_ = std::max(0, s.pos - att_ring_win()) / 16 * 16;
     last_drafts_.clear();
     return true;
-  }
-  // a host snapshot (snapshot_host; a prompt checkpoint, a saved conversation's host snapshot): the window before pos
-  // copied now, whole, while the rings hold it (Glimmer's 39 sliding layers: ~42 MB); none where they do not. One
-  // vector per KV range in position order (a range the ring's end cuts in two is joined), so a run whose rings have
-  // another size (another chunk) puts it back too
-  void att_take(std::vector<std::vector<uint8_t>>& out) {
-    out.clear();
-    if (!att_rings() || !att_holds(pos)) return;
-    std::vector<int> unit;
-    const auto segs = att_segs(pos, true, &unit);
-    out.resize(unit.empty() ? 0 : unit.back() + 1);
-    std::vector<size_t> at(out.size(), 0);
-    for (size_t i = 0; i < segs.size(); ++i) out[unit[i]].resize(out[unit[i]].size() + segs[i].n);
-    for (size_t i = 0; i < segs.size(); ++i) {
-      CL_CHECK(clEnqueueReadBuffer(cl_.queue, segs[i].b, CL_FALSE, segs[i].off, segs[i].n,
-                                   out[unit[i]].data() + at[unit[i]], 0, nullptr, nullptr));
-      at[unit[i]] += segs[i].n;
-    }
-    clFinish(cl_.queue);
-  }
-  // ... put back by position at p (restore_host), as att_restore puts a device snapshot's: false where the sizes do
-  // not match this cache (nothing written then)
-  bool att_put(int p, const std::vector<std::vector<uint8_t>>& in) {
-    std::vector<int> unit;
-    const auto segs = att_segs(p, true, &unit);
-    std::vector<size_t> n(in.size(), 0), at(in.size(), 0);
-    if ((unit.empty() ? 0 : (size_t)unit.back() + 1) != in.size()) return false;
-    for (size_t i = 0; i < segs.size(); ++i) n[unit[i]] += segs[i].n;
-    for (size_t u = 0; u < in.size(); ++u)
-      if (n[u] != in[u].size()) return false;
-    for (size_t i = 0; i < segs.size(); ++i) {
-      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, segs[i].b, CL_FALSE, segs[i].off, segs[i].n,
-                                    in[unit[i]].data() + at[unit[i]], 0, nullptr, nullptr));
-      at[unit[i]] += segs[i].n;
-    }
-    clFinish(cl_.queue);
-    att_hi_ = p;
-    att_lo_ = std::max(0, p - att_ring_win()) / 16 * 16;
-    last_drafts_.clear();
-    return true;
-  }
-  // the bytes of one such copy on this GPU, before one is taken (ckpt_one_bytes): a whole window at a 16-aligned
-  // position (a prompt checkpoint's, a chunk's end); one block more elsewhere
-  size_t att_take_bytes() const {
-    size_t rl = 0;
-    for (const gemm::AttnLayer& a : hp.attn_layers) rl += a.ring ? 1 : 0;
-    return rl * (size_t)((att_ring_win() + 15) / 16) * 16 * hp.n_head_kv * kv_pos_bytes();
   }
   // a saved conversation (save_layout): the first position the ring layers keep, the window before keep_from (the
   // earliest position it should be resumable at), block-aligned, no older than what the rings still hold

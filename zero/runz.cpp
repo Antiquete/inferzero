@@ -760,8 +760,7 @@ static int run_snap_test(Engine& eng, const std::vector<int>& toks, bool split) 
   feed(toks.data(), a);
   const std::vector<float> want = feed(toks.data() + a, tail);
   bool all = true;
-  // (Gemma 4's rings: no host snapshot; the shared attention's, Muse Glimmer: one carrying their window)
-  for (int host = 0; host < (eng.hp.swa_rings ? 1 : 2); ++host) {
+  for (int host = 0; host < (eng.hp.swa_rings || att ? 1 : 2); ++host) {  // (ring models: no host snapshot)
     eng.reset();
     feed(toks.data(), a);
     if (host) eng.snapshot_host(); else eng.snapshot(0);
@@ -821,7 +820,6 @@ static int run_snap_test(Engine& eng, const std::vector<int>& toks, bool split) 
     eng.reset();
     feed(toks.data(), a);
     eng.snapshot(0);
-    if (att) eng.snapshot_host();  // (the shared attention's rings: the host snapshot carries their window, saved too)
     const std::string tmp = (std::filesystem::temp_directory_path() / "runz_snap_test.state").string();
     FILE* fo = fopen(tmp.c_str(), "wb");
     const bool saved = fo && eng.save_state(fo, a);
@@ -861,21 +859,21 @@ static int run_snap_test(Engine& eng, const std::vector<int>& toks, bool split) 
     const std::vector<float> g1 = loaded ? feed(toks.data() + a, tail) : std::vector<float>();
     bool ok2 = false;
     std::vector<float> g2;
-    // (the shared attention's rings: a loaded device snapshot holds no copy of their window, as Gemma's; the loaded
-    //  host snapshot does)
-    if (loaded) {
+    // (the shared attention's rings: a loaded snapshot holds no copy of their window, as Gemma's; not used then)
+    if (loaded && !att) {
       feed(other.data(), mid);
-      ok2 = (att ? eng.restore_host() : eng.restore(0)) && eng.pos == a;
+      ok2 = eng.restore(0) && eng.pos == a;
       if (ok2) g2 = feed(toks.data() + a, tail);
     }
     auto eq = [&](const std::vector<float>& g) {
       return g.size() == want.size() && memcmp(g.data(), want.data(), g.size() * 4) == 0;
     };
-    const bool s1 = loaded && eq(g1), s2 = ok2 && eq(g2);
+    const bool s1 = loaded && eq(g1), s2 = att || (ok2 && eq(g2));
     printf("saved conversation at %d: half the file %s; load %s; the next %d tokens %s; ", a,
            cut_refused ? "refused" : "ACCEPTED", loaded ? "ok" : "FAILED", tail, s1 ? "bit-identical" : "DIFFER");
-    printf("its %s snapshot restored after %d other tokens %s, the next tokens %s\n", att ? "host" : "device", mid,
-           ok2 ? "ok" : "FAILED", s2 ? "bit-identical" : "DIFFER");
+    if (att) printf("its snapshot not restored (a loaded snapshot keeps no copy of the rings' window)\n");
+    else printf("its snapshot restored after %d other tokens %s, the next tokens %s\n", mid, ok2 ? "ok" : "FAILED",
+                s2 ? "bit-identical" : "DIFFER");
     all = all && s1 && s2 && cut_refused;
   }
   return all ? 0 : 1;
@@ -2271,9 +2269,9 @@ static int run_main(int argc, char** argv) {
     const int n = (int)toks.size(), mc = eng.max_chunk;
     std::vector<int> at;
     for (int p = mc; p < n; p += mc) at.push_back(p);
-    if (at.empty() || (eng.hp.ssm_d_state <= 0 && !eng.att_rings())) {
+    if (at.empty() || eng.hp.ssm_d_state <= 0) {
       printf("ckpt check: skipped (%s)\n",
-             at.empty() ? "a prompt longer than a chunk is needed" : "no recurrent layers or rings");
+             at.empty() ? "a prompt longer than a chunk is needed" : "no recurrent layers");
       return 0;
     }
     auto take_inside = [&](bool on) {
@@ -2291,33 +2289,11 @@ static int run_main(int argc, char** argv) {
       lc = eng.forward(toks.data() + p, std::min(mc, n - p));
       if (p + mc < n) eng.ckpt_take();
     }
-    // (the RAM budget is worked out from ckpt_one_bytes before any is taken: it must be what one takes. The shared
-    //  attention's rings: one taken before the window has filled holds the positions so far, a part of it)
-    size_t want = 0;
-    const size_t one = eng.ckpt_one_bytes(), att = eng.att_take_bytes_at(1 << 30);
-    for (int i = 0; i < eng.ckpt_count(); ++i) want += one - att + eng.att_take_bytes_at(eng.ckpt_pos(i));
-    const bool size_ok = eng.ckpt_bytes() == want;
+    // (the RAM budget is worked out from ckpt_one_bytes before any is taken: it must be what one takes)
+    const bool size_ok = eng.ckpt_bytes() == eng.ckpt_one_bytes() * (size_t)eng.ckpt_count();
     if (!size_ok)
-      printf("ckpt check: %d checkpoints take %zu bytes, counted %zu (%zu each at most)\n", eng.ckpt_count(),
-             eng.ckpt_bytes(), want, one);
-    if (eng.hp.ssm_d_state <= 0) {
-      // (the shared attention's rings, Muse Glimmer: no states to gather inside a call; its server takes checkpoints
-      //  between calls, chunk by chunk, with resident weights. Each carries the rings' window: the prompt's rest from
-      //  the first, a middle and the last one, after the whole prompt overwrote their windows)
-      int bad = !size_ok;
-      const int cnt = eng.ckpt_count();
-      for (int i : std::set<int>{0, cnt / 2, cnt - 1}) {
-        if (i < 0 || i >= cnt) continue;
-        const int p = eng.ckpt_pos(i);
-        if (!eng.ckpt_restore(i)) { ++bad; printf("ckpt check: %d not restored\n", p); continue; }
-        std::vector<float> l;
-        for (int q = p; q < n; q += mc) l = eng.forward(toks.data() + q, std::min(mc, n - q));
-        if (l != lc) ++bad, printf("ckpt check: resumed at %d, the logits differ\n", p);
-      }
-      printf("ckpt check: %d checkpoints of %zu bytes (the rings' window) between chunks of %d: %s\n", cnt,
-             eng.ckpt_one_bytes(), mc, bad || cnt == 0 ? "FAILED" : "the logits resumed from them bit-identical");
-      return bad || cnt == 0 ? 1 : 0;
-    }
+      printf("ckpt check: %d checkpoints take %zu bytes, counted %zu each\n", eng.ckpt_count(), eng.ckpt_bytes(),
+             eng.ckpt_one_bytes());
     const auto a = eng.ckpt_move_out();
     take_inside(false);  // (the times: off, on, on, off)
     const std::vector<float> ls = take_inside(true);

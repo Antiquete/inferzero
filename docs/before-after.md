@@ -81,26 +81,6 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
-- **2026-12-20, Muse Glimmer's memory tiers: the host snapshot, saved conversations and checkpoints with the window**
-  (`zero/engine_rings.h` att_take / att_put, `zero/engine_sessions.h` state_segs' position-ordered units,
-  `zero/engine_slots.h`, `zero/engine_prompt.h`, `tools/server.cpp` prepare_prefix). Glimmer IQ4_XS on the laptop:
-  - `runz --snap-test` (docs/architecture.md, rings of 2,560): device and host snapshots after 2,562 other tokens,
-    the rewind, a saved conversation and its host snapshot: bit-identical (before: the host snapshot and saved
-    conversations were not offered for ring models). Split (`ARC_TP_SIM=1 --gpus 2`): device / host / rewind
-    bit-identical.
-  - `runz --ckpt-check`: 9 checkpoints of 42,172,416 bytes; the first, middle and last resumed bit-identical
-    (before: none for ring models).
-  - RAM: ~42 MB a checkpoint and for the host snapshot's window (39 layers x 2,048 positions x 2 kv heads).
-  - Default paths: Glimmer A3D09ED30B5D589D and Gemma 4 E4B 71DD4DD027271263, the same as main. The server's answers
-    with a 10,716-token conversation then a new one with the same system prompt: the same text and the same cached
-    counts as main (the system prompt's end is not found yet: Glimmer's chat template is still to do).
-- **2026-12-20, heads with a logit softcap kept on the GPU** (`zero/cpu/engine_hostcpu.h` host_cpu_takes /
-  host_cpu_head_off, `zero/engine_load_gemma.h` load_head). Next-token KL against the f32 reference, main / now:
-  - Gemma 4 E4B, 1.5 GiB of host weights + `ARC_HOST_CPU=1`: 1.90663 / 0.00395 (the head went to the CPU's GEMV,
-    which has no softcap).
-  - Muse Glimmer, 3 GiB of host weights + `ARC_HOST_CPU=1`: 1.11695 / 0.00194; host weights alone 0.00194 both.
-  - Default paths unchanged: Glimmer A3D09ED30B5D589D, E4B 71DD4DD027271263. Qwen3.5 4B's CPU head (no softcap):
-    unchanged.
 - **2026-12-20, Muse Glimmer's rings in the tight plan's KV estimate** (`zero/engine_sessions.h` plan_tight's
   kv_est: a layer the shared attention plan keeps in a ring at the window and the tight chunk, as att_cap allocates
   it, not at the whole context). `serverz -m Muse-Glimmer-1.5-30B-UD-IQ4_XS --plan-for` on the laptop, main

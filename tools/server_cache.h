@@ -139,8 +139,7 @@
       return;
     }
     std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now(), ec);  // recently used
-    // new conversations resume here again (the shared attention's rings, Muse Glimmer: with their window)
-    if (!rings_ || eng_.att_rings()) eng_.snapshot_host();
+    if (!rings_) eng_.snapshot_host();  // new conversations resume here again
     cached_ = toks;
     last_gen_cut_ = 0;
     cur_saved_ = false;
