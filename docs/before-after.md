@@ -81,6 +81,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-21, Qwen4's hc_down1 with its weights read first, opt-in** (`zero/kernels/ops_flashnext.cl` hc_down1
+  `-DHC_WAHEAD`, q8sb_dot_r / q8ssb_dot_r; `gemm::GpuDefaults::hc_down_ahead`, off on every kind;
+  `ARC_HC_DOWN_AHEAD`). Before: a sub-group read its row's weights for the slice after the streams' RMS and the
+  slice's activations, two barriers in. After, with =1: it reads them into registers at the start, then the same dots
+  in the same order. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS fast: logits of 16 generated tokens the
+  same bits plain and with MTP (`--mtp`). Speed, 128 tokens with MTP, `--prof-gen`, 0 / 1 / 1 / 0: `hc_down1`
+  322.1 / 363.0 / 363.9 / 320.6 ms (57 / 50 / 50 / 56 % of the bandwidth); `hc_up1` 419 ms in all four; no spill
+  reported. ocloc 26.40 for bmg-g21: no spill at 128 or 256 registers, Q8 / Q8S, one row and four. Off on every kind;
+  for the B70 / B60 owners (`hc_down1` at 38 % of bandwidth on a B70, #122).
+
 - **2026-12-21, Qwen4's prompt mixer norm with the streams' sums in one loop, opt-in** (`zero/kernels/ops_flashnext.cl`
   hc_norm_quant `-DHN_HC`; `gemm::GpuDefaults::hc_cnorm_ilp`, off on every kind; `ARC_HC_CNORM_ILP`). Before: for each
   of the HC streams, the work-group read its values, then reduced their sum (barriers) before reading the next stream.

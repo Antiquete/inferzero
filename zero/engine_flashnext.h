@@ -154,8 +154,14 @@
       const std::string shp = hc_shape_defs(n), cmbd = cmb ? " -DHC_CMB" : "";
       if (cmb && !hc_cw_) hc_cw_ = buf(64 * 4);
       const bool tail = hc_tail_ok(T, n);
+      // (ARC_HC_DOWN_AHEAD=1 / 0, else the kind's, gemm::GpuDefaults::hc_down_ahead: the row's weights read before
+      //  the norm and the activations, -DHC_WAHEAD; the fixed shape, Q8 / Q8S weights)
+      static const int wa_env = getenv("ARC_HC_DOWN_AHEAD") ? (atoi(getenv("ARC_HC_DOWN_AHEAD")) != 0 ? 1 : 0) : -1;
+      const bool wahead = (wa_env >= 0 ? wa_env == 1 : gemm_defaults().hc_down_ahead) && !shp.empty() &&
+                          down.type != GGML_F32 && down.type != GGML_BF16;
       cl_kernel k1 = kernel("ops", rt + hc_weight_defs(down) + (rinv_pre ? " -DHC_RINV" : "") + shp + cmbd +
-                                       (tail ? " -DHC_TAIL=" + std::to_string(n - 16) : std::string()), "hc_down1");
+                                       (tail ? " -DHC_TAIL=" + std::to_string(n - 16) : std::string()) +
+                                       (wahead ? " -DHC_WAHEAD" : ""), "hc_down1");
       set_args(k1, 0, x_, rr, normw, e, hc, eps, down.raw, n, hc_xn_, hc_rinv_);
       if (cmb) {  // (the combine's operands, after hc_down1's 10 arguments: hc_combine's but its ld, one row)
         int off = hp.hc_lr;
