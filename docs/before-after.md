@@ -94,6 +94,25 @@ That property is what every speed change is held to:
   - The engine's prompt speed not measured yet: asked of n005 (#126). No other kind changes; no extra memory.
   - The laptop's 125H, `pp_kit moe` with PK_EMU=1 (16 lanes, DPAS emulated): a + b ahead at 128 registers "same
     bits" against DP4a's results in all five sections (gate / down per 32, gate / up situ / down per 16).
+- **2026-12-20, `ARC_ZE_UNORDERED=1` inside `ARC_BATCH` recorded lists (off by default; lact-lab, #246)**
+  (`zero/clrt.h`: `batch_max` no longer turns batching off under the switch; `sync_cl_order` keeps the immediate list
+  in order while batching and unordered otherwise). Generation tok/s, A B B A, the switch off / on, lact-lab's two
+  A770s (Windows, driver 32.0.101.9175): Qwen3.5 9B +1.7 % (MTP +2.2 %); Qwen3.8 27B +5.9 % (MTP +6.1 %); Qwen4
+  fast, one card +2.9 %, two cards MTP fast +2.3 % / precise +1.3 %. The laptop (125H), Qwen3.5 4B and Qwen4 fast,
+  3,584 prose tokens, `--dump-logits`: today's main, the branch unset, `ARC_BATCH=64`, `ARC_ZE_UNORDERED=1` and both
+  all give the same logits (EB2035E5... / A0F1C568...). Memory: unchanged.
+- **2026-12-20, `decode_w8_sl`'s copy into local memory 16 bytes at a time** (`zero/kernels/decode.cl`), bit for bit.
+  - Before: each work-item copied 4 bytes a step of the group's 16 rows of superblocks. After: 16 bytes (vload4 /
+    vstore4); the rows are 16 x SL_NSB x BBP bytes, always a multiple of 16. The decoding after it is unchanged.
+  - The form every non-requantized expert type takes where K / 256 <= 16 (IQ4_XS, IQ3_S, Q6_K, Q8_0 gate / up and
+    down of most MoE files), on every GPU kind.
+  - The laptop's 125H, Qwen4 35B-A3B UD-IQ4_XS fast, a 4,096-token real-text prompt, `--prof`, the kernel apart
+    (a scratch name): IQ4_XS gate / up decode 707.8 -> 524.0 ms (320 launches), ~63 -> ~85 % of the measured
+    bandwidth; the prompt 581 / 588 -> 589 / 595 tok/s (runs 1-2; within the laptop's drift). Not taken: the same
+    16-byte loads in the row-per-item form (`decode_w8_sb`, the requantized Q4_K down): 487 -> 536 ms.
+  - Logits, `runz --dump-logits` on a 2,596-token prompt at chunk 4,096, before / after: the same SHA-256 for Qwen4
+    fast and precise, Qwen3.6 35B-A3B UD-IQ4_XS and Inkling 2 Mini UD-IQ4_XS.
+  - Other cards not measured: a copy with a quarter of the load instructions, expected no slower. No extra memory.
 
 - **2026-12-20, the 140V: two-pass experts through decode + GEMM by default; the XMX speed check after a warm-up**
   (`zero/gemm/kind_defaults.h` moe_q2_gemm on Xe2-LPG; `zero/engine_setup.h` the speed check).
