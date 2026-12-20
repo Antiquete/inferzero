@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Faster expert weight decoding for long prompts, every MoE model, both modes, the same results.** The step that
+  unpacks a prompt chunk's expert weights for their GEMM (`decode_w8`, its local-memory form) now copies them in
+  16-byte pieces instead of 4-byte ones. The laptop's 125H, Qwen4 fast, a 4K prompt: the IQ4_XS gate / up decode
+  708 -> 524 ms (-26 %, from ~63 % to ~85 % of the memory bandwidth). The logits are the same bit for bit (Qwen4 fast
+  and precise, Qwen3.6 35B, Inkling 2).
+
 - **The Arc 140V: Qwen4's precise prompt 14.7 % faster.** Its two-pass expert products (Qwen4 and Flash Next in
   precise mode, prompt chunks of 1,280 tokens or more) now go through decode + GEMM on XMX by default, as on the
   laptop iGPUs, the 140T, Alchemist and the B-series: a1ex4's 140V (#128), Qwen4 UD-IQ4_XS precise, 4,096-token
