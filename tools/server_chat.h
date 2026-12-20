@@ -938,7 +938,8 @@
         if (alt >= 0) {
           static std::atomic<bool> said{false};
           if (!said.exchange(true))
-            LOG_INF("[%s] a stop right after the closed reasoning: refused, the answer goes on (said once)\n", id.c_str());
+            LOG_INF("[%s] a stop right after the closed reasoning: refused, the answer goes on (said once)\n",
+                    id.c_str());
           t = alt;
         }
       }
