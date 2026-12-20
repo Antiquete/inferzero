@@ -60,6 +60,16 @@ This is the most useful thing most people can do: we can only tune for a card so
 **Accuracy on real work:** the coding task tests show whether a faster mode still solves the task. Your card writes the
 answers, we build and test them: [docs/task-tests.md](docs/task-tests.md).
 
+**A real long prompt (up to 1M tokens):** `tests\needle.ps1` builds a prompt of real text from the sources, hides 10
+codes at depths from the first to the last 1 %, asks the server for each and reports which were found, with the
+prompt's speed, generation's speed at that depth and the memory used. It is the correctness check at lengths no f32
+reference reaches:
+```
+powershell -ExecutionPolicy Bypass -File tests\needle.ps1 -Model C:\models\your-model.gguf -Tokens 1048576 -Gpus 2
+```
+`bench\long_ctx.ps1 -Text FILE` times prompts and generation at several depths on real text
+(`tests\needle.ps1 -Tokens 262144 -WriteText FILE` writes one).
+
 Don't set `ARC_GEMM_SHARED` or use the kit's `-Shared` unless a test ask says so. When a switch is asked for in a
 thread, a run with it and one without, alternated, is worth more than a single number.
 

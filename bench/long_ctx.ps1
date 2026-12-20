@@ -2,11 +2,15 @@
 # Hugging Face cache). For each depth N: one N-token prompt (average prompt tok/s), then 32 generated tokens at that
 # depth (generation tok/s). Plain decoding (no MTP), as runz.exe --bench-pp.
 #   .\bench\long_ctx.ps1 [-Depths 512,16384,32768,65536] [-Models path1,path2] [-Out bench\results\long_ctx.txt]
+#   [-Text FILE]
+# -Text: each depth's prompt is that file's first N tokens, real text, instead of --bench-pp's made-up tokens. A MoE
+# model needs it: the made-up prompt routes to few experts (#125). A long enough file: tests\needle.ps1 -WriteText.
 param(
   [int[]]$Depths = @(512, 16384, 32768, 65536),
   [string[]]$Models = @(),
   [string]$Out = "bench\results\long_ctx.txt",
-  [int]$Gen = 32
+  [int]$Gen = 32,
+  [string]$Text = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -22,12 +26,19 @@ if (-not $Models.Count) {
   }
 }
 New-Item -ItemType Directory -Force (Split-Path $Out) | Out-Null
-"# long-context speed $(Get-Date -Format s)  (prompt tok/s = average over the whole prompt; gen = at that depth)" | Add-Content $Out
+$head = "# long-context speed $(Get-Date -Format s) (prompt tok/s = average over the whole prompt; gen = at that depth)"
+if ($Text) { $head += "; text: $Text" }
+$head | Add-Content $Out
 $env:ARC_BENCH_RUNS = "1"
+$textArgs = @()
+if ($Text) {
+  if (-not (Test-Path $Text)) { throw "-Text: $Text not found" }
+  $textArgs = @("--text-file", (Resolve-Path $Text).Path)
+}
 foreach ($m in $Models) {
   $name = Split-Path $m -Leaf
   foreach ($d in $Depths) {
-    $o = & .\bin\runz.exe $m --bench-pp $d --n $Gen 2>&1 | Out-String
+    $o = & .\bin\runz.exe $m --bench-pp $d --n $Gen @textArgs 2>&1 | Out-String
     $pp = [regex]::Match($o, "pp\d+ run 0: ([\d.]+) ms\s+->\s+([\d.]+) tokens/s")
     $tg = [regex]::Match($o, "tg\d+: [\d.]+ ms\s+->\s+([\d.]+) tokens/s")
     $line = if ($pp.Success -and $tg.Success) {
