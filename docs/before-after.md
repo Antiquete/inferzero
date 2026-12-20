@@ -81,6 +81,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-21, Qwen4's prompt mixer norm with the streams' sums in one loop, opt-in** (`zero/kernels/ops_flashnext.cl`
+  hc_norm_quant `-DHN_HC`; `gemm::GpuDefaults::hc_cnorm_ilp`, off on every kind; `ARC_HC_CNORM_ILP`). Before: for each
+  of the HC streams, the work-group read its values, then reduced their sum (barriers) before reading the next stream.
+  After, with =1: every stream's values read in one loop, a position's HC streams side by side, each stream's sum in
+  the same order, then the same HC reductions. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS, logits of 4
+  tokens: the same bits fast and precise at 256- and 4,096-token chunks. Speed, fast, a 4,096-token prompt of real text,
+  `--prof`, 0 / 1 / 1 / 0: `hc_cnorm` 421.5 / 439.6 / 428.9 / 422.9 ms (96 / 92 / 99 / 93 % of the laptop's
+  bandwidth), the prompt 558.4 / 550.6 / 543.1 / 626.0 tok/s (the laptop's drift). No gain where the kernel already
+  runs at bandwidth; off on every kind, for the B-series owners to time (`hc_cnorm` at 41 % there).
+
 - **2026-12-21, the expert tile's slab form, opt-in** (`zero/kernels/gemm.cl` -DW8I_SLAB on the decoding tile,
   `decode.cl`'s `w8_decode_blk`; `zero/gemm/strategies/expert.h` moe_gemm_slab_cg, kSlabNR;
   `gemm::GpuDefaults::moe_slab`, off on every kind; `ARC_MOE_W8_INLINE=2`). Before: `decode_w8` wrote the experts'

@@ -372,6 +372,11 @@ struct GpuDefaults {
   // the vector form; HC x E floats a work-group, 40 KiB at most; bit for bit): off until a card measures it (the
   // laptop's 125H: slower, hc_cnorm 402.7 -> 637.5 ms, the prompt 487.8 against the old form's 493.2 tok/s)
   bool hc_cnorm_slm = false;
+  // ... and its first loop's sums, every stream's values read in one loop before the HC reductions instead of a
+  // stream's reads after the last stream's reduction (-DHN_HC, ARC_HC_CNORM_ILP; bit for bit): off until a card
+  // measures it (the laptop's 125H, already at ~95 % of its bandwidth there: hc_cnorm 422 -> 429-440 ms; for the
+  // B-series, where hc_cnorm reached 41 %)
+  bool hc_cnorm_ilp = false;
   int gdn_ahead = 0;       // (KindEntry::gdn_ahead)
   bool vit_xmx = false, vit_attn_xmx = false;  // (KindEntry's)
   bool moe_lean = false, h8_dense = false, moe_lean_q8 = false;  // (KindEntry's)

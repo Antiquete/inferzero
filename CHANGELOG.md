@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Qwen4's prompt mixer norm: the streams' sums in one loop, opt-in** (`ARC_HC_CNORM_ILP=1`, off on every kind).
+  `hc_cnorm` read each stream's values only after the last stream's reduction; this form reads all of them in one
+  loop, then does the same reductions. Bit for bit. No gain on the laptop, which was already at ~95 % of its
+  bandwidth there; for the B-series owners to time, where `hc_cnorm` reached 41 %.
+
 ## 2026-12-21: released as 2026.12.21.01
 
 - **The expert tile's slab form, opt-in** (`ARC_MOE_W8_INLINE=2`, off on every kind). Decode + GEMM's expert tile
