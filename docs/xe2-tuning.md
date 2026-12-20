@@ -480,6 +480,12 @@ hour the first time. Phase X in the model adds ~1-2 hours with 32K and the max c
 
 ## 0b. Each kernel's forms at its real launch: `runz --kernel-kit` (2026-12-19)
 
+**Since 2026-12-20, integrated GPUs only:** on discrete cards it hung the GPU (B-series, #123) and refuses there until
+the fix is checked on a card. The cause: the prompt's W8 tile was offered with 2 column groups for every product, also
+where the product's 16-column groups are odd in number (N 272), which the kernel does not allow: its last work-groups
+read and wrote past the buffers. Now only the forms the kernel's rule allows, each named on stderr before its launch.
+`ARC_KIT_DISCRETE=1` runs it on a card anyway, for that check.
+
 ```powershell
 bin\runz.exe MODEL.gguf --text-file docs\architecture.md --kernel-kit
 ```

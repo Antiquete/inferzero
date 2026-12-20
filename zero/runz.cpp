@@ -1701,6 +1701,18 @@ static int run_main(int argc, char** argv) {
     if (!moe && ar == "qwen35") w += " h8";
     printf("model words: %s\n", w.c_str());
   }
+  // (2026-12-20: on discrete cards the kit hung the GPU: two B70s, a B70 on Windows, a B580 (#123, a page fault), each
+  //  right after the load, kernel=gemm grid=8704x8x1 local=32x8x1. Refused there until the fix is checked on a card;
+  //  iGPUs share the computer's memory and ran it)
+  // (ARC_KIT_DISCRETE=1: run it anyway, to check the fix on a card: since 2026-12-20 the kit offers only the tile forms
+  //  the kernel's rule allows, and names each form before its launch)
+  static const bool kit_discrete = getenv("ARC_KIT_DISCRETE") && atoi(getenv("ARC_KIT_DISCRETE")) != 0;
+  if (kernel_kit && !zrt::integrated() && !kit_discrete) {
+    zlog::eprintf("--kernel-kit: not on discrete cards for now: one of its forms hung B-series cards (2026-12-20, "
+                  "#123); integrated GPUs only until the fix is checked (ARC_KIT_DISCRETE=1 runs it: the fixed kit, "
+                  "for that check)\n");
+    return 1;
+  }
   if (kernel_kit) {  // (zero/kernel_kit.h: one prompt chunk and one token, each kernel's forms timed at its launch)
     std::vector<int> t = toks;
     if (t.empty()) {

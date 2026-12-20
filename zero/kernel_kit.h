@@ -75,15 +75,24 @@
   }
   // forms with a grid of their own, from the route that launches: its builds and grids (mm_tile sets kit_more_ before
   // its run(), kit_launch takes it)
-  struct KitAlt { std::string label; cl_kernel k; size_t gws[3], lws[3]; };
+  struct KitAlt { std::string label; cl_kernel k; size_t gws[3], lws[3]; std::string skip; };  // (skip: why not run)
   std::function<std::vector<KitAlt>()> kit_more_;
   // a prompt chunk's W8 GEMM (mm_tile): DP4a at 16 / 32 tokens a sub-group and 1 / 2 column groups, and the 8-lane XMX
   // kernel (gemm_x8) the same where XMX passed its check and the layout is a W8 one (gemm_kernel's rule); each at the
   // kind's register file. The grid as mm_tile makes it: N x (Mp / tm / wgy) by wgy, groups of 16 cg by wgy
   std::vector<KitAlt> kit_tile_forms(int qt, bool act32, int Mp, int N, int wgy) {
     std::vector<KitAlt> v;
+    // (only the forms the kernel's own rule allows, as mm_tile's plan does: whole tm x wgy tiles of tokens, and N / 16
+    //  column groups a multiple of cg (gemm.cl: "N/16 must be a multiple of CG"). Until 2026-12-20 cg 2 was offered for
+    //  every product: an odd count of column groups (N 272, 17) put the last work-groups past M, reading and writing
+    //  outside the activations and C; a page fault and a hang on discrete cards (#123), silent on iGPUs)
     const auto add = [&](const std::string& label, int xmx, int cg, int tm) {
       if (Mp % (tm * wgy)) return;
+      if (N % 16 || (N / 16) % cg) {  // (said in its row, so a missing form is not a mystery)
+        v.push_back({label, nullptr, {}, {}, "skipped, N/16 = " + std::to_string(N / 16) + " is not a multiple of " +
+                                                 std::to_string(cg)});
+        return;
+      }
       cl_kernel k = kit_own([&] { return gemm_kernel(qt, act32, xmx, cg, tm, -1); });
       if (!k) return;
       v.push_back({label, k, {(size_t)N * (Mp / tm / wgy), (size_t)wgy, 1}, {16 * (size_t)cg, (size_t)wgy, 1}});
@@ -240,6 +249,11 @@
       std::vector<double> ms;
       for (int i = 0; i < kKitReps; ++i) {
         restore();
+        // (each form named before its first launch and flushed: a form that hangs the GPU is the last line printed)
+        if (i == 0) {
+          zlog::eprintf("kernel kit: %s, form \"%s\"\n", row.label.c_str(), label.c_str());
+          fflush(stderr);
+        }
         cl_event e = nullptr;
         if (clEnqueueNDRangeKernel(cl_.queue, kk, dims, nullptr, g, l, 0, nullptr, &e) != CL_SUCCESS) return -1.0;
         try {
@@ -282,7 +296,8 @@
         const size_t* g = a.k && a.gws[0] ? a.gws : gws;
         const size_t* l = a.k && a.gws[0] ? a.lws : lws;
         KitForm f{label};
-        if (!kk) f.note = "does not build";
+        if (!a.skip.empty()) f.note = a.skip;
+        else if (!kk) f.note = "does not build";
         else if (!zrt::kit_set_args(kk, k->kit_args)) f.note = "arguments not kept";
         else {
           std::vector<std::vector<unsigned char>> o;
