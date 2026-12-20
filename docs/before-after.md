@@ -81,6 +81,15 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, `--plan-for` plans the RAM the cards may map** (`zero/clrt.h` video_budget / video_budget_this
+  under PlanAs::map, `tools/server_plan.h` `--plan-ram`). Qwen4 35B UD-IQ4_XS, `--ctx 1048576`, planned on the
+  laptop, before / after:
+  - 2x B60 24 GB, RAM 31.71 GiB: the RAM the GPUs map read as 0.0 GiB (the laptop's) / 15.85 (half the RAM); RAM tier
+    0.00 / 0.00 GiB a GPU (15.85 / 2 less 0.9 mapped and the 8 GiB margin). `--plan-ram 26`: 1.55 GiB a GPU.
+    `--ram 64`: 1.66 a GPU (the 1.2 GiB of experts its cache does not hold, packed).
+  - B70 32 GB, RAM 31.71 GiB: RAM tier 14.22 / 11.53 GiB, now capped at what Windows would let the card map
+    (15.85), 2.7 GiB of experts read from the SSD; `--fast`: 3.06 / 3.06.
+  - The GPU memory lines: the same.
 - **2026-12-20, the system prompt's end from the renderer** (`tools/chat_input.h` render: Prompt::sys_chars /
   sys_tokens, `tools/server.cpp` system_end, `src/tokenizer.h` special_len_at). `tests/needle.ps1 -Tokens 32768
   -Facts 4` on the laptop, the text (the repository's docs, which quote `<|im_start|>`) as the system prompt, main

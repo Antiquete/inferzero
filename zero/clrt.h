@@ -1126,6 +1126,7 @@ struct PlanAs {
   bool integrated = false;
   bool sg8 = false, xmx = false, block2d = false;  // (the kind's sub-groups and extensions, as ClRt::init reads them)
   uint64_t mem = 0;  // (bytes: the memory the driver gives; the plan sets the device's global_mem to it too)
+  uint64_t map = 0;  // (bytes: the RAM Windows lets the card map, its non-local budget; 0: not planned)
   std::string name;
 };
 inline PlanAs plan_as;
@@ -1362,6 +1363,13 @@ inline bool video_budget(uint64_t& budget, uint64_t& usage, bool non_local = fal
   (void)budget, (void)usage, (void)non_local;
   return false;  // (no WDDM budget on Linux: Level Zero Sysman later, docs/linux-port.md)
 #else
+  // (the plan calculator's card, not this machine's adapters: a split planned on the laptop read its iGPU's figure)
+  if (plan_as.on) {
+    if (plan_as.integrated || (non_local && !plan_as.map)) return false;
+    budget = non_local ? plan_as.map : plan_as.mem;
+    usage = non_local ? 0 : D().device_bytes.load();
+    return true;
+  }
   IDXGIFactory4* f = nullptr;
   if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), (void**)&f))) return false;
   bool ok = false;
@@ -1443,11 +1451,12 @@ inline bool video_budget_nonlocal_sum(uint64_t& min_budget, uint64_t& sum_usage,
 inline bool video_budget_this(uint64_t& budget, uint64_t& usage, std::string& name, bool non_local = false) {
   name.clear();
   // (the plan calculator's card: its memory the budget, the engine's count the use (nothing allocated: 0); the RAM it
-  //  maps is not planned)
+  //  maps as --plan-for planned it, plan_as.map)
   if (plan_as.on) {
 #ifdef _WIN32
-    if (non_local || plan_as.integrated) return false;
-    budget = plan_as.mem, usage = D().device_bytes.load(), name = plan_as.name + " (planned)";
+    if (plan_as.integrated || (non_local && !plan_as.map)) return false;
+    budget = non_local ? plan_as.map : plan_as.mem, usage = non_local ? 0 : D().device_bytes.load();
+    name = plan_as.name + " (planned)";
     return true;
 #else
     (void)budget, (void)usage, (void)non_local;

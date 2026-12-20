@@ -1231,7 +1231,8 @@ static int server_main(int argc, char** argv) {
       {"--whisper-device", "gpu or npu"}, {"--whisper-max-minutes", "minutes, 1..600"}, {"--no-terminal", ""}, {"--no-webui", ""}, {"--trust-local-proxy", ""},
       {"--no-prefix-cache", ""}, {"--prefix-cache-gb", "GiB"}, {"--list-models", ""}, {"--help", ""}, {"--help-all", ""},
       {"--plan-for", "GiB sizes, e.g. 8,12,16,24"}, {"--kind", "b70, b60, b580, a770, 140t, 140v, b390 or xe-lpg"},
-      {"--ram", "GiB of system RAM"}, {"--trace", "an expert trace (ARC_XTRACE)"},
+      {"--ram", "GiB of system RAM"}, {"--plan-ram", "GiB of RAM the GPUs may map"},
+      {"--trace", "an expert trace (ARC_XTRACE)"},
       {"--log-verbosity", "0 errors, 1 warnings, 2 info, 3 debug (or error / warn / info / debug)"},
       {"--log-timestamps", "on or off"}, {"--log-colors", "auto, on or off"}, {"--log-file", "a file"}, {"--log-dir", "a folder"}, {"--log-disable", ""}};
   auto takes = [&](std::string o) {  // (what option o takes, as " (...)")
@@ -1256,6 +1257,7 @@ static int server_main(int argc, char** argv) {
     else if (a == "--plan-for") plan_o.sizes = plan::parse_sizes(next());
     else if (a == "--kind") plan_o.kind = next();
     else if (a == "--ram") plan_o.ram_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
+    else if (a == "--plan-ram") plan_o.map_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
     else if (a == "--trace") so.plan_trace = next();
     else if (a == "--log-verbosity" || a == "-lv") {  // (the log: src/log.h)
       const std::string v = next();
@@ -1735,8 +1737,8 @@ static int server_main(int argc, char** argv) {
     if (alias.empty()) alias = std::filesystem::path(model).stem().string();
     return plan::run(model, alias, so, plan_o);
   }
-  if (!plan_o.kind.empty() || plan_o.ram_gb > 0 || !so.plan_trace.empty())
-    throw std::runtime_error("--kind, --ram and --trace are options of --plan-for");
+  if (!plan_o.kind.empty() || plan_o.ram_gb > 0 || plan_o.map_gb > 0 || !so.plan_trace.empty())
+    throw std::runtime_error("--kind, --ram, --plan-ram and --trace are options of --plan-for");
   if (so.webui.empty()) so.webui = finddir::find_dir(exe_dir, cwd, "webui");
   slog::open_default(log_dir_opt);  // (the log file by default: logs/server.log, src/server_log.h)
   srvstart::print(exe_dir, false);  // (the log's first lines: build, system, switches; tools/server_startup.h)

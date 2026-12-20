@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual
+  "Shared GPU memory"; the line says which). It was read from the computer the plan ran on: two B60s planned on a
+  laptop got 0.0 GiB, so no expert tier in RAM. A MoE model's experts kept in RAM count against it, as on a real
+  start: Qwen4 35B at 1M tokens on one B70 32 GB with 32 GB of RAM plans 11.53 GiB of experts in RAM (14.22 before,
+  past what Windows would let the card map); two B60s with 64 GB of RAM 1.66 GiB a GPU.
+
 - **A system prompt that quotes a chat template resumes at its end.** The server keeps a long system prompt (a
   codebase, a document) and processes only the new turn of a later request. A system message's text keeps its
   special tokens (it is the client's own), so one quoting a template, `<|im_start|>assistant` in a document about
