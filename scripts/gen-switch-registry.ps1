@@ -267,6 +267,9 @@ $overrides["GV_WORDS"] = "opt-in (16-lane GPUs only, bit for bit): the B70 / B60
 # (phase2/gv-sgnmask: the codebook types' sign masks from a local table in gemv_v / gemv_mt_v, opt-in until measured)
 $overrides["HC_CNORM_VEC"] = "on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit), opt-in " +
   "on the other kinds: the B70 / B60 to measure hc_cnorm, then the default where it wins"
+$overrides["HC_CNORM_ILP"] = "opt-in everywhere (bit for bit, the norm's sums of all streams in one loop; the laptop " +
+  "already at ~95 % of its bandwidth, a little slower): the B70 / B60 to measure hc_cnorm, then the default where " +
+  "it wins"
 $overrides["HC_CNORM_SLM"] = "opt-in everywhere (bit for bit, with HC_CNORM_VEC; slower on the laptop): the " +
   "B70 / B60 to measure hc_cnorm, then the default where it wins"
 $overrides["HC_UPMIX_AHEAD"] = "opt-in everywhere (bit for bit, hc_upmix's stream rows read before its products): " +

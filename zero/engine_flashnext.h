@@ -55,6 +55,15 @@
     return env;
   }
   bool hc_cnorm_vec() const { return hc_cnorm_vec_env() >= 0 ? hc_cnorm_vec_env() == 1 : gemm_defaults().hc_cnorm_vec; }
+  // ARC_HC_CNORM_ILP=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_ilp): the norm's sums of all streams read in
+  // one loop, -DHN_HC
+  static int hc_cnorm_ilp_env() {
+    static const int env = getenv("ARC_HC_CNORM_ILP") ? (atoi(getenv("ARC_HC_CNORM_ILP")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_ilp() const {
+    return hc_cnorm_ilp_env() >= 0 ? hc_cnorm_ilp_env() == 1 : gemm_defaults().hc_cnorm_ilp;
+  }
   // ARC_HC_CNORM_SLM=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_slm): the streams read once, -DHN_SLM, with
   // the vector form; where HC x E floats fit in 40 KiB
   static int hc_cnorm_slm_env() {
@@ -229,7 +238,8 @@
       const std::string defs = std::string(cmb ? " -DHN_ADD" : "") + (xres ? " -DHN_RINV" : "") +
                                (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "") +
                                (hc_cnorm_vec() || hc_cnorm_slm() ? " -DHN_VEC" : "") +
-                               (hc_cnorm_slm() ? " -DHN_SLM=" + std::to_string(HC * E) : std::string());
+                               (hc_cnorm_slm() ? " -DHN_SLM=" + std::to_string(HC * E) : std::string()) +
+                               (hc_cnorm_ilp() ? " -DHN_HC=" + std::to_string(HC) : std::string());
       cl_kernel k = kernel("ops", defs, "hc_norm_quant");
       int rr = r0, e = E, hc = HC, mm = Mp, tt = T, a32 = a32m, off = LR, a = 13;
       set_args(k, 0, x_, rr, normw, e, hc, mm, tt, eps, hc_xn_, aq_, asc_, absum_, a32);

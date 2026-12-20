@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Qwen4's prompt mixer norm: the streams' sums in one loop, opt-in** (`ARC_HC_CNORM_ILP=1`, off on every kind).
+  `hc_cnorm` read each stream's values only after the last stream's reduction; this form reads all of them in one
+  loop, then does the same reductions. Bit for bit. No gain on the laptop, which was already at ~95 % of its
+  bandwidth there; for the B-series owners to time, where `hc_cnorm` reached 41 %.
+
 - **Long-prompt KL references in a compact form** (tools). `ref_forward` with `REF_ALL=1 REF_COMPACT=K` writes
   each position's K most likely tokens and the rest's probability, the form `runz --kl-ref` already reads: ~4 KB a
   position instead of ~1 MB, so a 3,584-token reference takes 15 MB instead of 3.5 GB. On 64 tokens at K = 512 the KL

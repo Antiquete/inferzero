@@ -65,6 +65,28 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
     wc[get_local_id(0)] = 2.0f / (1.0f + exp(-inject[(size_t)m * ld + off + get_local_id(0)] / (float)HC));
   barrier(CLK_LOCAL_MEM_FENCE);
 #endif
+#ifdef HN_HC
+  // (-DHN_HC=<HC>: every stream's values read in one loop, a position's HC streams side by side, instead of a stream's
+  //  reads waiting for the last stream's reduction; each stream's sum over its positions in the same order, then the
+  //  same reductions: the same bits)
+  float ssv[HN_HC];
+#pragma unroll
+  for (int c = 0; c < HN_HC; ++c) ssv[c] = 0.0f;
+  if (valid)
+    for (int i = get_local_id(0); i < E; i += get_local_size(0)) {
+#pragma unroll
+      for (int c = 0; c < HN_HC; ++c) {
+        const float x = HN_X(c * E + i);
+#ifdef HN_SLM
+        xs[c * E + i] = x;
+#endif
+        ssv[c] += x * x;
+      }
+    }
+#pragma unroll
+  for (int c = 0; c < HN_HC; ++c) {
+    const float ss = work_group_reduce_add(ssv[c]);
+#else
   for (int c = 0; c < HC; ++c) {
     float ss = 0.0f;
     if (valid)
@@ -76,6 +98,7 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
         ss += x * x;
       }
     ss = work_group_reduce_add(ss);
+#endif
     if (get_local_id(0) == 0) rs[c] = rsqrt(ss / E + eps);
 #ifdef HN_RINV
     if (get_local_id(0) == 0) rinv[(size_t)c * M + m] = valid ? rsqrt(ss / E + eps) : 0.0f;
