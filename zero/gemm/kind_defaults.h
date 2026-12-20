@@ -551,7 +551,12 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  form: 4 8 8 4 there, moe_down 998 / 1,112 / 1,108 / 1,002 ms, 21.56 / 21.50 / 21.75 / 21.90 tok/s. The other kinds
   //  unmeasured: 4)
   if (k == Kind::XeLPG) d.moe_gr_dn_rows = 8;
-  d.moe_q2_gemm = k == Kind::XeLPG || k == Kind::XeLPGPlus || k == Kind::XeHPG || k == Kind::Xe2HPG;
+  // (Lunar Lake since 2026-12-20: a1ex4's 140V, #128, release 2026.12.18.06, Qwen4 UD-IQ4_XS precise pp4096, plain
+  //  X Y Y X plain: 290.8 -> 333.6 tok/s (+14.7 %), moe_gateup 4,331 ms on DP4a -> 1,898 on XMX. Bit for bit:
+  //  the laptop, a 2,596-token prompt at chunk 4,096, the logits equal with and without it, on DP4a and on the XMX
+  //  kernels with DP4a for DPAS, ARC_XMX_TRY=2)
+  d.moe_q2_gemm =
+      k == Kind::XeLPG || k == Kind::XeLPGPlus || k == Kind::XeHPG || k == Kind::Xe2HPG || k == Kind::Xe2LPG;
   d.gemv_mt_grf256_from = k == Kind::Xe2HPG ? 15 : 0;
   d.gemv_mt_v_grf256_from = k == Kind::Xe2HPG ? 20 : 0;
   // (the B-series, 2026-12-10, #121: three B60s agree; metalchef1's A B B A of the combination, Qwen4 UD-IQ4_XS

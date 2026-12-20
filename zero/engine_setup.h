@@ -1222,7 +1222,8 @@
       //  GEMMs were 1.6x slower, so it was removed, 2026-11-07)
       // iGPUs with XMX (Lunar / Panther Lake): their memory is shared and slower than a discrete card's, so XMX may not
       // pay there either. A GEMM of a model's size (512 tokens x 17408 x 5120, the 27B's gate: 89 MB of weights, past
-      // the caches), as the engine launches it (2D loads too where on), best of 3 each; XMX only if 3 % faster.
+      // the caches), as the engine launches it (2D loads too where on), after a warm-up, the best of 6 each in two
+      // passes; XMX only if 3 % faster.
       // ARC_XMX_FORCE=1: no check; ARC_XMX_SPEED=1: the check also under ARC_XMX_TRY (tests) and on discrete cards
       const bool spd_env = getenv("ARC_XMX_SPEED") && atoi(getenv("ARC_XMX_SPEED")) != 0;
       const bool force = getenv("ARC_XMX_FORCE") && atoi(getenv("ARC_XMX_FORCE")) != 0;
@@ -1256,24 +1257,40 @@
         cgs[1] = tile_cg_for(SN);
         kk[1] = gemm_kernel(101, true, 1, cgs[1]);
         int MM = SM, NN = SN, KK = SK, ldc = SN, coff = 0, ac = 0, rg = 4, s0 = 0, s1 = snsb;
-        double best[2] = {1e30, 1e30};
         float back = 0;
-        for (int r = 0; r < 4; ++r)  // (round 0 warms up: not counted)
-          for (int x = 0; x < 2; ++x) {
-            size_t gws[2] = {(size_t)SN * (SM / gemm_tm() / wgy), (size_t)wgy}, lws[2] = {16 * (size_t)cgs[x], (size_t)wgy};
-            set_args(kk[x], 0, q8, h8, a8, s8, b8, c8, MM, NN, KK, ldc, coff, ac, rg, s0, s1);
-            const auto t0 = std::chrono::steady_clock::now();
-            run("xmx_check", kk[x], 2, gws, lws);
-            CL_CHECK(clEnqueueReadBuffer(cl_.queue, c8, CL_TRUE, 0, 4, &back, 0, nullptr, nullptr));
-            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-            if (r > 0) best[x] = std::min(best[x], ms);
-          }
+        auto launch = [&](int x) {  // one GEMM, waited for; its time in ms
+          size_t gws[2] = {(size_t)SN * (SM / gemm_tm() / wgy), (size_t)wgy};
+          size_t lws[2] = {16 * (size_t)cgs[x], (size_t)wgy};
+          set_args(kk[x], 0, q8, h8, a8, s8, b8, c8, MM, NN, KK, ldc, coff, ac, rg, s0, s1);
+          const auto t0 = std::chrono::steady_clock::now();
+          run("xmx_check", kk[x], 2, gws, lws);
+          CL_CHECK(clEnqueueReadBuffer(cl_.queue, c8, CL_TRUE, 0, 4, &back, 0, nullptr, nullptr));
+          return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        };
+        // (a GPU that has not clocked up yet timed both slow, and the choice could fall to DP4a for the process:
+        //  a1ex4's 140V, #128, 3 of 89 starts DP4a 16.8-18.8 ms against XMX 17.6-23.7, where a warm GPU times DP4a
+        //  11.4-12.3 and XMX 5.4-7.5; that run's prompt -15 %, 2026-12-20. So the kernels first run untimed for
+        //  150 ms or more (2 launches each at least), then two passes of 3 rounds each, both kernels in turns; each
+        //  kernel's best of the two passes decides, and both passes are logged)
+        const auto w0 = std::chrono::steady_clock::now();
+        auto warm_ms = [&] {
+          return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
+        };
+        for (int w = 0; w < 2 || warm_ms() < 150.0; ++w)
+          for (int x = 0; x < 2; ++x) launch(x);
+        double pass[2][2] = {{1e30, 1e30}, {1e30, 1e30}};
+        for (int p = 0; p < 2; ++p)
+          for (int r = 0; r < 3; ++r)
+            for (int x = 0; x < 2; ++x) pass[p][x] = std::min(pass[p][x], launch(x));
+        const double best[2] = {std::min(pass[0][0], pass[1][0]), std::min(pass[0][1], pass[1][1])};
         for (cl_mem* m : {&q8, &h8, &a8, &s8, &b8, &c8}) free_buf(*m);
         const bool faster = best[1] < 0.97 * best[0];
         // (which kernel was timed: gemm.cl's / gemm_x8's W8 GEMM; the 140T / Alchemist preset's gemm_xw8 skips this
         //  check, so a model in the preset is not judged by it: issue #71's log, 2026-11-21)
-        zlog::eprintf("inferzero: XMX speed check (a 512 x 17408 x 5120 GEMM, %s against DP4a): DP4a %.1f ms, XMX %.1f ms: %s\n",
-                cl_.sg8 ? "gemm_x8" : "gemm.cl -DXMX", best[0], best[1], faster ? "XMX" : "DP4a");
+        zlog::eprintf("inferzero: XMX speed check (a 512 x 17408 x 5120 GEMM, %s against DP4a, after a warm-up, the "
+                      "best of two passes): DP4a %.1f / %.1f ms, XMX %.1f / %.1f ms: %s\n",
+                      cl_.sg8 ? "gemm_x8" : "gemm.cl -DXMX", pass[0][0], pass[1][0], pass[0][1], pass[1][1],
+                      faster ? "XMX" : "DP4a");
         if (!faster) {
           xmx_slow_ = true;
           return false;

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The Arc 140V: Qwen4's precise prompt 14.7 % faster.** Its two-pass expert products (Qwen4 and Flash Next in
+  precise mode, prompt chunks of 1,280 tokens or more) now go through decode + GEMM on XMX by default, as on the
+  laptop iGPUs, the 140T, Alchemist and the B-series: a1ex4's 140V (#128), Qwen4 UD-IQ4_XS precise, 4,096-token
+  prompt 290.8 -> 333.6 tok/s. The same results bit for bit. `ARC_MOE_Q2_GEMM=0` turns it off.
+
+- **The start-up XMX speed check on iGPUs with XMX warms the GPU first.** On a GPU that had not clocked up yet, both
+  kernels timed slow and DP4a could win; the whole run, or a server's whole life, then ran the prompt products on
+  DP4a (a1ex4's 140V, 3 starts in 89: the prompt 15 % slower). Now both kernels run untimed for 150 ms or more, then
+  two timed passes; each kernel's best decides, and the log line shows both passes. About 0.3 s more at start-up.
+
 - **Muse Glimmer reads pictures** (`zero/vision_glimmer.h`, on the shared encoder `zero/encoder.h`). Its mmproj
   (`muse-glimmer-1.5`) is found next to the model or given with `--mmproj`; a picture becomes up to 1,024 tokens by
   default (`--image-max-tokens` changes it; one token per 28 x 28 pixels), resized with Lanczos as llama.cpp does. The

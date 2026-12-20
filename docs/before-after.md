@@ -81,6 +81,18 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-20, the 140V: two-pass experts through decode + GEMM by default; the XMX speed check after a warm-up**
+  (`zero/gemm/kind_defaults.h` moe_q2_gemm on Xe2-LPG; `zero/engine_setup.h` the speed check).
+  - `ARC_MOE_Q2_GEMM` on Lunar Lake: a1ex4's 140V (#128, release 2026.12.18.06, Qwen4 UD-IQ4_XS precise pp4096, plain
+    X Y Y X plain): 290.8 -> 333.6 tok/s (+14.7 %), moe_gateup 4,331 ms on DP4a -> 1,898 ms on XMX. The logits, the
+    laptop, a 2,596-token prompt at chunk 4,096, `runz --dump-logits`, with the switch off and on: the same SHA-256 on
+    DP4a and on the XMX kernels with DP4a for DPAS (`ARC_XMX_TRY=2`), four runs; moe_gateup 3,429 -> 1,448 ms there.
+  - The speed check: a1ex4's 140V timed DP4a 16.8-18.8 ms against XMX 17.6-23.7 in 3 of 89 starts (warm: DP4a
+    11.4-12.3, XMX 5.4-7.5), and those runs took DP4a for the prompt products, pp4096 precise -15 %. Now 150 ms or more
+    of untimed launches (2 each at least), then two passes of 3 rounds; each kernel's best of both passes decides. The
+    laptop under `ARC_XMX_TRY=2 ARC_XMX_SPEED=1`, twice: DP4a 10.0 / 10.0 and 10.0 / 9.9 ms, the emulated XMX 15.4 /
+    15.8 and 15.3 / 15.7 ms: DP4a both times; ~0.3 s more at start-up. Logits: only the route choice can move them.
+
 - **2026-12-20, `ARC_GDN_SPEC_FUSE` the default on the Arc 140T too** (`zero/gemm/kind_defaults.h` gdn_spec_fuse:
   Kind::XeLPGPlus). pengsolaris's 140T (#127, Linux, driver 26.44.40734.8, release 2026.12.20.01, Qwen4 35B-A3B
   UD-Q4_K_XL precise, `runz --mtp --text-file tests/draft_prompt_code.txt --n 128`), off / on / on / off: 19.00 /
