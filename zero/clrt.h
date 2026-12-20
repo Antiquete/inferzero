@@ -1038,7 +1038,11 @@ inline bool want_cl_unordered(const Dev& d) {
   return unordered() && !(batch_max(d) > 0 && batch_append_for(d) != nullptr);
 }
 // keep d.cl's in-order / unordered flag in step with ARC_ZE_UNORDERED and batching (#125 / #194: e.g. Linux xe
-// switching an Alchemist card's batch_def between 0 for MoE and 64 for dense, or a driver without list append)
+// switching an Alchemist card's batch_def between 0 for MoE and 64 for dense, or a driver without list append).
+// Called on load paths: it never throws there. Where the list cannot be remade safely (a recorded list open, inside a
+// LaunchGroup, progress marks or kernel events pending), a wait for the GPU's work fails, or the new list cannot be
+// made, the current list and its order stay (the order every command already keeps with it: in-order, or a barrier
+// in front of each command) and one warning says so. Only ARC_ZE_GROUP_CHECK=1 stops the run on the first cases
 inline void sync_cl_order(Dev& d) {
   if (!d.cl) return;
   const bool want = want_cl_unordered(d);
@@ -1048,15 +1052,15 @@ inline void sync_cl_order(Dev& d) {
                     : d.mark_w != d.mark_r ? "pending progress marks"
                     : d.ev_free.size() != d.ev_total ? "pending kernel events"
                     : nullptr;
-  if (why) {
-    if (group_check())
-      throw std::logic_error(std::string("sync_cl_order: ") + why + " on GPU " + std::to_string(d.index));
+  if (why && group_check())
+    throw std::logic_error(std::string("sync_cl_order: ") + why + " on GPU " + std::to_string(d.index));
+  auto keep = [&d](const char* reason) {
     static std::atomic<bool> said{false};
     if (!said.exchange(true, std::memory_order_relaxed))
       LOG_WRN("inferzero: GPU %d: keeping immediate list %s until next load (%s)\n", d.index,
-              d.cl_unordered ? "unordered" : "in-order", why);
-    return;
-  }
+              d.cl_unordered ? "unordered" : "in-order", reason);
+  };
+  if (why) return keep(why);
   if (group_check()) {
     for (const auto& r : d.rec_pool)
       if (r.used && zeEventHostSynchronize(r.done, 0) != ZE_RESULT_SUCCESS)
@@ -1064,19 +1068,28 @@ inline void sync_cl_order(Dev& d) {
     if (zeCommandListHostSynchronize(d.cl, 0) != ZE_RESULT_SUCCESS)
       throw std::logic_error("sync_cl_order: in-flight work on immediate list of GPU " + std::to_string(d.index));
   } else {
-    if (&d == &D()) {
-      sync();
-    } else {
-      wait_plain(d, [&d](uint64_t t) { return zeCommandListHostSynchronize(d.cl, t); }, "remaking the immediate list");
-      d.sync_gen.fetch_add(1, std::memory_order_relaxed);
+    // (the GPU's work finished first, with sync()'s limit; a wait that fails (a hang, a lost device) is the next
+    //  sync's to report, with the list as it was)
+    try {
+      if (&d == &D()) {
+        sync();
+      } else {
+        wait_plain(d, [&d](uint64_t t) { return zeCommandListHostSynchronize(d.cl, t); }, "remaking the immediate list");
+        d.sync_gen.fetch_add(1, std::memory_order_relaxed);
+      }
+    } catch (const std::exception&) {
+      return keep("its work did not finish");
     }
   }
-  ZE_CHECK(zeCommandListDestroy(d.cl));
-  d.cl = nullptr;
-  d.cl_unordered = want;
+  // (the new list made before the old one goes: if it cannot be made, the old one stays)
   ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, (uint32_t)d.q_ord, (uint32_t)d.q_idx,
                              want ? 0u : 2u /* in order */, 2 /* asynchronous */, 0};
-  ZE_CHECK(zeCommandListCreateImmediate(ctx_of(d), d.dev, &qd, &d.cl));
+  ze_command_list_handle_t nl = nullptr;
+  if (zeCommandListCreateImmediate(ctx_of(d), d.dev, &qd, &nl) != ZE_RESULT_SUCCESS || !nl)
+    return keep("the new list could not be made");
+  zeCommandListDestroy(d.cl);  // (idle: its work finished above; a failure here leaks one list, nothing more)
+  d.cl = nl;
+  d.cl_unordered = want;
 }
 // The same wait for an event or another list of this thread's GPU (a split model's pipelined sums, engine_tp.h):
 // with sync()'s limit and abort on a split model's thread, without them elsewhere
