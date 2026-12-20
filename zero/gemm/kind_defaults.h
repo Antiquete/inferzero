@@ -337,6 +337,9 @@ struct GpuDefaults {
   bool gemv_grf256 = false;  // the one-token GEMV in 256 registers, as ARC_GEMV_GRF=256
   bool rope_tab = false;     // the Qwen attention's rotary angles from one table a pass, as ARC_ROPE_TAB=1
   bool hc_down_wave = false;  // the HC models' one-token hc_down1 without its last work-group, as ARC_HC_DOWN_WAVE=1
+  // ... and its row's weights read before the norm and the activations (-DHC_WAHEAD, ARC_HC_DOWN_AHEAD=1; bit for bit):
+  // off until a card measures it (the laptop's 125H, Qwen4 generation with MTP: hc_down1 321 -> 363 ms, 2026-12-21)
+  bool hc_down_ahead = false;
   int hc_up_rt = 0;  // the HC models' 2-8-row hc_up1: 1 every stream's dots first, 2 also the shape, as ARC_HC_UP_RT
   int ink_gemv_pf = 0;       // gemv_pf for Inkling 2
   int ink_dec_kb = 4;        // Inkling's ink_attn_dec: keys loaded at a time, as ARC_INK_ATTN_DEC_KB

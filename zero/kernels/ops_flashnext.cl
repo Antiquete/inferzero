@@ -1100,6 +1100,24 @@ inline float q8ssb_dot_v(__global const uchar* p, __local const float* x, int nv
   for (int j = 0; j < 16; ++j) acc += (s * (float)(char)((w[j / 4] >> (8 * (j % 4))) & 0xFF)) * x[16 * j + lane];
   return acc;
 }
+// (-DHC_WAHEAD: q8sb_dot / q8ssb_dot_v on a superblock's words already in registers: the same operations in the same
+//  order)
+inline float q8sb_dot_r(float d, uint4 q, __local const float* x) {
+  const int lane = get_sub_group_local_id();
+  const uint w[4] = {q.x, q.y, q.z, q.w};
+  float acc = 0.0f;
+#pragma unroll
+  for (int j = 0; j < 16; ++j) acc += (float)(char)((w[j / 4] >> (8 * (j % 4))) & 0xFF) * x[16 * j + lane];
+  return d * acc;
+}
+inline float q8ssb_dot_r(float s, uint4 q, __local const float* x) {
+  const int lane = get_sub_group_local_id();
+  const uint w[4] = {q.x, q.y, q.z, q.w};
+  float acc = 0.0f;
+#pragma unroll
+  for (int j = 0; j < 16; ++j) acc += (s * (float)(char)((w[j / 4] >> (8 * (j % 4))) & 0xFF)) * x[16 * j + lane];
+  return acc;
+}
 // Partial sums of lo[n] = W_down[n] . xn over K slice ks (HCK / KS values; n < N: the low-rank and the inject rows),
 // xn = per-stream RMS norm of res row r0 times w; part [KS][N]; the streams' 1 / rms to rinv. grid (256 * ceil(N / 16),
 // KS), local (256, 1): a sub-group per (row, slice), so enough threads run (one row per sub-group over all of K: 21
@@ -1141,6 +1159,14 @@ inline float q8ssb_dot_v(__global const uchar* p, __local const float* x, int nv
 #if defined(HC_TAIL) && (HC_RT != 1 || !defined(HC_SHAPE))
 #error "HC_TAIL: one row, with HC_SHAPE"
 #endif
+// -DHC_WAHEAD (ARC_HC_DOWN_AHEAD, 2026-12-21; with HC_SHAPE, the Q8 / Q8S weights): the sub-group's row's weights of
+// the slice read into registers first, before the streams' RMS and the slice's activations (two barriers), instead of
+// after them: their latency under the activations' instead of after it. The same values, the same dots in the same
+// order: bit for bit. A tail row (HC_TAIL's second) reads its own as before. The laptop's 125H 13 % slower (no
+// spill); no spill on bmg-g21 at 128 or 256 registers either (ocloc 26.40)
+#if defined(HC_WAHEAD) && (!defined(HC_SHAPE) || defined(HC_F32) || defined(HC_BF16))
+#error "HC_WAHEAD: with HC_SHAPE, Q8 / Q8S weights"
+#endif
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void hc_down1(__global const float* res, int r0, __global const float* w, int E, int HC, float eps,
                        __global const uchar* wd, int N, __global float* part, __global float* rinv HC_CMB_ARG) {
@@ -1154,6 +1180,29 @@ __kernel void hc_down1(__global const float* res, int r0, __global const float* 
   __local float rs[HC_RT];
   const int li = get_local_id(0), ks = get_group_id(1), SL = HC * E / HC_KS;
   const int k0 = ks * SL, c = k0 / E;  // (a slice lies in one stream: E is a multiple of SL)
+#ifdef HC_WAHEAD
+#define HC_WNSB (HC_SHC * HC_SE / HC_KS / 256)  // (the slice's superblocks, a build constant)
+  float wda[HC_WNSB];
+  uint4 wqa[HC_WNSB];
+  {
+    const int na = get_group_id(0) * 16 + get_sub_group_id(), lane = get_sub_group_local_id();
+    HC_UNROLL
+    for (int sb = 0; sb < HC_WNSB; ++sb) {
+      wda[sb] = 0.0f, wqa[sb] = (uint4)0;
+      if (na < N) {
+#ifdef HC_Q8S
+        __global const uchar* p = wd + ((size_t)na * (HC * E / 256) + k0 / 256 + sb) * 320;
+        wda[sb] = ((__global const float*)p)[lane];
+        wqa[sb] = vload4(0, (__global const uint*)(p + 64 + 16 * lane));
+#else
+        __global const uchar* p = wd + ((size_t)na * (HC * E / 256) + k0 / 256 + sb) * 272;
+        wda[sb] = vload_half(lane / 2, (__global const half*)p);
+        wqa[sb] = vload4(0, (__global const uint*)(p + 16 + 16 * lane));
+#endif
+      }
+    }
+  }
+#endif
 #ifdef HC_CMB
   const float wc = 2.0f / (1.0f + exp(-inject[off + c] / (float)HC));
 #define HC_XV(xr, j) ((xr)[j] + wc * out[(j) - c * E])  // (stream c's value j after the combine)
@@ -1217,6 +1266,19 @@ __kernel void hc_down1(__global const float* res, int r0, __global const float* 
   float acc[HC_RT];
 #pragma unroll
   for (int r = 0; r < HC_RT; ++r) acc[r] = 0.0f;
+#ifdef HC_WAHEAD
+  if (n == get_group_id(0) * 16 + get_sub_group_id()) {  // (the row read ahead; uniform over the sub-group)
+    HC_UNROLL
+    for (int sb = 0; sb < HC_WNSB; ++sb)
+#pragma unroll
+      for (int r = 0; r < HC_RT; ++r)
+#ifdef HC_Q8S
+        acc[r] += q8ssb_dot_r(wda[sb], wqa[sb], xs[r] + sb * 256);
+#else
+        acc[r] += q8sb_dot_r(wda[sb], wqa[sb], xs[r] + sb * 256);
+#endif
+  } else {
+#endif
 #if defined(HC_TAIL) && !defined(NO_SG8)
   // (32-byte registers, the kinds with 8-lane sub-groups: all four superblocks' loads at once spilled 64 bytes a thread
   //  in the second row's loop on the laptop's driver 9175, the Q8 forms; two at a time, none)
@@ -1235,6 +1297,10 @@ __kernel void hc_down1(__global const float* res, int r0, __global const float* 
       acc[r] += q8ssb_dot_v(wd + ((size_t)n * nsb + s0 + sb) * 320, xs[r] + sb * 256, 256);
 #else
       acc[r] += q8sb_dot(wd + ((size_t)n * nsb + s0 + sb) * 272, xs[r] + sb * 256);
+#endif
+#ifdef HC_WAHEAD
+  }
+#undef HC_WNSB
 #endif
 #pragma unroll
   for (int r = 0; r < HC_RT; ++r) {

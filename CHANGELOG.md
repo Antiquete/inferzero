@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Qwen4's one-token mixer: hc_down1 reads its weights first, opt-in** (`ARC_HC_DOWN_AHEAD=1`, off on every kind).
+  Each sub-group loads its row's weights into registers before the streams' norm and the activations, instead of
+  after their two barriers. Bit for bit. 13 % slower on the laptop; for the B-series owners to time, where hc_down1
+  runs at 38 % of bandwidth in generation.
+
 - **Qwen4's prompt mixer norm: the streams' sums in one loop, opt-in** (`ARC_HC_CNORM_ILP=1`, off on every kind).
   `hc_cnorm` read each stream's values only after the last stream's reduction; this form reads all of them in one
   loop, then does the same reductions. Bit for bit. No gain on the laptop, which was already at ~95 % of its

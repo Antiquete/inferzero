@@ -212,6 +212,7 @@ inline constexpr std::string_view kArcSwitches[] = {
     "ARC_HC_CNORM_SLM",
     "ARC_HC_CNORM_VEC",
     "ARC_HC_DOWN2",
+    "ARC_HC_DOWN_AHEAD",
     "ARC_HC_DOWN_GRF",
     "ARC_HC_DOWN_WAVE",
     "ARC_HC_F32",
