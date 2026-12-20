@@ -673,6 +673,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   std::map<std::string, PartStat> prof_tags;      // ("moe_gateup | IQ4_NL up")
   std::map<std::string, double> prof_tag_ops;     // (its int8 operations)
   std::map<std::string, bool> prof_tag_x;         // (on XMX)
+  // (--prof: the experts' tiles of 16 slots each in decode + GEMM's layers, gate's launches counted: the largest, their
+  //  sum and the experts with any; a slab form's rounds follow from them, zero/gemm/strategies/expert.h)
+  uint64_t prof_tile_max = 0, prof_tile_sum = 0, prof_tile_exp = 0;
   void launch_tag(uint32_t type, const char* part) {
     if (profile) lb_tag_ = std::string(ggml_type_name(type)) + " " + part;
   }

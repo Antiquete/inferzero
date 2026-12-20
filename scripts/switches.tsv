@@ -299,7 +299,7 @@ ARC_MOE_Q2F_GRF	the experts	yes	kind	the default (fit: 128 for the types that sp
 ARC_MOE_RG_FOLD	the experts	yes	kind	the default on the B-series since 2026-12-08 (bit for bit; a B60 +8 % precise pp4096 on top of XMX) and the B390 since 2026-12-16 (+5 %), =0 off; opt-in elsewhere (the laptop's DP4a 2x slower in gate / up)
 ARC_MOE_RG_GRF	the experts	yes	kind	the default (128, the DP4a form) on Lunar Lake since 2026-12-09 (bit for bit; 0 scratch messages at 128, ocloc 26.40 lnl-m; a 140V +13 % precise pp4096), =256 off; =128 elsewhere to try
 ARC_MOE_RG_KQ	the experts	yes	kind	the default on Xe-LPG, Alchemist, the B-series and Xe3-LPG since 2026-12-08, Lunar Lake and the 140T since 2026-12-09 (KL-checked; a 140T +57 %, the laptop +23 %, a B390 +66 %, a 140V +90 % precise pp4096), =0 off; opt-in elsewhere until measured
-ARC_MOE_RG_MAX	the experts	yes	docs	catalog + tuner
+ARC_MOE_RG_MAX	the experts	yes	kind	catalog + tuner
 ARC_MOE_RG_MIN	the experts	yes	kind,test	catalog + tuner
 ARC_MOE_RG_NY	the experts	yes	docs	catalog + tuner
 ARC_MOE_RG_TH	the experts	yes	kind	opt-in (=8; bit for bit; removes the 32-byte-register kinds' spills with ocloc 26.40, but the laptop 18 % slower): the 140T / A770 owners to measure, then the default where it wins
@@ -314,8 +314,8 @@ ARC_MOE_T1_AHEAD	the experts	yes	docs	the default on Xe-LPG since 2026-12-19 (bi
 ARC_MOE_TILE_AHEAD	the experts	yes	kind	the default on the B-series for the per-16 layout's gate / up since 2026-12-19 (bit for bit: the lean XMX expert tile reads the next step's activation rows before its DPAS; a B70's kit -5 / -4 %, the per-32 gate and the down slower, #122); =1 every lean tile, =0 off
 ARC_MOE_TM	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_TM_SMALL	the experts	yes	kind	catalog + tuner
-ARC_MOE_W8_INLINE	the experts	yes	docs	opt-in everywhere (bit for bit, kit C): slower on the laptop and on a B70 at every width (+5 / +7 / +29 %, #122); the A770 to measure
-ARC_MOE_W8I_WY	the experts	yes	docs	stays hidden: test / log / profile
+ARC_MOE_W8_INLINE	the experts	yes	kind	opt-in everywhere (bit for bit, kit C): =1 slower on the laptop and on a B70 at every width (+5 / +7 / +29 %, #122); =2 the slab form (2026-12-21): the B-series and Xe3-LPG owners to measure (runz --bench-pp 4096 --text-file --prof, A B B A), then the default where it wins
+ARC_MOE_W8I_WY	the experts	yes	kind	stays hidden: test / log / profile
 ARC_MOE_WY	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_X8	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_XEMU	tests	no	docs	stays hidden: test / log / profile

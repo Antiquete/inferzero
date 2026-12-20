@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The expert tile's slab form, opt-in** (`ARC_MOE_W8_INLINE=2`, off on every kind). Decode + GEMM's expert tile
+  decodes its own weights a superblock at a time into local memory, every work-item decoding a 32-value block while the
+  sub-groups multiply the superblock before it, with no `decode_w8` pass; a busy expert's tiles go over 8 work-groups.
+  The logits bit for bit with the current path. Slower on the laptop's DP4a (a 4K prompt 554 against 630 tok/s); for
+  the B-series and Xe3-LPG owners to time, where the tile is faster and the decoded weights' trip through memory costs
+  more. `runz --prof` prints the tiles of 16 slots an expert (max and mean); `gemm_check --stage experts` compares
+  the form on the card.
 - **Long-prompt KL references in a compact form** (tools). `ref_forward` with `REF_ALL=1 REF_COMPACT=K` writes
   each position's K most likely tokens and the rest's probability, the form `runz --kl-ref` already reads: ~4 KB a
   position instead of ~1 MB, so a 3,584-token reference takes 15 MB instead of 3.5 GB. On 64 tokens at K = 512 the KL
