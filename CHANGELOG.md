@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-21: released as 2026.12.21.02
 
 - **Qwen4's one-token mixer: hc_down1 reads its weights first, opt-in** (`ARC_HC_DOWN_AHEAD=1`, off on every kind).
   Each sub-group loads its row's weights into registers before the streams' norm and the activations, instead of
