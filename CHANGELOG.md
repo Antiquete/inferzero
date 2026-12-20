@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-20: released as 2026.12.20.02
 
 - **The B390: the MoE models' expert products of long prompts on a leaner XMX tile.** On Xe3-LPG (Panther Lake's
   Arc B390) the lean expert tile, with the next step's rows read ahead, is now the default, at 128 registers, as
