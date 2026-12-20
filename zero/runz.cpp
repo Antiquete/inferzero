@@ -2965,8 +2965,9 @@ static int run_main(int argc, char** argv) {
           kl_flip(r, l.data(), rr, V);
         }
         const size_t n = toks.size() - kl_from;
-        printf("\nKL(ref || inferzero) = %.5f (mean over %zu positions, max %.5f at position %zu), top token agrees "
-               "%d / %zu%s", sum / n, n, mx, mx_at, agree, n, kl_ties().c_str());
+        printf("\nKL(ref || inferzero) = %.5f (mean over %zu positions, max %.5f), top token agrees %d / %zu%s",
+               sum / n, n, mx, agree, n, kl_ties().c_str());
+        printf("\nlargest KL at position %zu", mx_at);  // (a line of its own: scripts read the line above as it was)
         if (g_ref_tail.empty())  // (a compact reference has no full rows to compare: read_kl_ref)
           printf("\nlogits against the reference: relative L2 %.3f %%, worst cosine %.6f, top-5 overlap %.3f",
                  100.0 * std::sqrt(d2 / r2), worst_cos, top5 / (double)n);
