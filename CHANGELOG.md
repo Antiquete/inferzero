@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-20: released as 2026.12.20.01
 
 - **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual
   "Shared GPU memory"; the line says which). It was read from the computer the plan ran on: two B60s planned on a
