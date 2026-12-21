@@ -80,6 +80,21 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-21, a batched verification at most 8 rows: two drafting conversations verify in turn**
+  (`zero/engine_slots.h` batch_verify_rows, verify_batch; `tools/server.cpp` the batched step's packing; runz's
+  `--bench-batch` / `--slots-check`). Before, the server's slots checked several conversations' drafts in one pass of up
+  to batch_rows() = 16 rows; past 8 the products take the prompt tile, so the rows were not those of each one alone.
+  The laptop (Core Ultra 5 125H), Muse Glimmer UD-IQ4_XS with its DFlash2 drafter, `--chunk 1024`, prose:
+
+  | | two slots, 7 drafts each | bit for bit with each alone (`--slots-check --dflash`) |
+  |---|---|---|
+  | before: one 16-row pass | 4,649 ms a step of both | no: first difference at row 75 of 98 |
+  | after: in turn, 8 rows each | 2,537 ms a step of both (1.83x faster) | see the checks below |
+
+  Three and four slots before: 0.63x / 0.72x of the slots in turn. MTP slots (1 + 3 rows) still share a pass. The
+  Qwen3.8 27B's 1.45x for two drafting slots (tools/server.cpp's note) came from the 16-row pass, which no longer runs; the
+  B-series owners' two-slot DFlash2 timing is to come. No GPU memory changes.
+
 
 - **2026-12-21, MoE experts in the RAM tier read in place on their first use, opt-in** (`ARC_XHOST=2`; #237 / #247,
   lact-lab; `zero/xcache.h` ensure, `zero/engine_stream.h`). Measured by lact-lab: two Arc A770 16 GB (Windows 11,

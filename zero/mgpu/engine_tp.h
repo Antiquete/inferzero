@@ -1168,6 +1168,7 @@ class TpEngine {
   // Conversation slots (EngineOptions::slots): every shard binds the same slot; forward() feeds the bound one.
   int slot_count() const { return shards_[0]->slot_count(); }
   int batch_rows() const { return shards_[0]->batch_rows(); }
+  int batch_verify_rows() const { return shards_[0]->batch_verify_rows(); }
   bool batch_ok() const { return shards_[0]->batch_ok(); }
   void bind(int s) { run_all([&](int r) { shards_[r]->bind(s); }); }
   // One drafting step on every shard (runz --spill-scan): a token forwarded, mtp_draft, the verification pass of the

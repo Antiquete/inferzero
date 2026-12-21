@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- **Two drafting conversations now verify in turn instead of in one 16-row pass, so each one's answer equals what
+  it gets alone.** With the server's slots, the drafts of several conversations were checked together in one pass of
+  up to 16 rows (two DFlash2 conversations, 1 + 7 rows each). Past 8 rows the products take the prompt's tile
+  instead of the many-row GEMV, so the logits, and at times the tokens, depended on how many users drafted at once
+  (`runz --slots-check --dflash` on Muse Glimmer: different from row 75 on). A batched verification now holds at most 8
+  rows: two MTP conversations (1 + 3 rows each) still share a pass, DFlash2 conversations take turns. On the laptop
+  Glimmer's two DFlash2 slots are faster in turn (2,537 against 4,649 ms a step of both). The 27B's 1.45x for two
+  drafting slots came from the 16-row pass; the B-series' two-slot DFlash2 timing is to be measured.
+- **A logit-softcap head over more than 8 rows runs in passes of 8** instead of stopping the run (Muse Glimmer's
+  slots verifying drafts together threw "output head with a logit softcap over more than 8 rows").
+- **`--ctx auto` drops a `--dflash` drafter that leaves no room for the smallest context** (one warning, then the model
+  loads as without it) instead of refusing the model: a 16 GB card's Muse Glimmer with its 2.76 GiB drafter next to
+  the encoders' reserve.
 
 - **MoE experts in the RAM tier read in place on their first use, opt-in** (`ARC_XHOST=2`, off on every kind; #237 / #247,
   lact-lab). When a model's experts overflow the GPU's cache into the RAM tier, a one-token step that needs a tier expert

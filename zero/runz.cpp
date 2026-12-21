@@ -2027,8 +2027,8 @@ static int run_main(int argc, char** argv) {
       }
     }
     if (eng.has_mtp)  // with drafts (as many as B slots' rows fit one pass; none accepted, the same work every step)
-      for (int B = 2; B <= NS && 2 * B <= eng.batch_rows(); ++B) {
-        const int nd = std::min(eng.opt.mtp_drafts, eng.batch_rows() / B - 1);
+      for (int B = 2; B <= NS && 2 * B <= eng.batch_verify_rows(); ++B) {
+        const int nd = std::min(eng.opt.mtp_drafts, eng.batch_verify_rows() / B - 1);
         double alt = 1e30, bat = 1e30;
         for (int round = 0; round < 3; ++round) {
           auto t0 = std::chrono::steady_clock::now();
@@ -2386,7 +2386,7 @@ static int run_main(int argc, char** argv) {
     }
     const int V = eng.hp.n_vocab, n_all = eng.has_mtp ? 2 * n_gen : n_gen;
     // (drafts per step: as many as two slots' rows fit one batched pass, in every run)
-    const int nd = std::max(1, std::min(eng.opt.mtp_drafts, eng.batch_rows() / 2 - 1));
+    const int nd = std::max(1, std::min(eng.opt.mtp_drafts, eng.batch_verify_rows() / 2 - 1));
     auto fnv = [](const float* p, size_t n) {
       uint64_t h = 1469598103934665603ull;
       const uint8_t* b = (const uint8_t*)p;
