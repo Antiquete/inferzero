@@ -80,6 +80,15 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, `ARC_MOE_XUNPACK` / `ARC_MOE_XGROUP` refused where the expert tile runs on DP4a**
+  (`zero/gemm/strategies/expert.h`). Why: the Arc 140T (#127), Qwen4 4K prompt, 664 tok/s unset, XUNPACK_NT 1 / 2 / 4 /
+  8 595 / 209 / 544 / 473. The laptop, `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`, `qwen-prose-3584` + 16, `--dump-logits`:
+  - Qwen4 35B-A3B UD-IQ4_XS: unset 268.6, XUNPACK=1 277.9, XGROUP=4 279.8 tok/s (now the same tile: noise), logits
+    3AA99C5245D1 in all; with `ARC_MOE_XEMU=1` 280.5 / 277.0, the same logits.
+  - Qwen3.6 35B-A3B UD-IQ4_XS: 763.6 / 732.6 / 772.6, logits 7A03220F5AAD in all.
+  - Before (main, XUNPACK=1, `--prof`): NT 1 254.1 tok/s, moe_gateup 3,694 ms, 3,744 bytes a thread spilled; NT 2
+    161.5, 11,666 ms; NT 4 162.4, 11,530 ms, both 6,432 bytes spilled: the laptop has no NT 2 cliff of its own.
+
 - **2026-12-22, fixed: `ple_gate`'s norms written past `big_` on a split model** (#131; `zero/engine_flashnext.h`
   ple_block, `zero/clrt.h` `ARC_ZE_GUARD`). Found with `ARC_ZE_GUARD=1 ARC_BATCH=0 ARC_TP_SIM=1`, the B50s' env
   (`ARC_FN_PRECISE=0 ARC_TP_P2P=0 ARC_TP_ATT_QSPLIT=1 ARC_TP_PIPE_PIECES=4`), Qwen4 35B-A3B UD-IQ4_XS `--gpus 4 --mtp
