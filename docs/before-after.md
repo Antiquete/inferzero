@@ -90,6 +90,10 @@ That property is what every speed change is held to:
   - The split (`ARC_TP_SIM=1`, the B50s' env, `--mtp`): 4 GPUs F3D6092D3E5B -> 8AB05108DBF1, 2 GPUs 8924EF2540A7 ->
     6B62DFF9D780; the fix's tokens end as the one GPU's do, main's 2-GPU run did not. Speed: not changed (the same
     kernels, the same bytes).
+  - The split's KL against one GPU: the first 1,536 tokens, one chunk, against one GPU's fast mode decoded token
+    by token (`ARC_KL_SAVE`). The prompt path: one GPU 0.02107; 4 GPUs main 0.08198 (max 3.73, top
+    token 89.0 % without near-ties), fix 0.02038 (94.9 %); 2 GPUs main 0.03645 (93.1 %), fix 0.02035 (95.3 %). The
+    decode path, one row a pass, never overran: main and the fix equal (4 GPUs 0.01885, 2 GPUs 0.02067).
 
 - **2026-12-21, the experts' tile groups over decode_w8's words** (`ARC_MOE_XGROUP`; `zero/kernels/gemm.cl`
   -DW8I_LOAD, `zero/gemm/strategies/expert.h`, `zero/gemm_check.h`). Opt-in, 0 on every kind. The laptop,
