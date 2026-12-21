@@ -462,8 +462,17 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   static const int w8i_e = getenv("ARC_MOE_W8_INLINE") ? std::clamp(atoi(getenv("ARC_MOE_W8_INLINE")), -1, 1) : -1;
   static const int w8i_wy = getenv("ARC_MOE_W8I_WY") ? std::clamp(atoi(getenv("ARC_MOE_W8I_WY")), 1, 32) : 0;
   x.w8_inline = w8i_e >= 0 ? w8i_e >= 1 : gd.moe_w8_inline;
-  if (gc_w8i_ >= 0) x.w8_inline = gc_w8i_ >= 1;  // (zero/gemm_check.h's experts stage)
   x.w8i_wy = w8i_wy ? w8i_wy : 8;
+  // (ARC_MOE_XUNPACK=0 / 1, -1 or unset the kind's (GpuDefaults::moe_xunpack, off on every kind until measured;
+  //  2026-12-21, the user: "unpack inside the XMX expert tile itself"): that tile without its local copy, each lane
+  //  decoding its column's superblock into registers once for ARC_MOE_XUNPACK_NT=1..8 tiles (default 4), the same
+  //  words: bit for bit. Its gain is capped at decode_w8's share of a prompt. =1 turns the decoding tile on too)
+  static const int xu_e = getenv("ARC_MOE_XUNPACK") ? std::clamp(atoi(getenv("ARC_MOE_XUNPACK")), -1, 1) : -1;
+  static const int xu_nt = getenv("ARC_MOE_XUNPACK_NT") ? std::clamp(atoi(getenv("ARC_MOE_XUNPACK_NT")), 1, 8) : 0;
+  x.w8i_reg = xu_e >= 0 ? xu_e >= 1 : gd.moe_xunpack;
+  x.w8i_nt = xu_nt ? xu_nt : 4;
+  if (gc_w8i_ >= 0) x.w8_inline = gc_w8i_ >= 1, x.w8i_reg = gc_w8i_ == 2;  // (zero/gemm_check.h's experts stage)
+  if (x.w8i_reg) x.w8_inline = true;
   // (the line once: a member flag checked first, so the per-token path takes no lock and builds no string; the
   //  Researcher's review of f1d38f9)
   // (what takes which path, said as it is (the Researcher's question after skipzx-lab's run; the paths of 2026-12-01):
@@ -979,8 +988,8 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
     //  and not as 2D blocks; moe_tile_ahead)
     const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead(gqt, i < 2) ? 8 : 0);
     // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
-    const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K);
-    cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy)
+    const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K, x.w8i_reg);
+    cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy, x.w8i_reg ? x.w8i_nt : 0)
                   : xw8 ? moe_xw8_kernel(gqt, xnc, xwg) : moe_gemm_kernel(gqt, gxmx, ink_up, i < 2, lean);
     // tile work-groups per launch: about the average tile count of a group (more loop over the tiles)
     // (the plan's column groups (ARC_MOE_CG, the kind's entry) where they divide this matrix's rows, else 1; its tile
@@ -1110,25 +1119,33 @@ cl_kernel moe_xw8_kernel(int qtype, int nc, int wgx) {
 // (lean: 0 today's tile, 1 -DTILE_RD64, 3 -DTILE_RD64 -DTILE_FSC, 4 -DTILE_2D, 6 -DTILE_2D -DTILE_FSC; moe_lean_form)
 // Whether the expert tile that decodes its own weights (gemm.cl -DW8_INLINE) takes matrix i of L: layouts 100-103
 // and the Q8_0 form (8), not NVFP4's Q8_16 (9) nor Inkling's up pass (situ), and the column group's K x 16 decoded
-// weights with their headers and the codebook within 48 KiB of local memory (Qwen4's gate / up, K 2,048: 37 KiB)
-bool moe_gemm_w8i_ok(int gqt, bool nv16g, bool ink_up, int K) const {
+// weights with their headers and the codebook within 48 KiB of local memory (Qwen4's gate / up, K 2,048: 37 KiB);
+// in registers (reg, -DW8I_REG) only the codebook is in local memory
+bool moe_gemm_w8i_ok(int gqt, bool nv16g, bool ink_up, int K, bool reg = false) const {
   if (nv16g || ink_up || K % 256 || !(gqt == 8 || (gqt >= 100 && gqt <= 103))) return false;
+  if (reg) return true;
   const size_t hdr = gqt == 8 ? 8 : 10;  // (gemm.cl HDR: decode.cl HSTR)
   const size_t local = (size_t)(K / 256) * 16 * (64 + hdr) * 4 + 8192;  // (+ the largest codebook staged)
   return local <= 48 * 1024;
 }
 // its kernel: moe_gemm_kernel's options (no 2D block reads: its activations stay as they are) and decode_w8_sb's,
-// in the program "gemmw8i" (decode.cl in front of gemm.cl)
-cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lean, bool mins, int K, int wy) {
+// in the program "gemmw8i" (decode.cl in front of gemm.cl). nt > 0: the form decoding into registers, nt tiles a
+// pass (-DW8I_REG): 256 registers, its loops unrolled (W8_UNROLL: registers, not memory, for the words), no
+// TILE_AHEAD
+cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lean, bool mins, int K, int wy,
+                              int nt = 0) {
   const bool x16 = (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8;
   const uint32_t type = L.ex_type[i];
-  const std::string grf = moe_gemm_grf(qtype, x16, i < 2, lean != 0, false);
+  if (nt > 0) lean &= ~8;
+  const std::string grf = nt > 0 ? std::string(kGrf256) : moe_gemm_grf(qtype, x16, i < 2, lean != 0, false);
+  const std::string reg = nt > 0 ? " -DW8I_REG -DW8I_NT=" + std::to_string(nt) + " -DW8_AS=__private -DGL=1 -DW8_UNROLL"
+                                 : " -DW8_AS=__local";
   return kernel("gemmw8i", grf + "-DACT32 -DMOE_TILES -DQTYPE=" +
                               std::to_string(qtype) + (x16 ? xmx_defs() : "") +
                               (x16 && moe_xemu() ? " -DTILE_EMU" : "") +
                               (lean & 1 ? " -DTILE_RD64" : "") +
                               (lean & 2 ? " -DTILE_FSC" : "") + (lean & 8 ? " -DTILE_AHEAD" : "") +
-                              " -DW8_INLINE -DW8_AS=__local -DQT=" +
+                              " -DW8_INLINE" + reg + " -DQT=" +
                               std::to_string(type) + " -DW8I_NSB=" + std::to_string(K / 256) + " -DW8I_WY=" +
                               std::to_string(wy) + (mins ? " -DW8_MINS" : "") + (xc_ ? " -DXCACHE" : "") +
                               w8sb_defs(),

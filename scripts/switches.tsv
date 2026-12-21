@@ -324,6 +324,8 @@ ARC_MOE_W8I_WY	the experts	yes	docs	stays hidden: test / log / profile
 ARC_MOE_WY	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_X8	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_XEMU	tests	no	docs	stays hidden: test / log / profile
+ARC_MOE_XUNPACK	the experts	yes	kind	catalog + tuner
+ARC_MOE_XUNPACK_NT	the experts	yes	kind	catalog + tuner
 ARC_MOE_XW8	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_XW8_TEST	tests	no	kind	stays hidden: test / log / profile
 ARC_MT_STACK	the generation GEMVs and the head	yes	kind	the default on Alchemist since 2026-12-19 (bit for bit: two A770s +2.3-5.5 % with MTP on the 35B MoE models, #228); other kinds to measure before default

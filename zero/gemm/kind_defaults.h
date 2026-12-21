@@ -384,6 +384,7 @@ struct GpuDefaults {
   bool vit_xmx = false, vit_attn_xmx = false;  // (KindEntry's)
   bool moe_lean = false, h8_dense = false, moe_lean_q8 = false;  // (KindEntry's)
   bool moe_w8_inline = false;  // moe_gemm's tiles decode their own weights, as ARC_MOE_W8_INLINE=1 (every kind off)
+  bool moe_xunpack = false;    // ... into registers, as ARC_MOE_XUNPACK=1 (every kind off)
   // (ARC_H8_DENSE's default for Inkling 2 alone, zero/xe2/engine_xe2.h h8p_env: where h8_dense is on, and Alchemist
   //  since 2026-12-18: an A770, Inkling 2 GSQ IQ3_S +10.3 % (skipzx-lab, #125; the tile checked bit for bit at the
   //  start), KL inside 0.015 as on 2026-12-17; the 140T since 2026-12-19: Inkling 2 pp4096 323 -> 337.7 tok/s, +4.4 %,
