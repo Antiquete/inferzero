@@ -562,6 +562,35 @@
  public:
   bool last_draft_dflash() const { return dfl_used_; }  // the drafts of the last mtp_draft came from DFlash2
  private:
+  // One of the drafter's products over its block's B rows (Mp 16; act32 rows, scales in columns of 16, quant_store16).
+  // Weights decoded just in time (no resident W8 form, w.wq null) with more than 8 rows: two passes of the many-row
+  // GEMV over rows 0-7 and 8-15, through views of the activations and the output, instead of the W8 tile, which
+  // decoded every matrix of the drafter on every pass. The laptop's Muse Glimmer, 96 tokens of prose: decode_w8 33.8 of
+  // 58.8 s, ~1 s of drafting a step against a 272 ms verification (2026-12-21). The drafts' rows only: the
+  // verification, which settles the tokens, is not touched
+  static bool dfl_gemv_split() {
+    static const bool on = !getenv("ARC_DFL_GEMV") || atoi(getenv("ARC_DFL_GEMV")) != 0;
+    return on;
+  }
+  // (the drafter's attention split over the keys, dfl_attn_t: on by default since 2026-12-21; =0 dfl_attn)
+  static bool dfl_attn_tiled() {
+    static const bool on = !getenv("ARC_DFL_ATTN") || atoi(getenv("ARC_DFL_ATTN")) != 0;
+    return on;
+  }
+  void dfl_linear(const GpuWeight& w, cl_mem C, int ldc, int c_off, int B) {
+    if (B <= 8 || w.wq || !dfl_gemv_split()) {
+      linear("dfl_mm", w, 16, C, ldc, c_off, 0, true);
+      return;
+    }
+    const cl_mem aq0 = aq_, asc0 = asc_, ab0 = absum_;
+    const int saved = cur_T_;
+    for (int h = 0; h < B; h += 8) {
+      cur_T_ = std::min(8, B - h);
+      aq_ = from(aq0, (size_t)h * w.K), asc_ = from(asc0, (size_t)h * 4), absum_ = from(ab0, (size_t)h * 2);
+      linear("dfl_mm", w, 16, from(C, (size_t)h * ldc * 4), ldc, c_off, 0, true);
+    }
+    aq_ = aq0, asc_ = asc0, absum_ = ab0, cur_T_ = saved;
+  }
   std::vector<int> dflash_draft(int tok, int max_drafts) {
     const int E = hp.n_embd, B = dfl_B_, saved = cur_T_, start = pos, V = hp.n_vocab, F = dfl_F_;
     const int QW = dfl_nh_ * 128, KW = dfl_nkv_ * 128, ldd = 2 * dfl_K_ * (E / dfl_G_);
@@ -578,12 +607,12 @@
     for (auto& D : dfl_l_) {
       // attention, wrapped in the conv: prepare (input), finish (output) with the second half of its dynamic kernel
       dfl_norm(dfl_x_, 0, D.in_norm, B, dfl_h_);
-      linear("dfl", D.akp, 16, dfl_dyn_, ldd, 0, 0, true);
+      dfl_linear(D.akp, dfl_dyn_, ldd, 0, B);
       dfl_conv(dfl_h_, D.abase, 0, dfl_t_, B);
       quant_rows(dfl_t_, E, 16, B, 1);
-      linear("dfl", D.q, 16, dfl_q_, QW, 0, 0, true);
-      linear("dfl", D.k, 16, dfl_k_, KW, 0, 0, true);
-      linear("dfl", D.v, 16, dfl_v_, KW, 0, 0, true);
+      dfl_linear(D.q, dfl_q_, QW, 0, B);
+      dfl_linear(D.k, dfl_k_, KW, 0, B);
+      dfl_linear(D.v, dfl_v_, KW, 0, B);
       {
         cl_kernel k = kernel("ops", "", "dfl_norm_rope");
         int ld = QW, p0 = start;
@@ -595,7 +624,14 @@
         size_t g2[2] = {(size_t)16 * dfl_nkv_, (size_t)B};
         run("dfl", k, 2, g2, lws);
       }
-      {
+      if (dfl_attn_tiled() && dfl_nh_ % dfl_nkv_ == 0 && dfl_nh_ / dfl_nkv_ <= 8) {  // (ops_dflash.cl dfl_attn_t)
+        cl_kernel k = kernel("ops", "-DDFT_G=" + std::to_string(dfl_nh_ / dfl_nkv_), "dfl_attn_t");
+        int R = dfl_R_, st = start, rows = B, win = dfl_win_, nh = dfl_nh_, nkv = dfl_nkv_;
+        int causal = dfl_causal_ ? 1 : 0;
+        set_args(k, 0, dfl_q_, dfl_k_, dfl_v_, D.rk, D.rv, R, st, rows, win, nh, nkv, dfl_o_, causal);
+        size_t gws[2] = {128, (size_t)B * nkv}, lws[2] = {128, 1};  // (a work-group a block row and KV head)
+        run("dfl_attn", k, 2, gws, lws);
+      } else {
         cl_kernel k = kernel("ops", "", "dfl_attn");
         int R = dfl_R_, st = start, rows = B, win = dfl_win_, nh = dfl_nh_, nkv = dfl_nkv_;
         int causal = dfl_causal_ ? 1 : 0;
@@ -605,25 +641,25 @@
           throw std::runtime_error("dfl_attn: window " + std::to_string(win) + " is longer than the context ring (" + std::to_string(R) + ")");
         set_args(k, 0, dfl_q_, dfl_k_, dfl_v_, D.rk, D.rv, R, st, rows, win, nh, nkv, dfl_o_, causal);
         size_t gws[2] = {128, (size_t)B * dfl_nh_}, lws[2] = {128, 1};
-        run("dfl", k, 2, gws, lws);
+        run("dfl_attn", k, 2, gws, lws);
       }
       quant_rows(dfl_o_, QW, 16, B, 1);
-      linear("dfl", D.o, 16, dfl_t_, E, 0, 0, true);
+      dfl_linear(D.o, dfl_t_, E, 0, B);
       dfl_conv(dfl_t_, D.abase, 1, dfl_h_, B);
       dfl_add(dfl_x_, dfl_h_, B);
       // MLP, wrapped the same way
       dfl_norm(dfl_x_, 0, D.post_norm, B, dfl_h_);
-      linear("dfl", D.mkp, 16, dfl_dyn_, ldd, 0, 0, true);
+      dfl_linear(D.mkp, dfl_dyn_, ldd, 0, B);
       dfl_conv(dfl_h_, D.mbase, 0, dfl_t_, B);
       quant_rows(dfl_t_, E, 16, B, 1);
-      linear("dfl", D.gate, 16, dfl_gu_, 2 * F, 0, 0, true);
-      linear("dfl", D.up, 16, dfl_gu_, 2 * F, F, 0, true);
+      dfl_linear(D.gate, dfl_gu_, 2 * F, 0, B);
+      dfl_linear(D.up, dfl_gu_, 2 * F, F, B);
       {
         int FF = F, MM = 16, TT = B, a32 = 1, fused = 0, gelu = 0;
         set_args(k_swiglu_, 0, dfl_gu_, FF, MM, TT, aq_, asc_, absum_, a32, fused, gelu);
         run_rows_quant("dfl", F, B, 16);
       }
-      linear("dfl", D.down, 16, dfl_t_, E, 0, 0, true);
+      dfl_linear(D.down, dfl_t_, E, 0, B);
       dfl_conv(dfl_t_, D.mbase, 1, dfl_h_, B);
       dfl_add(dfl_x_, dfl_h_, B);
     }

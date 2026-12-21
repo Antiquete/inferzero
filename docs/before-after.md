@@ -80,6 +80,27 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-21, the DFlash2 drafter's attention split over the keys, its products as 8-row GEMVs: Glimmer's drafting
+  faster than plain** (`zero/kernels/ops_dflash.cl` dfl_attn_t; `zero/engine_drafters.h` dfl_linear,
+  `ARC_DFL_ATTN` / `ARC_DFL_GEMV`, both on, =0 the old forms). `--prof-gen` on the laptop's drafted Glimmer (1,650-token
+  prose): drafting ~1 s a step against a 272 ms verification; of it, `decode_w8` of the drafter's Q8_0 weights for its
+  16-row tile products 58 % of the GPU time, then the drafter's attention 186 ms a step (one work-group a row and head,
+  reading the whole context alone). After: the attention 13 ms a step (a work-group a row and KV head, 8 sub-groups
+  over the keys), the products on the many-row GEMV in two 8-row passes, nothing decoded. The drafts change slightly
+  (not bit for bit), the verification does not: every text below hashes equal to plain decoding's and to before's.
+  The laptop (Core Ultra 5 125H), 160 tokens greedy, A B B A (plain / drafted / drafted / plain):
+
+  | model, drafter | text | before: drafted | after: drafted | plain |
+  |---|---|---|---|---|
+  | Muse Glimmer UD-IQ4_XS, DFlash2 Q8_0 GGUF | prose (1,650 tokens) | 1.76 tok/s | **5.24 / 5.00** | 4.03 / 3.90 |
+  | | code (842 tokens) | 3.42 | **8.64 / 8.39** | 4.02 / 3.98 |
+  | Qwen3.6 35B-A3B IQ4_XS, incoai DFlash2 | prose | 22.5 / 24.9 | **33.8 / 37.3** | |
+  | | code | 26.7 / 27.2 | **39.5 / 40.1** | |
+  | Qwen3.8 27B IQ3_S GSQ, z-lab DFlash2 | prose | 8.40 / 7.98 | 8.27 / 8.19 | |
+  | | code | 10.63 / 10.58 | **11.33 / 11.37** | |
+
+  Glimmer's acceptance unchanged (71.3 % prose, 66.3 % code). No GPU memory added. The discrete cards, whose drafter
+  weights may have a resident W8 form, keep its tile products; the attention applies there too, for the owners to time.
 - **2026-12-21, a batched verification at most 8 rows: two drafting conversations verify in turn**
   (`zero/engine_slots.h` batch_verify_rows, verify_batch; `tools/server.cpp` the batched step's packing; runz's
   `--bench-batch` / `--slots-check`). Before, the server's slots checked several conversations' drafts in one pass of up
