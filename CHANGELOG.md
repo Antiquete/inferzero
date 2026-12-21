@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-21: released as 2026.12.21.03
 
 - **MoE experts in the RAM tier read in place on their first use, opt-in** (`ARC_XHOST=2`, off on every kind; #237 / #247,
   lact-lab). When a model's experts overflow the GPU's cache into the RAM tier, a one-token step that needs a tier expert
