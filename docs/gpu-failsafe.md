@@ -108,6 +108,11 @@ The limit (`ARC_GPU_WAIT_S`), as built (2026-11-23; the design above proposed 12
   be an earlier one of the same wait (#125: `moe_route1`, after which the engine waits to read a token's experts,
   named for a hang in any kernel of that layer before it). `ARC_ZE_SYNC_EACH=1` waits after every launch, so the
   name is the kernel that hung (slow; for reproducing a hang only).
+- **A write past a buffer's end:** `ARC_ZE_GUARD=1` (a test mode, 2026-12-22) gives every buffer a 64 KiB guard zone
+  after its end. After each kernel the host waits and reads the guard zones of the buffers the kernel was given, and a
+  changed byte names the kernel and the buffer (its size, and the file and line that made it). On a GPU with nothing
+  mapped past a buffer such a write is a page fault; on the laptop's iGPU it lands in other memory, and this finds it.
+  Writes only, and slow; run with `ARC_BATCH=0`. It found #131's fault, `ple_gate` on a split model.
 ## 3. `gpu_fatal`: the one way out after a GPU fault
 
 `gpu_fatal(kind, detail)`, in `zero/clrt.h`, used by `ZE_CHECK` (through `ze_fail_hook`, which exists), by `wait_for`'s timeout, and by device-lost results:

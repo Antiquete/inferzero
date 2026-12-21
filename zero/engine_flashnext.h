@@ -665,16 +665,27 @@
       linear("ple_value", L.ple_value, Mp, hco_, E, 0, 0, a32);
     }
     float eps = hp.eps;
+    // (debug, ARC_DBG_PLE below: the last row's key, read before ple_gate writes the norms over it)
+    static const char* dbg_ple = getenv("ARC_DBG_PLE");
+    std::vector<float> dbg_key;
+    if (dbg_ple) {
+      dbg_key.resize((size_t)W);
+      CL_CHECK(clEnqueueReadBuffer(cl_.queue, hc_gate_, CL_TRUE, (size_t)(T - 1) * W * 4, (size_t)W * 4, dbg_key.data(),
+                                   0, nullptr, nullptr));
+    }
     {
+      // (the normed gated values, T x W floats, written over the key in hc_gate_ (M x W): a work-group's row and stream
+      //  reads its key before writing that stream's norms, and nothing reads the key after. In big_ before 2026-12-22,
+      //  which is narrower than W on a split model's GPUs (its widest product per GPU, 2,560 floats a row on 4 GPUs):
+      //  a 4,096-row chunk wrote ~88 MiB past it, the page fault of #131)
       cl_kernel k = kernel("ops", "", "ple_gate");
       int e = E, hc = hp.hc_n;
-      set_args(k, 0, hc_gate_, hco_, x_, L.ple_nk, L.ple_nq, L.ple_nc, e, hc, eps, hc_xn_, big_);
+      set_args(k, 0, hc_gate_, hco_, x_, L.ple_nk, L.ple_nq, L.ple_nc, e, hc, eps, hc_xn_, hc_gate_);
       size_t gws[2] = {256, (size_t)T}, lws[2] = {256, 1};
       run("ple", k, 2, gws, lws);
     }
     // (debug, ARC_DBG_PLE=file: the last row's key, value, streams, gated values and their norms, then the streams
     //  after the block; tools/ref_forward REF_DBG_PLE writes the same)
-    static const char* dbg_ple = getenv("ARC_DBG_PLE");
     auto dbg_rd = [&](FILE* f, cl_mem b, int ld, int n) {
       std::vector<float> v((size_t)n);
       CL_CHECK(clEnqueueReadBuffer(cl_.queue, b, CL_TRUE, (size_t)(T - 1) * ld * 4, (size_t)n * 4, v.data(), 0, nullptr, nullptr));
@@ -682,11 +693,11 @@
     };
     FILE* fdbg = dbg_ple ? fopen(dbg_ple, "ab") : nullptr;  // (appended: one record a pass)
     if (fdbg) {
-      dbg_rd(fdbg, hc_gate_, W, W);
+      fwrite(dbg_key.data(), 4, dbg_key.size(), fdbg);
       dbg_rd(fdbg, hco_, E, E);
       dbg_rd(fdbg, x_, W, W);
       dbg_rd(fdbg, hc_xn_, W, W);
-      dbg_rd(fdbg, big_, W, W);
+      dbg_rd(fdbg, hc_gate_, W, W);
     }
     // (the conv over each sequence's rows and its history; a batched pass: per sequence, in its slot's state)
     auto seq = [&](int r0, int Tq) {
@@ -694,14 +705,14 @@
       {
         cl_kernel k = kernel("ops", "", "ple_conv_add");
         int w = W, nt = hp.ple_taps, dil = hp.ple_ng, hist = ple_hist();
-        set_args(k, 0, from(x_, off), from(hc_xn_, off), from(big_, off), ple_hist_, L.ple_cw, w, nt, dil, hist);
+        set_args(k, 0, from(x_, off), from(hc_xn_, off), from(hc_gate_, off), ple_hist_, L.ple_cw, w, nt, dil, hist);
         size_t gws[2] = {(size_t)W, (size_t)Tq};
         run("ple", k, 2, gws, nullptr);
       }
       {
         cl_kernel k = kernel("ops", "", "ple_hist_update");
         int w = W, tt = Tq, hist = ple_hist();
-        set_args(k, 0, ple_hist_, from(big_, off), w, tt, hist);
+        set_args(k, 0, ple_hist_, from(hc_gate_, off), w, tt, hist);
         size_t g1 = W;
         run("ple", k, 1, &g1, nullptr);
       }
@@ -716,7 +727,8 @@
       dbg_rd(fdbg, x_, W, W);
       fclose(fdbg);
     }
-    if (spec_) CL_CHECK(clEnqueueCopyBuffer(cl_.queue, big_, ple_sv_, 0, 0, (size_t)T * W * 4, 0, nullptr, nullptr));
+    if (spec_)
+      CL_CHECK(clEnqueueCopyBuffer(cl_.queue, hc_gate_, ple_sv_, 0, 0, (size_t)T * W * 4, 0, nullptr, nullptr));
   }
   // before a verification pass: the PLE / QSA state and the token ids before it (see hc_rollback)
   void hc_spec_save(int tok) {

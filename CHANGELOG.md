@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Fixed: a page fault on a split Qwen4 / Flash Next prompt** (#131, catduckgnaf's 4 Arc Pro B50s, `--gpus 4`,
+  4,096-row chunks). The PLE block's `ple_gate` wrote its normed values, rows x 8,192 floats, into `big_`, which on a
+  split model's GPUs is only as wide as the GPU's own widest product (2,560 floats on 4 GPUs): a 4,096-row chunk wrote
+  ~88 MiB past it, over other buffers, and on GPU 0 with `--mtp` past mapped memory. They now go into `hc_gate_`
+  (rows x 8,192), over the key `ple_gate` has just read: no new memory. One GPU bit for bit; a split's results
+  change where the overwritten buffers were read.
+- **`ARC_ZE_GUARD=1`**, a test mode: a 64 KiB guard zone after every buffer, checked after each kernel, names a kernel
+  that writes past a buffer's end (`docs/gpu-failsafe.md`).
 - **The experts' prompt tile can read each decoded weight once for several tiles** (`ARC_MOE_XGROUP=1`..`8`,
   opt-in, 0 on every kind). After `decode_w8`, a work-group per column group and expert loads each superblock's words
   into registers once for N 16-slot tiles of the expert, not once a tile; at a 4,096-row chunk an expert has ~8 tiles.

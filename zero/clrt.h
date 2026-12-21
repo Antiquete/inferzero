@@ -63,6 +63,7 @@ struct ZMem {
   // (where Engine::buf made it, file:line: ARC_XPLACE=2 / 3 name a buffer by it, issue #123)
   const char* site_file = nullptr;
   unsigned site_line = 0;
+  size_t guard = 0;  // (ARC_ZE_GUARD: the guard zone's bytes after size, zrt::guard_check)
 };
 struct ZKernel {
   ze_kernel_handle_t k;
@@ -96,6 +97,7 @@ struct ZKernel {
   //  device pointer, local memory as its size alone; kept only while zrt::kit is on)
   struct KitArg { size_t sz = 0; bool local = false; std::vector<unsigned char> v; };
   std::vector<KitArg> kit_args;
+  std::vector<ZMem*> guard_args;  // (ARC_ZE_GUARD: each buffer argument's buffer, zrt::guard_check)
 };
 // indirect: built with -DXCACHE (see kernel()); bin_bytes: the native binary's size (bench/xw_peak --all: the code a
 // variant compiles to, a measure of its instructions). src / grf_alt: ARC_GRF's per-kernel list only (the source kept to
@@ -2046,8 +2048,50 @@ inline cl_int clEnqueueUnmapMemObject(cl_command_queue, cl_mem b, void* p, cl_ui
     }
   return -30;  // (not a live map of b: nothing of ours to free)
 }
+namespace zrt {
+// ARC_ZE_GUARD=1 (a test mode, 2026-12-22, #131): every buffer made with a 64 KiB guard zone after its end, filled with
+// 0xA5; after each kernel (immediate lists: run with ARC_BATCH=0) the host waits and reads the guard zones of the
+// buffers it was given, and a changed byte names the kernel, the argument, the buffer's size and where Engine::buf
+// made it: a write past a buffer's end, which a GPU with nothing mapped there faults on. Slow; writes only
+inline bool guard_on() {
+  static const bool g = getenv("ARC_ZE_GUARD") && atoi(getenv("ARC_ZE_GUARD")) != 0;
+  return g;
+}
+constexpr size_t kGuard = 65536;
+inline void guard_fill(ZMem* m) {
+  const unsigned char a5 = 0xA5;
+  ZE_CHECK(zeCommandListAppendMemoryFill(imm(), m->ptr + m->size, &a5, 1, m->guard, nullptr, 0, nullptr));
+  sync();
+}
+inline void guard_check(const ZKernel* k) {
+  const std::string& kname = k->name;
+  std::vector<unsigned char> h(kGuard);
+  for (ZMem* m : k->guard_args) {
+    if (!m || !m->guard || !D().mems.count(m)) continue;
+    {
+      const std::lock_guard<std::mutex> lk(D().stage_mu);
+      char* st = staging(m->guard);
+      sync();
+      ZE_CHECK(zeCommandListAppendMemoryCopy(imm(), st, m->ptr + m->size, m->guard, nullptr, 0, nullptr));
+      sync();
+      memcpy(h.data(), st, m->guard);
+    }
+    size_t first = m->guard, last = 0, n = 0;
+    for (size_t i = 0; i < m->guard; ++i)
+      if (h[i] != 0xA5) first = std::min(first, i), last = i, ++n;
+    if (!n) continue;
+    zlog::eprintf("inferzero: ARC_ZE_GUARD: %s wrote past a buffer of %zu bytes (made at %s:%u): %zu bytes changed, "
+                  "from %zu to %zu past its end\n", kname.c_str(), m->size, m->site_file ? m->site_file : "?",
+                  m->site_line, n, first, last);
+    guard_fill(m);
+  }
+}
+}  // namespace zrt
 inline cl_mem clCreateBuffer(cl_context, cl_mem_flags flags, size_t n, void* host, cl_int* err) {
-  ZMem* m = new ZMem{(char*)zrt::device_alloc(n), n, true, &zrt::D()};
+  const size_t g = zrt::guard_on() ? zrt::kGuard : 0;
+  ZMem* m = new ZMem{(char*)zrt::device_alloc(n + g), n, true, &zrt::D()};
+  m->guard = g;
+  if (g) zrt::guard_fill(m);
   zrt::D().mems.insert(m);
   if ((flags & CL_MEM_COPY_HOST_PTR) && host) clEnqueueWriteBuffer(nullptr, m, CL_TRUE, 0, n, host, 0, nullptr, nullptr);
   if (err) *err = CL_SUCCESS;
@@ -2277,6 +2321,14 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
                                  "load without the model's matrices, EngineOptions::no_weights)");
       p = m->ptr;
       v = &p;
+      if (zrt::guard_on()) {  // (the buffer that owns these bytes: a part's parent)
+        ZMem* o = m;
+        if (!m->owner)
+          for (ZMem* q : zrt::D().mems)
+            if (q->owner && q->ptr && m->ptr >= q->ptr && m->ptr < q->ptr + q->size) o = q;
+        if (k->guard_args.size() <= i) k->guard_args.resize(i + 1);
+        k->guard_args[i] = o;
+      }
       if (zrt::dep_stats) {  // (before the cache below: a buffer and a part at its start have one address)
         if (k->dep_bytes.size() <= i) k->dep_bytes.resize(i + 1);
         k->dep_bytes[i] = m->size;
@@ -2472,6 +2524,10 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
     return CL_SUCCESS;
   }
   static const bool sync_each = (getenv("ARC_ZE_SYNC_EACH") && atoi(getenv("ARC_ZE_SYNC_EACH")) != 0);  // (debug: which kernel loses the device)
+  if (zrt::guard_on()) {
+    zrt::sync();
+    zrt::guard_check(k);
+  }
   if (sync_each) {
     const uint64_t lim = zrt::wait_limit_ns();
     const ze_result_t s = zeCommandListHostSynchronize(zrt::D().cl, lim);
