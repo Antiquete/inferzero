@@ -80,6 +80,14 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-21, the experts' slab tile deleted** (`ARC_MOE_W8_INLINE=2`; `zero/kernels/gemm.cl` / `decode.cl` W8I_SLAB,
+  `zero/gemm/strategies/expert.h`, `zero/gemm_check.h`; the user: "delete the slab tile code"). The 140V lost 13 % with
+  it (#128). The laptop, Qwen4 35B-A3B UD-IQ4_XS and Qwen3.6 35B-A3B UD-IQ4_XS, `bench/prompts/qwen-prose-3584.ids.txt`
+  + 16 tokens, `--dump-logits`, before / after in turns, unset and `ARC_MOE_W8_INLINE=1`: Qwen4 3AA99C5245D1 in all six
+  runs, Qwen3.6 7A03220F5AAD in all six. `gemm_check --stage experts` (Qwen3.6, `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`):
+  54 ok, 0 not ok, the decoding tile (=1) bit for bit with decode_w8 + the tile. Speed: none (an opt-in form removed);
+  memory: none.
+
 - **2026-12-21, Muse Glimmer on every weight type, checked with a tiny synthetic model** (`tools/make_tiny_glimmer.cpp`,
   `tools/tiny_gguf.h`; `tools/ref_glimmer.h` REF_ATTQ; `zero/gemm_check.h` the attention's shapes). No engine change:
   the check of every GGUF type the engine reads (CONTRIBUTING.md 3.2) without the 16 GB model. The tiny model has the

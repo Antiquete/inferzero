@@ -457,18 +457,13 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   // (ARC_MOE_W8_INLINE=0 / 1, -1 or unset the kind's (GpuDefaults::moe_w8_inline, off on every kind until measured;
   //  kit (C), 2026-12-19): decode + GEMM without decode_w8, each work-group of the tile decoding its expert's column
   //  group into local memory (gemm.cl -DW8_INLINE), the same words: the results bit for bit. ARC_MOE_W8I_WY=1..32 its
-  //  sub-groups (8: 128 slots of the expert a pass over its decoded weights; the slab form's 16))
-  static const int w8i_e = getenv("ARC_MOE_W8_INLINE") ? std::clamp(atoi(getenv("ARC_MOE_W8_INLINE")), -1, 2) : -1;
+  //  sub-groups (8: 128 slots of the expert a pass over its decoded weights). (=2, its slab form, deleted 2026-12-21:
+  //  the user, "delete the slab tile code"; =2 now takes =1)
+  static const int w8i_e = getenv("ARC_MOE_W8_INLINE") ? std::clamp(atoi(getenv("ARC_MOE_W8_INLINE")), -1, 1) : -1;
   static const int w8i_wy = getenv("ARC_MOE_W8I_WY") ? std::clamp(atoi(getenv("ARC_MOE_W8I_WY")), 1, 32) : 0;
-  // (=2, 2026-12-21: its slab form, gemm.cl -DW8I_SLAB: one column group a work-group, two slabs of one superblock in
-  //  local memory, the raw superblocks copied in and decoded by all its work-items a 32-value block each while the
-  //  sub-groups multiply the other slab; the same words and order of sums: bit for bit. One column group and 16
-  //  sub-groups: the laptop's 4K prompt 327 tok/s at 4 groups and 8, 554 at 1 and 16 (more groups a core), 311 at 32.
-  //  Unset: the kind's, GpuDefaults::moe_slab, off on every kind until measured)
-  x.w8_inline = w8i_e >= 0 ? w8i_e >= 1 : gd.moe_w8_inline || gd.moe_slab;
-  x.slab = w8i_e >= 0 ? w8i_e == 2 : gd.moe_slab;
-  if (gc_w8i_ >= 0) x.w8_inline = gc_w8i_ >= 1, x.slab = gc_w8i_ == 2;  // (zero/gemm_check.h's experts stage)
-  x.w8i_wy = w8i_wy ? w8i_wy : x.slab ? 16 : 8;
+  x.w8_inline = w8i_e >= 0 ? w8i_e >= 1 : gd.moe_w8_inline;
+  if (gc_w8i_ >= 0) x.w8_inline = gc_w8i_ >= 1;  // (zero/gemm_check.h's experts stage)
+  x.w8i_wy = w8i_wy ? w8i_wy : 8;
   // (the line once: a member flag checked first, so the per-token path takes no lock and builds no string; the
   //  Researcher's review of f1d38f9)
   // (what takes which path, said as it is (the Researcher's question after skipzx-lab's run; the paths of 2026-12-01):
@@ -984,11 +979,8 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
     //  and not as 2D blocks; moe_tile_ahead)
     const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead(gqt, i < 2) ? 8 : 0);
     // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
-    const int scg = x.slab && x.w8_inline && !xw8 ? moe_gemm_slab_cg(gqt, nv16g, ink_up, K, N, L.ex_type[i], x.slab_cg)
-                                                   : 0;
-    const bool slab = scg > 0;
-    const bool w8i = slab || (x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K));
-    cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy, scg)
+    const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K);
+    cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy)
                   : xw8 ? moe_xw8_kernel(gqt, xnc, xwg) : moe_gemm_kernel(gqt, gxmx, ink_up, i < 2, lean);
     // tile work-groups per launch: about the average tile count of a group (more loop over the tiles)
     // (the plan's column groups (ARC_MOE_CG, the kind's entry) where they divide this matrix's rows, else 1; its tile
@@ -1035,8 +1027,6 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
         if (xw8) gws[0] = (size_t)N / (16 * xnc) * 8, lws[0] = 8 * (size_t)xwg;
         // (the decoding tile: a work-group per column group and expert, W8I_WY sub-groups, gemm.cl -DW8_INLINE)
         if (w8i) gws[1] = (size_t)(std::min(e1, NE) - e0) * x.w8i_wy, lws[0] = 16, lws[1] = (size_t)x.w8i_wy;
-        // (the slab form: scg column groups a work-group, kSlabNR groups an expert taking its rounds in turn)
-        if (slab) lws[0] = 16 * (size_t)scg, gws[1] *= kSlabNR;
         // (--prof: the group's experts from the chunk's counts, their decoded W8 rows (K int8 values and a header per
         //  superblock); on XMX as moe_gemm_kernel picks it, or moe_xw8's wide tiles (ARC_MOE_XW8))
         const ProfX p = prof_x(x.tm, e0, e1);
@@ -1129,32 +1119,10 @@ bool moe_gemm_w8i_ok(int gqt, bool nv16g, bool ink_up, int K) const {
 }
 // its kernel: moe_gemm_kernel's options (no 2D block reads: its activations stay as they are) and decode_w8_sb's,
 // in the program "gemmw8i" (decode.cl in front of gemm.cl)
-// (slab_cg > 0: its slab form, gemm.cl -DW8I_SLAB, with that many column groups a work-group)
-// (the slab form's work-groups an expert: a hot expert's rounds split over them; at 4K a Qwen4 expert takes up to 208
-//  tiles of 16 slots, 9.6 on average, 2026-12-21: 26 rounds of 8 tiles in one group without the split)
-static constexpr int kSlabNR = 8;
-// The slab form's column groups for matrix i (0: not taken): the decoding tile's types, and the widest of cg, cg / 2,
-// ... whose rows divide N and whose two slots of raw superblocks and of decoded words and headers, with the largest
-// codebook staged, fit 64 KiB of local memory (64 rows: IQ4_XS / Q4_K fit, Q5_K / Q6_K take 32)
-int moe_gemm_slab_cg(int gqt, bool nv16g, bool ink_up, int K, int N, uint32_t type, int cg) const {
-  if (nv16g || ink_up || K % 256 || !(gqt == 8 || (gqt >= 100 && gqt <= 103))) return 0;
-  const size_t hdr = gqt == 8 ? 8 : 10, raw = raw_padded_sb_bytes(type);
-  for (int c = cg; c >= 1; c /= 2)
-    if (N % (16 * c) == 0 && 2 * (size_t)c * 16 * ((64 + hdr) * 4 + raw) + 8192 <= 64 * 1024) return c;
-  return 0;
-}
-cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lean, bool mins, int K, int wy,
-                              int slab_cg = 0) {
+cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lean, bool mins, int K, int wy) {
   const bool x16 = (xmx < 0 ? xmx_ : xmx != 0) && !cl_.sg8;
   const uint32_t type = L.ex_type[i];
-  // (the slab form of a requantized type (Q2_K / Q4_K / Q5_K without mins) at 256 registers unless ARC_MOE_GRF says:
-  //  at 128 its block decode inside the tile spills, Q4_K 3,136 / 3,200 bytes at 4 / 2 column groups, ocloc 26.40
-  //  bmg-g21, 2026-12-21; IQ4_XS none at either. A spill is no rule: ARC_MOE_GRF=128 builds it there for the cards to
-  //  time, and a kind's measured choice replaces this one)
-  const bool rq = !mins && (type == GGML_Q2_K || type == GGML_Q4_K || type == GGML_Q5_K);
-  static const bool grf_set = getenv("ARC_MOE_GRF") != nullptr;  // (read once)
-  const std::string grf = slab_cg && rq && !grf_set ? std::string(kGrf256)
-                                                    : moe_gemm_grf(qtype, x16, i < 2, lean != 0, false);
+  const std::string grf = moe_gemm_grf(qtype, x16, i < 2, lean != 0, false);
   return kernel("gemmw8i", grf + "-DACT32 -DMOE_TILES -DQTYPE=" +
                               std::to_string(qtype) + (x16 ? xmx_defs() : "") +
                               (x16 && moe_xemu() ? " -DTILE_EMU" : "") +
@@ -1163,8 +1131,7 @@ cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lea
                               " -DW8_INLINE -DW8_AS=__local -DQT=" +
                               std::to_string(type) + " -DW8I_NSB=" + std::to_string(K / 256) + " -DW8I_WY=" +
                               std::to_string(wy) + (mins ? " -DW8_MINS" : "") + (xc_ ? " -DXCACHE" : "") +
-                              (slab_cg ? " -DW8I_SLAB -DW8I_CG=" + std::to_string(slab_cg) + " -DW8I_NR=" +
-                                             std::to_string(kSlabNR) : "") + w8sb_defs(),
+                              w8sb_defs(),
                 "gemm");
 }
 cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = false, int lean = 0) {

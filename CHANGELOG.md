@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The experts' slab tile is deleted** (`ARC_MOE_W8_INLINE=2`, opt-in since earlier today). Its kernel code, plan
+  fields, check stage and switch value are gone; `=2` now takes `=1`, the tile that decodes a column group's whole K
+  into local memory. Measured against: the 140V -13 % (#128). The next form decodes the GGUF blocks inside the XMX
+  expert tile, in each lane's registers. Every other path bit for bit (the laptop's logits, Qwen4 and Qwen3.6 35B).
 - **The server finds a DFlash2 drafter GGUF next to its model.** With `--mtp`, a `dflash-*.gguf` in the model's folder
   that fits it (the width and the layers it reads; one named after the model first, then Q8_0) is used as `--dflash`
   would use it, as Unsloth's repositories ship them (Muse Glimmer's `dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf`). Before,
