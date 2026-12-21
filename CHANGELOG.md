@@ -1,12 +1,14 @@
 # Changelog
 
-## 2026-12-21: released as 2026.12.21.04
+## Unreleased
 
 - **The experts' prompt tile can read each decoded weight once for several tiles** (`ARC_MOE_XGROUP=1`..`8`,
   opt-in, 0 on every kind). After `decode_w8`, a work-group per column group and expert loads each superblock's words
   into registers once for N 16-slot tiles of the expert, not once a tile; at a 4,096-row chunk an expert has ~8 tiles.
   Bit for bit. Its ceiling is the weight traffic's share of `moe_gateup` / `moe_down`. Slower on the laptop's
   Xe-LPG (Qwen3.6 4K prompt 751 -> 425 tok/s at N 4); the B-series owners measure it. Not the 8-lane XMX tile.
+## 2026-12-21: released as 2026.12.21.04
+
 - **The experts' decoding tile can decode into registers** (`ARC_MOE_XUNPACK=1`, opt-in on every kind;
   `ARC_MOE_XUNPACK_NT=1`..`8`, default 4). Each lane decodes its column's superblock in registers, once for NT 16-slot
   tiles, with no local copy and no barrier; =1 turns the decoding tile on too. The same words as `decode_w8`: results
