@@ -3,9 +3,10 @@
 ## Unreleased
 
 - **The server finds a DFlash2 drafter GGUF next to its model.** With `--mtp`, a `dflash-*.gguf` in the model's folder
-  that fits it (the width and the layers it reads; Q8_0 before other sizes) is used as `--dflash` would use it, as
-  Unsloth's repositories ship them (Muse Glimmer's `dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf`). Before, only DFlash2
-  repositories in the Hugging Face cache were found. The model list no longer shows such a file as a model of its own.
+  that fits it (the width and the layers it reads; one named after the model first, then Q8_0) is used as `--dflash`
+  would use it, as Unsloth's repositories ship them (Muse Glimmer's `dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf`). Before,
+  only DFlash2 repositories in the Hugging Face cache were found. The model list no longer shows such a file as a model
+  of its own.
 - **DFlash2 drafting on split models, and Muse Glimmer over 3 or 4 GPUs.** `--dflash` now works with `--gpus N`
   on both splits; until now it was turned off there.
   - By layers: each GPU adds its own layers' share of the drafter's context and passes it on, and the last one drafts.

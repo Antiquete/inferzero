@@ -316,8 +316,8 @@
   read (another kind of file, a missing `config.json`) logs one line and the model runs without it; `--ctx auto`
   drops a drafter that leaves no room for the smallest context, with one warning.
   With `--mtp` and no `--dflash`, the server looks for a drafter itself: first a `dflash-*.gguf` next to the model
-  whose `dflash.*` keys fit it (its width, the layers it reads; the Q8_0 file before other sizes), then a DFlash2
-  repository in the Hugging Face cache. `--no-dflash` turns that off.
+  whose `dflash.*` keys fit it (its width, the layers it reads; one named after the model first, then the Q8_0
+  file), then a DFlash2 repository in the Hugging Face cache. `--no-dflash` turns that off.
   A model with a DFlash2 drafter is also listed with one drafter only: `<id>-nodf` drafts with the MTP block only,
   `<id>-df` with DFlash2 only (the MTP block is not loaded); `--draft auto|mtp|dflash` (server, `runz`) does the
   same, default `auto` = both. Which variant for which text: [USAGE.md, section 3](../USAGE.md#3-managing-the-server);
