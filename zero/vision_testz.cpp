@@ -418,7 +418,9 @@ static int qwen_main(Engine& eng, const char* mmproj, const ImageRGB& im, const 
 // date), the picture as <|image_start|>, its rows, <|image_end|>; the next token's top 5, and with ARC_VIS_LOGITS=file
 // its logits (f32) for comparing two runs: the encoder's rows and the reference's (ARC_VIS_EMB, REF_VOUT's file).
 // ARC_VIS_GEN=n: n more tokens, greedy, or (ARC_VIS_STEPS=file, written by a run without it) the file's tokens; the
-// logits of every step appended (the KL over a whole answer)
+// logits of every step appended (the KL over a whole answer). Without ARC_VIS_LOGITS and ARC_VIS_GEN: the answer's
+// steps as the other models', ARC_VIS_LM the log-probs' file (lm_steps: ARC_VIS_LM_FORCE / ARC_VIS_LM_REF, the forms
+// bench/vision_split.ps1 compares a split with one GPU by, 2026-12-21)
 static int glimmer_main(Engine& eng, const char* mmproj, const ImageRGB& im, const std::string& image, int max_tokens) {
   VisionGlimmer vis(mmproj, eng);
   if (max_tokens > 0) vis.max_tokens = max_tokens;
@@ -465,9 +467,14 @@ static int glimmer_main(Engine& eng, const char* mmproj, const ImageRGB& im, con
     ids.push_back(end), media.push_back(nullptr);
   }
   eng.reset();
+  g_prompt_t0 = std::chrono::steady_clock::now();
   eng.set_media(ids.data(), ids.size(), &media, nullptr);
   const std::vector<float> l = eng.forward(ids.data(), (int)ids.size());
   eng.clear_media();
+  if (!getenv("ARC_VIS_LOGITS") && !getenv("ARC_VIS_GEN")) {
+    lm_steps(eng, tok, l, getenv("ARC_VIS_LM"));
+    return 0;
+  }
   std::vector<int> top(l.size());
   for (size_t i = 0; i < top.size(); ++i) top[i] = (int)i;
   std::partial_sort(top.begin(), top.begin() + 5, top.end(), [&](int a, int b) { return l[a] > l[b]; });

@@ -828,7 +828,7 @@
         size_t gws[2] = {256, (size_t)q.n}, lws[2] = {256, 1};
         run("rmsnorm_quant", k_rmsnorm_, 2, gws, lws);
       }
-      if (dfl_)
+      if (dfl_ && !dfl_acc_.empty())  // (a tensor split's other shards hold no accumulator)
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, dfl_acc_[0], dfl_vrows_, (size_t)q.row * E4, 0, (size_t)q.n * E4, 0, nullptr, nullptr));
     }
     std::vector<std::vector<int>> pend(B);  // (allocated before any slot changes: the commit below cannot throw)

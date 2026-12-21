@@ -319,7 +319,11 @@
         }
         return true;
       };
-      if (tp_att_whole_ && want && qsplit_ok()) {
+      // (Muse Glimmer over more GPUs than its 2 kv-heads, 2026-12-21: always by q-head, as it has no whole form;
+      //  over 3 GPUs 0 and 1 hold 8 q-heads of kv-head 0 each and GPU 2 the 16 of kv-head 1, over 4 8 each; the
+      //  GPUs sharing a kv-head each compute its K / V and keep its rings)
+      const bool glim_q = glim && nkv > 0 && nkv < N;
+      if (((tp_att_whole_ && want) || glim_q) && qsplit_ok()) {
         tp_att_whole_ = false;
         tp_att_qsplit_ = true;
         int g = 0;
@@ -383,15 +387,8 @@
     hp.n_ff = (int)(tpf_.second - tpf_.first);
     mtp_pin_ = moe && opt.mtp;
     if (r == 0 && opt.mtp) mtp_g_nh_ = tpg_.nh, mtp_g_nkv_ = tpg_.nkv, mtp_g_ff_ = tpg_.ff;
-    // DFlash2 remains unavailable on a tensor split. The MTP block follows the main layers tensor ranges,
-    // while each shard keeps its own continuation state.
-    if (!opt.dflash.empty()) {
-      static std::once_flag said;
-      std::call_once(said, [] {
-        zlog::eprintf("inferzero: DFlash2 drafting is not used on a split model yet (--gpus 2 or more)\n");
-      });
-    }
-    opt.dflash.clear();
+    // (DFlash2, 2026-12-21: the drafter and its features on GPU 0, every shard the head over its vocabulary rows,
+    //  Engine::dfl_select_split. The MTP block follows the main layers' tensor ranges, each shard its own state)
     opt.npu = 0;  // (slots stay: batched decoding over a split model, TpEngine::forward_batch)
     if (moe)
       zlog::eprintf("inferzero: GPU %d of %d (tensor split weights %s): %d of %d DeltaNet k-heads, %d of %d kv-heads%s, experts %lld-%lld of %d, %lld of %d vocabulary rows\n",
@@ -402,9 +399,15 @@
       // (Muse Glimmer: no DeltaNet, no k-heads to name)
       const std::string dn =
           tpg_.nk > 0 ? std::to_string(hp.ssm_nk) + " of " + std::to_string(tpg_.nk) + " DeltaNet k-heads, " : "";
-      zlog::eprintf("inferzero: GPU %d of %d (tensor split weights %s): %s%d of %d kv-heads, %d of %d FFN columns, "
+      // (the q-head split: which kv-head and which of its q-heads, as the GPUs sharing a kv-head hold a copy of it)
+      const std::string kv = tp_att_qsplit_ ? "kv-head " + std::to_string(tpkv_.first) + " of " +
+                                                  std::to_string(tpg_.nkv) + " (q-heads " + std::to_string(tpq_.first) +
+                                                  "-" + std::to_string(tpq_.second - 1) + ")"
+                                            : std::to_string(hp.n_head_kv) + " of " + std::to_string(tpg_.nkv) +
+                                                  " kv-heads";
+      zlog::eprintf("inferzero: GPU %d of %d (tensor split weights %s): %s%s, %d of %d FFN columns, "
                     "%lld of %d vocabulary rows\n",
-                    r, N, tp_weights_label(N).c_str(), dn.c_str(), hp.n_head_kv, tpg_.nkv, hp.n_ff, tpg_.ff,
+                    r, N, tp_weights_label(N).c_str(), dn.c_str(), kv.c_str(), hp.n_ff, tpg_.ff,
                     (long long)(tpv_.second - tpv_.first), tpg_.vocab);
     }
   }
@@ -513,6 +516,20 @@
       if (const tp_rules::Rule* r = tp_rules::find(b[i], s)) return r;
     return nullptr;
   }
+  // (the q-head split: the most q-heads a GPU holds, tp_even_range's layout over the kv-heads and their GPUs)
+  int tp_qsplit_most() const {
+    const int N = opt.tp_size, nkv = tpg_.nkv, hpg = nkv ? tpg_.nh / nkv : 0;
+    int most = 0;
+    for (int g = 0; g < nkv; ++g) {
+      const TpRange gp = tp_even_range(N, 1, nkv, g);
+      const int c = (int)(gp.second - gp.first);
+      for (int k = 0; k < c; ++k) {
+        const TpRange q = tp_even_range(hpg, 1, c, k);
+        most = std::max(most, (int)(q.second - q.first));
+      }
+    }
+    return std::max(1, most);
+  }
   // a rule's ranges on this shard (rows or columns of tensor t, by the rule's axis)
   TpRuns tp_runs(const tp_rules::Rule& r, const GgufTensor& t) const {
     using U = tp_rules::Unit;
@@ -591,12 +608,13 @@
         case U::QHeads:
         case U::KvHeads:
         case U::QCols:
-          // (tp_att_qsplit_ is MoE only, which plan_weights does not reach: q / output follow the kv-heads. Fewer
-          //  kv-heads than GPUs: the layout is tpkv_'s, not tp_range's, and tp_range with ARC_TP_WEIGHTS refuses
-          //  fewer units than GPUs. KV split: every GPU holds one kv-head, the idle ones too. Q split: one kv-head
-          //  each, 1/N of the q-heads.)
+          // (Fewer kv-heads than GPUs: the layout is tpkv_'s, not tp_range's, and tp_range with ARC_TP_WEIGHTS
+          //  refuses fewer units than GPUs. KV split: every GPU holds one kv-head, the idle ones too. Q split: one
+          //  kv-head each, and the most q-heads any GPU holds (Glimmer over 3: GPU 2's 16 of 32), or the shards plan
+          //  differently)
           if (tp_att_kv_) return 1.0 / (double)tpg_.nkv;
-          if (tp_att_qsplit_) return r->unit == U::KvHeads ? 1.0 / (double)tpg_.nkv : 1.0 / (double)N;
+          if (tp_att_qsplit_)
+            return r->unit == U::KvHeads ? 1.0 / (double)tpg_.nkv : tp_qsplit_most() / (double)tpg_.nh;
           return part(tpg_.nkv, 1);
         case U::ShFfn: return part(tpg_.ffs, 256);
         case U::Ffn: return part(tpg_.ff, 256);

@@ -2,7 +2,7 @@
 
 `runz --gpus N` splits a dense Qwen3.5 / 3.6 / 3.8 model (the 27B, the 9B, the 4B), the Qwen3.6 35B-A3B MoE
 (and fine-tunes of it such as Ornith 1.5 35B), Qwen3.8 Flash Next or DeepSeek-V4.1-Flash over N GPUs with tensor
-parallelism, Inkling 2 and Muse Glimmer 1.5 too (Glimmer over 2); see "Mixture of experts", "Flash Next",
+parallelism, Inkling 2 and Muse Glimmer 1.5 too; see "Mixture of experts", "Flash Next",
 "DeepSeek-V4.1-Flash", "Inkling 2" and "Muse Glimmer" below. Each GPU reads 1/N of the weights per token, so token generation can get up to N times faster.
 Generation is bound by memory bandwidth, so this is the only kind of split that speeds it up; a layer split only adds
 capacity. The server uses it too: `serverz --gpus N` (see "The server" below).
@@ -118,8 +118,16 @@ between two GPUs per chunk or token.
     with a warning.
   - **In the log:** `MTP drafting on the split: on / off` and `MTP rollback state by stage:`; with `ARC_MTP_TRACE=1` also
     `MTP_PLACEMENT` and `MTP_DRAFT_IDS`.
-  - **Not on a layer split:** DFlash2, and drafts of several requests checked in one batch.
+  - **Not on a layer split:** drafts of several requests checked in one batch.
   - **Speed:** it wins on dense models and can lose on MoE models (docs/before-after.md, 2026-12-15).
+- **DFlash2 drafting (`--split layer --dflash`, since 2026-12-21):** the drafter reads features of 5-8 of the
+  model's layers, which a layer split puts on different GPUs. Each stage loads only the drafter's `fc` columns for its
+  own target layers and adds its share into the context accumulator, which passes to the next stage with the rows
+  after every call (`Engine::dfl_hand_out` / `dfl_hand_in`, through host memory: n_embd floats a token). The last
+  stage holds the drafter itself and its rings. Each stage's products are one GPU's, so the accumulator, the drafts
+  and the logits are one GPU's bit for bit: `--dump-logits` the same over 2 and 3 stages as one GPU (Muse Glimmer,
+  the Qwen3.6 35B-A3B), the drafts accepted the same. The log says `layers a-b capture n of N target layers` per
+  stage.
 - **MoE models (2026-11-22):** Qwen's standard MoE models, such as Qwen3.6 35B-A3B, run on a layer split.
   - **Expert cache:** each stage keeps one for its own layers' experts; the last stage also keeps the MTP block's.
     The expert file on disk is the whole model's, one for all the stages. Each stage keeps its own list of cached
@@ -143,7 +151,7 @@ between two GPUs per chunk or token.
   split, 42.0 with the layer split (the contributor's numbers).
 - **Not yet:**
   - saved prompts and sessions in the server (as with the tensor split);
-  - DFlash2 drafting; Gemma, Inkling 2 and DeepSeek;
+  - Gemma, Inkling 2 and DeepSeek;
   - a `--ctx` above the largest that fits, with host RAM as the second tier (the experts first, then dense weights);
     CPU experts per stage by its cache share or link (QUEUE, the layer split's memory plan);
   - the hand-off GPU to GPU (it goes through host memory now, ~20 KB a token for the 27B);
@@ -328,7 +336,8 @@ verify pass routes to more experts per row: Ornith 35B-A3B lost 12-15 % at 3 dra
 attention) and the head's mixer, with the same fit check and single-warning fallback. Four Pro B50s, precise mode,
 128 tokens, warmed A B B A: code +36.1 % (37.2 -> 50.6 tok/s), prose +6.6 % (37.2 -> 39.7 tok/s).
 
-DFlash2 drafting and the NPU are off in a split model. Copy drafting (`serverz --mtp --copy-draft`) works on
+The NPU is off in a split model. DFlash2 drafting works on both splits since 2026-12-21 (see "DFlash2 on the
+tensor split" below and the layer split above). Copy drafting (`serverz --mtp --copy-draft`) works on
 the tensor split since 2026-12-10 (#140 by catduckgnaf): the drafts come from the context, so no drafter runs, and
 the split only verifies them. Three Pro B50s, a fresh server per run, A B B A: the 27B's code edit 29.5 -> 33.8
 tok/s (+14.5 %), Ornith 35B-A3B and the summaries unchanged, the text the same with and without it. Slots (batched decoding) work since 2026-11-02 (see
@@ -576,7 +585,7 @@ identical. Sums per token: 2 per layer over 2 GPUs (96), 84 over 3 or 4 (the att
 the 35B already has). Over 4 B60s each holds a quarter of the experts, which fits; over 2 the cache holds what fits of
 each half and streams the rest, as one GPU does with all of them.
 
-**Off in a split model:** DFlash2 drafting (as for every split model) and the sums beside the next chunk
+**Off in a split model:** the sums beside the next chunk
 (`ARC_TP_OVERLAP`, dense models only). Flash Next's MTP head runs opt-in with `--mtp` on GPU 0 (see "MTP drafting
 on the tensor split" above).
 
@@ -715,10 +724,33 @@ plain text word for word. The tensor split's logits are not one GPU's bit for bi
 at a near tie and the acceptance with it (27 / 27 / 28 of 108 / 108 / 105 here); where the text is one GPU's, the
 drafts are one GPU's. `serverz` gives the same answers.
 
+## DFlash2 on the tensor split (2026-12-21)
+
+The drafter (`--dflash`) runs on GPU 0 alone: its layers, its context accumulator and rings, and the features it
+reads from the model's target layers, which every GPU of a tensor split holds whole (the stream after each layer's
+sums). Each draft step:
+- GPU 0 runs the drafter's block and sends its draft rows (up to 15 of n_embd floats) to every GPU through host
+  memory.
+- Every GPU runs the model's head over its vocabulary rows and keeps each row's top-K (the drafter's `selector_top_k`,
+  16), its largest logit and its sum of exponentials.
+- GPU 0 joins them: each row's K largest of all (the lower token first on equal values), the sums rebased to the
+  largest logit of all. It runs the drafter's selector and path probability as one GPU does (`Engine::dfl_select`)
+  and sends the drafts to every GPU, which verify them together as MTP's drafts.
+- GPU 0 alone decides between MTP and DFlash2 for each step (`dfl_pick`) and tells the others.
+
+The drafts are one GPU's but where the logits differ in their last bits (the split's sums), and verification keeps the
+greedy text either way. Checked under `ARC_TP_SIM=1`:
+- The Qwen3.6 35B-A3B over 2: the drafted text is the split's plain text, 18.4 against 13.8 tok/s (times under the
+  simulation mean little). Its first draft steps' candidates are one GPU's (the same tokens, logits within ~0.5);
+  acceptance follows the text: prose 3.20 tokens a pass against one GPU's 3.31, a code prompt where the split's text
+  turns into an English comment 3.28 against 4.80.
+- Muse Glimmer over 3 (chunk 512): the drafted text is the split's plain text, 3.96 tokens a pass. Over 2 the
+  laptop's memory holds it only without the drafter.
+
 ## Muse Glimmer (muse-glimmer, 2026-12-20, the tensor split)
 
-Muse Glimmer 1.5 splits by tensors over 2 GPUs. As for Qwen's dense models, the split's code names it only in its
-rules:
+Muse Glimmer 1.5 splits by tensors over 2, 3 or 4 GPUs. As for Qwen's dense models, the split's code names it only
+in its rules:
 - **Attention by kv-head.** Its 2 kv-heads have 16 q-heads each, so each GPU holds one kv-head: its rows of q / k / v,
   its rows of the output gate, a matrix of its own here (the block kind `AttnGate` in `zero/mgpu/tp_rules.h`, rows
   by q-head), and its columns of `attn_output`. The q / k norms' weights are shared by the heads and stay whole.
@@ -733,7 +765,13 @@ rules:
 - **Whole on every GPU:** the stream, the norms, the embeddings' norm. The head divides by vocabulary rows; its
   softcap is in the GEMV's epilogue, row by row.
 
-3 or 4 GPUs are refused ("try 2"): with 2 kv-heads, they would need a kv-head copied to two GPUs (queue).
+- **3 or 4 GPUs: by q-head (since 2026-12-21).** With more GPUs than its 2 kv-heads, the GPUs share the kv-heads and
+  each holds some of its kv-head's q-heads (`tp_att_qsplit_`, which the MoE models have opt-in as
+  `ARC_TP_ATT_QSPLIT`): over 3 GPUs 0 and 1 hold 8 q-heads of kv-head 0 each and GPU 2 the 16 of kv-head 1; over 4,
+  8 each. The GPUs sharing a kv-head each compute its K / V and keep its rings (a copy: 1 / 2 of the K / V and rings
+  instead of 1 / N). Their rows of q and of the output gate and their columns of `attn_output` follow the q-heads.
+  The memory plan counts the most q-heads any GPU holds (GPU 2's 16 of 32 over 3), so every GPU plans alike. The log
+  names each GPU's kv-head and q-heads.
 
 Checked under `ARC_TP_SIM=1`, Muse-Glimmer-1.5-30B-UD-IQ4_XS, the first 256 tokens of tests/gemm_golden_prompt.txt
 against the f32 reference (`--kl-ref`, chunk 512):
@@ -742,6 +780,8 @@ against the f32 reference (`--kl-ref`, chunk 512):
 |---|---|---|---|---|
 | 1 | 0.00194 | 0.00090 | 0.025 / 0.008 | 99.2 / 99.6 % |
 | 2 | 0.00190 | 0.00092 | 0.031 / 0.007 | 99.2 / 99.6 % |
+| 3 | 0.00184 | 0.00085 | 0.015 / 0.013 | 99.6 / 99.6 % |
+| 4 | 0.00168 | 0.00108 | 0.019 / 0.017 | 98.4 / 99.6 % |
 
 - `runz --snap-test --gpus 2` (which runs on a split since 2026-12-20, as `serverz --gpus` drives it): a snapshot
   restored after 2,562 other tokens, and a rewind, give the next 826 tokens' logits bit for bit. A split keeps no
@@ -755,7 +795,11 @@ against the f32 reference (`--kl-ref`, chunk 512):
 - A B60's plan of GPU 0's part (`serverz -m ... --plan-for 24 --kind b60 --gpus 2`): chunks of 4,096, rings of 6,144
   rows, 12.83 of 24 GiB at --ctx auto's 1,048,576 tokens.
 
-**Not yet:** the speed, which needs two cards; 3 or 4 GPUs (by layers first); what Glimmer lacks on one GPU too.
+- Over 3 GPUs (`runz --snap-test --gpus 3`, a 3,562-token prompt): device and host snapshots and a rewind, the next
+  3,561 tokens' logits bit for bit.
+- By layers too (`--split layer`): 2, 3 and 4 stages give one GPU's logits bit for bit, with and without DFlash2.
+
+**Not yet:** the speed, which needs the cards; what Glimmer lacks on one GPU too.
 
 ## Experts in RAM (GPUs with memory of their own)
 
@@ -919,8 +963,7 @@ at once, and their logits are joined into shard 0's, so the server sees the whol
 is one pointer test (logits bit-identical to the build before). A request's cancel (the web UI's stop) is asked on
 shard 0 and its answer shared, so every shard stops at the same point.
 
-Not with `--gpus` yet: DFlash2 (MTP works on tensor splits since 2026-12-10 and layer splits, #161), the prompt and
-session caches on disk, the warm-up.
+Not with `--gpus` yet: the prompt and session caches on disk, the warm-up.
 
 **Images (since 2026-12-13, Qwen3.5 / 3.6 / 3.8, Flash Next and Qwen4):** the `mmproj` loads on GPU 0 alone, shard 0's
 or, with `--split layer`, the last stage's, and `--ctx auto` keeps its room there. One picture is encoded there, once;
@@ -1152,8 +1195,7 @@ and 2: the parts of a sum are added in another order, and the second token is a 
   both GPUs work at once. Generation would run the GPUs one after the other: about one GPU's speed, against the tensor
   split's two. So the engine would choose it at load, from the links timed above, only when the link is too slow.
 
-- The launcher (a choice of which GPUs), and with `serverz --gpus`: DFlash2, the prompt and session caches
-  on disk.
+- The launcher (a choice of which GPUs), and with `serverz --gpus`: the prompt and session caches on disk.
 - MoE models: Gemma 4 26B; the 35B and Flash Next are split and measured over B60s (above).
 - Fewer host round trips per sum: **built 2026-11-18 for generation's sums, opt-in `ARC_TP_EVSUM=1`** (each GPU
   waits on every GPU's copy event, no host wait or barrier per sum; bit-identical under `ARC_TP_SIM`; two real GPUs to

@@ -80,6 +80,32 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-21, DFlash2 on both splits; Muse Glimmer's tensor split over 3 and 4 GPUs** (`zero/engine_drafters.h`:
+  dfl_hand_out / dfl_hand_in, dflash_head, dfl_select, dfl_select_split; `zero/mgpu/engine_pp.h` the accumulator's
+  hand-over; `zero/mgpu/engine_tp_shard.h` Glimmer's q-head split, tp_qsplit_most; `zero/mgpu/engine_tp.h`;
+  `tools/server_load.h`). Before: `--dflash` was turned off with `--gpus`, and Glimmer's tensor split refused 3
+  or 4 GPUs. After, the laptop under `ARC_TP_SIM=1` (correctness; its times are one GPU's shared by all shards):
+  - Layer split, 96 tokens of a code prompt: `--dump-logits` over 2 and 3 stages equal to one GPU's, drafted
+    (Glimmer UD-IQ4_XS with its DFlash2 Q8_0 GGUF; the Qwen3.6 35B-A3B IQ4_XS with incoai's DFlash2), the same drafts
+    accepted (Glimmer 69 of 112, 3.56 tokens a pass; the 35B 76 of 96, 4.80).
+  - Tensor split, 96 tokens greedy, the drafted text against the split's plain text: the 35B over 2 the same,
+    13.8 -> 18.4 tok/s; Glimmer over 3 (chunk 512) the same, 3.96 tokens a pass. Acceptance with DFlash2 alone
+    (`ARC_DFL_MIN=0`), one GPU / the split: prose 3.31 / 3.20 tokens a pass; a code prompt 4.80 / 3.17, where the
+    split's plain text (its sums' order) turns into an English comment.
+  - Glimmer's tensor split, the first 256 tokens of tests/gemm_golden_prompt.txt against the f32 reference (chunk
+    512), prompt path / token by token: 2 GPUs 0.00190 / 0.00092 (as on 2026-12-20), 3 GPUs 0.00184 / 0.00085,
+    4 GPUs 0.00168 / 0.00108; the same top token without near-ties 98.4-99.6 %.
+  - `--snap-test` (device and host snapshots, a rewind; the next ~3,560 tokens' logits): bit for bit on Glimmer's layer
+    split over 2 and 3 stages and its tensor split over 3.
+  - Pictures (`bench/vision_split.ps1 -Sim`, small-text.png at 300 tokens, Glimmer's answer forced onto one GPU's,
+    128 steps; `zero/vision_testz.cpp`'s Glimmer run now writes the steps the script compares): the encoder's rows the
+    same bits on every split; by layers over 2 / 3 (and 4, 32 steps) KL 0; by tensors over 2 / 3 KL mean 0.0018 /
+    0.0023, the same top token without near-ties 99.2 % each (over 4, 32 steps: 0.0012, 100 %).
+  - `serverz --gpus 2 --mtp --dflash` (the 35B, tensor split): the same answer as `--no-dflash` (96 tokens greedy, a
+    912-token prompt), 69 of 93 drafts accepted against the MTP block's 66 of 96.
+  - GPU memory: one GPU unchanged; a split's GPU 0 holds the drafter (Glimmer's 2.6 GB), the other GPUs its draft rows
+    and logits only. Glimmer over 3 / 4: 4.78 / 3.86 GiB a GPU at chunk 512 and ctx 1,024 (2: 7.41). The speed needs
+    owners' cards.
 - **2026-12-21, the DFlash2 drafter's 16 rows in one many-row GEMV pass, its head over the draft rows only**
   (`zero/engine_drafters.h` dfl_linear, Mt16, dflash_draft's head; `zero/gemm/layer.h` plan_dense: GemvMt for 9-16
   rows while mt16_ is set; `zero/gemm/strategies/gemv.h`: 1 row a sub-group there; `ARC_DFL_GEMV=2` the two 8-row

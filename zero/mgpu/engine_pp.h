@@ -160,14 +160,8 @@ class PpEngine {
       so.mtp_model.clear();
       so.mtp_vocab = 0;
     }
-    so.dflash.clear();
-    if (!o.dflash.empty()) {
-      static std::once_flag said;
-      std::call_once(said, [] {
-        zlog::eprintf("inferzero: DFlash2 is not used on a split model yet: the MTP block (a layer split) or plain "
-                      "decoding\n");
-      });
-    }
+    // (DFlash2, 2026-12-21: every stage keeps so.dflash; the drafter on the last stage, the earlier ones capture their
+    //  target layers' features and pass them on, Engine::dfl_hand_out)
     so.npu = 0;
     // (the image encoder and speech to text run on GPU 0, the last stage's: --ctx auto's probes count them there only)
     if (r + 2 < (int)c.size()) so.stream_reserve = 0;
@@ -581,6 +575,7 @@ inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f,
     s.prompt_more = last.prompt_more;
     s.profile = last.profile;
     s.cancel = nullptr;
+    if (rows) s.dfl_hand_in();  // (DFlash2: the accumulator's rows of the stage before)
     try {
       f(s);
     } catch (const std::exception& e) {
@@ -593,8 +588,13 @@ inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f,
       if (k > 0) p.broken_ = true;
       throw;
     }
+    if (rows) s.dfl_hand_out(*p.stages_[p.sched_[k + 1].r]);  // (on this stage's GPU, still current)
   }
-  if (rows) p.seg_on(K - 1);  // (the last segment: the last stage's, its rows from the one before)
+  if (rows) {
+    Engine& e = p.seg_on(K - 1);
+    zrt::cur = zrt::devs[PpEngine::gpu_of(p.sched_[K - 1].r, S)];
+    e.dfl_hand_in();
+  }  // (the last segment: the last stage's, its rows from the one before)
   cancel_back.done = true;
 }
 inline void pp_mirror_finish(Engine& last, bool threw) {
