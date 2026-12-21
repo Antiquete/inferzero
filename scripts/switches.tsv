@@ -460,7 +460,7 @@ ARC_XBUILD_TEST_FAULT	tests	no	none	stays hidden: test / log / profile
 ARC_XBUILD_TEST_STOP	tests	no	docs	stays hidden: test / log / profile
 ARC_XBUILD_VERIFY	tests	no	docs	stays: the failsafe
 ARC_XCACHE_GB	the expert cache and its file	no	kind	registry row
-ARC_XCHECK	tests	no	none	stays hidden: test / log / profile
+ARC_XCHECK	tests	no	docs	stays hidden: test / log / profile
 ARC_XCOPY	the expert cache and its file	no	docs	registry row
 ARC_XCPU	the expert cache and its file	no	user,sweep,kind,test	stays: a user option
 ARC_XCPU_GGUF	the expert cache and its file	no	docs	stays hidden: test / log / profile
