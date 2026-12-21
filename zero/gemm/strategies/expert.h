@@ -550,9 +550,38 @@ static uint64_t prof_x_bytes(const ProfX& p, uint64_t N, uint64_t K, uint64_t wr
 }
 static uint64_t prof_x_ops(const ProfX& p, uint64_t N, uint64_t K, int passes = 1) { return 2ull * p.padded * N * K * passes; }
 
+// ARC_MOE_GU_SWQ=1 (opt-in, 2026-12-22): one token's shared-expert swiglu_quant in the routed experts' gate / up
+// launch, decode_moe.cl -DGU_SWQ: one more row of work-groups runs ops.cl's swiglu_sb (the same function, so the same
+// bytes) on the shared gate / up rows; one launch less per MoE layer. The tiles read the FFN input in aq_ / asc_ /
+// absum_ in that launch, so its outputs go past the input in the same buffers (views at oa / os / ob bytes, the
+// two-pass residuals at the same offsets from them); the shared down reads them there (engine_moe.h). Only where
+// swiglu_quant would run as a plain launch: one token on ExpertSmall, silu (not Gemma 4's gelu, not DeepSeek-V4.1's
+// clamp), not after a fused epilogue, not the H8 float copy
+struct SwqOut {
+  bool on = false;
+  size_t oa = 0, os = 0, ob = 0;  // (bytes into aq_, asc_, absum_)
+};
+SwqOut swq_plan(const gemm::ExpertParams& x, gemm::Route gu, int T, int Mp, int Fs, int fused) {
+  static const bool want = getenv("ARC_MOE_GU_SWQ") && atoi(getenv("ARC_MOE_GU_SWQ")) != 0;
+  SwqOut s;
+  if (!want || T != 1 || gu != gemm::Route::ExpertSmall || fused || Fs <= 0 || Fs % 256 || hp.gemma || hp.inkling ||
+      hp.ds41 || !h8f_defs_.empty() || x.asct)
+    return s;
+  const int E = hp.n_embd;
+  auto up = [](size_t b) { return (b + 255) / 256 * 256; };
+  s.oa = up((size_t)Mp * E), s.os = up((size_t)Mp * (E / 32) * 4), s.ob = up((size_t)Mp * (E / 16) * 2);
+  // (the room before the two-pass residuals, else the buffer's end)
+  const size_t ra = q2mm_ ? q2_aq_ : aq_->size, rs = q2mm_ ? q2_sc_ : asc_->size, rb = q2mm_ ? q2_ab_ : absum_->size;
+  s.on = s.oa + (size_t)Mp * Fs <= ra && s.os + (size_t)Mp * (Fs / 32) * 4 <= rs &&
+         s.ob + (size_t)Mp * (Fs / 16) * 2 <= rb;
+  return s;
+}
 // ExpertSmall, gate / up: standard expert types per tile (zero/kernels/decode.cl moe_gateup_q) over the tiles in
-// `tiles`, the expert table xtab (the layer's row in host memory, or its copy on the GPU for a split token's misses)
-void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int Mp, cl_mem tiles, cl_mem xtab) {
+// `tiles`, the expert table xtab (the layer's row in host memory, or its copy on the GPU for a split token's misses);
+// with swq (on) also the shared expert's swiglu_quant of gu (Fs columns, Mp rows, T valid), above
+void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int Mp, cl_mem tiles, cl_mem xtab,
+                        const SwqOut* sq = nullptr, cl_mem gu = nullptr, int Fs = 0) {
+  const SwqOut swq = sq ? *sq : SwqOut();
   const int E = hp.n_embd, F = hp.n_ff_exp, Fp = hp.n_ff_exp_pad, NU = hp.n_expert_used, tm = x.tm;
   const bool ink = hp.inkling;
   const int grows = x.gu_rows;
@@ -565,7 +594,8 @@ void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int 
                             (x.gu_rl > 1 ? " -DGU_RL=" + std::to_string(x.gu_rl) : std::string()) + expert_xdefs(x) + hld +
                             expert_q2f_defs(x) + (x.asct ? " -DASCT" : "") + ds_swi_defs() +
                             expert_nv_defs(x, L.ex_type[0]) +
-                            (x.t1_ahead ? " -DMOE_NSB=" + std::to_string(E / 256) + " -DMOE_VBK" : std::string());
+                            (x.t1_ahead ? " -DMOE_NSB=" + std::to_string(E / 256) + " -DMOE_VBK" : std::string()) +
+                            (swq.on ? " -DGU_SWQ" : "");
   // (the first tile build's options with ARC_GEMM_PLAN=1 only: -DGU_TWO in them)
   static const bool plan_on = getenv("ARC_GEMM_PLAN") && atoi(getenv("ARC_GEMM_PLAN")) != 0;
   static bool gopts_said = false;
@@ -589,8 +619,12 @@ void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int 
     set_args(k, 0, L.ex_q[0], L.ex_q[1], FF, K, tabs_, aq_, sc, M, tiles, stok_, mh_);
   }
   if (ink) set_last_arg(k, ink_esc_gu(L.il));  // (-DMOE_SITU's gate-up scales: the last argument, 11 / 14)
+  if (swq.on) {  // (-DGU_SWQ's arguments, after the tile's 11, or 14 with the expert cache's)
+    int sF = Fs, sM = Mp, sT = T;
+    set_args(k, xc_ ? 14 : 11, gu, sF, sM, sT, from(aq_, swq.oa), from(asc_, swq.os), from(absum_, swq.ob));
+  }
   const size_t sgs = ((size_t)(F + grows - 1) / grows + x.gu_rl - 1) / x.gu_rl;  // (sub-groups: GU_RL row groups each)
-  size_t gws[2] = {(sgs * 16 + 255) / 256 * 256, x.max_tiles}, lws[2] = {256, 1};
+  size_t gws[2] = {(sgs * 16 + 255) / 256 * 256, x.max_tiles + (swq.on ? 1 : 0)}, lws[2] = {256, 1};
   // (--prof's bytes, one token over its whole tile list: its NU experts' gate and up rows, its int8 row and scales,
   //  the h rows written. A prompt's tiles and their experts are known on the GPU only: no figure there)
   // (2026-12-08: and its int8 operations, both passes where -DQ2F runs two; a prompt chunk's from prof_x, --prof only)

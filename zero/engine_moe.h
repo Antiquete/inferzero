@@ -483,6 +483,8 @@
       moe_seg_keep(L, Mp, fused);
       return;
     }
+    // (ARC_MOE_GU_SWQ: the shared expert's swiglu_quant in the gate / up launch, expert.h swq_plan)
+    const SwqOut swq = pre && xgpu && !g4 && !ink ? swq_plan(exs, ex.gu, T, Mp, Fs, fused) : SwqOut{};
     // (the experts' gate / up and down through the shared layer, on the plan's routes: zero/gemm/strategies/expert.h)
     if (pre) experts("moe_gateup", ep, ex.gu, [&] {
       if (ex.gu == gemm::Route::ExpertRg) {
@@ -490,7 +492,8 @@
       } else if (ex.gu == gemm::Route::ExpertGemm) {
         moe_gemm(L, 0, Mp, ex);
       } else if (ex.gu == gemm::Route::ExpertSmall) {
-        if (xgpu) mm_expert_small_gu(L, exs, T, Mp, tiles, xtab_l);  // (ARC_XCPU: none when the CPU takes all of the layer's experts)
+        // (ARC_XCPU: none when the CPU takes all of the layer's experts)
+        if (xgpu) mm_expert_small_gu(L, exs, T, Mp, tiles, xtab_l, &swq, gu, Fs);
       } else {
         mm_expert_tile_gu(L, ex, Mp, defs);
       }
@@ -500,10 +503,21 @@
     // shared expert down: its quantized input replaces the FFN input in aq_ (the expert GEMM above has read it)
     if (!g4 && !ink && Fs > 0) {  // (Inkling: no shared expert; empty shared-expert shards skip the whole path)
       int a32 = 1, gelu = 0;
-      set_args(k_swiglu_, 0, gu, Fs, Mp, T, aq_, asc_, absum_, a32, fused, gelu);
-      size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
-      if (wide_rows(T)) run_rows_wide("swiglu_quant", k_swiglu_, Fs, T);
-      else run("swiglu_quant", k_swiglu_, 2, gws, lws);
+      if (!swq.on) {
+        set_args(k_swiglu_, 0, gu, Fs, Mp, T, aq_, asc_, absum_, a32, fused, gelu);
+        size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
+        if (wide_rows(T)) run_rows_wide("swiglu_quant", k_swiglu_, Fs, T);
+        else run("swiglu_quant", k_swiglu_, 2, gws, lws);
+      }
+      // (ARC_MOE_GU_SWQ: the gate / up launch wrote the shared down's input past the FFN input; read there)
+      struct SwqIn {
+        Engine& e;
+        cl_mem a, s, b;
+        SwqIn(Engine& e, const SwqOut& q) : e(e), a(e.aq_), s(e.asc_), b(e.absum_) {
+          if (q.on) e.aq_ = e.from(a, q.oa), e.asc_ = e.from(s, q.os), e.absum_ = e.from(b, q.ob);
+        }
+        ~SwqIn() { e.aq_ = a, e.asc_ = s, e.absum_ = b; }
+      } swq_in(*this, swq);
       // (ARC_ZE_UNORDERED=1, #135: the shared expert's down (aq_ -> msh_) and the routed experts' down (mh_ / mhq_
       //  -> my_) in one launch group: both inputs are written above (swiglu_quant, moe_quant), and the down routes
       //  taken here launch one kernel (ExpertSmall, ExpertTile; moe_rg / moe_gemm stay out). Up to 8 rows: a prompt

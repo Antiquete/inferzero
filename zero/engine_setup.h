@@ -527,6 +527,19 @@
     return gdn_conv_src_;
   }
   std::string gdn_conv_src_;
+  // (moe_gateup_q -DGU_SWQ, ARC_MOE_GU_SWQ: ops.cl's swq block, silu / gelu_tanh / quant_store16 / swiglu_sb, in front
+  //  of decode.cl, so the shared expert's quantization is swiglu_quant's own code)
+  const std::string& swq_src() {
+    if (swq_src_.empty()) {
+      const std::string& o = ops_.for_kernel("swiglu_quant");
+      const size_t a = o.find("// ---- swq begin"), b = o.find("// ---- swq end");
+      if (a == std::string::npos || b == std::string::npos || b < a)
+        throw std::runtime_error("ops.cl: the swq block's begin / end lines were not found");
+      swq_src_ = o.substr(a, b - a);
+    }
+    return swq_src_;
+  }
+  std::string swq_src_;
   cl_kernel kernel(const std::string& which, const std::string& defs, const char* name) {
     const std::string key = which + defs + "|" + name;
     auto it = kcache_.find(key);
@@ -639,14 +652,19 @@
     // (the one-token GEMV with the DeltaNet conv in its epilogue, decode.cl -DGDN_CONV: ops.cl's gdn_conv_tok block in
     //  front, so the conv is gdn_conv's own code, one copy for both)
     const bool gconv = which == "decode" && defs.find("-DGDN_CONV") != std::string::npos;
+    // (-DGU_SWQ: the swq block in front, with the ops kernels' two-pass offsets, as swiglu_quant is built)
+    const bool gswq = which == "decode" && defs.find("-DGU_SWQ") != std::string::npos;
+    const bool q2_in = which == "ops" || which == "attnx" || (gswq && defs.find("-DQ2_AQ=") == std::string::npos);
+    const std::string q2d = q2_in ? q2_defs_ : std::string();
     // (ARC_MOE_XEMU: the expert tiles' XMX form with the DPAS emulated, gemm.cl -DTILE_EMU: the shared tile functions
     //  in front, as bench/pp_kit_moe.h builds it; its own cache key, defs holding -DTILE_EMU)
     const bool temu = (which == "gemm" || which == "gemmw8i") && defs.find("-DTILE_EMU") != std::string::npos;
     auto p = cl_.build(rot     ? rot_src_ + "\n" + src
                        : gconv ? gdn_conv_src() + "\n" + src
+                       : gswq  ? swq_src() + "\n" + src
                        : temu  ? tile_src() + src
                                : src,
-                       "-cl-std=CL3.0 -cl-mad-enable " + defs + (which == "ops" || which == "attnx" ? q2_defs_ : std::string()) +
+                       "-cl-std=CL3.0 -cl-mad-enable " + defs + q2d +
                             (cl_.sg8 ? "" : " -DNO_SG8"));
     progs_.push_back(p);
     cl_kernel k = cl_.kernel(p, name);

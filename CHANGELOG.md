@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **MoE generation: the shared expert's SiLU and quantization in the experts' gate / up launch**
+  (`ARC_MOE_GU_SWQ=1`, opt-in, off on every kind). For one token of a MoE model with a shared expert (Qwen4,
+  Qwen3.6), `swiglu_quant` now runs as one more row of work-groups in `moe_gateup`'s launch: one launch less per
+  MoE layer, the same code, so the logits stay bit for bit. On the laptop's Xe-LPG, Qwen4 35B-A3B, 128 tokens after
+  a 3,584-token prompt, in four turns: 16.27 -> 16.54 tok/s (+1.7 %). No extra memory. The discrete cards to measure.
+- **A split MoE model's W8 weights stay just-in-time** (#131): four Pro B50s measured resident W8 (`ARC_W8_RESIDENT=1`)
+  within noise of just-in-time (pp4096 +0.2 %, tg +0.5 %) for 0.48 GiB more a GPU, so the load's choice is unchanged.
+
 ## 2026-12-22: released as 2026.12.22.02
 
 - **A split model's hang names the hung GPU's own last kernel** (#131): `GPU 0: its work did not finish within

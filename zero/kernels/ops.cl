@@ -30,7 +30,11 @@
 #define VLD16(p) vload_half16(0, p)
 #define VST1(x, p) vstore_half(x, 0, p)
 
+// ---- swq begin (the text up to "swq end" is also put in front of decode.cl for moe_gateup_q's -DGU_SWQ form, the
+// shared expert's swiglu_quant in the routed experts' gate / up launch: the same functions, so the same bytes;
+// zero/engine_setup.h swq_src)
 inline float silu(float x) { return x / (1.0f + exp(-x)); }
+inline float gelu_tanh(float x) { return 0.5f * x * (1.0f + tanh(0.7978845608f * (x + 0.044715f * x * x * x))); }
 
 // Quantizes superblock s of row m to int8. Lane l holds v[i] = element s*256 + 16*l + i.
 // Scale per 256 elements (asc [K/256][M]) or, with act32, per 32 elements (asc [K/32][M]).
@@ -100,6 +104,44 @@ inline void quant_store16(const float* v, int s, int m, int M, int K, __global c
   }
 #endif
 }
+// superblock s of row m of y = silu(gate) * up (or gelu_tanh(gate) * up; with `fused` gr holds y already), quantized:
+// swiglu_quant's body, and moe_gateup_q's -DGU_SWQ row (decode_moe.cl). gr: the row, [gate | up] (2F) or y (F)
+inline void swiglu_sb(__global const float* gr, int F, int s, int m, int M, bool valid, int fused, int gelu,
+                      __global char* aq, __global float* asc, __global ushort* absum, int act32) {
+  const int lane = get_sub_group_local_id();
+  const int base = s * 256 + 16 * lane;
+  // (the row's flags tested once, the 16 values of a lane as one vector load each: the per-element branches kept
+  //  every load apart; the same arithmetic per element)
+  float v[16];
+  if (!valid) {
+#pragma unroll
+    for (int i = 0; i < 16; ++i) v[i] = 0.0f;
+  } else {
+    const float16 g = vload16(0, gr + base);
+    const float gv[16] = {g.s0, g.s1, g.s2, g.s3, g.s4, g.s5, g.s6, g.s7, g.s8, g.s9, g.sa, g.sb, g.sc, g.sd, g.se, g.sf};
+    if (fused) {
+#pragma unroll
+      for (int i = 0; i < 16; ++i) v[i] = gv[i];
+    } else {
+      const float16 u = vload16(0, gr + F + base);
+      const float uv[16] = {u.s0, u.s1, u.s2, u.s3, u.s4, u.s5, u.s6, u.s7, u.s8, u.s9, u.sa, u.sb, u.sc, u.sd, u.se, u.sf};
+      if (gelu) {
+#pragma unroll
+        for (int i = 0; i < 16; ++i) v[i] = gelu_tanh(gv[i]) * uv[i];
+      } else {
+#ifdef SWI_CLAMP  // (DeepSeek-V4.1's shared expert: silu(min(g, L)) * clamp(u, -L, L))
+#pragma unroll
+        for (int i = 0; i < 16; ++i) v[i] = silu(fmin(gv[i], SWI_CLAMP)) * clamp(uv[i], -SWI_CLAMP, SWI_CLAMP);
+#else
+#pragma unroll
+        for (int i = 0; i < 16; ++i) v[i] = silu(gv[i]) * uv[i];
+#endif
+      }
+    }
+  }
+  quant_store16(v, s, m, M, F, aq, asc, absum, act32);
+}
+// ---- swq end
 
 // y = rmsnorm(x[row_off + m]) * w, quantized for the next GEMM. Optionally also stores y as f32.
 // Work-group: 256 items per row; grid (256, M), or (256 * G, T) for a 1-8 token pass: each of the G work-groups
@@ -403,7 +445,6 @@ __kernel void rmsnorm_h8r(__global const float* x, int row_off, __global const f
 }
 #endif  // H8NORM
 
-inline float gelu_tanh(float x) { return 0.5f * x * (1.0f + tanh(0.7978845608f * (x + 0.044715f * x * x * x))); }
 
 // y = silu(gate) * up (or gelu_tanh(gate) * up) from gu[m] = [gate(F) | up(F)], quantized (K = F).
 __attribute__((intel_reqd_sub_group_size(SG)))
@@ -411,45 +452,13 @@ __kernel void swiglu_quant(__global const float* gu, int F, int M, int M_valid, 
                            __global float* asc, __global ushort* absum, int act32, int fused, int gelu) {
   const int m = get_group_id(1);
   const bool valid = m < M_valid;
-  const int lane = get_sub_group_local_id();
   // gu rows: [gate | up] (2F), or with `fused` the GEMM already wrote silu(gate) * up (F)
   __global const float* gr = gu + (size_t)m * (fused ? F : 2 * F);
   // superblocks over every sub-group along dim 0: grid (256, M) = one work-group per row; for a few rows the engine
   // launches (16 * F/256, M) with local (16, 1), one sub-group per superblock
   const int nsg = get_num_groups(0) * get_num_sub_groups();
-  for (int s = get_group_id(0) * get_num_sub_groups() + get_sub_group_id(); s < F / 256; s += nsg) {
-    const int base = s * 256 + 16 * lane;
-    // (the row's flags tested once, the 16 values of a lane as one vector load each: the per-element branches kept
-    //  every load apart; the same arithmetic per element)
-    float v[16];
-    if (!valid) {
-#pragma unroll
-      for (int i = 0; i < 16; ++i) v[i] = 0.0f;
-    } else {
-      const float16 g = vload16(0, gr + base);
-      const float gv[16] = {g.s0, g.s1, g.s2, g.s3, g.s4, g.s5, g.s6, g.s7, g.s8, g.s9, g.sa, g.sb, g.sc, g.sd, g.se, g.sf};
-      if (fused) {
-#pragma unroll
-        for (int i = 0; i < 16; ++i) v[i] = gv[i];
-      } else {
-        const float16 u = vload16(0, gr + F + base);
-        const float uv[16] = {u.s0, u.s1, u.s2, u.s3, u.s4, u.s5, u.s6, u.s7, u.s8, u.s9, u.sa, u.sb, u.sc, u.sd, u.se, u.sf};
-        if (gelu) {
-#pragma unroll
-          for (int i = 0; i < 16; ++i) v[i] = gelu_tanh(gv[i]) * uv[i];
-        } else {
-#ifdef SWI_CLAMP  // (DeepSeek-V4.1's shared expert: silu(min(g, L)) * clamp(u, -L, L))
-#pragma unroll
-          for (int i = 0; i < 16; ++i) v[i] = silu(fmin(gv[i], SWI_CLAMP)) * clamp(uv[i], -SWI_CLAMP, SWI_CLAMP);
-#else
-#pragma unroll
-          for (int i = 0; i < 16; ++i) v[i] = silu(gv[i]) * uv[i];
-#endif
-        }
-      }
-    }
-    quant_store16(v, s, m, M, F, aq, asc, absum, act32);
-  }
+  for (int s = get_group_id(0) * get_num_sub_groups() + get_sub_group_id(); s < F / 256; s += nsg)
+    swiglu_sb(gr, F, s, m, M, valid, fused, gelu, aq, asc, absum, act32);
 }
 
 // ---- Whisper (zero/whisper_engine.h): its LayerNorms and the GELU of its FFN together with the next GEMM's
