@@ -97,6 +97,14 @@
       shapes.push_back({"model up", F, E});
       shapes.push_back({"model down", E, F});
     }
+    // (the attention's products: q (and a gate of q's rows, Muse Glimmer), k / v, the output; 2026-12-21, for Glimmer's
+    //  4,096 / 256 rows on 6,656, whose shapes the FFN's did not cover)
+    const int QR = hp.n_head * hp.head_dim, KR = hp.n_head_kv * hp.head_dim;
+    if (E > 0 && QR > 0 && QR % 16 == 0 && E % 256 == 0 && QR % 256 == 0) {
+      shapes.push_back({"model q", QR, E});
+      shapes.push_back({"model out", E, QR});
+      if (KR > 0 && KR % 16 == 0 && KR != QR) shapes.push_back({"model kv", KR, E});
+    }
     shapes.push_back({"N 1040 (65 x 16)", 1040, 1024});
     shapes.push_back({"K 640 (padded)", 512, 640});
     shapes.push_back({"F 1152", 1152, 2048});
