@@ -160,8 +160,8 @@ struct TpComm {
       std::this_thread::yield();
       if (spins % 1024) continue;
       const auto now = std::chrono::steady_clock::now();
-      const unsigned long long b = io_beat();  // (an expert read or a kernel build finished: slow, not hung)
-      if (t0 == std::chrono::steady_clock::time_point{} || b != beat) t0 = now, beat = b;
+      // (an expert read or a kernel build finished, or a build runs: slow, not hung)
+      if (io_alive(beat) || t0 == std::chrono::steady_clock::time_point{}) t0 = now;
       if (std::chrono::duration<double>(now - t0).count() < timeout_s) continue;
       std::string late;
       for (int k = 0; k < n; ++k)
@@ -193,8 +193,8 @@ struct TpComm {
       std::this_thread::yield();  // (a prompt chunk's GEMMs take milliseconds: let the core go)
       if (spins % 1024) continue;
       const auto now = std::chrono::steady_clock::now();
-      const unsigned long long b = io_beat();  // (an expert read or a kernel build finished: slow, not hung)
-      if (t0 == std::chrono::steady_clock::time_point{} || b != beat) t0 = now, beat = b;
+      // (an expert read or a kernel build finished, or a build runs: slow, not hung)
+      if (io_alive(beat) || t0 == std::chrono::steady_clock::time_point{}) t0 = now;
       if (std::chrono::duration<double>(now - t0).count() < timeout_s) continue;
       std::string late;
       for (int k = 0; k < n; ++k)
@@ -1816,7 +1816,9 @@ class TpEngine {
         return;
       }
       const int64_t g = progress();
-      if (g != last_gen) last_gen = g, moved = now, warned = false;
+      // (a build still running counts too: one longer than the limit changes no count, zero/io_beat.h)
+      if (g != last_gen || g_kernel_builds_live.load(std::memory_order_relaxed) > 0)
+        last_gen = g, moved = now, warned = false;
       // (a line first, 30 s before giving up: a slow path between two sums can be told from a hang in the log, R9)
       if (watch && !warned && now - moved > std::chrono::duration<double>(comm_.timeout_s)) {
         warned = true;

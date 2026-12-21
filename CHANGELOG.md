@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A split model's GPU waits no longer give up while another GPU compiles kernels** (#131). On a tensor split a
+  GPU's list waits on the other GPUs' sums, so it idles while another shard's host builds a kernel, the first long
+  prompt after an update. The sums' own waits already took a finished build or expert read as a sign of life; the GPU's
+  own 120 s limit did not, and a build longer than the limit counted for neither. Now every one of these waits starts
+  its clock again on a finished build or read, or while a build runs. Four Pro B50s' first `--bench-pp 4096` had
+  stopped at "GPU 0: its work did not finish within 120 s" (catduckgnaf). Under `ARC_TP_SIM=1 --gpus 4` with every
+  kernel to build and `ARC_TP_TIMEOUT=5`, the old build printed "no sum completed for 5 s" four times, the new one
+  none. Nothing computed changes.
 - **The experts' slab tile is deleted** (`ARC_MOE_W8_INLINE=2`, opt-in since earlier today). Its kernel code, plan
   fields, check stage and switch value are gone; `=2` now takes `=1`, the tile that decodes a column group's whole K
   into local memory. Measured against: the 140V -13 % (#128). The next form decodes the GGUF blocks inside the XMX
