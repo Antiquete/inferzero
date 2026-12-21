@@ -350,6 +350,7 @@
  private:
   void fit_tier_to_complement(XCache& x) {
     ExpertStore& st = x.st;
+    x.xh_auto_ = false;  // (ARC_XHOST unset: =2 only where the tier is found to hold every expert the cache lacks)
     if (!st.ram_cap()) return;
     const double GiB = 1073741824.0;
     const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 speaks for all, its own figures)
@@ -411,6 +412,7 @@
                     "(%.1f GiB) and room to pack them: the rest are read from the SSD\n", st.ram_cap() / GiB,
                     tp_on() ? " a GPU" : "", (need - st.ram_cap()) / GiB, comp / GiB);
     }
+    x.xh_auto_ = !zrt::integrated() && st.ram_cap() >= need;
   }
   // ARC_XBUF not set (2026-11-27, the user: "only when needed then, like in manoreken2's DeepSeek"): the expert file is
   // read through the OS file cache when the GPU's expert cache and the RAM tier cannot hold every expert, and the RAM
@@ -659,6 +661,9 @@
                       (opt.pp_size > 1 ? ".layers" + std::to_string(std::max(0, opt.pp_begin)) + "-" + std::to_string(opt.pp_end) : std::string()) +
                       ".lru";
     fit_tier_to_complement(*xc_);
+    if (XCache::xhost_mode() < 0 && xc_->xhost_hyb() && (!tp_on() || opt.tp_rank == 0))
+      zlog::eprintf("inferzero: experts in the RAM tier read in place on their first use (ARC_XHOST=2): the tier holds "
+                    "every expert the GPU's cache does not; ARC_XHOST=0 turns it off\n");
     if (XCache::xhost_mode() == 2 && (!tp_on() || opt.tp_rank == 0)) {
       if (xc_->xhost_hyb())
         zlog::eprintf("inferzero: ARC_XHOST=2: hybrid RAM-tier zero-copy reads active in complement mode\n");

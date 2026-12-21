@@ -33,12 +33,13 @@ runs on a 32 GB laptop; Gemma 4 26B-A4B, Qwen4 35B-A3B (experimental) and Inklin
   generation went from 23.5 to 41.0 tok/s (median). Its automatic size starts from half the free RAM and
   grows towards those experts where at least 4 GiB stays free (one GPU). In a layer split, RAM one GPU leaves free
   goes to the next one's experts (2026-12-18).
-- **Experts read in place from RAM** (opt-in, bit for bit): `ARC_XHOST=2` (2026.12.21.03; lact-lab, #237 / #247)
-  reads a RAM-tier expert over PCIe on its first use in a one-token step instead of copying it onto the card, and
-  copies it on its second use. On two A770s: Qwen4 35B-A3B +10 % with 8 conversations, Flash Next over two GPUs +7 %
-  with 4 and +39 % with 8; one conversation from a cold start -3.9 % (Flash Next) to +1.8 % (Qwen4). `ARC_XHOST=1`
-  reads every expert the card lacks from RAM, for PCs whose RAM tier holds them all (an A770 with Inkling 2 Mini
-  34.4 -> 38.9 tok/s, #182). Discrete cards only.
+- **Experts read in place from RAM** (bit for bit): `ARC_XHOST=2` (2026.12.21.03; lact-lab, #237 / #247; the default
+  since 2026-12-21 on discrete cards whose RAM tier holds every expert the card's cache lacks: a B70 +34 % with one
+  conversation, #122) reads a RAM-tier expert over PCIe on its first use in a one-token step instead of copying it
+  onto the card, and copies it on its second use. On two A770s: Qwen4 35B-A3B +10 % with 8 conversations, Flash
+  Next over two GPUs +7 % with 4 and +39 % with 8; one conversation from a cold start -3.9 % (Flash Next) to +1.8 %
+  (Qwen4). `ARC_XHOST=1` reads every expert the card lacks from RAM, for PCs whose RAM tier holds them all (an A770
+  with Inkling 2 Mini 34.4 -> 38.9 tok/s, #182). Discrete cards only.
 - **Planning for another card**: `serverz --plan-for 8,12,16,24 [--kind b70] [--ram GB] [--plan-ram GB]` prints what
   `--ctx auto` would load on cards of those sizes, part by part, with nothing loaded (2026-12-20,
   [plan-for.md](plan-for.md)).

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **MoE experts in the RAM tier read in place by default where the tier holds all of them** (`ARC_XHOST=2`, bit for
+  bit). On a discrete card whose experts overflow its cache into a RAM tier that holds every one of them, nothing is
+  read from the SSD, and a one-token step now reads a tier expert in place over PCIe on its first use (copying it onto
+  the card on its second), without setting anything; the load says so in a line. A Pro B70 with Qwen4 Q8_0 and 60 % of
+  its experts cached: +34 % with one conversation (#122); two B60s at x8 / x8, a B580 and an A770: no clear change to
+  +1.8 %. Where the tier is short and some experts come from the SSD it stays off: two B60s on a x4 chipset link lost
+  5 % there with one conversation (#121); their gain of 3-7 % with 4-8 conversations at once stays only with
+  `ARC_XHOST=2` set by hand.
+  `ARC_XHOST=0` turns it off; iGPUs have no RAM tier and are unchanged.
 - **Muse Glimmer is checked on every weight type.** `tools/make_tiny_glimmer` writes a small Glimmer with the real
   file's layout and random weights, of any GGUF type or the real file's mix; it shares its encoders and writer with
   `make_tiny_inkling2` (`tools/tiny_gguf.h`). KL against the f32 reference on 26 types: 0.0006-0.0044 (the real mix

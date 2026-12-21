@@ -365,8 +365,9 @@ struct XCache {
   // takes slots away (a launch that ran out of memory), so the engine checks it at each layer, not only at the token's
   // start. The layers that skip ensure() leave the LRU order as it was; with every expert cached it is never used.
   bool all_in_ok = false;
+  // (-1: ARC_XHOST not set, =2 where the load found that it pays: xh_auto_)
   static int xhost_mode() {
-    static const int v = getenv("ARC_XHOST") ? atoi(getenv("ARC_XHOST")) : 0;
+    static const int v = getenv("ARC_XHOST") ? atoi(getenv("ARC_XHOST")) : -1;
     return v;
   }
   static bool xhost_env() { return xhost_mode() == 1; }
@@ -378,7 +379,16 @@ struct XCache {
   //  Lifetime: a published record handed to xaddr is pinned in xh_pin_ for the active layer and never unhooked by
   //  tier_evict / commit_front / settle_pf / queue_copy until the next blocking routing read / zrt::sync() calls
   //  xh_release(), which clears xh_pin_ and restores xaddr_def_ so no dangling host pointer remains.)
-  bool xhost_hyb() const { return xhost_mode() == 2 && comp() && st.ram_capacity() > 0; }
+  //  The default with ARC_XHOST unset (2026-12-21, the user: "if the condition is met then ARC_XHOST=2 active"): on
+  //  a discrete card whose RAM tier holds every expert its cache lacks, so that no expert is read from the SSD
+  //  (Engine::fit_tier_to_complement sets xh_auto_). Owners' runs: a B70 with 60 % of Qwen4 Q8_0's experts cached
+  //  +34 % with one conversation (#122), two B60s at x8 / x8 and a B580 no change, an A770 +1.8 %; where the tier was
+  //  short and the rest came from the SSD, two B60s on a x4 chipset link lost 5 % with one conversation (#121), and
+  //  Flash Next over two A770s from a cold start 3.9 % (#237).
+  bool xh_auto_ = false;
+  bool xhost_hyb() const {
+    return (xhost_mode() == 2 || (xhost_mode() < 0 && xh_auto_)) && comp() && st.ram_capacity() > 0;
+  }
   std::vector<uint8_t> ram_seen_;
   uint64_t xaddr_def_ = 0;
   std::vector<uint8_t> xh_pin_;

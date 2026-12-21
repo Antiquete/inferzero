@@ -209,6 +209,24 @@ That property is what every speed change is held to:
   on Glimmer with the drafter now batches 2 x 3 / 3 x 1 / 4 x 1 drafts: 1.09x / 1.11x / 1.14x the slots in turn.
 
 
+- **2026-12-21, `ARC_XHOST=2` the default where the RAM tier holds every expert the cache lacks** (`zero/xcache.h`
+  xhost_hyb, `zero/engine_stream.h` fit_tier_to_complement). Owners' runs of 2026.12.21.03, `ARC_XHOST=0` against `=2`,
+  A B B A after a warm-up, `tests/draft_prompt_code.txt`, `--n 256` and `--bench-batch 4 / 8`, tok/s:
+
+  | card, link | model, cache | tier | 1 conversation | 4 / 8 at once |
+  |---|---|---|---|---|
+  | Pro B70, 4.0 x4 (WitcherWanderer, #122) | Qwen4 Q8_0 fast, 19 GiB (60 %) | holds all | 68.7 / 67.8 -> 90.5 / 91.9 (+34 %) | +0.6 % / -2.8 % (noise) |
+  | | the same, automatic 26.3 GiB (83 %) | holds all | 92.7 / 93.5 -> 93.2 / 93.3 (+0.1 %) | 8: -0.2 % |
+  | 2 x B60, 4.0 x8 / x8 (Andr010-lang, #121) | Qwen4 UD-IQ4_XS, 3 GiB a GPU | holds all | 30.24 -> 30.03 / 29.81 (-0.9 %) | 8: 139.7 -> 144.25 (+3.3 %) |
+  | B580 (Andr010-lang, #123) | Qwen4 UD-IQ4_XS, 6 GiB | holds all | 28.45 -> 27.74 / 27.95 (-2 %, noise) | 4: 112.9 -> 112.4 / 110.4; 8: 130.5 -> 133.0 / 121.1 |
+  | 2 x B60, 4.0 x16 + x4 chipset (MaineTim, #121) | Qwen4 UD-IQ4_XS | 1.6 GiB short: SSD reads | 28.01 / 28.39 -> 26.46 / 27.17 (-5 %) | 4: 96.6 -> 99.4 (+2.9 %); 8: 86.7 -> 92.5 (+6.6 %) |
+
+  With lact-lab's two A770s (the row below): Qwen4 with a tier holding all +1.8 %, Flash Next over two GPUs from a
+  cold start -3.9 %. So `=2` turns on by itself only where the tier holds every expert the cache lacks (the load's
+  "short of" line absent), on discrete cards; set by hand it works as before, `=0` turns it off. Answers bit for bit
+  (lact-lab's per-conversation logprobs). The laptop: an iGPU has no RAM tier, its path unchanged (the same logits,
+  `--dump-logits` before and after). Memory: none extra.
+
 - **2026-12-21, MoE experts in the RAM tier read in place on their first use, opt-in** (`ARC_XHOST=2`; #237 / #247,
   lact-lab; `zero/xcache.h` ensure, `zero/engine_stream.h`). Measured by lact-lab: two Arc A770 16 GB (Windows 11,
   Ryzen 7 5700X, 64 GB DDR4-3200, PCIe 4.0 x16 + 3.0 x4), `serverz`, `ARC_XCPU=0`, `--ctx 2048`, 1-8 different prompts

@@ -346,9 +346,9 @@ $overrides["INK_F32SG"] = "catalog: the kind's (ink_f32sg); retire with ink_mm_f
 # (design-step-waits step 1: ARC_XCPU's rows by the copy kernel, opt-in until a B60 / B70's hashes; the Researcher)
 $overrides["XCPU_KCOPY"] = "decide after the owners' check: the default once a B60 / B70 hashes it equal to =0"
 # (issue #133: the RAM tier as the GPU cache's complement, the default since 2026-12-04; =0 the old tier)
-$overrides["XHOST"] = ("opt-in everywhere (bit for bit): =1 full-tier zero-copy (A770 +13 % tg at 72 % cached, " +
-  "B60 flat); =2 hybrid complement-mode 2-hit promotion (two A770s #237: Flash Next +12-47 %, " +
-  "8 slots +39 %; cold 1-slot -3.9 %)")
+$overrides["XHOST"] = ("bit for bit: =2 the default on discrete cards whose RAM tier holds every expert the cache " +
+  "lacks (2026-12-21: a B70 +34 % one conversation #122; with SSD reads two B60s -5 % #121, so not there); =1 " +
+  "full-tier zero-copy, opt-in (A770 +13 % tg at 72 % cached, B60 flat); =0 off")
 $overrides["XTIER_COMP"] = "the default since 2026-12-04 (three owners: the SSD's reads 815 -> 215, 62.3 -> 20.7, 196.5 -> 132.3 GB); =0 the old tier"
 $overrides["XTIER_SCAN"] = "the default since 2026-12-09 with XTIER_COMP (#123: a full tier evicts nothing on prompt chunks; bench/xtrace_sim -41 % SSD reads at 85 % cache + tier); =0 evicts on prompts too: a B580 owner's run to confirm"
 # (phase2/xmiss: the streamed MoE read-ahead in one-token steps, opt-in, qwen35moe only; =stats the diagnostic)
