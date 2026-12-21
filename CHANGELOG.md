@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A split model's hang names the hung GPU's own last kernel** (#131): `GPU 0: its work did not finish within
+  120 s (the GPU hangs?; the last kernel launched on it: ...)`, the same name in the hang marker. Before, the message
+  named none, and the marker the last kernel of any GPU.
+
 ## 2026-12-22: released as 2026.12.22.01
 
 - **Fixed: a page fault on a split Qwen4 / Flash Next prompt** (#131, catduckgnaf's 4 Arc Pro B50s, `--gpus 4`,
