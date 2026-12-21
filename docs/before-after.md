@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-21, Qwen4's `--faster-precise`: precise mode with an int8 KV cache** (#233, Antiquete; `zero/engine.h`,
+  `zero/engine_slots.h`, `zero/engine_stream.h`, `zero/kernels/ops_attn.cl` `-DKV8_RING`, `tools/server_load.h`). Before:
+  precise mode's f16 K / V rows, 1.25 GiB at 64K. After, with the option: int8 rows with four 64-dim scales each
+  (0.64 GiB), and a ring of the last 128 tokens' K / V in f16 for the generation attention (one conversation).
+  - Speed (Antiquete, an Arc A750, Qwen4 IQ3, 64K, precise, 6.5 GiB of VRAM pinned, 512 tokens generated): after a
+    698-token prompt, off / scales only / scales + window 25.22-27.29 / 35.16-35.56 / 33.76-35.00 tok/s; after a
+    2,350-token prompt 31.99-32.74 off, 35.74-36.05 on. The freed 0.63 GiB went to the expert cache.
+  - KL against the f32 reference, Qwen4 UD-IQ4_XS, 480 tokens of USAGE.md, the laptop (Core Ultra 5 125H), mean (max),
+    the same top token excluding near-ties:
+
+    | | default precise | `--faster-precise` |
+    |---|---|---|
+    | prompt | 0.00560 (0.130), 97.8 % | 0.00908 (0.608), 97.4 % |
+    | decode | 0.00293 (0.091), 98.1 % | 0.00651 (0.149), 98.5 % |
+
+    Antiquete's A750 on the same text: prompt 0.01107 / 98.0 %, decode 0.00738 / 98.3 %.
+  - Off: the laptop's logits over the 480 tokens equal the release before (the same SHA-256). Memory: 0.6 GiB less at
+    64K with it on, nothing added off. Its saved conversations carry their own layout key; the f16 window is not saved.
+
 - **2026-12-21, the DFlash2 drafter's attention split over the keys, its products as 8-row GEMVs: Glimmer's drafting
   faster than plain** (`zero/kernels/ops_dflash.cl` dfl_attn_t; `zero/engine_drafters.h` dfl_linear,
   `ARC_DFL_ATTN` / `ARC_DFL_GEMV`, both on, =0 the old forms). `--prof-gen` on the laptop's drafted Glimmer (1,650-token
@@ -869,19 +888,6 @@ That property is what every speed change is held to:
   - Same logits: lact-lab's runs (Gemma 4 E4B two-pass, Qwen4 precise on two GPUs, `--slots-check`); on the laptop
     Qwen4 precise and fast with MTP and Gemma 4 E4B two-pass, switch on against main; `gemm_check`'s Q2F section 30
     of 30 equal to the two passes.
-
-- **2026-12-20, Qwen4 precise mode: int8 KV cache option `ARC_KV8_PRECISE=1`** (`zero/engine.h`,
-  `zero/engine_slots.h`, `zero/engine_stream.h`, `zero/kernels/ops_attn.cl`, `tools/server_load.h`,
-  `tools/server_catalog.h`)
-  - Before: precise mode uses f16 K/V rows (1.25 GiB at 64K). After: int8 KV cache (0.64 GiB) with two-pass precise
-    experts, four 64-dim scale blocks per row (SB=4), and a f16 ring of the last 128 tokens' K/V for decode attention
-    (single slot; fused into `attn_dsplit` and `attn_decode`).
-  - KL, Qwen4 UD-IQ4_XS, USAGE.md 480 positions: prompt 0.01107 mean / 0.37861 max / 450 of 459 (98.0 %); decode
-    0.00738 / 0.38599 / 451 of 459 (98.3 %) without near-ties.
-  - Speed, A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB, 512 generated: 698-token prompt off / SB=4 / SB=4+window
-    25.22-27.29 / 35.16-35.56 / 33.76-35.00 tok/s; 2,350-token prompt (sparse QSA) 31.99-32.74 off, 35.74-36.05 on.
-  - Saved states: off in precise mode without the switch; with it on they carry the `-kv8` layout key, so neither
-    side loads the other's. The f16 ring is not saved; restored keys read from int8 until new tokens fill the ring.
 
 - **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
   the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:
