@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Muse Glimmer in the model list and the launchers** (new: checked on the laptop, not yet on owners' cards). The
+  server lists it as `muse-glimmer-1.5-30b` (shortcut `glimmer`) with a note saying so; it drafts with its DFlash2 GGUF
+  (the `-std` entry without drafting, no `-nodf` / `-df` pair: it has no MTP block). `setup -Models glimmer`,
+  `zero-server pull glimmer` and both launchers download it from unsloth/Muse-Glimmer-1.5-30B-GGUF: the UD-IQ4_XS
+  model, its DFlash2 drafter and its image encoder, 20.7 GB. The launchers offer Drafting Off or DFlash2 for it.
 - **The server finds a DFlash2 drafter GGUF next to its model.** With `--mtp`, a `dflash-*.gguf` in the model's folder
   that fits it (the width and the layers it reads; Q8_0 before other sizes) is used as `--dflash` would use it, as
   Unsloth's repositories ship them (Muse Glimmer's `dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf`). Before, only DFlash2

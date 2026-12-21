@@ -41,7 +41,8 @@ SERVERZ="$ROOT/bin/serverz"
 
 # ---- the catalog: key|name|repo|GB|disk GB|RAM GB|mtp|files (space-separated)|drafter repo|drafter file|extra repo|extra file|extra into|words
 # (words: the model's, as serverz --list-models "opts" gives them (dense moe moe_std qsa flashnext mtp h8), vision and
-#  dspark (Inkling 2's drafter), for the switches; df=NAME: a DFlash2 drafter for it is a cache repository whose name holds NAME and DFlash)
+#  dspark (Inkling 2's drafter), dflash (a DFlash2 GGUF in the model's repository and no MTP block: Muse Glimmer),
+#  for the switches; df=NAME: a DFlash2 drafter for it is a cache repository whose name holds NAME and DFlash)
 CATALOG=(
 "4b|Qwen3.5 4B (fastest; MTP, reads images)|unsloth/Qwen3.5-4B-MTP-GGUF|3.7||16|1|Qwen3.5-4B-UD-Q4_K_XL.gguf mmproj-F16.gguf||||||dense mtp h8 vision"
 "9b|Qwen3.5 9B (MTP, reads images)|unsloth/Qwen3.5-9B-MTP-GGUF|7.1||16|1|Qwen3.5-9B-UD-Q4_K_XL.gguf mmproj-F16.gguf||||||dense mtp h8 vision"
@@ -49,6 +50,9 @@ CATALOG=(
 "27b|Qwen3.8 27B (best answers, slowest; MTP, reads images)|ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF|13.1||32|1|Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf mmproj-Qwen3.8-27B-BF16.gguf||||||dense mtp h8 vision df=Qwen3.8-27B"
 "qwen4|Qwen4 35B-A3B (experimental; MTP, reads images)|unsloth/Qwen4-35B-A3B-GGUF|32.9|51|32|1|UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf mmproj-BF16.gguf||||||moe qsa flashnext mtp vision"
 "inkling|Inkling 2 Mini (mixture of experts; text only; drafter)|unsloth/Inkling-2-Mini-GGUF|16.2|31|32|0|Inkling-2-Mini-UD-IQ4_XS.gguf dspark-Inkling-2-Mini-Q8_0.gguf||||||moe dspark"
+"glimmer|Muse Glimmer 1.5 30B (new; drafter, reads images)|unsloth/Muse-Glimmer-1.5-30B-GGUF|20.7||32|1|"\
+"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"\
+"||||||dense dflash vision"
 "flash|Qwen3.8 Flash Next (512 experts on the SSD; reads images)|ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF|84.5|141|32|0|IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf mmproj-Qwen3.8-Flash-Next-f16.gguf|||bartowski/Qwen3.8-Flash-Next-GGUF|mmproj-Qwen3.8-Flash-Next-f16.gguf|IQ3_S|moe qsa flashnext vision df=Qwen3.8-Flash-Next"
 "g12|Gemma 4 12B (reads images; drafter)|google/gemma-4-12B-it-qat-q4_0-gguf|7.4||32|1|gemma-4-12b-it-qat-q4_0.gguf mmproj-gemma-4-12b-it-qat-q4_0.gguf mtp-gemma-4-12B-it.gguf|unsloth/gemma-4-12B-it-qat-GGUF|mtp-gemma-4-12B-it.gguf||||dense mtp vision"
 "g31|Gemma 4 31B (Google's largest dense Gemma; slow; drafter)|google/gemma-4-31B-it-qat-q4_0-gguf|19.1||32|1|gemma-4-31B_q4_0-it.gguf gemma-4-31B-it-mmproj.gguf mtp-gemma-4-31B-it.gguf|unsloth/gemma-4-31B-it-qat-GGUF|mtp-gemma-4-31B-it.gguf||||dense mtp vision"
@@ -708,10 +712,16 @@ tui_draft_choices() {  # KEY: off mtp both dflash dspark, the ones this model ha
   local k=$1
   [ -n "${TUI_DCH[$k]+x}" ] && { printf '%s' "${TUI_DCH[$k]}"; return; }
   sw_has "$(m_words "$k")" dspark && { printf 'off dspark'; return; }  # (Inkling 2)
+  sw_has "$(m_words "$k")" dflash && { printf 'off dflash'; return; }  # (Muse Glimmer: a DFlash2 GGUF, no MTP block)
   sw_has "$(m_words "$k")" mtp || { printf 'off'; return; }
   if m_dflash "$k"; then printf 'off mtp both dflash'; else printf 'off mtp'; fi
 }
-tui_draft_default() { local c; c=$(tui_draft_choices "$1"); case "$c" in *both*) printf both;; *dspark*) printf dspark;; *mtp*) printf mtp;; *) printf off;; esac; }
+tui_draft_default() {
+  local c; c=$(tui_draft_choices "$1")
+  case "$c" in
+    *both*) printf both;; *dspark*) printf dspark;; *mtp*) printf mtp;; *dflash*) printf dflash;; *) printf off;;
+  esac
+}
 tui_draft_label() { case "$1" in off) printf 'Off';; mtp) printf 'MTP';; both) printf 'MTP+DF';; dflash) printf 'DFlash2';; dspark) printf 'DSpark';; esac; }
 tui_state() {  # KEY: SW_* for that model with its Drafting
   local k=$1

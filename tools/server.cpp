@@ -64,6 +64,7 @@
 #include "../src/server_log.h"  // (the log file by default, logs/server.log)
 static const char* qwen4_note();  // (server_catalog.h: Qwen4-35B-A3B's note in the model lists)
 static const char* ds41_note();   // (DeepSeek-V4.1's)
+static const char* glimmer_note();  // (Muse Glimmer's)
 #include <atomic>
 #include <condition_variable>
 #include <chrono>
@@ -470,6 +471,7 @@ class Server {
       set_modalities(m, has_vision(), has_audio());
       if (eng_.hp.qwen4) m.set("note", qwen4_note());  // (as --list-models says it)
       if (ds41_) m.set("note", ds41_note());
+      if (glim_) m.set("note", glimmer_note());
       Json d = Json::array();
       d.push(m);
       Json r = Json::object();
@@ -2091,6 +2093,7 @@ static int server_main(int argc, char** argv) {
       set_modalities(j, cur->srv->has_vision(), cur->srv->has_audio());
       if (cur->eng->hp.qwen4) j.set("note", qwen4_note());
       if (cur->eng->hp.ds41) j.set("note", ds41_note());
+      if (cur->eng->hp.arch == "muse-glimmer") j.set("note", glimmer_note());
       sizes[cur->alias] = cur->srv->model_bytes_;
       d2.push(j);
       for (const Json& e : d.items()) d2.push(e);

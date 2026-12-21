@@ -285,6 +285,12 @@ static const char* qwen4_note() {
   return "Qwen4-35B-A3B: experimental (today's Flash Next path; the shared GEMM layer's faster version comes later)";
 }
 
+// Muse Glimmer's, in the same places
+static const char* glimmer_note() {
+  return "Muse Glimmer 1.5: new (checked on the laptop: KL, splits, vision, its DFlash2 drafter; not yet on owners' "
+         "cards)";
+}
+
 // DeepSeek-V4.1's, in the same places
 static const char* ds41_note() {
   return "DeepSeek-V4.1: experimental (its chat format has only run on a tiny test model so far)";
@@ -421,7 +427,9 @@ static std::vector<ModelInfo> scan_models() {
       {"Inkling-2-Mini-UD-Q8_K_XL.gguf", {"inkling-2-mini", "inkling"}},
       // (the launchers' downloads (scripts/model-catalog.ps1): the ids these files had, with a shortcut)
       {"Inkling-2-Mini-UD-IQ4_XS.gguf", {"inkling-2-mini-ud-iq4_xs", "inkling"}},
-      {"Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", {"qwen4-35b-a3b", "qwen4"}}};
+      {"Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", {"qwen4-35b-a3b", "qwen4"}},
+      // (Unsloth's Muse Glimmer 1.5, the file the launchers download: its DFlash2 drafter and projector beside it)
+      {"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf", {"muse-glimmer-1.5-30b", "glimmer"}}};
   std::vector<ModelInfo> out;
   for (size_t i = 0; i < cands.size(); ++i) {
     const Cand& c = cands[i];
@@ -506,12 +514,18 @@ static std::vector<ModelInfo> scan_models() {
     //  morning's "never released on this path"), for users to test. Its KL is within the limit (0.0133 sparse,
     //  docs/design-qwen4.md); speed is untuned, and the shared GEMM layer's version will replace this path)
     if (qwen4) m.note = qwen4_note();
+    // (Muse Glimmer 1.5: every feature checked on the laptop (KL 0.0019 against f32, the splits, vision, DFlash2, every
+    //  weight type on a tiny model), owners' cards not yet: QUEUE.md's Glimmer row, step 6)
+    m.supported = m.supported || m.arch == "muse-glimmer";
+    if (m.arch == "muse-glimmer") m.note = glimmer_note();
     (void)gsq;
     m.vision = mmproj;  // (Gemma 4 12B: gemma4uv; E2B / E4B: gemma4v)
     m.audio = audio;
     // (Qwen3.8 Flash Next: its MTP head in an mtp-*.gguf next to it, QUEUE F34; the engine checks the file)
     // (DeepSeek-V4.1: its drafter is not supported yet)
     m.mtp = ((m.arch == "gemma4" || m.arch == "qwen4exp") && drafter) || (nextn > 0 && m.arch != "deepseek41");
+    // (Muse Glimmer: no MTP block; it drafts with its DFlash2 GGUF next to it, so its drafting variants are that one's)
+    if (m.arch == "muse-glimmer") m.mtp = !find_dflash(c.path.string()).empty();
     const auto k = known.find(m.file);
     if (k != known.end()) {
       m.alias = k->second.first;
@@ -588,6 +602,7 @@ static std::vector<ModelInfo> scan_models() {
       ModelInfo e = m;
       e.base = m.alias;
       e.mtp = v.mtp;
+      if (m.arch == "muse-glimmer" && v.mtp) e.draft = 2;  // (DFlash2 only: Glimmer has no MTP block to load)
       e.vision = v.vision;
       e.audio = v.vision && m.audio;  // (the audio encoder comes with the projector)
       // (a file whose id already ends in "-mtp" (a repository's MTP GGUF, Unsloth's): the variants' suffixes go on
@@ -605,7 +620,9 @@ static std::vector<ModelInfo> scan_models() {
     // a file with a DFlash2 drafter: its main variant also with one drafter only (to pick in Pi's /model)
     // (one used only on request: "-df" alone, the main variant being the MTP block's already)
     bool ask = false;
-    if (m.supported && all.back().base == m.alias && all[all.size() - vs.size()].mtp &&
+    // (not for a model without an MTP block, Muse Glimmer: its "MTP block only" would be plain decoding, the -std
+    //  entry)
+    if (m.supported && m.arch != "muse-glimmer" && all.back().base == m.alias && all[all.size() - vs.size()].mtp &&
         !find_dflash(m.path, &ask).empty()) {
       const ModelInfo main = all[all.size() - vs.size()];
       for (int d = ask ? 2 : 1; d <= 2; ++d) {
@@ -1480,8 +1497,12 @@ static std::map<std::string, bool> model_words(const ModelInfo& m) {
   //  not MoE, Gemma, Flash Next or Qwen3; whether the GPU takes H8 is the launchers' PC words)
   // (moe_std, 2026-11-22: a standard Qwen MoE (qwen35moe: the 35B-A3B), not Flash Next or Gemma 4's: the layer
   //  split's model word, which Flash Next's "moe" would wrongly let in)
+  // (dflash, 2026-12-21: drafts with a DFlash2 GGUF and has no MTP block (Muse Glimmer): the MTP block's switches are
+  //  not its, and its Drafting is Off or DFlash2)
+  const bool glim = m.arch == "muse-glimmer";
   return {{"dense", !m.moe}, {"moe", m.moe}, {"moe_std", m.moe && m.arch == "qwen35moe"}, {"qsa", m.qsa},
-          {"flashnext", m.flashnext}, {"mtp", m.mtp}, {"h8", !m.moe && m.arch == "qwen35"}};
+          {"flashnext", m.flashnext}, {"mtp", m.mtp && !glim}, {"dflash", m.mtp && glim},
+          {"h8", !m.moe && m.arch == "qwen35"}};
 }
 static std::vector<ModelVariant> variants_of(const ModelInfo& m, const srvstart::OptionCatalog& cat) {
   std::vector<ModelVariant> out;
