@@ -206,7 +206,8 @@ static std::vector<std::filesystem::path> model_mmprojs(const std::filesystem::p
     if (f.size() < 5 || f.compare(f.size() - 5, 5, ".gguf") != 0) continue;
     if (f.find("mmproj") != std::string::npos) {
       mm.push_back(p);
-    } else if (f.rfind("mtp-", 0) != 0) {  // (a model: a split one counted once, by its first part)
+    } else if (f.rfind("mtp-", 0) != 0 && f.rfind("dflash-", 0) != 0) {
+      // (a model, not a drafter (mtp-*, dflash-*): a split one counted once, by its first part)
       // (a part is "-NNNNN-of-NNNNN.gguf" at the end: "Mixture-of-Experts-Q4_K_M.gguf" is a model; as zero-server's pack)
       const auto dig = [&](size_t a, size_t n) {
         for (size_t i = a; i < a + n; ++i) if (f[i] < '0' || f[i] > '9') return false;
@@ -305,8 +306,10 @@ static std::vector<ModelInfo> scan_models() {
   auto lower = [](std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; };
   auto is_model = [&](const fs::path& p) {
     const std::string f = lower(p.filename().string());
-    // (projectors: mmproj-*.gguf, or *-mmproj.gguf as Google names them)
-    if (p.extension() != ".gguf" || f.find("mmproj") != std::string::npos || f.rfind("mtp-", 0) == 0) return false;
+    // (projectors: mmproj-*.gguf, or *-mmproj.gguf as Google names them; drafters: mtp-*.gguf, dflash-*.gguf)
+    if (p.extension() != ".gguf" || f.find("mmproj") != std::string::npos || f.rfind("mtp-", 0) == 0 ||
+        f.rfind("dflash-", 0) == 0)
+      return false;
     const size_t k = f.find("-of-");  // split files: only part 1
     return k == std::string::npos || k < 6 || f.compare(k - 5, 5, "00001") == 0;
   };
@@ -676,6 +679,36 @@ static std::string find_dflash(const std::string& model, bool* on_request) {
     return "";
   }
   if (n_embd <= 0 || n_layer <= 0) return "";
+  // (a GGUF drafter in llama.cpp's form next to the model, as Unsloth's repositories put it (Muse Glimmer:
+  //  dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf): a file whose name holds "dflash", of architecture dflash, as wide as
+  //  the model, every layer it reads within the model's. Q8_0 before the other sizes (its codebooks must be Q8_0
+  //  rows), then the newest; 2026-12-21)
+  {
+    std::error_code ec;
+    fs::path best;
+    bool best_q8 = false;
+    fs::file_time_type best_t{};
+    for (const auto& f : dir_list(fs::path(model).parent_path())) {
+      const std::string fn = lower_ascii(f.path().filename().string());
+      if (f.path().extension() != ".gguf" || fn.find("dflash") == std::string::npos || !f.is_regular_file(ec))
+        continue;
+      try {
+        const GgufFile d(f.path().string());
+        if (d.get_str("general.architecture", "") != "dflash" || d.get_int("dflash.embedding_length", 0) != n_embd)
+          continue;
+        const auto* tl = d.get_ints("dflash.target_layers");
+        bool ok = tl && !tl->empty();
+        for (size_t i = 0; ok && i < tl->size(); ++i) ok = (*tl)[i] >= 0 && (*tl)[i] < n_layer;
+        if (!ok) continue;
+      } catch (const std::exception&) {
+        continue;
+      }
+      const bool q8 = fn.find("q8_0") != std::string::npos;
+      const fs::file_time_type t = fs::last_write_time(f.path(), ec);
+      if (best.empty() || (q8 && !best_q8) || (q8 == best_q8 && t > best_t)) best = f.path(), best_q8 = q8, best_t = t;
+    }
+    if (!best.empty()) return best.lexically_normal().string();
+  }
   std::vector<std::string> dirs;
   if (!hf_hub_dir().empty()) dirs.push_back(hf_hub_dir());
   for (const auto& d : extra_model_dirs())
