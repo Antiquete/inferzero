@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-21: released as 2026.12.21.04
 
 - **The experts' decoding tile can decode into registers** (`ARC_MOE_XUNPACK=1`, opt-in on every kind;
   `ARC_MOE_XUNPACK_NT=1`..`8`, default 4). Each lane decodes its column's superblock in registers, once for NT 16-slot
