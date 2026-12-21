@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The server finds a DFlash2 drafter GGUF next to its model.** With `--mtp`, a `dflash-*.gguf` in the model's folder
+  that fits it (the width and the layers it reads; one named after the model first, then Q8_0) is used as `--dflash`
+  would use it, as Unsloth's repositories ship them (Muse Glimmer's `dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf`). Before,
+  only DFlash2 repositories in the Hugging Face cache were found. The model list no longer shows such a file as a model
+  of its own.
 - **MoE experts in the RAM tier read in place by default where the tier holds all of them** (`ARC_XHOST=2`, bit for
   bit). On a discrete card whose experts overflow its cache into a RAM tier that holds every one of them, nothing is
   read from the SSD, and a one-token step now reads a tier expert in place over PCIe on its first use (copying it onto

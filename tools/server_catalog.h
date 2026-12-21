@@ -47,6 +47,30 @@ static bool same_file(const std::string& a, const std::string& b) {
 }
 // (defined below) the auto context of a model file with / without its MTP block and image encoders
 static int auto_ctx_tokens(const std::string& model, bool mtp, bool vision);
+// A GGUF model file's base name, lowercase: the name without .gguf, a split's -0000N-of-0000M and the quant from its
+// first quant word on (Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf: muse-glimmer-1.5-30b); empty when under 4 letters
+static std::string gguf_base_name(const std::string& file) {
+  std::string n = lower_ascii(file);
+  if (n.size() > 5 && n.compare(n.size() - 5, 5, ".gguf") == 0) n.resize(n.size() - 5);
+  const size_t of = n.find("-of-");
+  if (of != std::string::npos && of >= 6 && n[of - 6] == '-') n.resize(of - 6);
+  auto quant = [](const std::string& w) {
+    if (w == "ud" || w == "bf16" || w == "f16" || w == "f32" || w == "mxfp4" || w == "nvfp4") return true;
+    const size_t i = w.rfind("iq", 0) == 0 ? 2 : w.rfind("q", 0) == 0 ? 1 : std::string::npos;
+    return i != std::string::npos && i < w.size() && w[i] >= '0' && w[i] <= '9';
+  };
+  size_t at = 0;
+  while (at < n.size()) {
+    const size_t e = std::min(n.find('-', at), n.size());
+    if (at > 0 && quant(n.substr(at, e - at))) {
+      n.resize(at - 1);
+      break;
+    }
+    at = e + 1;
+  }
+  return n.size() >= 4 ? n : std::string();
+}
+
 // (defined below) a DFlash2 drafter for the file; on_request: one the default choice of drafter leaves out
 static std::string find_dflash(const std::string& model, bool* on_request = nullptr);
 
@@ -206,7 +230,8 @@ static std::vector<std::filesystem::path> model_mmprojs(const std::filesystem::p
     if (f.size() < 5 || f.compare(f.size() - 5, 5, ".gguf") != 0) continue;
     if (f.find("mmproj") != std::string::npos) {
       mm.push_back(p);
-    } else if (f.rfind("mtp-", 0) != 0) {  // (a model: a split one counted once, by its first part)
+    } else if (f.rfind("mtp-", 0) != 0 && f.rfind("dflash-", 0) != 0) {
+      // (a model, not a drafter (mtp-*, dflash-*): a split one counted once, by its first part)
       // (a part is "-NNNNN-of-NNNNN.gguf" at the end: "Mixture-of-Experts-Q4_K_M.gguf" is a model; as zero-server's pack)
       const auto dig = [&](size_t a, size_t n) {
         for (size_t i = a; i < a + n; ++i) if (f[i] < '0' || f[i] > '9') return false;
@@ -305,8 +330,10 @@ static std::vector<ModelInfo> scan_models() {
   auto lower = [](std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; };
   auto is_model = [&](const fs::path& p) {
     const std::string f = lower(p.filename().string());
-    // (projectors: mmproj-*.gguf, or *-mmproj.gguf as Google names them)
-    if (p.extension() != ".gguf" || f.find("mmproj") != std::string::npos || f.rfind("mtp-", 0) == 0) return false;
+    // (projectors: mmproj-*.gguf, or *-mmproj.gguf as Google names them; drafters: mtp-*.gguf, dflash-*.gguf)
+    if (p.extension() != ".gguf" || f.find("mmproj") != std::string::npos || f.rfind("mtp-", 0) == 0 ||
+        f.rfind("dflash-", 0) == 0)
+      return false;
     const size_t k = f.find("-of-");  // split files: only part 1
     return k == std::string::npos || k < 6 || f.compare(k - 5, 5, "00001") == 0;
   };
@@ -676,6 +703,44 @@ static std::string find_dflash(const std::string& model, bool* on_request) {
     return "";
   }
   if (n_embd <= 0 || n_layer <= 0) return "";
+  // (a GGUF drafter in llama.cpp's form next to the model, as Unsloth's repositories put it (Muse Glimmer:
+  //  dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf): a file whose name holds "dflash", of architecture dflash, as wide as
+  //  the model, every layer it reads within the model's. One whose name holds the model's base name first (a folder
+  //  of several models: Qwen3.6 35B and Qwen4 35B are as wide as each other, and one's drafter would draft badly for
+  //  the other; the Researcher's review), then Q8_0 before the other sizes (its codebooks must be Q8_0 rows), then the
+  //  newest; 2026-12-21)
+  {
+    std::error_code ec;
+    const std::string base = gguf_base_name(fs::path(model).filename().string());
+    fs::path best;
+    bool best_q8 = false, best_named = false;
+    fs::file_time_type best_t{};
+    for (const auto& f : dir_list(fs::path(model).parent_path())) {
+      const std::string fn = lower_ascii(f.path().filename().string());
+      if (f.path().extension() != ".gguf" || fn.find("dflash") == std::string::npos || !f.is_regular_file(ec))
+        continue;
+      try {
+        const GgufFile d(f.path().string());
+        if (d.get_str("general.architecture", "") != "dflash" || d.get_int("dflash.embedding_length", 0) != n_embd)
+          continue;
+        const auto* tl = d.get_ints("dflash.target_layers");
+        bool ok = tl && !tl->empty();
+        for (size_t i = 0; ok && i < tl->size(); ++i) ok = (*tl)[i] >= 0 && (*tl)[i] < n_layer;
+        if (!ok) continue;
+      } catch (const std::exception&) {
+        continue;
+      }
+      const bool named = !base.empty() && fn.find(base) != std::string::npos;
+      const bool q8 = fn.find("q8_0") != std::string::npos;
+      const fs::file_time_type t = fs::last_write_time(f.path(), ec);
+      bool better = best.empty();
+      if (!better && named != best_named) better = named;
+      else if (!better && q8 != best_q8) better = q8;
+      else if (!better) better = t > best_t;
+      if (better) best = f.path(), best_named = named, best_q8 = q8, best_t = t;
+    }
+    if (!best.empty()) return best.lexically_normal().string();
+  }
   std::vector<std::string> dirs;
   if (!hf_hub_dir().empty()) dirs.push_back(hf_hub_dir());
   for (const auto& d : extra_model_dirs())
