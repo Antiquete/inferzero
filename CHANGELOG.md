@@ -20,6 +20,9 @@
   line; use `ARC_MOE_LEAN=0` to try XGROUP. A lean form or an XMX tile asked for where none exists falls back to the
   plain tile with one line instead of a stop. On two B70s XGROUP measured -11.9 / -15.5 / -31.9 % at N 2 / 4 / 8: it
   stays off.
+- **`ARC_MOE_XUNPACK` and `ARC_MOE_XGROUP` only where the expert tile runs on XMX.** On DP4a (Xe-LPG, the Arc 140T)
+  the plain tile runs instead, with one log line: every DP4a reading was a loss (the 140T's Qwen4 4K prompt 664 tok/s
+  unset, 209-595 with XUNPACK, #127). `ARC_MOE_W8_INLINE` set by itself stays.
 
 ## 2026-12-22: released as 2026.12.22.01
 
