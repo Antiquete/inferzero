@@ -80,6 +80,17 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, fixed: `ple_gate`'s norms written past `big_` on a split model** (#131; `zero/engine_flashnext.h`
+  ple_block, `zero/clrt.h` `ARC_ZE_GUARD`). Found with `ARC_ZE_GUARD=1 ARC_BATCH=0 ARC_TP_SIM=1`, the B50s' env
+  (`ARC_FN_PRECISE=0 ARC_TP_P2P=0 ARC_TP_ATT_QSPLIT=1 ARC_TP_PIPE_PIECES=4`), Qwen4 35B-A3B UD-IQ4_XS `--gpus 4 --mtp
+  --bench-pp 4096`: main `ple_gate` past a 41,943,040-byte buffer in every prompt pass; the fix, none in three runs.
+  No new memory (`hc_gate_` holds the norms). The laptop, `bench/prompts/qwen-prose-3584.ids.txt` + 64 tokens,
+  `--dump-logits`, main / fix / fix / main:
+  - One GPU: plain 7F99C5ACA816 and `--mtp` 64DA025E860B in all four, 36 of 46 drafts accepted in each.
+  - The split (`ARC_TP_SIM=1`, the B50s' env, `--mtp`): 4 GPUs F3D6092D3E5B -> 8AB05108DBF1, 2 GPUs 8924EF2540A7 ->
+    6B62DFF9D780; the fix's tokens end as the one GPU's do, main's 2-GPU run did not. Speed: not changed (the same
+    kernels, the same bytes).
+
 - **2026-12-21, the experts' tile groups over decode_w8's words** (`ARC_MOE_XGROUP`; `zero/kernels/gemm.cl`
   -DW8I_LOAD, `zero/gemm/strategies/expert.h`, `zero/gemm_check.h`). Opt-in, 0 on every kind. The laptop,
   `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16` (decode + GEMM forced), `bench/prompts/qwen-prose-3584.ids.txt` + 16 tokens,

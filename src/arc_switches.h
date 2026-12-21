@@ -508,6 +508,7 @@ inline constexpr std::string_view kArcSwitches[] = {
     "ARC_ZERO_NO_STREAM",
     "ARC_ZE_GROUP_CHECK",
     "ARC_ZE_GROUP_H8_TEST",
+    "ARC_ZE_GUARD",
     "ARC_ZE_KPROPS",
     "ARC_ZE_SYNC_EACH",
     "ARC_ZE_UNORDERED",
