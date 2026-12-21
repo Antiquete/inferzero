@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Muse Glimmer is checked on every weight type.** `tools/make_tiny_glimmer` writes a small Glimmer with the real
+  file's layout and random weights, of any GGUF type or the real file's mix; it shares its encoders and writer with
+  `make_tiny_inkling2` (`tools/tiny_gguf.h`). KL against the f32 reference on 26 types: 0.0006-0.0044 (the real mix
+  0.0074), the same on the tensor split over 2, 3 and 4 GPUs; the layer split equal to one GPU bit for bit. Its Q2_0,
+  Q4_0 and Q5_0 test files are no longer degenerate. `gemm_check` also checks each model's attention shapes, and
+  `ref_forward`'s `REF_ATTQ` works on Glimmer.
+- **`ARC_HC_FLAT=0` works again** (#128, a1ex4). With the fused combine on by default (`ARC_HC_CFUSE`), `ARC_HC_FLAT=0`
+  did nothing. It now turns off Qwen4 / Flash Next's flat mixer layout, and the fused combine with it, which needs that
+  layout. Nothing changes when it is not set (the same logits bit for bit).
 - **DFlash2 drafting on split models, and Muse Glimmer over 3 or 4 GPUs.** `--dflash` now works with `--gpus N`
   on both splits; until now it was turned off there.
   - By layers: each GPU adds its own layers' share of the drafter's context and passes it on, and the last one drafts.
@@ -12,6 +21,10 @@
   - Muse Glimmer's tensor split takes 3 or 4 GPUs: the GPUs share its 2 kv-heads, each holding some of their q-heads.
     KL against the f32 reference 0.0018 / 0.0017 over 3 / 4 GPUs (0.0019 over 2); snapshots and rewinds bit for bit.
   - `runz --snap-test` runs on a layer split too.
+  - The memory plan of a split by q-heads now counts the GPU with the most q-heads (Qwen4 over 3 GPUs: GPU 2 holds 8 of
+    its 16, not a third), so `--ctx auto` may pick less context over 3 GPUs than before; it was planning too little.
+  - On a layer split whose GPUs prompt in different chunk sizes, the drafter cannot pass its context on: drafts are
+    then accepted less often, and the log now says so once.
 - **Muse Glimmer drafts faster again: prose 5.0 -> 6.0 tok/s on the laptop (1.55x plain decoding), code 8.6 -> 9.9
   (2.6x).** The DFlash2 drafter's products over its 16-row block now run as one pass of the many-row GEMV, which reads
   each weight once (two passes of 8 rows read its 2.6 GB twice: 109 -> 64 ms a step), and its output head runs only for

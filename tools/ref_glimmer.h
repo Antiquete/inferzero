@@ -64,11 +64,14 @@ static void glimmer_layers(const std::vector<int>& toks, std::vector<float>& x) 
         float* d = &q[((size_t)t * nh + hh) * hd];
         rmsnorm(d, hd, qn.data(), eps);
         if (sliding) rope(d, t);
+        fq_row(d, hd);  // (REF_ATTQ: the head's row in int8, as the engine's prompt attention stores it)
       }
       for (int hh = 0; hh < nkv; ++hh) {
         float* d = &k[((size_t)t * nkv + hh) * hd];
         rmsnorm(d, hd, kn.data(), eps);
         if (sliding) rope(d, t);
+        fq_row(d, hd);
+        fq_row(&v[((size_t)t * nkv + hh) * hd], hd, true);
       }
     }
     // (causal; a sliding layer's key u is seen by query t while t - u < swa, llama's LLAMA_SWA_TYPE_STANDARD)

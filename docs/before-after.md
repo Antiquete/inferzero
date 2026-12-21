@@ -80,6 +80,29 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-21, Muse Glimmer on every weight type, checked with a tiny synthetic model** (`tools/make_tiny_glimmer.cpp`,
+  `tools/tiny_gguf.h`; `tools/ref_glimmer.h` REF_ATTQ; `zero/gemm_check.h` the attention's shapes). No engine change:
+  the check of every GGUF type the engine reads (CONTRIBUTING.md 3.2) without the 16 GB model. The tiny model has the
+  real file's keys and tensors: 6 layers (sliding 1 1 0 1 1 0, window 16), heads of 128, 8 q / 2 kv heads, n_embd 256,
+  FFN 1,024, vocabulary 512. Every quantized matrix is of one type (`--mats-type`); the default is the real file's
+  mix. KL against `ref_forward` (f32) over 200 positions, the laptop; same top token without near-ties (< 0.08 nats):
+  - One GPU, 26 types (Q2_K-Q6_K, the IQ1-IQ4 types, Q4_0-Q8_1, Q2_0, MXFP4, NVFP4, BF16, F16, F32): prompt path
+    0.0006-0.0044, token by token 0.0000-0.0022. The real mix: 0.0074 (max 0.027) / 0.0014.
+    - The mix's higher prompt figure follows its Q5_K q / k / v. The roundings simulated in `ref_forward` (int8
+      activations, int8 weight rows, int8 attention rows) give 0.0029 for it and 0.0030 for the same mix with Q4_K
+      q / k / v, while the engine gives 0.0074 / 0.0043. But `gemm_check` finds Q5_K's kernels within their bound,
+      with end-to-end errors of Q4_K's order. So random weights amplify the rounding; there is no defect. The real
+      file's prompt KL is 0.0019.
+  - Tensor split under `ARC_TP_SIM=1`, 26 types: 2 GPUs 0.0003-0.0022, 3 GPUs 0.0003-0.0022, 4 GPUs 0.0003-0.0022.
+  - Layer split over 2 and 3 GPUs: `--dump-logits` equal to one GPU's (the mix, Q4_0, IQ2_XXS, NVFP4, BF16, Q2_0).
+  - `--dump-logits` the same from run to run, every type.
+  - Same top token: 97.0-100 %; under 98 % BF16 (95.2-97.0 %), NVFP4 and MXFP4 (97.7 %). Each miss is a flip between
+    two near-equal tokens: the reference's gap at most 0.27 nats, the engine's at most 0.12. These random models'
+    distributions are wide (24-32 of 200 positions near-ties, top token about 0.1), so gaps just above the line are
+    inside int8's noise. F32 weights: no miss.
+  - The tiny models' encoders: Q2_0 / Q4_0 / Q5_0 drawn as random codes made degenerate models (1 / 3 / 29 distinct
+    top tokens over 200 positions, 115-135 for the others). Now 86 / 124 / 135: the scale's sign set per block, and
+    Q2_0's codes drawn with mean 0. Every other type's file is byte for byte the same, and so are make_tiny_inkling2's.
 - **2026-12-21, DFlash2 on both splits; Muse Glimmer's tensor split over 3 and 4 GPUs** (`zero/engine_drafters.h`:
   dfl_hand_out / dfl_hand_in, dflash_head, dfl_select, dfl_select_split; `zero/mgpu/engine_pp.h` the accumulator's
   hand-over; `zero/mgpu/engine_tp_shard.h` Glimmer's q-head split, tp_qsplit_most; `zero/mgpu/engine_tp.h`;

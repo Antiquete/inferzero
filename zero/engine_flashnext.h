@@ -21,9 +21,16 @@
     const int E = hp.n_embd, HC = hp.hc_n;
     return E % 256 == 0 && (HC * E / 8) % 256 == 0 && HC <= 8;
   }
+  // (ARC_HC_FLAT=0 wins over ARC_HC_CFUSE: the flat layout off and the fused combine with it, which needs the
+  //  layout's build constants (-DHC_CMB requires -DHC_SHAPE); unset, on where the fused combine is; a 140V owner's
+  //  report, #128, 2026-12-21)
+  static int hc_flat_env() {
+    static const int v = getenv("ARC_HC_FLAT") ? (atoi(getenv("ARC_HC_FLAT")) != 0 ? 1 : 0) : -1;
+    return v;
+  }
   bool hc_flat_on() const {
-    static const bool flat = getenv("ARC_HC_FLAT") && atoi(getenv("ARC_HC_FLAT")) != 0;
-    return (flat || hc_cfuse_on()) && hc_shape_ok();
+    const int env = hc_flat_env();
+    return (env >= 0 ? env == 1 : hc_cfuse_on()) && hc_shape_ok();
   }
   static bool hc_cfuse_on() {
     static const bool on = !getenv("ARC_HC_CFUSE") || atoi(getenv("ARC_HC_CFUSE")) != 0;
@@ -32,7 +39,8 @@
   // (whether hc_mix may take the combine before it: one row, the fused path's shape, and nothing reading the streams
   //  between (the debug rows off))
   bool hc_cfuse_ok(int T) const {
-    return hc_cfuse_on() && T == 1 && hc_shape_ok() && hp.hce() <= 10240 && hc_lr_pad() <= 1024;
+    return hc_cfuse_on() && hc_flat_env() != 0 && T == 1 && hc_shape_ok() && hp.hce() <= 10240 &&
+           hc_lr_pad() <= 1024;
   }
   // ARC_HC_CNORM=1 / 0, else the kind's on Qwen4 (gemm::GpuDefaults::hc_cnorm; Flash Next only with =1: not run
   // there yet, and the fused norm has no check at run time; 2026-12-15): a prompt chunk's combine done inside the next

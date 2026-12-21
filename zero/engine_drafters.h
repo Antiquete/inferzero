@@ -110,7 +110,16 @@
     const int lo = dfl_rows_lo_, hi = dfl_rows_hi_, M = max_chunk;
     dfl_rows_lo_ = INT_MAX, dfl_rows_hi_ = 0;
     to.dfl_hand_lo_ = to.dfl_hand_hi_ = 0;
-    if (!dfl_ || !to.dfl_ || hi <= lo || to.max_chunk != M) return;
+    if (!dfl_ || !to.dfl_ || hi <= lo) return;
+    if (to.max_chunk != M) {  // (the rows' layout differs: the next stage drafts without these layers' features)
+      static bool told = false;
+      if (!told) {
+        told = true;
+        LOG_WRN("DFlash2: the stages' chunk sizes differ (%d, %d): the drafter's features are not passed on, so its "
+                "drafts are accepted less often\n", M, to.max_chunk);
+      }
+      return;
+    }
     const size_t E = hp.n_embd;
     to.dfl_hand_.resize((size_t)(hi - lo) * E);
     for (int a = lo; a < hi;) {
