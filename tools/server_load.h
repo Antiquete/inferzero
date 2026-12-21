@@ -304,6 +304,24 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
     if (so.gpus <= 1) a = moe_grow_chunk(model, eo, a, probe, true);
     // (a split model whose shard does not fit either: the floor, as before; the split's own load checks each GPU and
     //  falls back to one GPU, where the refusal below then speaks)
+    // (a drafter given with --dflash that leaves no room for the smallest context: the model loads without it, as when
+    //  the drafter cannot be read, zero/engine_load.h. A 16 GB card's Muse Glimmer with its 2.8 GB drafter next to
+    //  the encoders' reserve was refused until 2026-12-21)
+    if (a.ctx <= 0 && !eo.dflash.empty()) {
+      EngineOptions e2 = eo;
+      e2.dflash.clear();
+      const AutoCtx t = probe(e2);
+      if (t.ctx > 0) {
+        std::error_code fec;
+        const std::filesystem::path dp(eo.dflash);
+        const uintmax_t db = std::filesystem::file_size(
+            std::filesystem::is_directory(dp, fec) ? dp / "model.safetensors" : dp, fec);
+        LOG_WRN("--dflash: the drafter does not fit next to the model (needs %.2f GiB); the model runs without it\n",
+                fec ? 0.0 : db / 1073741824.0);
+        eo = e2, a = t;
+        a = mtp_trade_chunk(eo, a, probe, true);
+      }
+    }
     if (a.ctx <= 0 && so.gpus > 1) a.ctx = 4096;
     if (a.ctx <= 0) {  // (refused here, before any GPU memory is taken: a switch goes back to the model before it)
 #ifdef _WIN32
