@@ -112,7 +112,7 @@
                                               (hp.rope_norm ? " -DROPE_NORM" : "") + (ring ? " -DPREP_RING" : "") +
                                               gate_sep
                                         : "";
-    k_attn_prep_ = kernel("ops", sb_opt(256) + v4r_opt() + prep_defs, "attn_prep");
+    k_attn_prep_ = kernel("ops", sb_opt(256) + kv8_ring_opt() + v4r_opt() + prep_defs, "attn_prep");
     // (ARC_ROPE_TAB=1 / 0, else the kind's, gemm::GpuDefaults::rope_tab: the rotary angles from one table a pass,
     //  qrope_table, in place of every layer's own cos / sin / pow; bit-identical. Not for a batched pass's rows or an
     //  image's, which have their own positions. Only where n_rot is a multiple of 32 up to 256: attn_prep -DROPE_TAB
@@ -121,7 +121,7 @@
     static const int rope_env = getenv("ARC_ROPE_TAB") ? (atoi(getenv("ARC_ROPE_TAB")) != 0 ? 1 : 0) : -1;
     const bool rope_tab = rope_env >= 0 ? rope_env == 1 : gemm_defaults().rope_tab;
     if (rope_tab && !sized && hp.n_rot % 32 == 0 && hp.n_rot > 0 && hp.n_rot <= 256) {
-      k_attn_prep_t_ = kernel("ops", sb_opt(256) + v4r_opt() + " -DROPE_TAB", "attn_prep");
+      k_attn_prep_t_ = kernel("ops", sb_opt(256) + kv8_ring_opt() + v4r_opt() + " -DROPE_TAB", "attn_prep");
       k_rope_tab_q_ = p("rope_table_q");
       qrope_tab_ = buf((size_t)max_chunk * hp.n_rot * 4);  // (n_rot 64: 256 bytes a row, 2 MB at a chunk of 8,192)
     }

@@ -176,6 +176,15 @@ H=$(bash "$root/zero-launcher.sh" --help 2>&1)
 [[ "$a" == *"--ctx 32768"* ]] && [[ "$a" != *"--ctx auto"* ]] && [[ "$b" == *"--ctx 4096"* ]] && [[ "$b" != *"32768"* ]] &&
   [ $rc -eq 2 ] && [[ "$OUT" == *"--ctx: a number of tokens"* ]] && [[ "$H" == *"--ctx N"* ]] && [[ "$H" == *"serverz --help all"* ]]
 ok $? "--ctx N of the launcher ($a | $b), a bad --ctx refused, --help names serverz --help all"
+# 16e. --faster-precise on the serverz command line, once (one after -- wins), and in --help
+cat_load; OPTC=(); GPUS=1; SW_PC=""; PORT=8090; HOST=""; SEL_DRAFT=off; EXTRA=()
+FASTER_PRECISE=1; server_cmd /m.gguf 0; a="${CMD[*]}"
+EXTRA=(--faster-precise); server_cmd /m.gguf 0; b="${CMD[*]}"; EXTRA=(); FASTER_PRECISE=0
+H=$(bash "$root/zero-launcher.sh" --help 2>&1)
+[ "$(printf '%s\n' "$a" | grep -o -- '--faster-precise' | wc -l)" -eq 1 ] &&
+  [ "$(printf '%s\n' "$b" | grep -o -- '--faster-precise' | wc -l)" -eq 1 ] &&
+  [[ "$H" == *"--faster-precise"* ]]
+ok $? "--faster-precise on the server command, once ($a | $b), and in --help"
 # 17. --opt with --model: an option the model cannot take is refused with the reason, before options.json is written
 #     (xcpu, MoE models only, on the dense 27B; copy_draft, used here before, applies to every model since #127)
 T=$(mktemp -d); OUT=$(ARC_DATA_DIR="$T" bash "$root/zero-launcher.sh" --opt xcpu --model 27b 2>&1); rc=$?

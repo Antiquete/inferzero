@@ -796,7 +796,16 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     batch_for_model();
     if (opt.no_weights && (hp.moe || hp.n_expert > 0)) opt.no_weights = false;  // (gemm_check's expert checks read the layers' own router and shared expert)
     // Flash Next precision includes attention: per-row int8 Q/K/V can amplify small errors through routing.
-    if (hp.hc && (fn_precise() || fn_kv16())) opt.attn_int8 = false;
+    // (ARC_KV8_PRECISE=1, opt-in: Qwen4 precise mode keeps the int8 KV cache; its fast mode already uses it. Halves
+    //  the KV memory (64K: 1.25 -> 0.64 GiB); changes the logits, so opt-in.)
+    static const bool kv8_precise = getenv("ARC_KV8_PRECISE") && atoi(getenv("ARC_KV8_PRECISE")) != 0;
+    if (hp.hc && ((fn_precise() && !(kv8_precise && hp.qwen4)) || fn_kv16())) opt.attn_int8 = false;
+    if (kv8_precise && !opt.dry) {
+      static std::atomic<bool> said{false};
+      if (!said.exchange(true))
+        LOG_INF("inferzero: ARC_KV8_PRECISE=1: %s\n", hp.qwen4 && fn_precise() && !fn_kv16() && opt.attn_int8
+            ? "Qwen4 precise mode keeps the int8 KV cache" : "ignored (Qwen4 precise mode only, without --attn-f32)");
+    }
     // (Flash Next only: a qwen35 head borrowed from the base model, PR #68, has no QSA)
     // (mtp_own_: the model's own metadata already gave layer n_layer its ratio, load_hparams)
     if (mtp_ext_ && !mtp_own_ && mtp_file_->get_str("general.architecture") == "qwen4exp") {  // (its layer, il = n_layer: full attention, QSA with the file's compress ratio)
@@ -1191,6 +1200,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     ds_hist_.clear();
     if (hp.inkling) ink_reset();  // (the slots' conv states)
     written_hi_ = 0;
+    kv8_ring_from_ = 0;
     swa_lo_ = 0;
     att_hi_ = att_lo_ = 0;  // (the shared attention's rings, engine_rings.h)
     pend_toks_.clear();
@@ -1989,6 +1999,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       pend_toks_.clear();
     }
     pos = s.pos;
+    kv8_ring_from_ = pos;  // (the f16 ring is not snapshotted: restored keys read from int8)
     // (Flash Next: the token ids before pos from the restored PLE state, as restore_host does; verify() embeds without
     //  forward()'s ple_sync. The read follows the copy above on the same in-order queue)
     if (has_ple()) ple_sync();
@@ -2347,7 +2358,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   //  (ARC_KV_V4R: V in 4 bits, hd / 2 bytes)
   uint64_t kv_pos_bytes(int hd) const {
     if (kv_v4r() && hd == 256) return (uint64_t)hd + hd / 2 + 8;
-    return 2ull * ((uint64_t)hd + 4ull * (hp.swa_rings ? hd / 64 : 1));
+    return 2ull * ((uint64_t)hd + 4ull * (uint64_t)kv8_sb(hd));
   }
   // (--prof's operations of attention, 2026-12-08: the (row, key) pairs of rows p0 .. p0 + T - 1, each seeing keys
   //  0 .. its position, at most keep of them (the sparse masks' top keys; 0: all), and per pair and query head 2 x hd
@@ -2720,11 +2731,24 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         const int sgs = hpg / hg * nsub, lsz = 16 * sgs;
         const int lo = win ? std::max(0, pos0 + r0 - win + 1) : 0, plast = pos0 + r0 + n - 1;
         const int qs_len = ap.ds_len;  // (ARC_QWEN_DS_S, at least 256: apart_ holds ctx / 256 + 1 splits)  // (experiment)
-        const int S = qs_len, kstart = lo / S * S, ns = (plast - kstart) / S + 1;
+        int S = qs_len, kstart = lo / S * S, ns = (plast - kstart) / S + 1;
+        int wsplit = -1, wstart = 0;
+        const bool kw8 = kv8_ring() > 0 && left == 1 && win == 0 && !drafter;
+        if (kw8) {
+          const int W = kv8_win(), p = pos0 + r0;
+          wstart = p + 1 > W ? ((p + 1 - W + S - 1) / S) * S : 0;
+          const int rv = (kv8_ring_from_ + S - 1) / S * S;
+          if (rv > wstart) wstart = rv;
+          kstart = 0;
+          ns = wstart / S + 1;
+          wsplit = ns - 1;
+        }
         int p0 = pos0 + r0, nv = n, q0 = r0, SS = S, ks = kstart, nss = ns;
         cl_kernel k = kernel("ops", opts(1) + " -DHG=" + std::to_string(hg) + " -DNSUB=" + std::to_string(nsub) +
-                                        " -DTR=" + std::to_string(tr) + " -DROWVMT", "attn_dsplit");
+                                        " -DTR=" + std::to_string(tr) + " -DROWVMT" + kv8_ring_opt(), "attn_dsplit");
         set_args(k, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cp, nn, p0, nv, apart_, w, ks, SS, nss, q0);
+        if (kv8_ring() > 0)
+          set_args(k, 16, qrope_, L.kc, L.vc, kv8_ring(), wsplit, wstart);
         size_t gws[2] = {(size_t)ns * lsz, (size_t)nkv}, lws[2] = {(size_t)lsz, 1};
         launch_bytes(attn_bytes(nkv, hd, plast - lo + 1, n, nn, ns), attn_ops(nn, hd, pos0 + r0, n, win));
         v4w_arg(k, L);

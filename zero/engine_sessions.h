@@ -129,6 +129,7 @@
     for (Snap& s : snaps_) s.ring_ok = s.ring_want = s.att_ok = s.att_want = false;  // (none holds a ring's copy)
     hsnap_.pos = hpos;
     pos = spos;
+    kv8_ring_from_ = pos;  // (the f16 ring is not saved: restored keys read from int8)
     if (has_ple()) ple_sync();  // (the PLE ids before pos, from the state just loaded: as restore() does)
     written_hi_ = swh;
     swa_lo_ = slo;
@@ -357,10 +358,11 @@
       if (hp.swa_rings) {
         if (L.kv_src < 0) v.push_back({&L, L.nkv, L.hd, L.cap, L.hd / 64});
       } else if (!hp.recurrent(L.il) && (L.kq || L.kc)) {  // (an idle shard's attention layers hold no cache, #202)
-        v.push_back({&L, hp.n_head_kv, hp.head_dim, att_cap(L.att, ctx), 1});  // (a ring's rows: att_cap)
+        // (a ring's rows: att_cap)
+        v.push_back({&L, hp.n_head_kv, hp.head_dim, att_cap(L.att, ctx), kv8_sb(hp.head_dim)});
       }
     }
-    if (mtp_block_) v.push_back({&mtp_, std::max(hp.n_head_kv, mtp_g_nkv_), hp.head_dim, ctx, 1});
+    if (mtp_block_) v.push_back({&mtp_, std::max(hp.n_head_kv, mtp_g_nkv_), hp.head_dim, ctx, kv8_sb(hp.head_dim)});
     return v;
   }
   int kv_hi() const { return hp.swa_rings ? std::max(pos, written_hi_) : pos; }  // positions the caches hold
@@ -612,6 +614,7 @@
   // Gemma 4: the layer whose KV cache layer il uses (its own, or llama.cpp's KV reuse rule)
   int g4_kv_layer(int il) const { return il >= hp.n_layer_kv ? hp.n_layer_kv - (hp.swa[il] ? 2 : 1) : il; }
   int swa_cap_ = 0, written_hi_ = 0;  // Gemma: sliding-window ring capacity, highest position written + 1
+  int kv8_ring_from_ = 0;  // (first position whose K/V is in the KV8 f16 ring; a loaded/restored state starts at pos)
   // ---- a dense model that nearly fills the GPU share (iGPU, weights over 85 % of it: Gemma 4 31B, 17.7 GB in a 19.2 GiB
   // share, left ~4K tokens of context): part of its weights in host memory (the same DRAM; ~91 % of device memory's
   // read speed, measured 64.4 vs 70.8 GB/s; not counted in the share), prompt chunks of 1024, and the sliding-window

@@ -1654,17 +1654,21 @@
         }
         // (a layer's rows: the context's, or its ring's, att_cap: Muse Glimmer's sliding layers)
         const size_t cap = (size_t)att_cap(L.att, ctx), kvb = (size_t)hp.n_head_kv * cap * hp.head_dim * 2;
-        // int8 attention: K/V int8 in 16-key blocks + per-row scales (Qwen: SB = 1, sb_opt); f32 attention: f16 K/V rows
-        const size_t kvi = opt.attn_int8 ? kvb : 64, scb = opt.attn_int8 ? (size_t)hp.n_head_kv * cap * 4 : 64;
-        L.kc = buf(opt.attn_int8 ? 64 : kvb);
-        L.vc = buf(opt.attn_int8 ? 64 : kvb);
+        // int8 attention: K/V int8 in 16-key blocks + scales (Qwen: SB = 1, Qwen4 KV8: 4; sb_opt);
+        // f32 attention: f16 K/V rows
+        const size_t kvi = opt.attn_int8 ? kvb : 64;
+        const size_t scb = opt.attn_int8 ? (size_t)hp.n_head_kv * cap * kv8_sb(hp.head_dim) * 4 : 64;
+        const size_t ringb = (size_t)hp.n_head_kv * (size_t)kv8_ring() * hp.head_dim * 2;
+        const size_t kcb = opt.attn_int8 ? (ringb ? ringb : 64) : kvb;
+        L.kc = buf(kcb);
+        L.vc = buf(kcb);
         // (ARC_KV_V4R: V in 4 bits, half of K's bytes; zeros are its empty nibbles, read with a zero scale)
         const size_t vqb = kv_v4r() ? kvi / 4 : kvi / 2;
         L.kq = buf(kvi / 2);
         L.vq = buf(vqb);
         L.ksc = buf(scb);
         L.vsc = buf(scb);
-        for (cl_mem m : {L.kc, L.vc}) fill(m, opt.attn_int8 ? 64 : kvb);
+        for (cl_mem m : {L.kc, L.vc}) fill(m, kcb);
         fill(L.kq, kvi / 2);
         fill(L.vq, vqb);
         for (cl_mem m : {L.ksc, L.vsc}) fill(m, scb);

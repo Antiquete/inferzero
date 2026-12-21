@@ -870,6 +870,19 @@ That property is what every speed change is held to:
     Qwen4 precise and fast with MTP and Gemma 4 E4B two-pass, switch on against main; `gemm_check`'s Q2F section 30
     of 30 equal to the two passes.
 
+- **2026-12-20, Qwen4 precise mode: int8 KV cache option `ARC_KV8_PRECISE=1`** (`zero/engine.h`,
+  `zero/engine_slots.h`, `zero/engine_stream.h`, `zero/kernels/ops_attn.cl`, `tools/server_load.h`,
+  `tools/server_catalog.h`)
+  - Before: precise mode uses f16 K/V rows (1.25 GiB at 64K). After: int8 KV cache (0.64 GiB) with two-pass precise
+    experts, four 64-dim scale blocks per row (SB=4), and a f16 ring of the last 128 tokens' K/V for decode attention
+    (single slot; fused into `attn_dsplit` and `attn_decode`).
+  - KL, Qwen4 UD-IQ4_XS, USAGE.md 480 positions: prompt 0.01107 mean / 0.37861 max / 450 of 459 (98.0 %); decode
+    0.00738 / 0.38599 / 451 of 459 (98.3 %) without near-ties.
+  - Speed, A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB, 512 generated: 698-token prompt off / SB=4 / SB=4+window
+    25.22-27.29 / 35.16-35.56 / 33.76-35.00 tok/s; 2,350-token prompt (sparse QSA) 31.99-32.74 off, 35.74-36.05 on.
+  - Saved states: off in precise mode without the switch; with it on they carry the `-kv8` layout key, so neither
+    side loads the other's. The f16 ring is not saved; restored keys read from int8 until new tokens fill the ring.
+
 - **2026-12-18 (later), Inkling 2's prompt attention on 8-lane XMX, opt-in: `ARC_ATTN_PLAN=tile=3` on Alchemist and
   the Arc 140T** (`zero/xe2/engine_ink_x.h`, `zero/kernels/ink_attn_x8.cl`, `zero/gemm/attn_plan.h` ink_x8). Before:
   tile 3 needed 16-lane XMX; Alchemist ran `ink_attn_pt` (tile 1). After: tile 3 there runs `ink_attn_x8`, the keys

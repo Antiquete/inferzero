@@ -196,6 +196,15 @@ Unit "Inkling 2's DSpark drafter: found next to the model, passed by zero-server
 Unit "The list of ARC_* switches the programs read is current (src/arc_switches.h)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_switch_list.ps1") "is current"
 Unit "Every kernel has a route in docs/routes.md (the migration leaves none behind)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_route_table.ps1") " 0 problem\(s\)"
 Unit "Every switch has a kind and a fate in scripts/switches.tsv (the registry's first step)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_switch_registry.ps1") "is current"
+if (Test-Path .\bin\serverz.exe) {
+  $o = Run-Exe .\bin\serverz.exe @("--faster-precise", "--help")
+  Check "serverz accepts --faster-precise, --help lists it" ($script:exitCode -eq 0 -and
+      $o -match '--faster-precise')
+}
+if (Test-Path .\bin\runz.exe) {
+  $o = Run-Exe .\bin\runz.exe @("--help")
+  Check "runz --help lists --faster-precise" ($script:exitCode -eq 0 -and $o -match '--faster-precise')
+}
 # (g++ in WSL refuses what MSVC lets through, e.g. narrowing in gemm::KindEntry's positional rows)
 Unit "The programs parse under g++ (WSL)" (Get-Command powershell).Source @(
   "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_gxx_syntax.ps1") "test_gxx_syntax: all passed" `
@@ -674,6 +683,34 @@ foreach ($eng in $engines) {
     $r = Raw-Http $Port ("POST /v1/chat/completions HTTP/1.1`r`nHost: 127.0.0.1`r`nContent-Type: application/json`r`nContent-Length: {0}`r`n`r`n{1}" -f [System.Text.Encoding]::UTF8.GetByteCount($body), $body)
     Check "$tag JSON nested 100,000 deep -> 400" ((Status-Line $r) -match "^HTTP/1\.[01] 400") (Status-Line $r)
     Check "$tag /health after the nested JSON" (Health $Port)
+
+    # ARC_KV8_PRECISE: saved states have their own -kv8 layout; the state saved above (switch off) is not loaded with
+    # it on.
+    if (-not $srv.HasExited) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue; $srv.WaitForExit() }
+    $oldKv8 = $env:ARC_KV8_PRECISE
+    $srv2 = $null
+    try {
+      $env:ARC_KV8_PRECISE = "1"
+      $srv2 = Start-Process -FilePath $exe -ArgumentList $serverArgs -PassThru -WindowStyle Hidden
+      $up2 = $false
+      for ($i = 0; $i -lt $ServerWait -and -not $srv2.HasExited; $i++) {
+        Start-Sleep -Milliseconds 1000
+        if (Health $Port) { $up2 = $true; break }
+      }
+      Check "$tag ARC_KV8_PRECISE server /health" $up2
+      if ($up2) {
+        $state2 = Invoke-RestMethod $sessionsUrl
+        Check "$tag ARC_KV8_PRECISE keeps saved states apart (-kv8)" ($state2.conversations -eq 0 -and
+            $state2.dir -eq "$($state.dir)-kv8")
+      }
+    } finally {
+      if ($null -eq $oldKv8) { Remove-Item Env:ARC_KV8_PRECISE -ErrorAction SilentlyContinue }
+      else { $env:ARC_KV8_PRECISE = $oldKv8 }
+      if ($srv2 -and -not $srv2.HasExited) {
+        Stop-Process -Id $srv2.Id -Force -ErrorAction SilentlyContinue
+        $srv2.WaitForExit()
+      }
+    }
   } finally {
     if (-not $srv.HasExited) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue; $srv.WaitForExit() }
     if (Test-Path -LiteralPath $sessionDir) { Remove-Item -LiteralPath $sessionDir -Recurse -Force }

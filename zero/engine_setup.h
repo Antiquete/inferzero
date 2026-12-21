@@ -349,7 +349,11 @@
   //  tpw keys; Gemma 4 keeps the rule of 3, 2, 1 here. The plan's default for Qwen is the 4 above)
   int attn_hs() const {
     const int hpg = hp.n_head / hp.n_head_kv;
-    return hp.gemma ? attn_hs_for(hpg) : attn_plan().hs;
+    if (hp.gemma) return attn_hs_for(hpg);
+    const int hs = attn_plan().hs;
+    // (Qwen4 KV8's SB=4 path spills attn_q8 at HS=4 even at 256 registers (1,408-1,664 B a thread on the A750);
+    //  two q heads a sub-group has no spill and keeps the 512 work-item group with tpw 32 / nsp)
+    return kv8_sb(hp.head_dim) > 1 && hs > 2 ? 2 : hs;
   }
   static int attn_hs_for(int hpg) { return gemm::attn_hs_for(hpg); }
   int attn_nsp() const { return hp.n_head / hp.n_head_kv / attn_hs(); }
@@ -357,20 +361,22 @@
   //  ps_* values since 2026-12-05, off by default (pns 0); ARC_ATTN_PLAN=ps,pns=,phg=,ptt=,ptpw=[,from=], or its alias
   //  ARC_QWEN_PS="pns,phg,ptt,tpw[,from]" (bench/attn_bench ATT_PS / ATT_TPW for the search))
   // (tokens a work-group: 32 / nsp by default, 512 work-items; the plan's tpw key for Qwen)
-  int attn_tpw() const { return hp.gemma ? 32 / attn_nsp() : attn_plan().tpw; }
-  // int8 attention scale blocks per row: Gemma 4 one per 64 dims (its V rows have a few large dims, which a single
-  // row scale lets swamp the others: measured against an f32 reference), Qwen one per row (as accurate there, faster)
-  std::string sb_opt(int hd) const { return " -DSB=" + std::to_string(hp.swa_rings ? hd / 64 : 1); }
+  int attn_tpw() const {
+    return hp.gemma || (kv8_sb(hp.head_dim) > 1 && attn_plan().hs > 2) ? 32 / attn_nsp() : attn_plan().tpw;
+  }
+  // int8 attention scale blocks per row: Gemma 4 and Qwen4 KV8 one per 64 dims, other Qwen caches one per row
+  std::string sb_opt(int hd) const { return " -DSB=" + std::to_string(kv8_sb(hd)); }
+  std::string kv8_ring_opt() const { return kv8_ring() > 0 ? " -DKV8_RING=" + std::to_string(kv8_ring()) : ""; }
   // ARC_KV_V4R=1 (opt-in, KL-checked): the int8 cache's V rotated per head (a fixed sign per dim, then Walsh-Hadamard)
   // and stored in 4 bits, half its bytes (kernels/ops_attn.cl -DV4R): K / V 520 -> 392 bytes a position and kv head.
   // Only where V is the int8 cache of the Qwen attention with one scale a row and 256-dim heads: Qwen3.5 / 3.6 / 3.8
-  // and Qwen4's fast mode; not Qwen4's precise mode (f16 rows), Qwen3 dense, Gemma 4, DeepSeek-V4.1 or Inkling 2,
-  // whose caches are their own. Every program builds the same choice (the switch read once, the rest from the model),
-  // the shards of a split model included. With it unset every build option and buffer is as before
+  // and Qwen4's fast mode, and its precise mode with ARC_KV8_PRECISE=1; not Qwen3 dense, Gemma 4, DeepSeek-V4.1 or
+  // Inkling 2, whose caches are their own. Every program builds the same choice (the switch read once, the rest from
+  // the model), the shards of a split model included. With it unset every build option and buffer is as before
   bool kv_v4r() const {
     static const bool on = getenv("ARC_KV_V4R") && atoi(getenv("ARC_KV_V4R")) != 0;
     return on && opt.attn_int8 && !hp.gemma && !hp.swa_rings && !hp.qwen3 && !hp.ds41 && !hp.inkling &&
-           hp.head_dim == 256;
+           hp.head_dim == 256 && kv8_sb(hp.head_dim) == 1;
   }
   std::string v4r_opt() const { return kv_v4r() ? " -DV4R" + v4w_opt() : ""; }
   // ARC_KV_V4R_WIN=N (opt-in, with ARC_KV_V4R=1; N keys, rounded up to whole 64-key steps): the last N keys of the

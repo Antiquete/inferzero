@@ -1213,6 +1213,7 @@ static int server_main(int argc, char** argv) {
   int port = 8090;  // (the port zero-server, both launchers and Docker use; 8080 before 2026-11-19, launcher review)
   bool help_all = false;  // (--help all: every option; --help alone: the short page)
   bool swap = true, help = false, web_tools = true, terminal = true, precise = false, fast = false;
+  bool faster_precise = false;  // (--faster-precise: Qwen4 precise mode keeps the int8 KV cache)
   bool trust_proxy = false;  // (--trust-local-proxy, #109: tools/server_remote.h trusted_proxy)
   // (--no-webui / INFERZERO_NO_WEBUI=1: API only, src/http.h api_only; for use behind a reverse proxy)
   bool no_webui = getenv("INFERZERO_NO_WEBUI") && atoi(getenv("INFERZERO_NO_WEBUI")) != 0;
@@ -1247,6 +1248,7 @@ static int server_main(int argc, char** argv) {
       {"--expert-cache-gb", "GiB, e.g. 6"}, {"--expert-cache-pct", "a percentage, e.g. 40"}, {"--expert-ram-gb", "GiB, e.g. 200"}, {"--driver-reserve-gb", "GiB, 0 to 8, e.g. 0.5"},{"--no-stream", ""},
       {"--pack", "a MoE .gguf file (its -00001-of- part when split)"}, {"--alias", "a model id"},
       {"--webui", "a folder with index.html"}, {"--budget", "GiB"}, {"--fit", "auto, speed, context or weights"},{"--attn-f32", ""}, {"--act256", ""}, {"--precise", ""}, {"--fast", ""}, {"--npu", "on, off or force"},
+      {"--faster-precise", ""},
       {"--mtp", ""}, {"--mtp-model", "an MTP head .gguf"},
       {"--dflash", "a DFlash2 drafter folder (with model.safetensors) or .gguf file"},
       {"--dspark", "a DSpark drafter .gguf"}, {"--no-dflash", ""},
@@ -1367,6 +1369,7 @@ static int server_main(int argc, char** argv) {
     else if (a == "--act256") so.eo.act32_all = false;
     else if (a == "--precise") precise = true;
     else if (a == "--fast") fast = true;  // (Flash Next's fast mode, ARC_FN_PRECISE=0)
+    else if (a == "--faster-precise") faster_precise = true;  // (Qwen4 precise mode, ARC_KV8_PRECISE=1)
     else if (a == "--npu") {  // (kept by every model switch: so.eo)
       std::string v = next();
       for (char& c : v) c = (char)tolower((unsigned char)c);
@@ -1485,6 +1488,9 @@ static int server_main(int argc, char** argv) {
       zlog::eprintf("fast mode: on (Qwen3.8 Flash Next: one int8 pass, about 1.7x the prompt speed, KL up to ~0.05 on "
                     "markdown and code)\n");
     }
+    // (--faster-precise: Qwen4 precise mode keeps the int8 KV cache, as ARC_KV8_PRECISE=1; ignored in fast mode or
+    //  on other models by the engine, one log line)
+    if (faster_precise) plat::set_env("ARC_KV8_PRECISE", "1");
     if (port < 1 || port > 65535) throw std::runtime_error("--port: expected 1..65535 (got " + std::to_string(port) + ")");
     if (host.empty()) throw std::runtime_error("--host: an address or name is required");
     if (!so.ctx_auto && so.eo.ctx < 1) throw std::runtime_error("--ctx: expected 1 or more tokens (or auto)");
@@ -1554,6 +1560,7 @@ static int server_main(int argc, char** argv) {
             "  --gpus N              one model over N GPUs (--split layer: by layers; docs/multi-gpu.md)\n"
             "  --slots N             N conversations at once (1..8)\n"
             "  --fast                Qwen3.8 Flash Next's fast mode (prompts ~1.7x as fast, less exact on code)\n"
+            "  --faster-precise      Qwen4 precise mode, int8 KV cache (opt-in; ignored in fast mode or other models)\n"
             "  --think-budget N      at most N reasoning tokens a reply\n"
             "  --alias NAME          the model's id in the API (default: the file name)\n"
             "  --list-models         the models it can load, as JSON, each with its automatic context\n"
@@ -1690,6 +1697,10 @@ static int server_main(int argc, char** argv) {
             "                        everywhere, f16 keys and values). With ARC_XCPU (the CPU computing missed\n"
             "                        experts: the default on discrete 16-lane cards) the CPU's experts run one pass by default;\n"
             "                        ARC_XCPU_Q2=1: both (exact)\n"
+            "  --faster-precise      Qwen4 precise mode keeps the int8 KV cache: four 64-dim scale blocks a row,\n"
+            "                        a f16 ring of the last 128 tokens' K/V for decode (single slot); about 0.6 GiB\n"
+            "                        less at 64K and more room for the expert cache; opt-in (changes the logits).\n"
+            "                        Ignored in --fast mode and on other models. Saved states carry -kv8\n"
             "  GPU: picked at start: Xe2 / Xe3 GPUs (no 8-lane sub-groups) get 16-lane kernels, and XMX for the prompt\n"
             "  GEMMs when their results match the DP4a kernels' on a test (ARC_NO_XMX=1: DP4a; ARC_NO_SG8=1: 16 lanes).\n"
             "  Discrete cards also: prompt attention as flash attention on XMX (ARC_ATTN_FX=0: off; iGPUs with 16-lane\n"
