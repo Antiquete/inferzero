@@ -189,7 +189,7 @@
   std::vector<std::string>* gc_log_ = nullptr;   // (set while a check runs: run() notes each kernel launched)
   std::vector<std::pair<uint32_t, uint32_t>> gc_props_;  // (each noted kernel's private and spill bytes)
   // (the experts check: moe_gemm's decoding tile (ExpertParams::w8_inline) forced off / on, 2 in registers
-  //  (w8i_reg); -1 the plan's)
+  //  (w8i_reg), 3 decode_w8 + the tile groups (xgroup 4); -1 the plan's)
   int gc_w8i_ = -1;
   std::vector<float> gc_last_[2];  // (the last two cases' results, resident and just in time: the pair)
   void gc_note(cl_kernel k) {
@@ -953,8 +953,9 @@
           runs.push_back({T, path, pass(T)});
         }
         // the decoding tile against decode_w8 + the tile, the same rows: bit for bit. Mode 1 its local copy
-        // (ARC_MOE_W8_INLINE=1), 2 its registers (ARC_MOE_XUNPACK=1)
-        for (int mode = 1; mode <= 2 && !runs.empty() && runs[0].T == Tbig; ++mode) {
+        // (ARC_MOE_W8_INLINE=1), 2 its registers (ARC_MOE_XUNPACK=1); 3 decode_w8 + the tile groups over its words
+        // (ARC_MOE_XGROUP=4)
+        for (int mode = 1; mode <= 3 && !runs.empty() && runs[0].T == Tbig; ++mode) {
           gc_w8i_ = mode;
           Pass q = pass(Tbig);
           gc_w8i_ = 0;
@@ -962,8 +963,11 @@
           r.type = ggml_type_name(layers_[il].ex_type[0]);
           r.shape = std::string("layer ") + std::to_string(il) + ", " + rnames[rt];
           r.N = NE, r.K = E, r.T = Tbig;
-          r.form = std::string("decode + GEMM, the tile decoding ") +
-                   (mode == 2 ? "into registers" : "into local memory") + " (T " + std::to_string(Tbig) + ")";
+          r.form = std::string("decode + GEMM, ") +
+                   (mode == 3 ? "the tile groups over decode_w8's words"
+                    : mode == 2 ? "the tile decoding into registers"
+                                : "the tile decoding into local memory") +
+                   " (T " + std::to_string(Tbig) + ")";
           r.ref = "decode_w8 + the tile, the same rows";
           r.det = q.det;
           r.kernels = q.kernels;
@@ -974,10 +978,11 @@
             gc_cmpf(q.out, runs[0].p.out, r);
             if (runs[0].p.kernels.find("decode_w8") == std::string::npos)
               r.status = "ERROR", r.note = "no decode + GEMM at this T (ARC_MOE_RG_MAX / _GEMM_MIN): nothing compared";
-            else if (q.kernels.find("decode_w8") != std::string::npos ||
-                     q.kernels.find("W8_INLINE") == std::string::npos ||
-                     (q.kernels.find("W8I_REG") != std::string::npos) != (mode == 2))
-              r.status = "ERROR", r.note = "decode_w8 ran or no decoding tile of this form did: the tile not taken";
+            else if (mode == 3 ? q.kernels.find("W8I_LOAD") == std::string::npos
+                               : q.kernels.find("decode_w8") != std::string::npos ||
+                                     q.kernels.find("W8_INLINE") == std::string::npos ||
+                                     (q.kernels.find("W8I_REG") != std::string::npos) != (mode == 2))
+              r.status = "ERROR", r.note = "the form asked for did not run: the tile not taken";
           }
           rows.push_back(r);
         }
