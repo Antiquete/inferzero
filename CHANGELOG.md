@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **DFlash2 drafting is now faster than plain decoding on Muse Glimmer, on prose too: 5.1 against 4.0 tok/s on the
+  laptop, code 8.5 against 4.0** (before: 1.8 and 3.4, slower than plain). Each drafting step cost about a second,
+  four plain steps, in two places of the drafter itself:
+  - its attention (`dfl_attn`), one work-group a row and head reading the whole context alone: 186 ms a step at
+    1,650 tokens. It is now split over the keys, a work-group a row and KV head (`dfl_attn_t`): 13 ms;
+  - its products over the 16-row block took the prompt tile, which decoded every matrix of its Q8_0 weights on every
+    step (`decode_w8`, 58 % of the time). Where its weights have no resident W8 form, they now run as two 8-row
+    passes of the many-row GEMV, on the weights as they are.
+
+  The verification is unchanged, so the answers are the same tokens as plain decoding (checked on prose and code). Both
+  are on for every DFlash2 drafter (the laptop: Qwen3.6 35B-A3B drafting +48 %, the 27B +7 % on code, flat on prose);
+  `ARC_DFL_ATTN=0` / `ARC_DFL_GEMV=0` bring back the old forms.
 - **Two drafting conversations now verify in turn instead of in one 16-row pass, so each one's answer equals what
   it gets alone.** With the server's slots, the drafts of several conversations were checked together in one pass of
   up to 16 rows (two DFlash2 conversations, 1 + 7 rows each). Past 8 rows the products take the prompt's tile

@@ -72,6 +72,64 @@ __kernel void dfl_attn(__global const float* q, __global const float* kb, __glob
   }
   out[((size_t)i * NH + h) * QD + d] = acc / z;
 }
+// dfl_attn split over the keys (2026-12-21, ARC_DFL_ATTN): a work-group per (block row i, KV head g), its 8
+// sub-groups taking every 8th key; a lane holds 8 of a head's QD = 128 dims (lane + 16 j), the G = NH / NKV query
+// heads that read KV head g in registers, an online softmax a head and sub-group, the 8 merged at the end. The same
+// keys and masks as dfl_attn (the window a row: context positions > start + i - win; the block's keys, all or
+// 0 .. i with causal); not bit for bit with it (the drafts only). dfl_attn (a (row, head) a group, a lane a key row,
+// then every key in turn for the values): 37 ms a layer on the laptop's Muse Glimmer at 1,650 tokens. grid
+// (128, rows * NKV), local (128, 1); DFT_G = NH / NKV, at most 8
+#ifndef DFT_G
+#define DFT_G 4
+#endif
+__kernel __attribute__((reqd_work_group_size(128, 1, 1))) __attribute__((intel_reqd_sub_group_size(16)))
+void dfl_attn_t(__global const float* q, __global const float* kb, __global const float* vb, __global const float* rk,
+                __global const float* rv, int R, int start, int rows, int win, int NH, int NKV, __global float* out,
+                int causal) {
+  const int lid = get_local_id(0), sg = lid / 16, ln = lid % 16;
+  const int i = get_group_id(1) / NKV, g = get_group_id(1) % NKV, KVW = NKV * QD;
+  const int lo = max(0, start + i - win + 1), nc = start - lo, nk = nc + (causal ? i + 1 : rows);
+  const float qs = rsqrt((float)QD);
+  float qv[DFT_G][8], acc[DFT_G][8], m[DFT_G], l[DFT_G];
+  for (int h = 0; h < DFT_G; ++h) {
+    for (int j = 0; j < 8; ++j) {
+      qv[h][j] = q[((size_t)i * NH + g * DFT_G + h) * QD + ln + 16 * j] * qs;
+      acc[h][j] = 0.0f;
+    }
+    m[h] = -INFINITY, l[h] = 0.0f;
+  }
+  for (int k = sg; k < nk; k += 8) {
+    const size_t o = (k < nc ? (size_t)((lo + k) % R) : (size_t)(k - nc)) * KVW + g * QD + ln;
+    __global const float* kr = (k < nc ? rk : kb) + o;
+    __global const float* vr = (k < nc ? rv : vb) + o;
+    float kx[8], vx[8];
+    for (int j = 0; j < 8; ++j) kx[j] = kr[16 * j], vx[j] = vr[16 * j];
+    for (int h = 0; h < DFT_G; ++h) {
+      float sc = 0.0f;
+      for (int j = 0; j < 8; ++j) sc += qv[h][j] * kx[j];
+      sc = sub_group_reduce_add(sc);
+      const float mn = fmax(m[h], sc), al = exp(m[h] - mn), p = exp(sc - mn);
+      l[h] = l[h] * al + p, m[h] = mn;
+      for (int j = 0; j < 8; ++j) acc[h][j] = acc[h][j] * al + p * vx[j];
+    }
+  }
+  __local float lm[8][DFT_G], ll[8][DFT_G], la[8][DFT_G][QD];
+  for (int h = 0; h < DFT_G; ++h) {
+    if (ln == 0) lm[sg][h] = m[h], ll[sg][h] = l[h];
+    for (int j = 0; j < 8; ++j) la[sg][h][ln + 16 * j] = acc[h][j];
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  for (int h = 0; h < DFT_G; ++h) {
+    float M = -INFINITY, L = 0.0f, A = 0.0f;
+    for (int t = 0; t < 8; ++t) M = fmax(M, lm[t][h]);
+    for (int t = 0; t < 8; ++t) {
+      if (lm[t][h] == -INFINITY) continue;  // (a sub-group with no keys)
+      const float w = exp(lm[t][h] - M);
+      L += ll[t][h] * w, A += la[t][h][lid] * w;
+    }
+    out[((size_t)i * NH + g * DFT_G + h) * QD + lid] = L > 0.0f ? A / L : 0.0f;
+  }
+}
 // x += y over rows [rows][E]. grid (E, rows).
 __kernel void dfl_add(__global float* x, __global const float* y, int E) {
   const size_t j = (size_t)get_global_id(1) * E + get_global_id(0);
