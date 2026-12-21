@@ -74,6 +74,9 @@ th,td{text-align:left;padding:11px 16px;border-top:1px solid var(--line)}
 th{background:var(--soft);color:var(--ink);font-weight:600;border-top:0}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 td small{color:var(--mute)}
+/* (a number cell's note on its own line, so the numbers columns stay narrow and the first column readable) */
+td.n small{display:block;white-space:normal}
+td:first-child{min-width:12em}
 .tbl{overflow-x:auto}
 @media (max-width:760px){table{font-size:.9rem}th,td{padding:9px 10px}td small{display:block;white-space:normal}th.n{white-space:normal}td:first-child{min-width:9em}}
 .note{color:var(--mute);font-size:.92rem;margin-top:12px}
