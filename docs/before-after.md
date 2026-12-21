@@ -81,6 +81,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-21, MoE experts in the RAM tier read in place on their first use, opt-in** (`ARC_XHOST=2`; #237 / #247,
+  lact-lab; `zero/xcache.h` ensure, `zero/engine_stream.h`). Measured by lact-lab: two Arc A770 16 GB (Windows 11,
+  Ryzen 7 5700X, 64 GB DDR4-3200, PCIe 4.0 x16 + 3.0 x4), `serverz`, `ARC_XCPU=0`, `--ctx 2048`, 1-8 different prompts
+  (code, story, chat) at the same time, 160 tokens each, A B B A, `ARC_XHOST=0` against `=2`; total tok/s, median step,
+  copies off the card:
+
+  | model | conversations | total tok/s | median step | copies off the card |
+  |---|---:|---|---|---|
+  | Qwen4 35B-A3B, 6 GiB cache, 11 GiB tier, 1 GPU | 1 | 33.16 -> 33.75 (+1.8 %) | 29.0 -> 27.9 ms | -18 % |
+  | | 4 | 79.57 -> 82.42 (+3.6 %, same batching) | 45.8 -> 42.8 ms | -27 % |
+  | | 8 | 142.50 -> 157.13 (+10.3 %) | 44.9 -> 41.4 ms | -34 % |
+  | Flash Next, 2 GPUs | 1 (cold) | 9.64 -> 9.26 (-3.9 %) | 89.6 -> 96.7 ms | -17 % |
+  | | 4 | 18.76 -> 20.05 (+6.9 %) | 236.9 -> 218.4 ms | -27 % |
+  | | 8 | 28.57 -> 39.70 (+39.0 %) | 348.1 -> 197.2 ms | -36 % |
+
+  Answers: logprobs per conversation bit for bit at 4 conversations, `--bench-batch 4 / 8` identical (lact-lab). The
+  laptop: Qwen4 35B-A3B UD-IQ4_XS fast, 1,417 + 32 tokens, `ARC_XHOST` unset / 0 / 2 / 2 with `ARC_XCHECK=1
+  ARC_CHECK_ROUTES=1`: the same logits; an iGPU makes no RAM tier, so this checks only that the default path is
+  unchanged. Memory: none extra. Off on every kind until owners measure it.
+
 - **2026-12-21, Muse Glimmer's DFlash2 drafter, and verification rows of the grouped decode attention equal to plain
   decoding** (`zero/engine_drafters.h` load_dflash_gguf, the draft head in passes of up to 8 rows, dfl_drop;
   `zero/engine_load.h` the drafter's failsafe; `zero/engine.h` layer_attn's grouped attn_split). The laptop's Core

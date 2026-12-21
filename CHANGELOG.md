@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **MoE experts in the RAM tier read in place on their first use, opt-in** (`ARC_XHOST=2`, off on every kind; #237 / #247,
+  lact-lab). When a model's experts overflow the GPU's cache into the RAM tier, a one-token step that needs a tier expert
+  for the first time reads it over PCIe where it is, instead of copying it onto the card and pushing another expert
+  out; on its second use it is copied onto the card as before. Bit for bit. On two A770s it gains most with several
+  conversations at once: Qwen4 35B-A3B (6 GiB cache) +10 % at 8, Flash Next over two GPUs +7 % at 4 and +39 % at 8,
+  with 27-36 % fewer copies off the card; one conversation from a cold start is -3.9 % on Flash Next and +1.8 % on
+  Qwen4. For the owners of discrete cards to time with a RAM tier; iGPUs never have one.
+
 - **Muse Glimmer drafts with its DFlash2 drafter** (`--dflash dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf`, opt-in). The
   shared DFlash2 path now also reads a drafter in the GGUF form llama.cpp uses (`dflash.*` keys, Q8_0 weights), next
   to the safetensors form Qwen's drafters come in: 5 layers, blocks of 16, the target's layers 2 / 14 / 26 / 38 / 50.
