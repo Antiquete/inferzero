@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-22: released as 2026.12.22.01
 
 - **Fixed: a page fault on a split Qwen4 / Flash Next prompt** (#131, catduckgnaf's 4 Arc Pro B50s, `--gpus 4`,
   4,096-row chunks). The PLE block's `ple_gate` wrote its normed values, rows x 8,192 floats, into `big_`, which on a
