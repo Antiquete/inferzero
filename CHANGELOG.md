@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The experts' slab tile is deleted** (`ARC_MOE_W8_INLINE=2`, opt-in since earlier today). Its kernel code, plan
+  fields, check stage and switch value are gone; `=2` now takes `=1`, the tile that decodes a column group's whole K into local
+  memory. Measured against: the 140V -13 % (#128). The next form decodes the GGUF blocks inside the XMX expert tile,
+  in each lane's registers. Every other path bit for bit (the laptop's logits, Qwen4 and Qwen3.6 35B).
 - **MoE experts in the RAM tier read in place by default where the tier holds all of them** (`ARC_XHOST=2`, bit for
   bit). On a discrete card whose experts overflow its cache into a RAM tier that holds every one of them, nothing is
   read from the SSD, and a one-token step now reads a tier expert in place over PCIe on its first use (copying it onto

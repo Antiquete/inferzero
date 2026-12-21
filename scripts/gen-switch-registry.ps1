@@ -301,8 +301,7 @@ $overrides["GV_SGNMASK"] = "opt-in everywhere (bit for bit): the A770 / B70 / B6
 $overrides["PLE_WARM"] = "auto (2026-12-19): the PLE table read into the page cache after load where the RAM " +
   "free less the planned growth holds it (bit for bit); =1 always, =0 never"
 $overrides["MOE_W8_INLINE"] = "opt-in everywhere (bit for bit, kit C): =1 slower on the laptop and on a B70 at every " +
-  "width (+5 / +7 / +29 %, #122); =2 the slab form (2026-12-21): the B-series and Xe3-LPG owners to measure " +
-  "(runz --bench-pp 4096 --text-file --prof, A B B A), then the default where it wins"
+  "width (+5 / +7 / +29 %, #122); =2 the slab form, deleted 2026-12-21 (the 140V -13 %, #128): =2 takes =1"
 $overrides["MOE_SEG"] = "opt-in everywhere (bit for bit: a layer-major segment's experts' gate / up decoded once " +
   "for its chunks, Qwen4 with every expert on the GPU, ~90 MiB a kept 4K chunk): the B70 to measure at 8K / 16K, " +
   "then the default where it wins and the room allows (not taken with a partial expert cache)"

@@ -297,7 +297,7 @@ static std::string prof_bw(Engine& e, const std::string& n, double ms) {
 // after the name, so the scripts that read the table's rows skip these.)
 static void print_expert_types(Engine& e) {
   if (e.prof_tags.empty()) return;
-  if (e.prof_tile_exp)  // (decode + GEMM's routing: an expert's tiles of 16 slots; ARC_MOE_W8_INLINE=2's rounds)
+  if (e.prof_tile_exp)  // (decode + GEMM's routing: an expert's tiles of 16 slots)
     printf("  %-32s max %llu, mean %.1f over %llu experts in layers\n", "| tiles of 16 slots an expert",
            (unsigned long long)e.prof_tile_max, (double)e.prof_tile_sum / e.prof_tile_exp,
            (unsigned long long)e.prof_tile_exp);
