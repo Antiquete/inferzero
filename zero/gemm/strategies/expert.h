@@ -1185,8 +1185,12 @@ cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = 
                             (moe_dpasw_on() ? " -DX8_DPASW" : "") + (situ ? ink_situ_defs() : std::string()),
                   "gemm_x8");
   }
-  if (xg > 0 && (situ || (lean & (4 | 8))))
-    throw std::logic_error("moe_gemm_kernel: the tile groups (W8I_LOAD) asked for with situ, TILE_2D or TILE_AHEAD");
+  if (xg > 0 && (situ || (lean & (4 | 8)))) {  // (the callers mask these; asked for anyway: the plain tile, said once)
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true))
+      LOG_WRN("inferzero: ARC_MOE_XGROUP: not with situ, TILE_2D or TILE_AHEAD; the plain expert tile instead\n");
+    xg = 0;
+  }
   const std::string grp = xg > 0 ? " -DW8I_LOAD -DW8I_NT=" + std::to_string(xg) + " -DW8I_WY=" + std::to_string(wy)
                                  : std::string();
   const std::string grf =
