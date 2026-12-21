@@ -81,6 +81,34 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-21, Muse Glimmer's DFlash2 drafter, and verification rows of the grouped decode attention equal to plain
+  decoding** (`zero/engine_drafters.h` load_dflash_gguf, the draft head in passes of up to 8 rows, dfl_drop;
+  `zero/engine_load.h` the drafter's failsafe; `zero/engine.h` layer_attn's grouped attn_split). The laptop's Core
+  Ultra 5 125H, Muse-Glimmer-1.5-30B UD-IQ4_XS with dflash-Muse-Glimmer-1.5-30B-Q8_0 (2.76 GB file, ~2.8 GB of GPU
+  memory, only with `--dflash`), greedy.
+  - The drafts' logits, four combinations (the target's logit scale + softcap on them; the embedding rows normalized),
+    128 tokens of README prose / code (the code ends at 62 tokens), accepted drafts / tokens a pass / tok/s; plain 3.87
+    / 3.95 tok/s; the text equal to plain's in all eight:
+
+    | combination | prose | code |
+    |---|---|---|
+    | neither (llama.cpp's form, kept) | 60.6 % / 2.67 / 2.26 | 76.9 % / 5.64 / 4.43 |
+    | scale + softcap | 54.2 % / 1.54 / 1.34 | 79.4 % / 1.82 / 1.54 |
+    | embedding norm | 65.0 % / 2.10 / 1.83 | 67.7 % / 3.65 / 2.98 |
+    | both | 42.2 % / 1.42 / 1.24 | 64.9 % / 1.68 / 1.42 |
+
+  - The attention. Before: Glimmer (16 q heads a kv head) grouped up to 4 verification rows a work-group, the key split
+    from the group's sub-groups, so a verified row's sums ran in another order than its token decoded alone: drafted
+    logits 0.26-1.06 apart from plain's from the first accepted row of a 3-row pass at position 638 (mean KL 0.0009,
+    max 0.010), the greedy text another from token 76 (a 0.0065 tie). After: a group holds the rows whose one-row
+    split agrees and uses it; attn_split skips a row's tiles outside its keys and an empty split adds 0 in
+    attn_combine. Plain decoding bit for bit as before (81 / 81 rows); plain's tokens fed as 7-row passes 40 / 40 rows
+    equal to plain's; the real drafter 80 / 80. Speed, drafted, 160 tokens, before / after / after / before: prose
+    2.29 / 2.33 / 2.18 / 2.10 tok/s (2.46 / 2.50 tokens a pass), code 3.30 / 3.46 / 3.36 / 3.26 (4.10 / 4.21); plain
+    3.95 / 4.04. The text after the fix equals plain's on both. Qwen3.6-35B-A3B UD-IQ4_XS with incoai's DFlash2:
+    the same text and acceptance as before (prose 71.3 %, code 76.6 %). A Glimmer mmproj given as `--dflash` and a
+    missing drafter folder: one line each, the model runs without the drafter.
+
 - **2026-12-21, Qwen4's hc_down1 with its weights read first, opt-in** (`zero/kernels/ops_flashnext.cl` hc_down1
   `-DHC_WAHEAD`, q8sb_dot_r / q8ssb_dot_r; `gemm::GpuDefaults::hc_down_ahead`, off on every kind;
   `ARC_HC_DOWN_AHEAD`). Before: a sub-group read its row's weights for the slice after the streams' RMS and the

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Muse Glimmer drafts with its DFlash2 drafter** (`--dflash dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf`, opt-in). The
+  shared DFlash2 path now also reads a drafter in the GGUF form llama.cpp uses (`dflash.*` keys, Q8_0 weights), next
+  to the safetensors form Qwen's drafters come in: 5 layers, blocks of 16, the target's layers 2 / 14 / 26 / 38 / 50.
+  The drafts' logits are as llama.cpp's DFlash2 has them, without the target's logit scale and softcap and with the
+  embedding rows unnormalized, the most tokens a pass of the four combinations measured. The drafter takes ~2.8 GB
+  of GPU memory, only with `--dflash`. On the laptop, 160 tokens: 2.5 tokens a pass on prose, 4.2 on code, the text
+  the same as without the drafter; still slower there than plain decoding (prose 2.3 against 3.95 tok/s), as the
+  drafter's own passes decode its weights each time. A drafter that cannot be read (another kind of file, a missing
+  `config.json`) now logs one line and the model runs without it: it stopped the load before.
+- **Correctness: verification rows of the grouped decode attention equal plain decoding.** A model with 16 query heads
+  a KV head (Muse Glimmer) verifies drafts with up to 4 rows a work-group, and the rows' key split followed the group,
+  so a verified row was summed in another order than the same token decoded alone: Glimmer's drafted text left plain
+  decoding's after ~600 positions. A group now holds only the rows that split the keys as they would alone, and uses
+  that split: drafted rows are bit for bit plain decoding's, the keys and values still read once a group, no slower.
+  One-token decoding is unchanged; Qwen's models and Gemma 4 E4B never took this path.
+
 - **Docker: the image takes the server package again, not the kit** (#248, TheK0tYaRa). Since releases carry a
   `-kit-linux-x64.tar.gz` too, the Dockerfile could pick the kit; it now skips it.
 
