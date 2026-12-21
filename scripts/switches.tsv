@@ -295,6 +295,7 @@ ARC_MOE_GR_DN_S	the experts	yes	kind	catalog + tuner
 ARC_MOE_GR_GU	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_GRF	the experts	yes	sweep,kind	catalog + tuner (since 2026-12-01 also the down projection's prompt tiles, TM 8 / 16)
 ARC_MOE_GU_MC	the experts	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
+ARC_MOE_GU_SWQ	the experts	yes	kind	catalog + tuner
 ARC_MOE_GU2	the experts	yes	docs	decide in item 7: an opt-in form, kept or deleted with its check
 ARC_MOE_LEAN	the experts	yes	kind	catalog + tuner
 ARC_MOE_PLAN	the experts	yes	sweep,kind	catalog + tuner

@@ -80,6 +80,27 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, the shared expert's swiglu_quant in the experts' gate / up launch** (`ARC_MOE_GU_SWQ`, opt-in;
+  `zero/kernels/decode_moe.cl` -DGU_SWQ, `zero/kernels/ops.cl` swiglu_sb, `zero/gemm/strategies/expert.h`
+  swq_plan, `zero/engine_moe.h`). One token: one launch less per MoE layer (`--prof-gen`, 64 tokens: 2,560
+  `swiglu_quant` launches gone, `moe_gateup` 447.5 -> 439.4 ms, GPU total 3,894 -> 3,868 ms). The laptop, Qwen4
+  35B-A3B UD-IQ4_XS, `bench/prompts/qwen-prose-3584.ids.txt`, `--dump-logits` + 32 tokens: 598477DB6B1E unset
+  and =1 (twice); fast mode (`ARC_FN_PRECISE=0`) 55B3EE8D6F2B both; `--mtp` 04826E244FE5 both, 19 of 22 drafts
+  accepted. Generation, 128 tokens after the prompt, unset / =1 in four turns:
+  | turn | unset | =1 |
+  |---|---|---|
+  | 1 | 16.13 | 16.25 |
+  | 2 | 16.08 | 16.59 |
+  | 3 | 16.39 | 16.71 |
+  | 4 | 16.49 | 16.62 |
+  Mean 16.27 -> 16.54 tok/s, +1.7 %. Memory: none (the output goes past the FFN input in the activation buffers).
+- **2026-12-22, a split MoE model's resident W8 weights decided per GPU: did not help, dropped** (#131;
+  `zero/engine_setup.h` plan_weights). A split's GPU holds only its share of the experts, so the load's test
+  (the whole file's expert bytes against one GPU's memory) chose just-in-time W8 where each GPU's own share would
+  have fitted resident. Four Pro B50s (catduckgnaf, #131), release 2026.12.22.02, Qwen4 35B-A3B, in turns:
+  just-in-time (unset) 8.07 GiB a GPU, pp4096 1,140.5 tok/s, tg 60.39; resident (`ARC_W8_RESIDENT=1`) 8.55 GiB,
+  1,142.9 (+0.2 %), 60.67 (+0.5 %), within noise. +0.48 GiB a GPU for nothing: the whole-file comparison stays,
+  and with it just-in-time on such a split (the least VRAM). `ARC_W8_RESIDENT=1` still forces resident.
 - **2026-12-22, `qsa_select`'s scores in local memory** (`ARC_QSA_SLM`, opt-in; `zero/kernels/ops_flashnext.cl`,
   `zero/engine_qwen.h` qsa_slm_words). The laptop, Qwen4 35B-A3B UD-IQ4_XS, `--dump-logits` + 32 tokens and
   `ARC_DBG_QSA=3`'s mask dump, unset / =1 / =1 / unset:
@@ -139,7 +160,8 @@ That property is what every speed change is held to:
   Measured on two B70s (Chief-Parrott, #131, 2026-12-22, `ARC_MOE_LEAN=0` forced, which XGROUP needed then): -11.9 /
   -15.5 / -31.9 % at N 2 / 4 / 8, no saving in `decode_w8`. A loss on both kinds measured: it stays opt-in and off.
   Since 2026-12-22 the lean tile (the B-series default) keeps its matrices, with one line, instead of a stop at the
-  load.
+  load. A B580 (CNBFTSDE, #123, Qwen4 IQ3_S fast 4K, `ARC_MOE_LEAN=0`): -12.6 / -15.2 / -18.3 % at N 2 / 4 / 8, and
+  the lean tile alone +4.2 %.
 
 - **2026-12-21, the experts' decoding tile in registers** (`ARC_MOE_XUNPACK`, `_NT`; `zero/kernels/gemm.cl` -DW8I_REG,
   `zero/gemm/strategies/expert.h`, `zero/gemm_check.h`; the user: "unpack inside the XMX expert tile itself").
@@ -153,6 +175,8 @@ That property is what every speed change is held to:
   | Qwen4 | 267.2 / 281.4 | 252.7 | 161.0 | 156.8 |
   | Qwen3.6 | 904.3 / 900.7 | 797.1 | 337.0 | 312.3 |
   Slower on Xe-LPG (DP4a); the B50 / B70 / B60 to measure on XMX. Memory: none (less local memory than =1).
+  A B580 (CNBFTSDE, #123, Qwen4 IQ3_S fast 4K): -5.9 / -7.8 / -15.8 / -14.3 % at NT 1 / 2 / 4 / 8; `decode_w8` 225.7
+  -> 11.1 ms, but `moe_gateup` + `moe_down` 339 -> 674-863 ms (186 -> 44-52 GB/s). A loss on 16-lane XMX too.
 
 - **2026-12-21, the experts' slab tile deleted** (`ARC_MOE_W8_INLINE=2`; `zero/kernels/gemm.cl` / `decode.cl` W8I_SLAB,
   `zero/gemm/strategies/expert.h`, `zero/gemm_check.h`; the user: "delete the slab tile code"). The 140V lost 13 % with
