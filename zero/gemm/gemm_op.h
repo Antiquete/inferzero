@@ -254,6 +254,8 @@ struct ExpertParams {
   // ... into registers, a superblock at a time for w8i_nt tiles (gemm.cl -DW8I_REG, ARC_MOE_XUNPACK, _NT)
   bool w8i_reg = false;
   int w8i_nt = 4;
+  // moe_gemm's tile reading decode_w8's words once for xgroup tiles (gemm.cl -DW8I_LOAD, ARC_MOE_XGROUP); 0 off
+  int xgroup = 0;
 };
 
 // The planner's pick for one product (design 3.5): the route, the shape class it was chosen for, why, and the route's

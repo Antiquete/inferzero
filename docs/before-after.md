@@ -80,6 +80,18 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-21, the experts' tile groups over decode_w8's words** (`ARC_MOE_XGROUP`; `zero/kernels/gemm.cl`
+  -DW8I_LOAD, `zero/gemm/strategies/expert.h`, `zero/gemm_check.h`). Opt-in, 0 on every kind. The laptop,
+  `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16` (decode + GEMM forced), `bench/prompts/qwen-prose-3584.ids.txt` + 16 tokens,
+  `--dump-logits`: Qwen4 35B-A3B UD-IQ4_XS 3AA99C5245D1 unset, at N 1 / 4 / 8, and with `ARC_MOE_XEMU=1` unset and N 4;
+  Qwen3.6 35B-A3B UD-IQ4_XS 7A03220F5AAD in all the same runs. `gemm_check --stage experts` (Qwen3.6): 72 ok, 0 not
+  ok, DP4a and emulated XMX, the new rows equal to decode_w8 + the tile. Speed on the laptop (3,584 tokens, tok/s):
+  | | unset | N 1 | N 4 | N 8 |
+  |---|---|---|---|---|
+  | Qwen4 | 256.4 / 268.5 | 218.9 | 194.2 | 194.2 |
+  | Qwen3.6 | 751.3 / 741.6 | 467.0 | 424.6 | 405.2 |
+  Slower on Xe-LPG (DP4a); the B70 / B60 / B50 to measure on XMX. Memory: none.
+
 - **2026-12-21, the experts' decoding tile in registers** (`ARC_MOE_XUNPACK`, `_NT`; `zero/kernels/gemm.cl` -DW8I_REG,
   `zero/gemm/strategies/expert.h`, `zero/gemm_check.h`; the user: "unpack inside the XMX expert tile itself").
   Opt-in, off on every kind. The laptop, `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16` (decode + GEMM forced),
