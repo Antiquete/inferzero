@@ -80,6 +80,27 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-21, the DFlash2 drafter's 16 rows in one many-row GEMV pass, its head over the draft rows only**
+  (`zero/engine_drafters.h` dfl_linear, Mt16, dflash_draft's head; `zero/gemm/layer.h` plan_dense: GemvMt for 9-16
+  rows while mt16_ is set; `zero/gemm/strategies/gemv.h`: 1 row a sub-group there; `ARC_DFL_GEMV=2` the two 8-row
+  passes).
+  `--prof-gen` on the laptop's drafted Glimmer, 160 tokens of prose (1,650-token prompt), per drafted step: drafting
+  142 ms (products 109, head 16, attention 14), verification 286 ms, host ~15 ms; the passes by accepted drafts
+  0:25 1:26 2:13 3:4 4:3 5:1 6:1 (prose), 0:7 1:9 2:5 4:4 5:2 7:11 (code). After: the products 64 ms (one read of
+  the drafter's 2.6 GB, 41 GB/s; 75 ms at 2 rows a sub-group), the head one pass over 7 rows. The drafts change
+  slightly (not bit for bit), the verification does not: every text hashes equal to plain decoding's and to before's.
+  The laptop (Core Ultra 5 125H), 160 tokens greedy, A B B A (main 52bf8baa's runz as before):
+
+  | model, drafter | text | plain | before | after |
+  |---|---|---|---|---|
+  | Muse Glimmer UD-IQ4_XS, DFlash2 Q8_0 GGUF | prose | 3.86 / 3.87 | 4.99 / 4.97 | **5.95 / 6.03** |
+  | | code | 3.85 / 3.79 | 8.56 / 8.53 | **9.96 / 9.84** |
+  | Qwen3.6 35B-A3B IQ4_XS, incoai DFlash2 | prose | | 30.9 / 36.2 | 35.7 / 36.1 |
+  | | code | | 37.6 / 39.0 | 38.8 / 38.3 |
+  | Qwen3.8 27B IQ3_S GSQ, z-lab DFlash2 | prose | | 8.51 / 8.25 | 8.27 / 8.26 |
+
+  Acceptance unchanged (Glimmer 71.3 % prose, 66.3 % code). No GPU memory added. Discrete cards whose drafter weights
+  have a resident W8 form keep the tile; the owners to time the rest.
 - **2026-12-21, Qwen4's `--faster-precise`: precise mode with an int8 KV cache** (#233, Antiquete; `zero/engine.h`,
   `zero/engine_slots.h`, `zero/engine_stream.h`, `zero/kernels/ops_attn.cl` `-DKV8_RING`, `tools/server_load.h`). Before:
   precise mode's f16 K / V rows, 1.25 GiB at 64K. After, with the option: int8 rows with four 64-dim scales each

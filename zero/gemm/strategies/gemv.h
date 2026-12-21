@@ -546,6 +546,9 @@ void plan_gemv_mt(const GpuWeight& w, int acc, gemm::GemvMtParams& m) const {
       LOG_INF("inferzero: ARC_GEMV_MT_Q2F: fused two-pass gemv_mt active\n");
   }
   m.tb = m.fused ? 2 * cur_T_ : cur_T_;
+  // (the drafter's 9-16 rows, mt16_: one row a sub-group, its 16 accumulators; the laptop's Glimmer drafter, Q8_0,
+  //  64 ms a step against 75 with 2 rows, 2026-12-21)
+  if (cur_T_ > 8) m.rows = 1;
   // (the fused form at rows x slots >= 32 spills with the B-series' 128, ocloc 26.24 bmg-g31: 4 rows and 4 tokens 14-50
   //  scratch messages a thread, 2 rows and 8 tokens 21-55; 16 or fewer none. Kept at 128 until a B60 / B70 MTP A B with
   //  ARC_GEMV_MT_GRF=256 decides: 128 measured faster for MTP there (2026-12-07, docs/spills.md))

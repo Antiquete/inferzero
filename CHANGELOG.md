@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Muse Glimmer drafts faster again: prose 5.0 -> 6.0 tok/s on the laptop (1.55x plain decoding), code 8.6 -> 9.9
+  (2.6x).** The DFlash2 drafter's products over its 16-row block now run as one pass of the many-row GEMV, which reads
+  each weight once (two passes of 8 rows read its 2.6 GB twice: 109 -> 64 ms a step), and its output head runs only for
+  the rows that can become drafts (7 of 15). The verification is unchanged: the answers are the same tokens as plain
+  decoding. The Qwen3.6 35B-A3B and the 27B with their drafters: unchanged. `ARC_DFL_GEMV=2` brings back the two passes.
+  `runz` now also prints the passes by their accepted drafts (`accepted a pass: 0:25 1:26 2:13 ...`).
 - **Qwen4: a third mode, `--faster-precise`, opt-in** (#233, Antiquete). Precise mode with an int8 KV cache instead of
   f16 rows: four 64-dim scale blocks a row, and the last 128 tokens' keys and values kept in f16 for generation (one
   conversation; with `--slots` above 1 every key is int8). Half the KV memory (1.25 -> 0.64 GiB at 64K), which goes to

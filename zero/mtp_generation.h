@@ -13,6 +13,7 @@ struct MtpPass {
 };
 struct MtpRunStats {
   int steps = 0, accepted = 0, drafted = 0, copy_steps = 0, copy_drafted = 0, copy_accepted = 0;
+  int acc_hist[17] = {};  // (passes by their accepted drafts, 0 .. 16)
   double draft_ms = 0, verify_ms = 0, done_ms = 0;
 };
 
@@ -48,6 +49,7 @@ MtpRunStats run_mtp_generation(std::vector<int>& gen, int& tok, int n_gen, int e
     ++stats.steps;
     stats.drafted += (int)pass.drafts.size();
     stats.accepted += accepted;
+    ++stats.acc_hist[std::min(accepted, 16)];
     if (pass.copied) ++stats.copy_steps, stats.copy_drafted += (int)pass.drafts.size(), stats.copy_accepted += accepted;
     if (stop) break;
     tok = next;
