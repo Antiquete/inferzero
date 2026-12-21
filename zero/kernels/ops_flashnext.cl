@@ -912,6 +912,15 @@ __kernel void qsa_score_rt(__global const float* qx, __global const float* pk, i
 #ifndef QSA_LW
 #define QSA_LW 8  // (a thread's mask words at most: 256 x 8 x 32 blocks)
 #endif
+// -DQSA_SLMN=n (ARC_QSA_SLM, 2026-12-21): the row's scores copied into local memory once (n words, n >= nv, the host's
+// rule), and every pass below (the four radix passes, the equal count, the mask) reads them there instead of from
+// global memory each time. The same values in the same order: the same mask and list, bit for bit. The work-group of
+// 256 (an explicit local size, as before)
+#ifdef QSA_SLMN
+#define QSA_SU(b) ss[b]
+#else
+#define QSA_SU(b) su[b]
+#endif
 __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, int ntop, __global uint* mask, int qmw
 #ifdef QSA_LIST
                          , __global int* tl, int tls
@@ -923,6 +932,13 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
   __local uint sel[2];  // prefix, rank left
   uint prefix = 0, pmask = 0, k = (uint)ntop;
   const bool all = nv <= ntop;
+#ifdef QSA_SLMN
+  __local uint ss[QSA_SLMN];
+  if (!all) {
+    for (int b = lid; b < nv; b += 256) ss[b] = su[b];
+    barrier(CLK_LOCAL_MEM_FENCE);
+  }
+#endif
   if (!all)
     for (int shift = 24; shift >= 0; shift -= 8) {
       hist[lid] = 0;
@@ -934,7 +950,7 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
       //  counts and the same bin and rank: the same mask, bit for bit)
       uint rb = 256, rn = 0;
       for (int b = lid; b < nv; b += 256) {
-        const uint u = su[b];
+        const uint u = QSA_SU(b);
         if ((u & pmask) != prefix) continue;
         const uint bin = (u >> shift) & 255;
         if (bin != rb) {
@@ -956,7 +972,7 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
       }
 #else
       for (int b = lid; b < nv; b += 256) {
-        const uint u = su[b];
+        const uint u = QSA_SU(b);
         if ((u & pmask) == prefix) atomic_inc(&hist[(u >> shift) & 255]);
       }
       barrier(CLK_LOCAL_MEM_FENCE);
@@ -981,7 +997,7 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
   const int nw = (nv + 31) / 32, per = (nw + 255) / 256, w0 = lid * per, w1 = min(nw, w0 + per);
   uint eq = 0;
   if (!all)
-    for (int b = w0 * 32; b < min(nv, w1 * 32); ++b) eq += su[b] == prefix;
+    for (int b = w0 * 32; b < min(nv, w1 * 32); ++b) eq += QSA_SU(b) == prefix;
   uint before = work_group_scan_exclusive_add(eq);
 #ifdef QSA_LIST
   // (each word's seen tiles as a bit mask, QSA_TPW tiles of QSA_BPT blocks a word, built as the word is: counted by
@@ -1003,7 +1019,7 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
       if (b >= nv) break;
       bool take = all;
       if (!all) {
-        const uint u = su[b];
+        const uint u = QSA_SU(b);
         take = u > prefix;
         if (u == prefix) { take = before < k; ++before; }
       }

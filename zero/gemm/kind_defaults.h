@@ -479,6 +479,7 @@ struct GpuDefaults {
   // QSA's block selection with run counts and a scan for its bins (ops_flashnext.cl qsa_select -DQSA_SCAN,
   // ARC_QSA_SCAN; set in defaults_for)
   bool qsa_scan = true;
+  bool qsa_slm = false;  // qsa_select's scores in local memory, as ARC_QSA_SLM=1 (every kind off until measured)
   // hc_up1 quantizes a token's mixed row itself (ops_flashnext.cl -DHC_UPQ, ARC_HC_UP1_QUANT; set in defaults_for)
   bool hc_up1_quant = false;
   // the XMX expert tile's activation rows a step ahead (gemm.cl -DTILE_AHEAD, ARC_MOE_TILE_AHEAD; set in defaults_for)

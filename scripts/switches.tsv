@@ -38,7 +38,7 @@ ARC_CT	the prompt GEMMs	yes	docs	retire
 ARC_DATA_DIR	the server and its files	no	userdoc,test	stays: a user option
 ARC_DBG_MOE	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_DBG_PLE	logs, profiles and the KL tools	no	kind	stays hidden: test / log / profile
-ARC_DBG_QSA	logs, profiles and the KL tools	no	none	stays hidden: test / log / profile
+ARC_DBG_QSA	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_DEBUG_JSON	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_DEBUG_TOOLFIX	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_DFL_ATTN	drafting	no	docs	the default since 2026-12-21 (the DFlash2 drafter's attention split over the keys; the drafts only, the answers unchanged; the laptop's Muse Glimmer 186 -> 13 ms a step); =0 the old dfl_attn
@@ -371,6 +371,7 @@ ARC_QSA_FX16	a model's own path: Flash Next	yes	kind	opt-in (16-lane XMX; =2 emu
 ARC_QSA_FX16_WG	a model's own path: Flash Next	yes	kind	stays with ARC_QSA_FX16: its work-group (token groups of 8 x q heads), for the owners' sweep
 ARC_QSA_RT	a model's own path: Flash Next	yes	docs	catalog + tuner
 ARC_QSA_SCAN	a model's own path: Flash Next	yes	docs	the default on every kind since 2026-12-19 (bit for bit: qsa_select's bins counted in runs and found by a scan; the laptop's qsa_select -55 % at 29K, generation +1.7 %); =0 off
+ARC_QSA_SLM	a model's own path: Flash Next	yes	kind	catalog + tuner
 ARC_QSA_TOPK	a model's own path: Flash Next	yes	test	stays hidden: test / log / profile
 ARC_QWEN_DS_S	attention	yes	kind	catalog + tuner
 ARC_QWEN_DSPLIT	attention	yes	kind	catalog + tuner
