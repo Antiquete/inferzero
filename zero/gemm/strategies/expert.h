@@ -473,6 +473,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   x.w8i_nt = xu_nt ? xu_nt : 4;
   // (zero/gemm_check.h's experts stage)
   if (gc_w8i_ >= 0) x.w8_inline = gc_w8i_ == 1 || gc_w8i_ == 2, x.w8i_reg = gc_w8i_ == 2;
+  x.w8_inline_own = x.w8_inline;
   if (x.w8i_reg) x.w8_inline = true;
   // (ARC_MOE_XGROUP=0..8, unset the kind's (GpuDefaults::moe_xgroup, 0 on every kind until measured; 2026-12-21): the
   //  tile after decode_w8 reading each superblock's words into registers once for that many 16-slot tiles of the
@@ -996,11 +997,25 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
     //  and not as 2D blocks; moe_tile_ahead)
     const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead(gqt, i < 2) ? 8 : 0);
     // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
-    const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K, x.w8i_reg);
+    // (2026-12-22, the Researcher: ARC_MOE_XUNPACK and ARC_MOE_XGROUP only where the tile runs on XMX (emulated XMX
+    //  included, the laptop's checks). Every DP4a reading was a loss: the Arc 140T's Qwen4 4K prompt 664 tok/s unset,
+    //  595 / 209 / 544 / 473 at XUNPACK_NT 1 / 2 / 4 / 8 (#127). On DP4a the plain tile runs, said once; the
+    //  decoding tile asked for by itself, ARC_MOE_W8_INLINE, stays. Not gemm_check's forced forms)
+    const bool xf_dp4a = !on_xmx && gc_w8i_ < 0 && (x.w8i_reg || x.xgroup > 0);
+    if (xf_dp4a) {
+      static std::atomic<bool> said{false};
+      if (!said.exchange(true))
+        LOG_WRN("inferzero: ARC_MOE_XUNPACK / ARC_MOE_XGROUP: the expert tile runs on DP4a here, where they were "
+                "slower: the plain tile instead\n");
+    }
+    const bool w8_reg = x.w8i_reg && !xf_dp4a;
+    const bool w8i =
+        (xf_dp4a ? x.w8_inline_own : x.w8_inline) && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K, w8_reg);
     // (x.xgroup: the tile groups over decode_w8's words, gemm.cl -DW8I_LOAD; its layouts, no situ, not 8-lane XMX)
-    const bool xgl = !w8i && !xw8 && x.xgroup > 0 && !ink_up && !nv16g && (gqt == 8 || (gqt >= 100 && gqt <= 103)) &&
+    const bool xgl = !w8i && !xw8 && x.xgroup > 0 && !xf_dp4a && !ink_up && !nv16g &&
+                     (gqt == 8 || (gqt >= 100 && gqt <= 103)) &&
                      !(cl_.sg8 && (gxmx < 0 ? xmx_ && moe_x8_ok_ : gxmx != 0) && moe_x8_env());
-    cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy, x.w8i_reg ? x.w8i_nt : 0)
+    cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy, w8_reg ? x.w8i_nt : 0)
                   : xw8 ? moe_xw8_kernel(gqt, xnc, xwg)
                   : xgl ? moe_gemm_kernel(gqt, gxmx, false, i < 2, lean & ~(8 | 4), x.xgroup, x.w8i_wy)
                         : moe_gemm_kernel(gqt, gxmx, ink_up, i < 2, lean);

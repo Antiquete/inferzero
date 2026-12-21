@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`ARC_MOE_XUNPACK` and `ARC_MOE_XGROUP` only where the expert tile runs on XMX.** On DP4a (Xe-LPG, the Arc 140T)
+  the plain tile runs instead, with one log line: every DP4a reading was a loss (the 140T's Qwen4 4K prompt 664 tok/s
+  unset, 209-595 with XUNPACK, #127). `ARC_MOE_W8_INLINE` set by itself stays.
+
 ## 2026-12-22: released as 2026.12.22.01
 
 - **Fixed: a page fault on a split Qwen4 / Flash Next prompt** (#131, catduckgnaf's 4 Arc Pro B50s, `--gpus 4`,
