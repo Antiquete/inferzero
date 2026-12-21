@@ -1015,11 +1015,13 @@ inline void sync() {
     d.sync_gen.fetch_add(1, std::memory_order_relaxed);
     return;
   }
-  const auto t0 = std::chrono::steady_clock::now();  // (in pieces of 100 ms: see Dev::sync_timeout_ns)
+  auto t0 = std::chrono::steady_clock::now();  // (in pieces of 100 ms: see Dev::sync_timeout_ns)
+  unsigned long long beat = io_beat();
   for (;;) {  // (the limit and abort read again each piece: TpEngine::disarm can call a wait off)
     const ze_result_t r = zeCommandListHostSynchronize(d.cl, 100000000ull);
     if (r == ZE_RESULT_SUCCESS) { d.sync_gen.fetch_add(1, std::memory_order_relaxed); return; }
     if (r != ZE_RESULT_NOT_READY) ZE_CHECK(r);
+    if (io_alive(beat)) t0 = std::chrono::steady_clock::now();  // (a shard compiling or reading: slow, not hung)
     const std::atomic<bool>* ab = gd.abort.load();
     if (ab && ab->load(std::memory_order_relaxed))
       throw GpuWaitError("GPU " + std::to_string(d.index) + ": wait left, another GPU failed");
@@ -1103,11 +1105,13 @@ inline void wait_guarded(W w) {
     wait_plain(d, w, "a list or event it was given");
     return;
   }
-  const auto t0 = std::chrono::steady_clock::now();
+  auto t0 = std::chrono::steady_clock::now();
+  unsigned long long beat = io_beat();
   for (;;) {
     const ze_result_t r = w(100000000ull);
     if (r == ZE_RESULT_SUCCESS) return;
     if (r != ZE_RESULT_NOT_READY) ZE_CHECK(r);
+    if (io_alive(beat)) t0 = std::chrono::steady_clock::now();  // (as sync(): slow, not hung)
     const std::atomic<bool>* ab = gd.abort.load();
     if (ab && ab->load(std::memory_order_relaxed))
       throw GpuWaitError("GPU " + std::to_string(d.index) + ": wait left, another GPU failed");
@@ -3159,8 +3163,8 @@ struct ClRt {
     //  so a shard compiling a program, the first pass after an update, is slow, not hung. 4 Pro B60s' first runz after
     //  an update gave up at the first chunk, "no sum completed for 120 s", while the shards compiled; PR #100)
     struct Beat {
-      Beat() { g_kernel_builds.fetch_add(1, std::memory_order_relaxed); }
-      ~Beat() { g_kernel_builds.fetch_add(1, std::memory_order_relaxed); }
+      Beat() { g_kernel_builds.fetch_add(1, std::memory_order_relaxed), g_kernel_builds_live.fetch_add(1); }
+      ~Beat() { g_kernel_builds_live.fetch_sub(1), g_kernel_builds.fetch_add(1, std::memory_order_relaxed); }
     } beat;
     std::filesystem::path path;
     std::vector<uint8_t> bin;
