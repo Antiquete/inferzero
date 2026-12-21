@@ -21,7 +21,7 @@
 # --think-budget N (8192; -1 no limit), --session-cache-gb N (8; 0 off),
 # --chunk N (default: the server's), --no-auto (not scripts/best-setups.tsv's best measured settings for this PC),
 # --faster-precise (Qwen4 precise mode keeps the int8 KV cache; opt-in, changes the logits; ignored in fast mode or
-# on other models),
+# on other models), --no-opt fn_precise (Qwen4 / Flash Next's fast mode, as serverz --fast),
 # --no-browser, --no-webui (API only, no web UI: /v1/*, /health, /props; for use from other machines behind a reverse
 # proxy (TLS, a key), see USAGE.md; the browser is not opened), --yes (no questions), --log-dir D (the server's log folder, default ~/.inferzero/logs; also ARC_LOG_DIR), --logs (the log's
 # last lines), --model-dirs / --add-model-dir D / --remove-model-dir D (folders searched for .gguf models),

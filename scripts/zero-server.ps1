@@ -484,8 +484,10 @@ Common options for start / restart:
   -Npu on|off        part of each prompt on the NPU (27B, Gemma 4 12B)
   -Whisper auto|off  speech to text (Transcripts / Meetings tabs)
   -Slots <N>         conversations at once          -Host 0.0.0.0   reachable from other computers
-  -Gpus <N>          one model split over N GPUs (Qwen3.5 / 3.6 / 3.8, Flash Next, DeepSeek-V4.1; not Gemma 4)
-  -DryRun            check the options, print the server's command line and a GPU memory estimate; start nothing
+  -Gpus <N>          one model split over N GPUs (Qwen3.5 / 3.6 / 3.8, Qwen4, Flash Next, Inkling 2, DeepSeek-V4.1;
+                     not Gemma 4)
+  -Fast | -FasterPrecise   Qwen4 / Flash Next's fast mode | Qwen4 precise mode with an int8 KV cache
+  -DryRun           check the options, print the server's command line and a GPU memory estimate; start nothing
 
 More: zero-server help options (every option) | help writing (values, paths) | help errors (what a message means)
       | help all. Exit codes: 0 ok, 1 wrong option, 2 the server stopped while loading, 3 timeout, 4 port in use.
@@ -558,22 +560,24 @@ Options for start / restart:
   -Chunk <N>                     prompt chunk size (default per model: 27B 4096; the 35B 8192 where that keeps its
                                  context and weights on the GPU, else 4096; Flash Next 4096 on 20 GB or more (iGPU
                                  15) or a split, else 2048; Gemma 4 26B 2048; 4B / 9B / E4B 512, on a discrete card of
-                                 12 GB or more 4096; Gemma with images at least 2048; with MTP 2048 / 1024 where the
+                                 12 GB or more 4096; Inkling 2 2048-8192 by the card's memory (an iGPU up to 4096);
+                                 Gemma with images at least 2048; with MTP 2048 / 1024 where the
                                  context would be under 32K); smaller = less GPU memory, more context
   -SessionCacheGb <N>            save conversations to disk when switching sessions (GB, all models together; default 8, 0 = off)
   -NoMtp                         no speculative decoding
   -Gpus <N>                      split the model over N GPUs (2-64, 1 = one GPU; Qwen3.5 / 3.6 / 3.8 dense, 35B-A3B,
-                                 Flash Next, DeepSeek-V4.1): each GPU holds 1 / N of the weights and the KV, the
-                                 context is sized for that share (docs/multi-gpu.md). Gemma 4 runs on one GPU. A
-                                 split has no DFlash2 drafting or saved conversations yet, and MTP on the tensor
-                                 split only; images: Qwen and Flash Next. Kept on a
+                                 Qwen4, Flash Next, Inkling 2, DeepSeek-V4.1): each GPU holds 1 / N of the weights
+                                 and the KV, the context is sized for that share (docs/multi-gpu.md). Gemma 4 runs
+                                 on one GPU. A split has no DFlash2 drafting or saved conversations yet; MTP and
+                                 Inkling 2's DSpark work on both splits; images: Qwen and Flash Next. Kept on a
                                  restart and a model switch, like -Slots
                                  -Gpus 1,0,2 names the cards by number instead, in any order, the first the main
                                  one (the same numbers as -GpuOrder: the driver's list)
   -MainGpu <N>                   the main card (GPU 0 of the split) by that number: it goes first in the order and
                                  leaves the -Gpus list; alone, the one GPU's card. Not with -GpuOrder
   -SplitLayer                    with -Gpus: each GPU a range of the layers (serverz --split layer), for a model one
-                                 card cannot hold (Qwen dense and the 35B-A3B; not Flash Next, Gemma or DeepSeek)
+                                 card cannot hold (Qwen dense, the 35B-A3B, Qwen4, Flash Next and Inkling 2; not
+                                 Gemma or DeepSeek)
   -TensorSplit <a,b,..>          with -SplitLayer: each GPU's share of the layers (GPU 0's first; default equal)
   -GpuOrder <a,b,..>             the card to use (e.g. 1), or a split's cards, the main one first (e.g. 1,0), by the
                                  driver's numbers (ARC_GPU_ORDER; default: measured on alike cards, the best-linked
@@ -617,8 +621,8 @@ Options for start / restart:
                                  --ctx auto keeps no GPU memory for it, so the context is longer
   -Port <N>                      port (default 8090; also for status / stop)
   -MtpDrafts <2..7>              drafts per step (default: Qwen 27B-class 7, on discrete cards 4 (Alchemist, B60 /
-                                 B65 / B580) or 3 (B70 and others); 7 with DFlash2; Qwen MoE 5; 4B and Flash Next 3;
-                                 9B 2; Gemma 4's drafter 3)
+                                 B65 / B580) or 3 (B70 and others); 7 with DFlash2; Qwen MoE 5; 4B, Qwen4 and Flash
+                                 Next 3; 9B 2; Gemma 4's drafter 3)
   -DriverReserveGb <N>           GPU memory left to the driver, GiB (default 0.5; 0 to 8)
   -ExpertRamGb <N>               a MoE model's experts kept in RAM, GiB (default: automatic; 0 = none)
   -ExpertCacheGb <N> / -ExpertCachePct <P>   the experts' cache on the GPU, GiB or % of them (default: what fits)
@@ -641,7 +645,7 @@ Options for start / restart:
                                  step; the text is the same as without it. off (or -NoMtp): no drafter. Other
                                  models never get it
   -ThinkBudget <N>              default reasoning budget in tokens (default 8192; requests can override it)
-  -ImageMinTokens / -ImageMaxTokens <N>  tokens per image (defaults: Qwen 256..2048, Gemma 4 12B 1120..2048)
+  -ImageMinTokens / -ImageMaxTokens <N>  tokens per image (defaults: Qwen 256..2048, Gemma 4 12B 1120)
   -BudgetGb <GB>                 keep decoded weights resident when the model and its decoded copy fit in GB: faster
                                  prompts for that much more GPU memory (system RAM on an integrated GPU). Not given:
                                  chosen with the context (-Opt fit=...). 0: none kept, decoded just in time (less memory,
@@ -1203,7 +1207,12 @@ switch ($Action) {
         Say "  NPU: on (-Npu on; kept when the model changes and on a restart, off after stop)"
       }
       if ((Test-Path $stateFile) -and (Get-StateFlags (Get-Content -Encoding UTF8 $stateFile -Raw | ConvertFrom-Json)) -match '(^|\s)--fast(\s|\||$)') {
-        Say "  fast mode: on (-Fast; Flash Next; kept like -Npu, -Precise turns it off)"
+        Say "  fast mode: on (-Fast; Qwen4 / Flash Next; kept like -Npu, -Precise turns it off)"
+      }
+      $stF = ""
+      if (Test-Path $stateFile) { $stF = Get-StateFlags (Get-Content -Encoding UTF8 $stateFile -Raw | ConvertFrom-Json)}
+      if ($stF -match '(^|\s)--faster-precise(\s|\||$)') {
+        Say "  faster precise mode: on (-FasterPrecise; Qwen4; kept like -Npu, -Precise turns it off)"
       }
       if ((Test-Path $stateFile) -and ($c = (Get-Content -Encoding UTF8 $stateFile -Raw | ConvertFrom-Json).cmd)) { Say "  command: $c" }
     } else { Say "inferzero server is not running." }
@@ -1385,7 +1394,7 @@ if ($gpuList -or $MainGpu -ge 0) {
 # inside the server) and a restart keep a running server's setting (-Npu off turns it off); a start after stop is off
 # unless -Npu on is given (a restart dropped it: the 27B lost the NPU when -Whisper was added)
 if (-not $Npu -and $Action -in "start", "restart" -and $st -and (Get-StateFlags $st) -match "--npu on") { $Npu = "on" }
-# -Fast: Flash Next's fast mode (serverz --fast; its precise mode is the default since 2026-11-22), kept the same way
+# -Fast: Qwen4 / Flash Next's fast mode (serverz --fast; precise mode the default since 2026-11-22), kept the same way
 # (-Precise turns it off; -NoPrecise, the switch of before, is -Fast)
 # -FasterPrecise: Qwen4 precise mode with the int8 KV cache (serverz --faster-precise), kept like -Fast
 if ($NoPrecise) { $Fast = [switch]$true }

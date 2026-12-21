@@ -33,6 +33,15 @@ runs on a 32 GB laptop; Gemma 4 26B-A4B, Qwen4 35B-A3B (experimental) and Inklin
   generation went from 23.5 to 41.0 tok/s (median). Its automatic size starts from half the free RAM and
   grows towards those experts where at least 4 GiB stays free (one GPU). In a layer split, RAM one GPU leaves free
   goes to the next one's experts (2026-12-18).
+- **Experts read in place from RAM** (opt-in, bit for bit): `ARC_XHOST=2` (2026.12.21.03; lact-lab, #237 / #247)
+  reads a RAM-tier expert over PCIe on its first use in a one-token step instead of copying it onto the card, and
+  copies it on its second use. On two A770s: Qwen4 35B-A3B +10 % with 8 conversations, Flash Next over two GPUs +7 %
+  with 4 and +39 % with 8; one conversation from a cold start -3.9 % (Flash Next) to +1.8 % (Qwen4). `ARC_XHOST=1`
+  reads every expert the card lacks from RAM, for PCs whose RAM tier holds them all (an A770 with Inkling 2 Mini
+  34.4 -> 38.9 tok/s, #182). Discrete cards only.
+- **Planning for another card**: `serverz --plan-for 8,12,16,24 [--kind b70] [--ram GB] [--plan-ram GB]` prints what
+  `--ctx auto` would load on cards of those sizes, part by part, with nothing loaded (2026-12-20,
+  [plan-for.md](plan-for.md)).
 - **The CPU can compute the experts the card misses** (`ARC_XCPU`): on by default for Flash Next on B-series cards
   (a Pro B60 on PCIe 3.0 x8: 22.66 -> 26.33 tok/s, 2026-11-20), off for other models since 2026-12-10, where the
   GPU waited on it (`--opt xcpu` turns it on).
@@ -62,14 +71,31 @@ DFlash2, and the text is identical to plain decoding.
   22.6 to 40.8 tok/s on code; Qwen4 and Flash Next lose speed there.
 - **Qwen4's DFlash2 drafter** is found in the Hugging Face cache and used on request (`--draft dflash`, the model
   `<id>-df`).
+- **DFlash2 drafters as GGUF files**: besides the safetensors folders of Qwen's drafters, `--dflash FILE` reads a
+  drafter in the GGUF form llama.cpp uses (`dflash.*` keys, Q8_0 weights; 2026.12.21.03). A drafter that cannot be
+  read logs one line and the model runs without it. The drafter's own attention is split over the keys and its
+  16-row products run as 8-row GEMVs (after 2026.12.21.03): on the laptop Qwen3.6 35B-A3B drafts +48 % faster and the
+  27B +7 % on code, flat on prose (`ARC_DFL_ATTN=0` / `ARC_DFL_GEMV=0` bring the old forms back).
+- **Drafts from the common tokens**: with `--mtp`, the drafts read only the output head's 65,536 most common tokens
+  on the B-series and Core Ultra 100 iGPUs (2026.12.19.01; the verification still checks the whole vocabulary): on a
+  Pro B70 Qwen4 fast +9.6 % on a code prompt (#122), on the laptop +17 % on code and +11 % on a story.
+- **Faster verification on Alchemist and the Arc 140T**: a verification pass's DeltaNet layers make their gates in
+  the plain token's kernel (`ARC_GDN_SPEC_FUSE`, default there since 2026.12.20.02; lact-lab, #223): on A770s
+  generation with MTP +15 to +31 % (the Qwen3.5 9B on code 77.3 -> 91.7 tok/s), on a 140T Qwen4 precise +6.3 % (#127).
+  Alchemist also fuses a two-pass verification's GEMV passes (`ARC_GEMV_MT_Q2F`, #244: two A770s, Qwen4 precise with
+  MTP +5.5 % on code, +6.6 % on a story) and stacks a pass's matrices in one launch (`ARC_MT_STACK`, #227 / #228:
+  +2.3 to +5.5 % on the MoE models). The same text bit for bit.
 
 ## 4. Accuracy measured, and the same output every time
 
 - Every model is compared with an independent f32 CPU implementation: KL of the next-token distributions under
   0.015 (speech models under 0.01); perplexity at or below llama.cpp's on the same files (Qwen3.5 4B 6.056 against
   6.141). Flash Next runs its precise mode by default since 2026-11-22 (KL 0.0033 on 480 tokens of markdown); its
-  fast mode (`--fast`) reads prompts about 1.7x as fast at 0.0415. Qwen4 35B-A3B likewise: precise by default (KL
-  0.0133 with its sparse attention), `--fast` opt-in (0.032).
+  fast mode (`--fast`) reads prompts about 1.7x as fast at 0.0415. Qwen4 35B-A3B has three modes: precise by default
+  (KL 0.0133 with its sparse attention); `--faster-precise`, opt-in (PR #233): the precise mode with an int8 KV cache,
+  about 0.6 GiB less at 64K, KL 0.01107 on the prompt and 0.00738 token by token (480 tokens of USAGE.md), up to
+  ~35 % faster generation on an 8 GB A750 at 64K; and `--fast`, opt-in (0.032; on an Arc 130T 0.02377 against
+  precise 0.01400, PR #256).
 - The same prompt gives the same logits bit for bit, run after run, whatever the expert cache size; every speed
   change is held to that (56 of 56 regression runs bit-identical).
 
@@ -87,7 +113,9 @@ A new message processes only itself:
   laptop, a 10K-token system prompt and a growing user message: the sixth request answered after 9.0 s instead of
   31.8 s.
 - **Qwen4's system and developer messages** count as one system prompt for the cache (2026-12-09): a long system
-  message is no longer processed again on every request.
+  message is no longer processed again on every request. A system prompt that quotes a chat template's markers (a
+  document about chat formats) resumes at its real end too (2026-12-20): a later question on a 32,592-token document
+  took 0.7 s instead of 4.0 s on the laptop's Qwen3.5 4B.
 - **Gemma 4** (since 2026-10-31): a tool call is rendered without its reasoning every turn, so the prompt does not
   change before the tool results, and the snapshots keep a copy of the sliding-window rings, so the cache goes back
   further than the rings reach. After a 20K-token tool result, a one-line follow-up on Gemma 4 E4B took 0.8 s
@@ -99,7 +127,9 @@ A new message processes only itself:
   included (2026-12-17).
 - **Two conversations at once** (`--slots 2`, up to 8): their next tokens run in one engine pass (27B prose 7.3 ->
   10.5 tok/s together, Gemma 4 26B 19.8 -> 26.2). Qwen4 in its precise mode batches too since 2026-12-10 (4 slots on
-  the laptop: 1.73-1.80x the total speed of one; not yet with `--mtp`). Inkling 2 runs one slot.
+  the laptop: 1.73-1.80x the total speed of one; not yet with `--mtp`). Inkling 2 runs one slot. A batched
+  verification holds at most 8 rows, so each answer equals what it gets alone: two MTP conversations (1 + 3 rows
+  each) share a pass, DFlash2 conversations take turns (after 2026.12.21.03).
 
 ## 6. Long documents, read properly
 
@@ -143,7 +173,9 @@ as tables; `tabel`, `rumus`, `json: tanggal, total`).
 While a model writes a tool call, only tokens that keep it valid for the tool's JSON schema are drawn (Qwen and
 Gemma 4 formats): no lost required argument, no argument in the wrong place, enum values only. The rest of the call
 is the model's own choice. The check runs 4-41x faster since 2026-12-02. A Qwen model's
-call counts even when it forgets to close its reasoning first (2026-12-17). DeepSeek-V4.1 chats in its own format
+call counts even when it forgets to close its reasoning first (2026-12-17); when it stops inside its reasoning, the
+server closes it and the model goes on to its answer or tool call, never to an empty reply (2026.12.20.02, #215).
+DeepSeek-V4.1 chats in its own format
 (2026-12-16).
 
 JSON answers (`response_format` `json_schema`) keep to what llama.cpp enforces (2026-12-08, #144): string lengths and
@@ -173,19 +205,23 @@ the user), chats search.
   (`--trust-local-proxy` when the proxy runs on the same machine).
 - **For monitoring**: a log like llama.cpp's and a `GET /metrics` in Prometheus format, as vLLM's (2026-11-12);
   `/health` answers 503 with `"loading"` or `"compiling"` while a model loads or its kernels compile (2026-12-11).
+  A split model whose GPU failed answers new chat requests with 503 at once, in each API's own error format, before
+  anything streams (2026.12.20.02, #242). A driver call that does not return for 180 s ends the program with an error
+  naming the last kernel (exit code 3; `ARC_GPU_WAIT_S` sets the limit, 2026.12.17.01).
 - **MCP servers' tools** for the model (`mcp.json`, 2026-11-04).
 
 ## 9a. Pictures
 
-Qwen3.5 / 3.6 / 3.8, Qwen4, Flash Next and Gemma 4 read pictures with their projector (`mmproj`) next to the model. The
+Qwen3.5 / 3.6 / 3.8, Qwen4, Flash Next, Gemma 4 and Inkling 2 (since 2026-12-18, one GPU) read pictures with their
+projector (`mmproj`) next to the model. The
 encoder runs on the GPU, also when the model is split over several.
 
 - **On the B-series the Qwen4 and Qwen3.6 35B encoders run their matrix products on XMX** by default since 2026-12-18:
   a 1,200 x 900 picture (1,064 tokens) takes 420 ms instead of 727 on a Pro B60, 360 instead of 626 on a B580.
-- **Their attention runs on XMX too** (`ARC_VIT_ATTN_XMX`), the default on the B-series for the Qwen models on
-  main since 2026-12-18: 260 ms on that B60 with both.
+- **Their attention runs on XMX too** (`ARC_VIT_ATTN_XMX`), the default on the B-series for the Qwen models since
+  2026.12.18.03: 260 ms on that B60 with both, 226 on a B580 (#121, #123).
 - A picture is refused, with both sizes named, when the GPU has no room for the encoder's work.
-- Inkling 2 and DeepSeek-V4.1 read text only here.
+- DeepSeek-V4.1 reads text only here; Inkling 2 reads pictures on one GPU, not on a split yet.
 
 ## 9b. Memory and projects (2026-11-02)
 
@@ -200,16 +236,19 @@ encoder runs on the GPU, also when the model is split over several.
 - **NPU next to the GPU** for prompts (`--npu on`): Qwen3.8 27B +15 %, Gemma 4 12B +10 %
   ([npu-experiment.md](npu-experiment.md)).
 - **Several GPUs** for one model (`runz` / `serverz --gpus N`):
-  - `--split tensor` (the default) cuts every layer over the GPUs: Qwen dense, the 35B-A3B, Flash Next, Qwen4 and
-    DeepSeek-V4.1-Flash. Each GPU reads 1/N of the weights per token, and the KL on 2-4 shards matches one GPU's.
+  - `--split tensor` (the default) cuts every layer over the GPUs: Qwen dense, the 35B-A3B, Flash Next, Qwen4,
+    DeepSeek-V4.1-Flash and Inkling 2 (2026-12-18). Each GPU reads 1/N of the weights per token, and the KL on 2-4
+    shards matches one GPU's.
   - `--split layer` (since 2026-11-21) gives each GPU a range of layers, for slow links, unlike cards and models one
-    card cannot hold: Qwen dense, standard MoE, Flash Next and Qwen4 (`zero/engine_load.h`). Without
+    card cannot hold: Qwen dense, standard MoE, Flash Next, Qwen4 and Inkling 2 (2026-12-18). Without
     `--tensor-split a,b,...` the shares follow each GPU's free memory (2026-12-10). On two A770s, one in a PCIe 3.0
     x4 slot, Qwen4 generated 42.0 tok/s by layers against 16.9 on the tensor split.
   - batched slots, images (2026-12-15) and MTP drafting (`--mtp`, 2026-12-10 by tensors, 2026-12-16 by layers) work
     over both splits; DFlash2 and saved conversations do not yet;
   - the launchers choose the cards by number (`--main-gpu 1`, `--gpus 0,2`);
-  - failsafes cover a GPU that hangs; Inkling 2 runs on one GPU only.
+  - Inkling 2 drafts with DSpark on both splits (2026-12-18; checked on simulated GPUs, its speed there not measured
+    yet);
+  - failsafes cover a GPU that hangs.
 
   On two Pro B70s the 27B (Q6_K_L) generates 35 tok/s against 20.3 on one (2026-12-17). On 4 Arc Pro B60s the 27B
   generates 53 tok/s, 2.44x one card in the same run of 2026-10-31 ([multi-gpu.md](multi-gpu.md)).
@@ -222,6 +261,22 @@ encoder runs on the GPU, also when the model is split over several.
   2,910 on one stack of a Data Center GPU Max 1550 (2026-11-21); a Pro B60 runs Qwen4 35B-A3B's precise 4K prompt at
   1,110 tok/s (2026-12-08). **Inkling 2 Mini** reads a 4K / 16K prompt at 2,527 / 2,567 tok/s on a Pro B70 and 1,818 /
   1,732 on a Pro B60 since its attention runs on XMX (2026-12-18). README, "Discrete Arc GPUs", has more.
+- **Defaults per GPU kind from the owners' runs** (since 2026.12.11.02; each turns off with `=0`, the switches in
+  [xe2-tuning.md](xe2-tuning.md)):
+  - the B-series: the lean expert tile, the H8 XMX tile for Inkling 2's and Qwen4's fast-mode dense products and the
+    Q8_0 experts' fast path (2026.12.18.05, a Pro B70, #122: Qwen4 fast 4K +7.7 %, +5.4-5.6 % and +15.8 % on Q8_0
+    files; the fast mode's KL 0.0148 -> 0.0182, inside its limit), four more bit-for-bit ones in 2026.12.19.05
+    (generation after 16K +1.1 %, the experts' steps 3-20 % faster), Qwen4 fast's XMX sparse attention (2026.12.16.04:
+    a Pro B70 +2.5 % at 4K, +5.3 % at 16K);
+  - Alchemist (A770 / A750 / A580): the faster verification above, and Inkling 2's dense prompt products in H8
+    (2026.12.18.06, +10.3 %, #125);
+  - the Arc 140T: the faster verification, its mixers' down product at 128 registers (Qwen4 fast 4K +2.7 %),
+    Inkling 2's prompt products in H8 (+4.4 %) (2026.12.19.05, #127) and 32-token prompt tiles (2026.12.20.02);
+  - the Arc 140V: Qwen4's precise prompt on decode + GEMM on XMX, 290.8 -> 333.6 tok/s at 4K (2026.12.20.02, #128);
+  - the Arc B390: Qwen4's precise experts on XMX (2026.12.16.02, 514 -> 616 tok/s at 4K) and the lean expert tile
+    for long MoE prompts (2026.12.20.02, each expert matrix 23-43 % faster in the kit, #126);
+  - Core Ultra 100 iGPUs (the laptop): Qwen4's mixers and expert products in faster forms (2026.12.19.01-.03:
+    a 4.5K prompt +8.6 % in fast mode, generation +1.0 to +1.8 % per step).
 - Xe2 / Xe3 iGPUs (Lunar Lake, Panther Lake) build the 8-lane kernels with 16 lanes; XMX engines are used after a
   start-up check where the GPU has them. Panther Lake's Arc B390 takes the discrete cards' H8 prompt path by default:
   the 27B's 4K prompt at 634-637 tok/s (issue #1, release 2026.11.18.06). Arrow Lake-H's Arc 140T reached 469.9 tok/s

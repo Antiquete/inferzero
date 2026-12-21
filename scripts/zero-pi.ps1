@@ -98,7 +98,8 @@ MODEL
                                  (e.g. 9b-std: the most context, 27b-std, 35b-mtp-std). A shortcut must come
                                  before Pi's options and message; any model's id from --pick works too.
   <shortcut>-nodf / -df          a model with a DFlash2 drafter (27b, 35b): drafts with the MTP block only /
-                                 DFlash2 only (default: both, picked per step), e.g. 35b-nodf
+                                 DFlash2 only (default: both, picked per step), e.g. 35b-nodf; qwen4-df when its
+                                 DFlash2 drafter is in the cache (qwen4 itself drafts with its MTP block)
   -Model <text>                  the model whose id, name or file contains <text>, or a path to a .gguf file.
                                  Also --model <text> (or inferzero/<id>, as in Pi), --zero-model, --model-name.
 
@@ -154,11 +155,11 @@ LAUNCHER OPTIONS
   --fast, -Fast                  Qwen4 / Qwen3.8 Flash Next's fast mode: prompts about 1.7x as fast, less exact (KL
                                  on Flash Next's markdown 0.0033 -> 0.0415); its default is the precise mode. Kept like
                                  --npu (--precise: back to precise; --no-precise: --fast)
-  --gpus <N>, -Gpus              one model split over N GPUs (1-64; tensor parallel: Qwen3.5 / 3.6 / 3.8, Flash
-                                 Next, DeepSeek-V4.1; by layers, zero-server -Opt split_layer: Qwen dense and the
-                                 35B-A3B only; Gemma 4 on neither; a split has no DFlash2 drafting or saved
-                                 conversations yet, and MTP on the tensor split only; docs/multi-gpu.md). Not
-                                 given: a running split server keeps its GPUs
+  --gpus <N>, -Gpus              one model split over N GPUs (1-64; tensor parallel: Qwen3.5 / 3.6 / 3.8, Qwen4,
+                                 Flash Next, Inkling 2, DeepSeek-V4.1; by layers, zero-server -Opt split_layer: Qwen
+                                 dense, the 35B-A3B, Qwen4, Flash Next and Inkling 2; Gemma 4 on neither; a split has
+                                 no DFlash2 drafting or saved conversations yet; MTP works on both splits;
+                                 docs/multi-gpu.md). Not given: a running split server keeps its GPUs
   --port <N>, -Port              the server's port (default 8090): zero-server's -Port, and Pi's model list points there
   --whisper auto|on|off|<folder>, --asr auto|off|<file>, --whisper-device gpu|npu, --whisper-max-minutes <N>
   (also -Whisper ...)            speech to text, passed to zero-server as its -Whisper, -Asr, -WhisperDevice and
@@ -207,7 +208,8 @@ SERVER COMMANDS (zero-server)
   zero-server start ... -DryRun   check the options, print the serverz.exe command and a GPU memory estimate
   zero-server help [options|writing|errors|all]   its own help; its options:
     -Model <shortcut|text|path>  -Ctx <N|auto>  -Chunk <N>  -SessionCacheGb <N>  -NoMtp  -Vision on|off  -NoStream
-    -Slots <N>  -Npu on|off  -Fast / -Precise  -Whisper auto|on|off|<folder>  -WhisperDevice gpu|npu  -Asr auto|off|<file>
+    -Slots <N>  -Npu on|off  -Fast / -Precise  -FasterPrecise  -Whisper auto|on|off|<folder>  -WhisperDevice gpu|npu
+    -Asr auto|off|<file>
     -WhisperMaxMinutes <N>  (speech to text: Qwen3-ASR by default, Whisper large-v3, Gemma 4 E4B; for the web
     UI's Transcripts / Meetings tabs, voice messages and /v1/audio/transcriptions; kept until stop)
     -Port <N> (default 8090)  -MtpDrafts <2..7>  -ThinkBudget <N>  -ImageMinTokens / -ImageMaxTokens <N>
@@ -226,8 +228,8 @@ bin\serverz.exe --help all)
   -c, --ctx <N|auto>             context                 --chunk <N>         prompt chunk size
   --alias <name>                 model id in the API     --mtp               speculative decoding
   --mtp-drafts <N>               drafts per step (default: Qwen 27B-class 7, on discrete cards 4 (Alchemist, B60 /
-                                 B65 / B580) or 3 (B70 and others); 7 with DFlash2; Qwen MoE 5; 4B and Flash Next 3;
-                                 9B 2; Gemma 4's drafter 3)
+                                 B65 / B580) or 3 (B70 and others); 7 with DFlash2; Qwen MoE 5; 4B, Qwen4 and Flash
+                                 Next 3; 9B 2; Gemma 4's drafter 3)
   --mtp-model <file>             an MTP head in a .gguf of its own (Flash Next's mtp-*.gguf; implies --mtp)
   --draft auto|mtp|dflash        with a DFlash2 drafter: both (auto), the MTP block only, DFlash2 only (the
                                  -nodf / -df variants)
@@ -241,7 +243,9 @@ bin\serverz.exe --help all)
   --host <addr>                  listen address (default 127.0.0.1)
   --attn-f32                     f32 attention (tests)   --budget <GB>       keep decoded weights resident up to GB
   --slots <N>                    hold N conversations at once, taking turns step by step
-  --gpus <N>                     one model split over N GPUs (Qwen3.5 / 3.6 / 3.8, Flash Next, DeepSeek-V4.1)
+  --gpus <N>                     one model split over N GPUs (Qwen3.5 / 3.6 / 3.8, Qwen4, Flash Next, Inkling 2,
+                                 DeepSeek-V4.1)
+  --fast / --faster-precise      Qwen4 / Flash Next's fast mode / Qwen4 precise mode with an int8 KV cache
   --npu on|off|force             the NPU next to the GPU for prompt chunks (on: 27B, Gemma 4 12B; force: all)
   --whisper auto|on|<dir>|off    speech to text (Whisper large-v3; turbo when large-v3 is not cached; <dir>: the
                                  folder that holds model.bin)

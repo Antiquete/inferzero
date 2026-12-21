@@ -43,7 +43,8 @@
   <h1>Install and uninstall</h1>
   <p class="lead">Installing takes about five minutes, plus the model's download. Nothing is installed into Windows itself: removing inferzero is deleting its folders. Check <a href="index.html#need">what you need</a> first.</p>
   <nav class="jump" aria-label="On this page">
-    <a href="#install">Install</a><a href="#docker">Docker, Unraid and Nix</a><a href="#uninstall">Uninstall</a><a href="#apps">From your own apps</a>
+    <a href="#install">Install</a><a href="#modes">Qwen4 modes</a><a href="#trouble">Troubleshooting</a><a
+      href="#docker">Docker, Unraid and Nix</a><a href="#uninstall">Uninstall</a><a href="#apps">From your own apps</a>
   </nav>
 </div>
 
@@ -54,7 +55,9 @@
       <div class="card">
         <h3>Windows</h3>
         <ol class="go">
-          <li>Download <code>inferzero-…-win64.zip</code> from the <a href="https://github.com/rizagp/inferzero/releases/latest">latest release</a> and unpack it anywhere.</li>
+          <li>Download <code>inferzero-…-win64.zip</code> from the <a
+            href="https://github.com/rizagp/inferzero/releases/latest">latest release</a> (not the
+            <code>…-kit-win64.zip</code>, which holds the testers' tools) and unpack it anywhere.</li>
           <li>Double-click <code>zero-launcher.cmd</code>. (Windows may ask once: "More info", then "Run anyway".)</li>
           <li>Pick a model (the one that suits your RAM is ticked) and press <b>Download and start</b>. The chat opens in your browser.</li>
         </ol>
@@ -64,12 +67,45 @@
         <h3>Linux</h3>
         <ol class="go">
           <li>Install Intel's GPU runtime (on Ubuntu: <code>sudo apt install intel-opencl-icd libze-intel-gpu1 libze1 ocl-icd-libopencl1 libgomp1 curl</code>) and give yourself access to the GPU: <code>sudo usermod -aG render $USER</code>, then log in again.</li>
-          <li>Download <code>inferzero-…-linux-x64.tar.gz</code> from the <a href="https://github.com/rizagp/inferzero/releases/latest">latest release</a> and unpack it.</li>
+          <li>Download <code>inferzero-…-linux-x64.tar.gz</code> from the <a
+            href="https://github.com/rizagp/inferzero/releases/latest">latest release</a> (not the
+            <code>…-kit-linux-x64.tar.gz</code>) and unpack it.</li>
           <li>Run <code>./zero-launcher.sh --check</code> to see what the system has and lacks, then <code>./zero-launcher.sh</code>: a menu in the terminal.</li>
           <li>Pick a model; it downloads it and starts the server. Open the address it shows in your browser.</li>
         </ol>
         <p class="note">Battlemage cards (B580, Pro B60 / B70) and Arrow Lake H need a newer compute runtime than Ubuntu 24.04 ships: <a href="https://github.com/rizagp/inferzero/blob/main/docs/install.md#linux">install and build</a> says how. If the server hangs at startup on a card with no monitor (often one passed through to a VM), the same page has the two kernel settings that fixed it (<a href="https://github.com/rizagp/inferzero/issues/148">#148</a>).</p>
       </div>
+    </div>
+    <div class="card" style="margin-top:16px" id="modes">
+      <h3>Qwen4's three modes</h3>
+      <p>Qwen4 35B-A3B starts in its <b>precise</b> mode, the closest to the full-precision model. The <b>fast</b> mode
+        reads prompts about twice as fast and writes a little faster, a little less exact on markdown and code:
+        <code>zero-server start -Fast</code> on Windows, <code>./zero-launcher.sh --no-opt fn_precise</code> on Linux,
+        <code>serverz --fast</code>. Qwen3.8 Flash Next has the same two. <b>Faster precise</b> keeps the precise mode
+        but stores the conversation's keys and values in 8 bits, about half the memory, which leaves more room for the
+        experts: <code>zero-server start -FasterPrecise</code>, <code>./zero-launcher.sh --faster-precise</code>,
+        <code>serverz --faster-precise</code> (opt-in, Qwen4 only, since 2026-12-21).</p>
+    </div>
+    <div class="card" style="margin-top:16px" id="trouble">
+      <h3>If the first start is slow, or the GPU stops</h3>
+      <ul>
+        <li><b>The first start of a model compiles its GPU kernels</b>, which can take more than ten minutes on some
+          cards (an A770 with Qwen4, <a href="https://github.com/rizagp/inferzero/issues/226">#226</a>). The launchers
+          wait as long as the server reports progress, up to an hour (since 2026.12.18.03). The kernels are kept in
+          <code>.inferzero\kernels</code> in your home folder, so later starts are quick.</li>
+        <li><b>A graphics driver that stops answering</b> no longer leaves the program hanging: after 180 seconds it
+          ends with an error that names the last kernel (exit code 3). <code>ARC_GPU_WAIT_S</code> sets another
+          limit.</li>
+        <li><b>After a GPU hang</b> the next start refuses with a message until you restart the computer (or run
+          <code>runz --clear-hang</code>). On Linux a discrete card the driver recovered is tested at the next start,
+          and the start goes ahead when the test passes; since 2026.12.21.03 the hung run's <code>server.log</code> is
+          then kept as <code>server_&lt;time&gt;.log</code> and a new log is written (<a
+          href="https://github.com/rizagp/inferzero/issues/252">#252</a>). More: <a
+          href="https://github.com/rizagp/inferzero/blob/main/docs/gpu-failsafe.md">GPU failsafes</a>.</li>
+        <li><b>A picture or a recording is refused</b> when the GPU has no room left for its encoder; the message names
+          both figures. Shorten the context (<code>--ctx</code>) or start without the image encoder (<code>--mmproj
+          -</code>).</li>
+      </ul>
     </div>
     <h3 class="sub" id="docker">Docker, Unraid and Nix</h3>
     <div class="steps">
@@ -79,7 +115,15 @@
 <pre>cd docker
 docker compose up -d
 docker compose logs -f</pre>
-        <p class="note">The chat is then at <code>http://127.0.0.1:8090</code>. <code>compose.yaml</code> sets the model (<code>MODEL: 4b</code>), the number of GPUs and the options; it passes <code>/dev/dri</code> through and keeps the models and compiled kernels in folders on the host. It ran on Unraid with an Arc B580 (tenken, <a href="https://github.com/rizagp/inferzero/issues/40">#40</a>) and with Arc Pro B50s (catduckgnaf, <a href="https://github.com/rizagp/inferzero/issues/124">#124</a>). The Kubernetes file (<code>docker/kubernetes.yaml</code>) is not tested yet.</p>
+        <p class="note">The chat is then at <code>http://127.0.0.1:8090</code>. <code>compose.yaml</code> sets the model
+          (<code>MODEL: 4b</code>), the number of GPUs and the options; it passes <code>/dev/dri</code> through and
+          keeps the models and compiled kernels in folders on the host. It ran on Unraid with an Arc B580 (tenken, <a
+          href="https://github.com/rizagp/inferzero/issues/40">#40</a>) and with Arc Pro B50s (catduckgnaf, <a
+          href="https://github.com/rizagp/inferzero/issues/124">#124</a>). The Kubernetes file
+          (<code>docker/kubernetes.yaml</code>) is not tested yet. Since the releases also carry a kit download, the
+          Dockerfile could take the kit instead of the server package; 2026.12.21.03 fixed it (<a
+          href="https://github.com/rizagp/inferzero/issues/248">#248</a>), so build the image from that release or a
+          newer one.</p>
       </div>
       <div class="card">
         <h3>Unraid</h3>
@@ -132,7 +176,8 @@ docker compose logs -f</pre>
 
 <footer>
   <div class="wrap">
-    <div>inferzero · Apache 2.0 · <span class="mono">release 2026.12.18.07</span><br>An independent project, not made or endorsed by Intel. Intel and Arc are trademarks of Intel Corporation or its subsidiaries.</div>
+    <div>inferzero · Apache 2.0 · <span class="mono">release 2026.12.21.03</span><br>An independent project, not made or
+      endorsed by Intel. Intel and Arc are trademarks of Intel Corporation or its subsidiaries.</div>
     <div><a href="https://github.com/rizagp/inferzero">GitHub</a> · <a href="https://github.com/rizagp/inferzero/releases">Releases</a> · <a href="https://github.com/rizagp/inferzero/blob/main/USAGE.md">Usage guide</a> · <a href="https://github.com/rizagp/inferzero/blob/main/CHANGELOG.md">Changelog</a> · <a href="help.html#sponsor">Sponsor</a></div>
   </div>
 </footer>

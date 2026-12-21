@@ -53,7 +53,14 @@
     <p>The most useful thing most people can do: we can only tune for a GPU someone has measured.</p>
     <ol class="go">
       <li><a href="install.html">Install it</a> and download a model with the launcher. Close the server and anything else that uses the GPU.</li>
-      <li>Run the contributor kit from the release folder. Windows (in PowerShell): <code>powershell -ExecutionPolicy Bypass -File bench\contrib_kit.ps1 -Model C:\models\your-model.gguf</code>. Linux: <code>bash bench/contrib_kit.sh --model ~/models/your-model.gguf</code>. It writes one file, <code>inferzero-kit-&lt;date&gt;.txt</code>, with user and computer names and paths taken out. With several cards, run it once per card (<code>-Device 1</code>, <code>--device 1</code>).</li>
+      <li>Download the kit from the same release (<code>inferzero-…-kit-win64.zip</code> or
+        <code>…-kit-linux-x64.tar.gz</code>; a separate download since 2026.12.18.04) and unpack it over the release
+        folder: it holds the test tools and the scripts. Then run the contributor kit from that folder. Windows (in
+        PowerShell): <code>powershell -ExecutionPolicy Bypass -File bench\contrib_kit.ps1 -Model
+        C:\models\your-model.gguf</code>. Linux: <code>bash bench/contrib_kit.sh --model
+        ~/models/your-model.gguf</code>. It writes one file, <code>inferzero-kit-&lt;date&gt;.txt</code>, with user and
+        computer names and paths taken out. With several cards, run it once per card (<code>-Device 1</code>,
+        <code>--device 1</code>).</li>
       <li>Post the file in your card's thread, with the card, system and release: <a href="https://github.com/rizagp/inferzero/issues/121">#121</a> Pro B60, <a href="https://github.com/rizagp/inferzero/issues/122">#122</a> Pro B70, <a href="https://github.com/rizagp/inferzero/issues/123">#123</a> B580 / B570, <a href="https://github.com/rizagp/inferzero/issues/124">#124</a> Pro B50, <a href="https://github.com/rizagp/inferzero/issues/125">#125</a> A-series (A770, A750, A580, A380), <a href="https://github.com/rizagp/inferzero/issues/126">#126</a> B390 / Panther Lake, <a href="https://github.com/rizagp/inferzero/issues/127">#127</a> 140T / Arrow Lake H, <a href="https://github.com/rizagp/inferzero/issues/128">#128</a> 140V / Lunar Lake, <a href="https://github.com/rizagp/inferzero/issues/129">#129</a> Meteor Lake and other Xe-LPG, <a href="https://github.com/rizagp/inferzero/issues/130">#130</a> Iris Xe / UHD, <a href="https://github.com/rizagp/inferzero/issues/131">#131</a> several cards. The full steps: <a href="https://github.com/rizagp/inferzero/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</li>
     </ol>
     <div class="card" style="margin-top:18px">
@@ -61,6 +68,9 @@
       <ul>
         <li>Arc A580 and B570 cards, the laptop A-series (A370M), and Iris Xe / UHD laptops, which have no complete run yet.</li>
         <li>Core Ultra laptops and mini PCs not on the <a href="results.html">results page</a> yet: Meteor Lake, Lunar Lake, Arrow Lake H, Panther Lake.</li>
+        <li>Qwen4's faster precise mode (<code>--faster-precise</code>) against its precise mode on your card: so far
+          only its author's A750 has timed it (pull request <a
+          href="https://github.com/rizagp/inferzero/pull/233">#233</a>).</li>
         <li>Two or more Arc cards, above all on Windows and on Linux distributions not yet tried (<a href="multi-gpu.html">several GPUs</a>).</li>
       </ul>
     </div>
@@ -130,7 +140,8 @@
 
 <footer>
   <div class="wrap">
-    <div>inferzero · Apache 2.0 · <span class="mono">release 2026.12.18.07</span><br>An independent project, not made or endorsed by Intel. Intel and Arc are trademarks of Intel Corporation or its subsidiaries.</div>
+    <div>inferzero · Apache 2.0 · <span class="mono">release 2026.12.21.03</span><br>An independent project, not made or
+      endorsed by Intel. Intel and Arc are trademarks of Intel Corporation or its subsidiaries.</div>
     <div><a href="https://github.com/rizagp/inferzero">GitHub</a> · <a href="https://github.com/rizagp/inferzero/releases">Releases</a> · <a href="https://github.com/rizagp/inferzero/blob/main/USAGE.md">Usage guide</a> · <a href="https://github.com/rizagp/inferzero/blob/main/CHANGELOG.md">Changelog</a> · <a href="help.html#sponsor">Sponsor</a></div>
   </div>
 </footer>

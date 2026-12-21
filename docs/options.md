@@ -61,15 +61,27 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 
 ## Precise mode (`ARC_FN_PRECISE=1`)
 
-- **What it does:** Flash Next's exact mode, its default since 2026-11-22: two int8 passes, f16 keys and values, the routers, hyper-connection and PLE rows in BF16 and the Q4_K / Q5_K prompt rows with their mins. Off (--fast, the variant -fast) is the fast mode: prompts about 1.7x as fast and a little faster generation, less exact on markdown and code. It combines with either attention mode.
-- **Default:** on (Flash Next; serverz --fast: off).
+- **What it does:** The precise mode of Qwen4 35B-A3B and Qwen3.8 Flash Next, their default (Flash Next's since 2026-11-22): two int8 passes, f16 keys and values, the routers, hyper-connection and PLE rows in BF16 and the Q4_K / Q5_K prompt rows with their mins. Off (--fast, the variant -fast) is the fast mode: prompts about 1.7x as fast and a little faster generation, less exact on markdown and code. It combines with either attention mode. Qwen4 has a third mode between the two, --faster-precise (below).
+- **Default:** on (Qwen4 and Flash Next; serverz --fast: off).
 - **Best for:** moe.
 - **Cost:** off: prompts ~1.7x as fast, less exact.
 - **Output:** slightly different, checked against f32 (KL).
-- **Measured:** KL against f32 on the laptop (2026-11-22): 480 tokens of markdown 0.0033 (fast mode 0.0415), 3,584 of prose 0.0073 (0.0109); 3,584-token prompt 74.8 tok/s (fast 127.7).
-- **Works with:** goes with CPU experts exact in precise mode.
+- **Measured:** Flash Next, KL against f32 on the laptop (2026-11-22): 480 tokens of markdown 0.0033 (fast mode 0.0415), 3,584 of prose 0.0073 (0.0109); 3,584-token prompt 74.8 tok/s (fast 127.7). Qwen4 UD-IQ4_XS on an Arc 130T (PR #256): KL on 480 tokens of USAGE.md 0.01400 (fast mode 0.02377); a 6,762-token prompt 260-285 tok/s (fast 386.3).
+- **Works with:** goes with CPU experts exact in precise mode; goes with Faster precise mode.
 - **In the model list:** as a variant of the models it fits, `-fast`.
 - **More:** [docs/xe2-tuning.md](xe2-tuning.md), stable.
+
+## Faster precise mode (`--faster-precise`)
+
+- **What it does:** Qwen4's precise mode with an int8 KV cache instead of f16: four 64-dim scale blocks a row, and the last 128 tokens' keys and values also kept in f16 for generation (one conversation slot). The experts keep both int8 passes. The memory it frees leaves more room for the expert cache. Ignored in fast mode and on other models (one line in the log). The same as ARC_KV8_PRECISE=1; zero-server start -FasterPrecise, ./zero-launcher.sh --faster-precise.
+- **Default:** off.
+- **Best for:** moe.
+- **Cost:** none (about 0.6 GiB less memory at 64K tokens: the KV cache 1.25 -> 0.64 GiB).
+- **Output:** slightly different, checked against f32 (KL).
+- **Measured:** KL against f32, Qwen4 UD-IQ4_XS, 480 tokens of USAGE.md: prompt 0.01107 (the same top token 98.0 %), token by token 0.00738 (98.3 %). An 8 GB A750, Qwen4 IQ3 at 64K: generation after a 698-token prompt 25.2-27.3 -> 33.8-35.0 tok/s, after 2,350 tokens 32.0-32.7 -> 35.7-36.1 (Antiquete, PR #233).
+- **Note:** the plain precise mode keeps no saved conversations or system prompts (float attention); this mode keeps them, in a layout of their own (-kv8) that the other modes never load. The f16 copy of the last tokens is not saved: a restored conversation reads its keys in int8 until new tokens fill it.
+- **Works with:** needs Precise mode.
+- **More:** [docs/xe2-tuning.md](xe2-tuning.md), experimental.
 
 ## Resident weights (`--budget <GiB>`)
 
@@ -156,7 +168,7 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 - **Cost:** about one card's speed for one request (a token visits each GPU in turn).
 - **Output:** the same, bit for bit.
 - **Measured:** bit for bit against one GPU (ARC_TP_SIM, the 4B and 27B, 2 and 3 GPUs); two A770s, one in a PCIe 3.0 x4 slot: Qwen4 generation 16.9 tok/s on the tensor split, 42.0 by layers (lact-lab, #151, 2026-12-10); with --mtp the 27B 22.6 -> 40.8 tok/s on code, 28.3 on a story (#203).
-- **Note:** needs --gpus 2 or more; Qwen dense, standard MoE, Flash Next and Qwen4 models (not Gemma 4, DeepSeek or Inkling 2); no DFlash2, saved prompts or sessions yet.
+- **Note:** needs --gpus 2 or more; Qwen dense, standard MoE, Flash Next, Qwen4 and Inkling 2 models (not Gemma 4 or DeepSeek); no DFlash2, saved prompts or sessions yet.
 - **Works with:** needs `--gpus 2` or more; not with Multi-GPU sums; not with Attention: sparse (on) or full (off); not with Attention by kv-head (3+ GPUs).
 - **More:** [docs/multi-gpu.md](multi-gpu.md), experimental.
 
@@ -222,6 +234,5 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 - **Cost:** none.
 - **Output:** the same, bit for bit.
 - **Measured:** -.
-- **Note:** only when no tunnel (cloudflared) points at this port: a tunnel connects from 127.0.0.1 too. Without
-  it, the first refused request with proxy headers logs a line naming the option (since 2026-12-18 (later)).
+- **Note:** only when no tunnel (cloudflared) points at this port: a tunnel connects from 127.0.0.1 too. Without it, the first refused request with proxy headers logs a line naming the option, since 2026-12-18.
 - **More:** [docs/remote-access.md](remote-access.md), stable.
