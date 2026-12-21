@@ -43,7 +43,7 @@ ARC_DEBUG_JSON	logs, profiles and the KL tools	no	docs	stays hidden: test / log 
 ARC_DEBUG_TOOLFIX	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_DFL_ATTN	drafting	no	docs	the default since 2026-12-21 (the DFlash2 drafter's attention split over the keys; the drafts only, the answers unchanged; the laptop's Muse Glimmer 186 -> 13 ms a step); =0 the old dfl_attn
 ARC_DFL_GAPMAX	drafting	no	none	registry row
-ARC_DFL_GEMV	drafting	no	docs	the default since 2026-12-21 (the DFlash2 drafter's 16-row products as two 8-row many-row GEMVs where its weights have no resident W8 form; the drafts only, the answers unchanged); =0 the prompt tile
+ARC_DFL_GEMV	drafting	no	docs	the default since 2026-12-21 (the DFlash2 drafter's 16-row products, where its weights have no resident W8 form, as one pass of the 9-16-row many-row GEMV, each weight read once; the drafts only, the answers unchanged); =2 two passes of 8 rows; =0 the prompt tile
 ARC_DFL_MIN	drafting	no	docs	registry row
 ARC_DFL_MIX	drafting	no	docs	registry row
 ARC_DFL_P	drafting	no	docs	registry row

@@ -3002,6 +3002,7 @@ static int run_main(int argc, char** argv) {
     const std::vector<zrt::WhySnap> g_why0 = zrt::why_snap();
     auto t1 = std::chrono::steady_clock::now();
     int steps = 0, accepted = 0, drafted = 0, copy_steps = 0, copy_drafted = 0, copy_accepted = 0;
+    int acc_hist[17] = {};  // (passes by their accepted drafts)
     double mtp_draft_ms = 0, mtp_verify_ms = 0, mtp_done_ms = 0;  // (where an MTP step's time goes, 2026-11-18)
     // (ARC_LAUNCH_STATS=1: each part's launches and host waits; the verification passes by their rows)
     struct StepPart { uint64_t ln = 0, sy = 0; } sp_draft, sp_verify, sp_done;
@@ -3049,6 +3050,7 @@ static int run_main(int argc, char** argv) {
       steps = stats.steps, accepted = stats.accepted, drafted = stats.drafted;
       copy_steps = stats.copy_steps, copy_drafted = stats.copy_drafted, copy_accepted = stats.copy_accepted;
       mtp_draft_ms = stats.draft_ms, mtp_verify_ms = stats.verify_ms, mtp_done_ms = stats.done_ms;
+      std::copy(std::begin(stats.acc_hist), std::end(stats.acc_hist), acc_hist);
     } else {
       FILE* dl = dump_logits.empty() ? nullptr : fopen(dump_logits.c_str(), "wb");
       struct Close { FILE*& f; ~Close() { if (f) fclose(f); } } close_dl{dl};
@@ -3085,6 +3087,12 @@ static int run_main(int argc, char** argv) {
     }
     if (steps) printf("MTP: %d drafts, %d accepted (%.1f %%), %.2f tokens per main-model pass (%d passes)\n", drafted,
                       accepted, 100.0 * accepted / std::max(drafted, 1), (double)gen.size() / steps, steps);
+    if (steps) {  // (passes by their accepted drafts, accepted:passes)
+      printf("accepted a pass:");
+      for (int a = 0; a <= 16; ++a)
+        if (acc_hist[a]) printf(" %d:%d", a, acc_hist[a]);
+      printf("\n");
+    }
     if (copy_steps)
       printf("copy drafting: %d of %d steps, %d drafts, %d accepted (%.1f %%)\n", copy_steps, steps, copy_drafted,
              copy_accepted, 100.0 * copy_accepted / std::max(copy_drafted, 1));

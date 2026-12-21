@@ -568,10 +568,22 @@
   // decoded every matrix of the drafter on every pass. The laptop's Muse Glimmer, 96 tokens of prose: decode_w8 33.8 of
   // 58.8 s, ~1 s of drafting a step against a 272 ms verification (2026-12-21). The drafts' rows only: the
   // verification, which settles the tokens, is not touched
-  static bool dfl_gemv_split() {
-    static const bool on = !getenv("ARC_DFL_GEMV") || atoi(getenv("ARC_DFL_GEMV")) != 0;
-    return on;
+  // (ARC_DFL_GEMV: unset / 1 one pass of the 9-16-row many-row GEMV, each weight read once (mt16_, 2026-12-21);
+  //  2 two passes of 8 rows, each reading the weights; 0 the W8 tile)
+  static int dfl_gemv_form() {
+    static const int v = getenv("ARC_DFL_GEMV") ? std::clamp(atoi(getenv("ARC_DFL_GEMV")), 0, 2) : 1;
+    return v;
   }
+  static bool dfl_gemv_split() { return dfl_gemv_form() != 0; }
+  // (the drafter's products and head over 9-16 rows on the many-row GEMV, plan_dense; the drafts only, not bit for
+  //  bit with 8-row passes, the verification untouched)
+  bool mt16_ = false;
+  struct Mt16 {
+    Engine& e;
+    bool was;
+    explicit Mt16(Engine& en, bool on) : e(en), was(en.mt16_) { e.mt16_ = on; }
+    ~Mt16() { e.mt16_ = was; }
+  };
   // (the drafter's attention split over the keys, dfl_attn_t: on by default since 2026-12-21; =0 dfl_attn)
   static bool dfl_attn_tiled() {
     static const bool on = !getenv("ARC_DFL_ATTN") || atoi(getenv("ARC_DFL_ATTN")) != 0;
@@ -579,6 +591,11 @@
   }
   void dfl_linear(const GpuWeight& w, cl_mem C, int ldc, int c_off, int B) {
     if (B <= 8 || w.wq || !dfl_gemv_split()) {
+      linear("dfl_mm", w, 16, C, ldc, c_off, 0, true);
+      return;
+    }
+    if (dfl_gemv_form() == 1) {  // (one pass over the 16 rows: each weight read once)
+      const Mt16 m16(*this, true);
       linear("dfl_mm", w, 16, C, ldc, c_off, 0, true);
       return;
     }
@@ -669,17 +686,24 @@
     //  the drafts' logits as llama.cpp's DFlash2 has them, the scale and cap its drafter's own keys. In passes of up
     //  to 8 rows, the head GEMVs' most: a block of 16 has 15 draft rows, whose GEMM would decode the whole head into
     //  staging buffers sized for the layers)
+    // (only the rows that can become drafts, max_drafts of the B - 1: Glimmer's 7 of 15, one pass of the head instead
+    //  of two; with the 9-16-row GEMV one pass in any case)
     const GpuWeight head_nocap = lm_head_;
-    for (int r0 = 0; r0 < nd; r0 += 8) {
-      const int n = std::min(8, nd - r0);
+    const int nh = std::min(nd, std::max(1, max_drafts));
+    const bool one = dfl_gemv_form() == 1 && !lm_head_.wq;
+    const Mt16 m16(*this, one);
+    for (int r0 = 0; r0 < nh; r0 += one ? 16 : 8) {
+      const int n = std::min(one ? 16 : 8, nh - r0);
       cur_T_ = n;
       dfl_norm(dfl_x_, 1 + r0, dfl_norm_, n, nullptr);
       const cl_mem lg = r0 ? from(logits_, (size_t)r0 * V * 4) : logits_;
       linear("dfl_head", hp.softcap > 0.0f ? head_nocap : lm_head_, 16, lg, V, 0, 0, true);
       linear("dfl", dfl_hproj_, 16, r0 ? from(dfl_hp_, (size_t)r0 * dfl_rank_ * 4) : dfl_hp_, dfl_rank_, 0, 0, true);
     }
-    CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_FALSE, 0, (size_t)nd * V * 4, dfl_lg_.data(), 0, nullptr, nullptr));
-    CL_CHECK(clEnqueueReadBuffer(cl_.queue, dfl_hp_, CL_TRUE, 0, (size_t)nd * dfl_rank_ * 4, dfl_hph_.data(), 0, nullptr, nullptr));
+    CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_FALSE, 0, (size_t)nh * V * 4, dfl_lg_.data(), 0, nullptr,
+                                 nullptr));
+    CL_CHECK(clEnqueueReadBuffer(cl_.queue, dfl_hp_, CL_TRUE, 0, (size_t)nh * dfl_rank_ * 4, dfl_hph_.data(), 0,
+                                 nullptr, nullptr));
     cur_T_ = saved;
     // candidate selector: per position the top-k logits; score = logit + <pred[prev] * h, succ[cand]>, greedy path
     std::vector<int> out;
@@ -692,7 +716,7 @@
     // costs more rows in the main model's pass: an unlikely tail is cheaper not to check)
     static const double min_p = getenv("ARC_DFL_P") ? atof(getenv("ARC_DFL_P")) : 0.3;  // (code 11.4 -> 11.6 tok/s, prose up)
     double path_p = 1.0;
-    for (int t = 0; t < std::min(nd, max_drafts); ++t) {
+    for (int t = 0; t < nh; ++t) {
       const float* l = &dfl_lg_[(size_t)t * V];
       logit_scan::top_k(l, V, K, idx.data());
       const float* h = &dfl_hph_[(size_t)t * rk];
