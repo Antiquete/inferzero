@@ -89,11 +89,14 @@ That property is what every speed change is held to:
   | | two slots, 7 drafts each | bit for bit with each alone (`--slots-check --dflash`) |
   |---|---|---|
   | before: one 16-row pass | 4,649 ms a step of both | no: first difference at row 75 of 98 |
-  | after: in turn, 8 rows each | 2,537 ms a step of both (1.83x faster) | see the checks below |
+  | after: in turn, 8 rows each | 2,537 ms a step of both (1.83x faster) | yes, both conversations, every row |
 
   Three and four slots before: 0.63x / 0.72x of the slots in turn. MTP slots (1 + 3 rows) still share a pass. The
   Qwen3.8 27B's 1.45x for two drafting slots (tools/server.cpp's note) came from the 16-row pass, which no longer runs; the
-  B-series owners' two-slot DFlash2 timing is to come. No GPU memory changes.
+  B-series owners' two-slot DFlash2 timing is to come. No GPU memory changes. `--slots-check` after, every row bit for
+  bit interleaved and batched: Glimmer, the Qwen3.6 35B-A3B (incoai) and the Qwen3.8 27B (z-lab) with their DFlash2
+  drafters, Qwen4 with `--mtp` (interleaved; its mixers keep it out of batched verification). `--bench-batch 4`
+  on Glimmer with the drafter now batches 2 x 3 / 3 x 1 / 4 x 1 drafts: 1.09x / 1.11x / 1.14x the slots in turn.
 
 
 - **2026-12-21, MoE experts in the RAM tier read in place on their first use, opt-in** (`ARC_XHOST=2`; #237 / #247,
