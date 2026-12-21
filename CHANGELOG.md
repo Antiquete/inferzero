@@ -479,13 +479,16 @@
   off, 1 on); on by default on Alchemist only. Two A770s, Qwen4 precise with MTP: +5.5 % (code) and +6.6 % (story)
   with Alchemist's defaults, +10.9 % with `ARC_BATCH=0`. The logits are the same bit for bit.
 
-- **Qwen4 precise mode can keep the int8 KV cache: `ARC_KV8_PRECISE=1`** (off by default). 64K KV 1.25 -> 0.64 GiB;
-  four 64-dim scale blocks a row (SB=4) and a f16 ring of the last 128 tokens' K/V for decode attention (single slot).
-  A750, Qwen4 IQ3 64K precise, pinned 6.5 GiB VRAM: 0.63 GiB VRAM freed; 698-token prompt off / SB=4 / SB=4+window:
-  25.22-27.29 / 35.16-35.56 / 33.76-35.00 tok/s; 2,350-token prompt: 31.99-32.74 off, 35.74-36.05 on. KL, Qwen4
-  UD-IQ4_XS USAGE.md 480 positions: prompt 0.01107, 450/459 (98.0 %); decode 0.00738, 451/459 (98.3 %). Opt-in:
-  changes the logits. Saved states: precise mode has them off without the switch; with it on they use the `-kv8`
-  layout key (the f16 ring is not saved).
+- **Qwen4: a third mode, `--faster-precise`, opt-in** (#233, Antiquete). Precise mode with an int8 KV cache instead of
+  f16 rows: four 64-dim scale blocks a row, and the last 128 tokens' keys and values kept in f16 for generation (one
+  conversation; with `--slots` above 1 every key is int8). Half the KV memory (1.25 -> 0.64 GiB at 64K), which goes to
+  the expert cache. On an A750 (Qwen4 IQ3, 64K, 6.5 GiB of VRAM pinned) generation 25.2-27.3 -> 33.8-35.0 tok/s after a
+  698-token prompt, 32.0-32.7 -> 35.7-36.1 after 2,350. KL against f32 on Qwen4 UD-IQ4_XS, 480 tokens of USAGE.md (the
+  laptop): prompt 0.00908 (default precise 0.00560), decode 0.00651 (0.00293), the same top token 97.4 % / 98.5 %
+  excluding near-ties (the default 97.8 % / 98.1 %). Precise mode without it is unchanged, bit for bit. `serverz` /
+  `runz --faster-precise`, the launchers' `-FasterPrecise` and its zero-launcher.sh option (`ARC_KV8_PRECISE=1` the same);
+  ignored with one log line in fast mode and on other models. Its saved conversations are kept apart from precise
+  mode's; the f16 window is not saved, so a restored conversation reads those keys from int8 until new tokens refill it.
 
 - **`pp_kit moe`: the experts' work-group tiles, and 8-lane XMX** (testers' kit). Two new forms share their operands
   in local memory, laid out for the DPAS: 64 slots x 64 columns (A) and 16 slots x 128 columns (B), each beside
