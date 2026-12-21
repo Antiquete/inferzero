@@ -584,10 +584,11 @@ Options for start / restart:
   -Npu on|off                    the NPU (Intel AI Boost) computes part of each prompt chunk next to the GPU
                                  (Qwen3.8 27B +15 %, Gemma 4 12B +10 %, 0.4 GB of RAM; other models stay off). Kept when
                                  the model changes (zero-pi, Pi's /model) and on a restart; off again after stop
-  -Fast / -Precise               Qwen3.8 Flash Next's fast mode: about 1.7x the prompt speed, less exact (KL on
-                                 markdown 0.0033 -> 0.0415, prose 0.0073 -> 0.0109). The default is its precise
-                                 mode (BF16 hyper-connection, router and PLE rows, two int8 passes everywhere);
-                                 other models are unchanged. Kept like -Npu; -Precise goes back (-NoPrecise: -Fast)
+  -Fast / -Precise               Qwen4 / Qwen3.8 Flash Next's fast mode: about 1.7x the prompt speed, less exact
+                                 (Flash Next's KL on markdown 0.0033 -> 0.0415, prose 0.0073 -> 0.0109). The default is
+                                 its precise mode (BF16 hyper-connection, router and PLE rows, two int8 passes
+                                 everywhere); other models are unchanged. Kept like -Npu; -Precise goes back
+                                 (-NoPrecise: -Fast)
   -Whisper auto|on|off|<folder>  speech to text at /v1/audio/transcriptions (OpenAI's API) and the Transcripts tab:
                                  Qwen3-ASR (default), Gemma 4 E4B or Whisper large-v3 (turbo when large-v3 is not
                                  in the Hugging Face cache; <folder>: a faster-whisper folder); Whisper and Qwen3-ASR
