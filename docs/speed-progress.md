@@ -20,6 +20,55 @@ The sections from 3 November on are short: each line names the date, the GPU, th
 whether the change is a default or opt-in. Their measurements and checks are in [before-after.md](before-after.md)
 and the [CHANGELOG](../CHANGELOG.md). "tg" is generation, "pp4096" a 4,096-token prompt; tok/s throughout.
 
+## 2026-12-18 to 12-21: defaults from the owners' runs, drafting, a 1M-token prompt, Qwen4's third mode
+
+- **12-18, B-series, three defaults from a Pro B70's runs (2026.12.18.05):** the lean expert tile, Qwen4 UD-IQ4_XS fast
+  pp4096 3,863 -> 4,163 (+7.7 %); `ARC_H8_DENSE` for Inkling 2 (+3.9 % at 4K, +3.5 % at 16K) and Qwen4's fast mode
+  (16K 3,547 -> 3,745); `ARC_MOE_GEMM_Q8`, Qwen4 Q8_0 fast pp4096 1,644 -> 1,903. Default.
+- **12-18, owners' runs of 2026.12.18.05:** a Pro B70 under Windows, Qwen4 UD-Q4_K_XL fast, real text: 4K 4,419-4,421,
+  16K 4,045-4,094 (WitcherWanderer, #122); a Pro B60, Qwen4 Q2_K_XL fast 2,964-2,978 at 4K, Inkling 2 GSQ IQ3_S
+  2,048-2,049 at 4K (skipzx-lab, #121); a B70 under Linux, Qwen3.6 35B-A3B UD-Q6_K 2,090 -> 5,230 with its Q8_0 experts
+  on XMX (Chief-Parrott, #122).
+- **12-18, four defaults from those runs (2026.12.18.06):** an A770, Inkling 2 GSQ IQ3_S with `ARC_H8_DENSE` +10.3 %,
+  and Inkling's deep expert prefetch off on Alchemist, first prompt +9.5 %, warm prompt +6.0 %, generation +2.4 %
+  (skipzx-lab, #125). Default.
+- **12-19, the MTP drafts from 65,536 rows of the output head (`ARC_MTP_VOCAB`) on the B-series and Xe-LPG:** a Pro B70,
+  Qwen4 UD-Q4_K_XL fast, code 139.9-140.2 -> 153.1-153.7 (+9.6 %); the laptop (125H), Qwen4 fast, code 31.30 / 33.08 ->
+  37.75 / 37.78, a story 19.23 / 20.40 -> 22.09 / 22.21. The same text. Default.
+- **12-19, Qwen4's one-token mixer and experts on Xe-LPG (`ARC_HC_UP1_QUANT`, `ARC_MOE_T1_AHEAD`):** the laptop, tg after
+  4.5K tokens 17.01 -> 17.31 and 16.91 -> 17.08; on a Pro B70 `ARC_HC_UP1_QUANT` +1.1 % after a 16K prompt and the Q4_K
+  experts' gate / up -20 % with `ARC_MOE_T1_AHEAD`. Default on Xe-LPG; on the B-series in the forms the B70 measured.
+- **12-19, QSA's key selection (`ARC_QSA_SCAN`), every kind:** `qsa_select` -55 %; the laptop, Qwen4 fast after a 29K
+  prompt, tg 16.50 -> 16.79 (bit for bit). Default.
+- **12-19, Arc 140T, two defaults (pengsolaris, #127):** `ARC_HC_DOWN_GRF=128`, Qwen4 fast pp4096 622 / 637 -> 653.6 /
+  653.5; `ARC_H8_DENSE` for Inkling 2, pp4096 323 -> 337.7. Default.
+- **12-19, Alchemist, a drafted pass's stacked matrices in one launch (`ARC_MT_STACK`, lact-lab):** two A770s, Qwen4
+  precise with MTP, code 57.3 -> 60.4, a story 48.7 -> 51.3; fast, a story 63.9 -> 67.3. Default on Alchemist.
+- **12-20, a drafted pass's DeltaNet layers with fewer launches (`ARC_GDN_SPEC_FUSE`, lact-lab, #223):** A770s under
+  Windows with MTP, the 27B code 42.1 -> 48.4, Qwen4 fast on two cards by layers code 64.8 -> 80.3 and a story 49.5 ->
+  63.7; an Arc 140T, Qwen4 precise with MTP 19.03 -> 20.22 (#127). Default on Alchemist and the 140T.
+- **12-20, Arc 140V, Qwen4 precise pp4096:** 290.8 -> 333.6, its two-pass experts through decode + GEMM on XMX (a1ex4,
+  #128). Default.
+- **12-20, the experts' decode for long prompts (`decode_w8_sl`) in 16-byte copies, every kind:** the laptop, Qwen4 fast,
+  the IQ4_XS gate / up decode 707.8 -> 524.0 ms of a 4K prompt (the prompt within the laptop's drift). Bit for bit.
+  Default.
+- **12-20, Arc B390, the lean expert tile with the rows read ahead:** `pp_kit moe` on n005's B390, gate per 32 2.65 ->
+  1.83 ms, gate per 16 3.73 -> 2.18. Default; the engine's prompt not measured yet. The same owner's Linux B390 on
+  2026.12.20.01, before it: Qwen4 UD-IQ4_XS fast pp4096 981, tg 30.5 (#126).
+- **12-20, launch groups inside recorded command lists (`ARC_ZE_UNORDERED=1`, lact-lab, #246):** two A770s under
+  Windows, the 27B +5.9 % (+6.1 % with MTP), Qwen3.5 9B +1.7 %, Qwen4 fast +2.9 % on one card. Opt-in.
+- **12-20, Qwen4's precise mode with an 8-bit KV cache (`ARC_KV8_PRECISE=1`; `--faster-precise` since 12-21, #233):**
+  an A750, a 64K context, a 6.5 GiB expert cache, tg after a 698-token prompt 25.2-27.3 -> 33.8-35.0; the KV cache at
+  64K 1.25 -> 0.64 GiB; KL against f32 0.0111 on the prompt, 0.0074 token by token. Opt-in.
+- **12-20, two Pro B70s split by tensors, a 1M-token prompt (`tests/needle.ps1`):** Qwen4 UD-IQ4_XS fast, 1,047,915
+  tokens read at 1,420 tok/s, answers at 41.0, 10 of 10 hidden facts found; 260,818 tokens at 2,447 and 79.9
+  (Chief-Parrott, #122).
+- **12-21, MoE experts in the RAM tier read in place on their first use (`ARC_XHOST=2`, lact-lab, #247):** two A770s,
+  Qwen4 with a 6 GiB cache, 8 conversations 142.5 -> 157.1 tok/s in all (+10.3 %); Flash Next over two GPUs, 8
+  conversations +39 %, one conversation from a cold start -3.9 %. Opt-in.
+- **12-21, a Pro B70 under Linux, Qwen4 UD-IQ4_XS fast, 2026.12.21.02 against 2026.12.18.05 in turns, real text:** 4K
+  4,118.5 -> 4,157.2, 16K 3,892.5 -> 3,950.1 (Chief-Parrott, #122).
+
 ## 2026-12-12 to 12-18: Inkling 2's and Qwen4's prompts, pictures, drafting on split models
 
 - **12-13, Pro B60, Qwen4 35B-A3B generation:** one step of the mixers as a launch of its own, precise 63.3 -> 67.2,
@@ -43,6 +92,15 @@ and the [CHANGELOG](../CHANGELOG.md). "tg" is generation, "pp4096" a 4,096-token
   1,105. Default on the B-series.
 - **12-18, pictures with Qwen4's encoder, 1,200 x 900:** its products on XMX (`ARC_VIT_XMX`), a Pro B60 727 -> 420 ms, a
   B580 626 -> 360 ms. Default on the B-series for Qwen4 and the Qwen3.6 35B.
+
+- **12-13, Pro B70 under Windows, Qwen4 UD-Q4_K_XL fast with MTP, server chats, against llama.cpp (Vulkan, MTP on):**
+  code 153.2 against 123.8, a story 93.7 against 65.9, an 8.5K-token document read at 2,901 against 2,127
+  (WitcherWanderer, #122).
+- **12-14, drafting on prose, Qwen4 fast, 400 tokens:** a Pro B70, code plain 103.3 / MTP 138.4 / DFlash2 156.0, a story
+  103.3 / 97.0 / 93.1 (#122); two Pro B60s, a story 64.1 / 47.3 / 41.2 and 83.1 / 64.5 / 61.1 (#121). Drafting loses on
+  prose there; the same text in every mode.
+- **12-14, Pro B70 under Windows, the 27B Q5_K_P:** a 32K prompt at 2,574-2,577, a 131K prompt at 1,533-1,535, tg 22.6
+  and 19.5 after them (#122).
 
 ## 2026-12-07 to 12-11: Qwen4 35B-A3B on every kind of GPU
 

@@ -42,7 +42,7 @@ Flash Next (`flash`, 141 GB of disk) is downloaded only when named, and the DFla
 | `zero-pi 35b` | Qwen3.6 35B-A3B: smart and fast (mixture of experts, only ~3B active parameters per token) |
 | `zero-pi flash` | Qwen3.8 Flash Next: large mixture of experts, slower (~6-7 tokens/s) |
 | `zero-pi qwen4` | Qwen4 35B-A3B (experimental): newer than the 35B, about as fast on a laptop, reads images |
-| `zero-pi inkling` | Inkling 2 Mini: a mixture of experts for text (no images here), ~13 tokens/s |
+| `zero-pi inkling` | Inkling 2 Mini: a mixture of experts, ~13 tokens/s (the launchers' download is text only; with its `mmproj` next to it, it reads images) |
 | `zero-pi g12` | Gemma 4 12B: reads images (attach an image in Pi or the web UI) |
 | `zero-pi e4b` | Gemma 4 E4B: small and fast (~32 tokens/s with its drafter); hears audio: the voice model for Talk in the web UI |
 | `zero-pi g26` | Gemma 4 26B-A4B (Google QAT Q4_0): mixture of experts (~4B active), ~25 tokens/s with its drafter, reads images; 90K context with images, 118K with `--vision off` |
@@ -192,7 +192,8 @@ The server log is `%USERPROFILE%\.inferzero\logs\server.log` (on Linux `~/.infer
 `-LogDir D` or `ARC_LOG_DIR` another folder). Each start writes it anew; the earlier servers' logs are
 kept next to it, named by the local date and time of their last line
 (`server_2026-11-09_14-13-48.log`), the newest 10; older ones in a zip each (`server_<date>_<time>.zip`), kept 90 days
-or 200 MB at most. The log's format, its options and `/metrics`: [docs/logging.md](docs/logging.md). The server uses port 8090. For scripts, `zero-server`'s
+or 200 MB at most. On Linux, a start that clears the GPU-hang marker of a recovered card also keeps the hung run's
+log this way and writes a new one (#252). The log's format, its options and `/metrics`: [docs/logging.md](docs/logging.md). The server uses port 8090. For scripts, `zero-server`'s
 exit code says what happened: 0 ok, 1 a wrong option or value, 2 the server stopped while loading, 3 no progress for
 10 minutes or not ready after an hour, 4 the port is used by another program.
 
@@ -264,7 +265,9 @@ inferzero notes:
 once from the main model's hidden state, then the main model checks them in a single pass. Download the drafter
 ([docs/install.md, section 6](docs/install.md#6-download-models)), then pass its folder (the snapshot folder containing `config.json` and `model.safetensors`)
 with `--dflash DIR`. The model's MTP block is still used: at each step the server picks DFlash2 while many of its
-drafts are accepted, otherwise MTP; greedy answers are identical to running without a drafter.
+drafts are accepted, otherwise MTP; greedy answers are identical to running without a drafter. A drafter that comes
+as one `.gguf` in llama.cpp's DFlash2 form is given as the file (`--dflash FILE`). A drafter that cannot be read
+leaves the model running without it, with a line in the log.
 
 A model with a DFlash2 drafter is also listed (Pi's `/model`, `zero-pi --pick`) with one drafter only:
 `<id>-nodf` drafts with the MTP block only, `<id>-df` with DFlash2 only (the MTP block is not loaded, which leaves a
@@ -338,6 +341,15 @@ and MTP is on (`runz --mtp`; a head elsewhere with `--mtp-model FILE`, in runz a
 reads images with its projector next to it (bartowski's `mmproj-Qwen3.8-Flash-Next-f16.gguf`); the packaged single
 file in `%USERPROFILE%\.inferzero\zero\models` works too.
 
+**Qwen4 35B-A3B (experimental): three modes.** It runs on Flash Next's path, in its precise mode by default (KL 0.0133
+against the f32 reference). `zero-server start -Model qwen4 -FasterPrecise` (serverz `--faster-precise`,
+`./zero-launcher.sh --faster-precise` on Linux) keeps the precise mode with an int8 KV cache: about 0.6 GiB less at
+64K, more room for the expert cache, KL 0.01107 on the prompt and 0.00738 token by token on 480 tokens of this guide
+(PR #233); on an 8 GB A750 at 64K its generation went from 25-27 to 34-35 tok/s. Unlike the plain precise mode it
+keeps saved conversations and system prompts. `-Fast` (`--fast`) is the fast mode, as Flash Next's: on an Arc 130T a
+6,762-token prompt at 386 tok/s against 260-285 in precise mode, KL 0.02377 against 0.01400 (PR #256).
+`--faster-precise` does nothing in fast mode or on other models.
+
 Stop the server (`zero-server stop`) before using the laptop for other heavy GPU work (games, video editing), or
 before moving or rebuilding the inferzero folder.
 
@@ -351,14 +363,15 @@ issue #37). With several cards it runs one model over them:
 .\bin\serverz.exe -m <model.gguf> --gpus 4 --slots 4
 ```
 
-- It supports Qwen dense models, the 35B-A3B, Qwen4, Flash Next and DeepSeek-V4.1-Flash.
+- It supports Qwen dense models, the 35B-A3B, Qwen4, Flash Next, DeepSeek-V4.1-Flash and Inkling 2 (both splits,
+  with its DSpark drafter; images on one GPU only).
 - A model that cannot be split loads on one GPU.
 - Images work on a split Qwen3.5 / 3.6 / 3.8, Qwen4 or Flash Next: the encoder loads on GPU 0 alone, and the automatic
   context keeps its room there. `--mmproj -` leaves it out.
 - DFlash2 and the disk caches are off on a split model for now; MTP works on both splits
   (`--mtp`; by layers it helps dense models, while Qwen4 and Flash Next lose speed).
-- If a GPU hangs, `/health` answers 503 with `"status": "error"` until a restart. 503 with `"loading"` or
-  `"compiling"` is a model switch: wait, no restart.
+- If a GPU hangs, `/health` answers 503 with `"status": "error"` until a restart, and so do new chat requests, at
+  once and before anything streams (#242). 503 with `"loading"` or `"compiling"` is a model switch: wait, no restart.
 
 What to measure on such a card, and the switches: [docs/xe2-tuning.md](docs/xe2-tuning.md). The split and its
 failsafes: [docs/multi-gpu.md](docs/multi-gpu.md).
@@ -375,7 +388,7 @@ While the server is running:
   - **The model** in the chat header: click its name to pick another model or variant; the server loads it with the
     next message (5-40 s). Under the name: the context used, and whether thinking and web search are on.
   - **Attachments** with the paperclip, drag-and-drop or paste: text files, images (Gemma 4 12B / E4B / 26B, Qwen3.5
-    4B / 9B, Qwen3.8 27B, Qwen3.6 35B), audio. Each file goes into the chat's folder; messages refer to it, and the model also gets its name,
+    4B / 9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4, Flash Next, Inkling 2 Mini), audio. Each file goes into the chat's folder; messages refer to it, and the model also gets its name,
     type, size and upload time.
   - **@ in the message** lists the files uploaded before (filtered as you type): Enter or a click attaches one again,
     without uploading it again (a file from another chat is copied into this chat's folder: a command run in one
@@ -897,6 +910,7 @@ Only the `zero-pi` / `zero-server` shortcut commands store the folder location; 
 | A MoE model stops at once: "unsupported expert tensor ... the experts run in a quantized type only" | The GGUF's experts are BF16 or another float type, which the expert paths do not run. Use a quantized file of the model (Q8_0 is close to the unquantized one). The check runs before the expert file is written, so no disk is used. |
 | "h8.cl needs rot.cl in front of it: ... rebuild both" | `bin\runz.exe` / `bin\serverz.exe` are older than `zero\kernels`: rebuild both (section 9), or unpack a whole package. |
 | Linux: an image, audio or video file fails ("cannot decode image: ... (Linux decodes images with ffmpeg: apt install ffmpeg)") | On Linux the server decodes images, audio and video with `ffmpeg`. Install it (`sudo apt install ffmpeg`, `sudo dnf install ffmpeg`). The Docker image includes it since 2026-11-27 (#104): rebuild the image from `docker/`. Windows doesn't need it. |
+| Docker: the image built from `docker/` holds the testers' kit, not the server | Releases since 2026.12.18.04 carry a `-kit-linux-x64.tar.gz` next to the package, and the Dockerfile could pick it. Since 2026.12.21.03 it skips the kit (#248): rebuild the image with that `docker/` folder. |
 | "Model file ... not found" | The model has not been downloaded to the Hugging Face cache yet (see [docs/install.md, section 6](docs/install.md#6-download-models)). |
 | Models in another folder or drive (`zero-server list` finds none) | Add the folder: `zero-server model-dirs -Add D:\ai\models`, or in the launcher window **More > Model folders...** (on Linux `./zero-launcher.sh --add-model-dir /path`). `zero-server model-dirs` lists them, `-Remove D` takes one out. They are kept one per line in `%USERPROFILE%\.inferzero\model-dirs.txt` (or `ARC_MODEL_DIRS`, `;`-separated), e.g. `D:\models` (a Hugging Face cache layout `models--...`, or `.gguf` files directly in that folder). The Hugging Face cache on C: is still searched first, so a model kept in both places loads from there. A plain folder of `.gguf` files (a copied model, e.g. `hub\agentionai-Qwen3.8-27B-AP-GGUF\`) is found one level deep in the Hugging Face cache and in those folders too. A model that is in several places (the same file name and size, such as a backup on another drive, or the GGUF an inferzero package was made from) is listed once: the package, else the Hugging Face cache, else the C: copy. If that drive is removed, its models disappear from the list until the drive is connected again. |
 | Pi stops with a context error | Type `/compact` in Pi, or start a new session. |
