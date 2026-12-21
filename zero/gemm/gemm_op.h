@@ -251,6 +251,9 @@ struct ExpertParams {
   // that many sub-groups a work-group (ARC_MOE_W8I_WY), where moe_gemm_w8i_ok takes the matrix
   bool w8_inline = false;
   int w8i_wy = 8;
+  // ... into registers, a superblock at a time for w8i_nt tiles (gemm.cl -DW8I_REG, ARC_MOE_XUNPACK, _NT)
+  bool w8i_reg = false;
+  int w8i_nt = 4;
 };
 
 // The planner's pick for one product (design 3.5): the route, the shape class it was chosen for, why, and the route's

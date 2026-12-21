@@ -178,6 +178,15 @@ inline uint sub32_bytes(uint q) { return ((q | 0x80808080u) - 0x20202020u) ^ 0x8
 // words and headers decode_w8 writes), then each sub-group takes every W8I_WY-th slot tile of the expert, reading the
 // weights from there in place of global memory. The same words, scales and order of sums: decode_w8 + the tile's
 // results bit for bit. The tile count is read on the GPU: an expert with none leaves before any barrier
+// -DW8I_REG (with W8_INLINE, ARC_MOE_XUNPACK=1, 2026-12-21; built with -DW8I_NT=<tiles>, -DW8_AS=__private, -DGL=1):
+// no local copy. Each sub-group takes W8I_NT tiles of the expert at a time; per superblock each lane decodes its own
+// column's superblock into registers (w8_decode_sb at lane 0 of a 1-lane group: the 64 words and the header decode_w8
+// writes for that lane), then the W8I_NT tiles' sums over it run in turn, each as the tile computes them. So a
+// superblock is decoded once per W8I_NT tiles, read from no memory, and the results are decode_w8 + the tile's, bit
+// for bit. No TILE_AHEAD (its next rows cross tiles)
+#if defined(W8I_REG) && (!defined(W8_INLINE) || !defined(W8I_NT) || defined(TILE_AHEAD) || GL != 1)
+#error "W8I_REG: with W8_INLINE, W8I_NT and GL 1; not TILE_AHEAD"
+#endif
 #ifdef W8_INLINE
 #if !defined(MOE_TILES) || !defined(W8I_NSB) || !defined(W8I_WY) || defined(WPF) || defined(TILE_2D) || \
     defined(MOE_SITU) || (QTYPE != 100 && QTYPE != 101 && QTYPE != 102 && QTYPE != 103 && QTYPE != Q8_0) || \
@@ -185,8 +194,14 @@ inline uint sub32_bytes(uint q) { return ((q | 0x80808080u) - 0x20202020u) ^ 0x8
 #error "W8_INLINE: the expert tile (MOE_TILES) of layouts 100-103 and 8, W8I_NSB and W8I_WY; not WPF / TILE_2D / SITU"
 #endif
 // (the weights' reads from local memory: block reads where the driver has cl_intel_subgroup_local_block_io, else lane l
-//  takes word l + 16 i of a group of 16 i words, the same words)
-#if defined(cl_intel_subgroup_local_block_io) && !defined(W8I_SCALAR)
+//  takes word l + 16 i of a group of 16 i words, the same words; W8I_REG: the lane's own words, one after another)
+#ifdef W8I_REG
+#define WRD(p) (*(p))
+#define WRD2(p) vload2(0, p)
+#define WRD4(p) vload4(0, p)
+#define WRD8(p) vload8(0, p)
+#define WS 1
+#elif defined(cl_intel_subgroup_local_block_io) && !defined(W8I_SCALAR)
 #define WRD(p) intel_sub_group_block_read(p)
 #define WRD2(p) intel_sub_group_block_read2(p)
 #define WRD4(p) intel_sub_group_block_read4(p)
@@ -204,6 +219,9 @@ inline uint sub32_bytes(uint q) { return ((q | 0x80808080u) - 0x20202020u) ^ 0x8
 #define WRD4(p) intel_sub_group_block_read4(p)
 #define WRD8(p) intel_sub_group_block_read8(p)
 #define WAS __global
+#endif
+#ifndef WS
+#define WS SG  // (the step from a weight or header word to the next of the same lane: SG, or 1 in registers)
 #endif
 
 // (MOE_TILES: one tile slot per lane, the tokens broadcast from it, and no m0 for the min terms)
@@ -307,16 +325,29 @@ __kernel void gemm(__global const uchar* restrict raw, __global const uint* rest
   const uint* aux = tabs;
 #endif
   barrier(CLK_LOCAL_MEM_FENCE);
+  // (row 16 gc + lane's superblock s: its GGUF bytes)
+#ifdef XCACHE
+#define W8I_SRC(s) \
+  ((__global const uint*)((__global const uchar*)xaddr[e] + xoff + ((size_t)(gc * SG + lane) * nsb + (s)) * BBP))
+#else
+#define W8I_SRC(s) ((__global const uint*)(raw + (((size_t)e * N + gc * SG + lane) * nsb + (s)) * BBP))
+#endif
+#ifdef W8I_REG
+  // (W8I_NT tiles a pass: their slots' tokens; a group's tiles past the expert's last repeat it, never computed)
+  for (int tg = t_beg + sgi * W8I_NT; tg < t_end; tg += W8I_WY * W8I_NT) {
+  const int nt = min(W8I_NT, t_end - tg);
+  int toku[W8I_NT];
+#pragma unroll
+  for (int u = 0; u < W8I_NT; ++u) {
+    const int t = tg + min(u, nt - 1), rl = tiles[2 + 3 * t] + min(lane, tiles[3 + 3 * t] - 1);
+    toku[u] = use_map ? rowmap[rl] : rl;
+  }
+#else
   // the column group's K x 16 weights: superblock s of row (16 gc + lane) by sub-group s % W8I_WY
   __local uint wl[W8I_NSB * 4 * DPJ * SG], hl[W8I_NSB * HDR * SG];
   for (int s = sgi; s < nsb; s += W8I_WY) {
     uint sbu[BBP / 4];
-#ifdef XCACHE
-    __global const uint* src = (__global const uint*)((__global const uchar*)xaddr[e] + xoff +
-                                                      ((size_t)(gc * SG + lane) * nsb + s) * BBP);
-#else
-    __global const uint* src = (__global const uint*)(raw + (((size_t)e * N + gc * SG + lane) * nsb + s) * BBP);
-#endif
+    __global const uint* src = W8I_SRC(s);
 #pragma unroll
     for (int i = 0; i < BBP / 8; ++i) {
       const uint2 v = vload2(i, src);
@@ -330,6 +361,7 @@ __kernel void gemm(__global const uchar* restrict raw, __global const uint* rest
   const int r0 = tiles[2 + 3 * t], nr = tiles[3 + 3 * t];
   const int rl = r0 + min(lane, nr - 1);   // this lane's slot (rows past the tile repeat its last slot)
   const int tokl = use_map ? rowmap[rl] : rl;
+#endif
 #elif defined(MOE_TILES)
 __kernel void gemm(__global const uint* restrict wq, __global const uint* restrict wh,
                    __global const char* restrict aq, __global const float* restrict asc,
@@ -367,7 +399,9 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
   const int nsb = K / 256;
 #endif
 
-#if defined(W8_INLINE)
+#if defined(W8I_REG)
+  // (the weights: wpv / hpv in the superblock loop)
+#elif defined(W8_INLINE)
   __local const uint* wqp = wl;
   __local const uint* whp = hl;
 #else
@@ -378,9 +412,17 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
   __global const char* ap = aq + (size_t)m0 * K;
 #endif
 
+#ifdef W8I_REG
+  float resu[W8I_NT][TM];
+#pragma unroll
+  for (int u = 0; u < W8I_NT; ++u)
+#pragma unroll
+    for (int m = 0; m < TM; ++m) resu[u][m] = 0.0f;
+#else
   float res[TM];
 #pragma unroll
   for (int m = 0; m < TM; ++m) res[m] = 0.0f;
+#endif
 #if defined(H8R) && defined(XMX)
   int8 xacc[TM / 8];
 #pragma unroll
@@ -397,7 +439,23 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
   TILE_AROWS(nrw, s_begin, 0, 0)
 #endif
   for (int s = s_begin; s < s_end; ++s) {
+#ifdef W8I_REG
+    uint wpv[4 * DPJ], hpv[HDR];  // (this lane's column: the words and header decode_w8 writes for it)
+    {
+      uint sbu[BBP / 4];
+      __global const uint* src = W8I_SRC(s);
+#pragma unroll
+      for (int i = 0; i < BBP / 8; ++i) {
+        const uint2 v = vload2(i, src);
+        sbu[2 * i] = v.x;
+        sbu[2 * i + 1] = v.y;
+      }
+      w8_decode_sb((const uchar*)sbu, grid, aux, wpv, hpv, 0);
+    }
+    const uint* hp = hpv;
+#else
     WAS const uint* hp = whp + s * HDR * SG;
+#endif
     // ---- per-superblock weight header
 #if defined(H8R)
     // (none: one scale per column, read after the loop)
@@ -406,10 +464,10 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 #elif defined(W8)
     const uint2 hd = WRD2(hp);
     const float d = as_float(hd.s0), dmin = as_float(hd.s1);
-    const uint4 hs4 = WRD4(hp + 2 * SG);
+    const uint4 hs4 = WRD4(hp + 2 * WS);
     const uint hsc[4] = {hs4.s0, hs4.s1, hs4.s2, hs4.s3};
 #if HAS_MIN
-    const uint4 hm4 = WRD4(hp + 6 * SG);
+    const uint4 hm4 = WRD4(hp + 6 * WS);
     const uint hmn[4] = {hm4.s0, hm4.s1, hm4.s2, hm4.s3};
 #endif
 #elif QTYPE == Q4_K || QTYPE == Q5_K
@@ -432,6 +490,15 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
                          as_float(h.s4), as_float(h.s5), as_float(h.s6), as_float(h.s7)};
 #endif
 
+#ifdef W8I_REG
+#pragma unroll
+    for (int u = 0; u < W8I_NT; ++u) {
+    if (u >= nt) break;
+    const int tokl = toku[u];
+    float res[TM];  // (tile u's sums so far)
+#pragma unroll
+    for (int m = 0; m < TM; ++m) res[m] = resu[u][m];
+#endif
 #if defined(ACT32) && !F32S
     // activation-scaled partial sums of this superblock; the weight scale d (and dmin) is applied once at the end
     float tq[TM];
@@ -457,14 +524,18 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 
 #pragma unroll
     for (int j = 0; j < 4; ++j) {
+#ifdef W8I_REG
+      const uint* dp = wpv + j * DPJ;
+#else
       WAS const uint* dp = wqp + (s * 4 + j) * DPJ * SG;
+#endif
       // ---- decode this 64-element chunk into 16 int8x4 words: lo = elements 0..31, hi = 32..63
       uint lo[8], hi[8];
 #if defined(W8) || F32S
 #ifdef DBG_NOWLOAD
       const uint8 r0 = (uint8)(s * 7 + j) ^ (uint8)(get_sub_group_local_id()), r1 = r0 * 3u;
 #else
-      const uint8 r0 = WRD8(dp), r1 = WRD8(dp + 8 * SG);
+      const uint8 r0 = WRD8(dp), r1 = WRD8(dp + 8 * WS);
 #endif
 #if defined(WPF) && defined(XMX)
       // (ARC_GEMM_WPF=n, zero/xe2/engine_xe2.h: the weights n 64-value chunks ahead into the cache, within this column
@@ -743,6 +814,11 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
 #endif
     }
 #endif
+#ifdef W8I_REG
+#pragma unroll
+    for (int m = 0; m < TM; ++m) resu[u][m] = res[m];
+    }
+#endif
 #if !defined(ACT32) && !defined(H8R)
     // ---- superblock epilogue: activation scale (and the min term)
     float av[TMV];
@@ -801,6 +877,15 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
   for (int m = 0; m < TM; ++m) res[m] = BCAST(av[m / 16], m % 16) * dcol * (float)isum[m];
 #endif
 
+#ifdef W8I_REG
+#pragma unroll
+  for (int u = 0; u < W8I_NT; ++u) {
+  if (u >= nt) break;
+  const int t = tg + u, r0 = tiles[2 + 3 * t], nr = tiles[3 + 3 * t], rl = r0 + min(lane, nr - 1);
+  float res[TM];
+#pragma unroll
+  for (int m = 0; m < TM; ++m) res[m] = resu[u][m];
+#endif
 #ifdef MOE_TILES
   const float rsc = use_scale ? rowscale[rl] : 1.0f;
 #pragma unroll
@@ -827,6 +912,9 @@ __kernel void gemm(__global const uint* restrict wq, __global const uint* restri
     }
     intel_sub_group_block_write(cp, as_uint(v));
   }
+#ifdef W8I_REG
+  }
+#endif
 #ifdef MOE_TILES
   }
 #endif

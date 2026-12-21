@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The experts' decoding tile can decode into registers** (`ARC_MOE_XUNPACK=1`, opt-in on every kind;
+  `ARC_MOE_XUNPACK_NT=1`..`8`, default 4). Each lane decodes its column's superblock in registers, once for NT 16-slot
+  tiles, with no local copy and no barrier; =1 turns the decoding tile on too. The same words as `decode_w8`: results
+  bit for bit. Its gain is capped at `decode_w8`'s share of a prompt (about 8 % on a Pro B50, 13-15 % on a B70). The
+  laptop's Xe-LPG is slower with it (Qwen3.6 4K prompt 904 -> 337 tok/s at NT 4); the B-series owners measure it.
+  Not yet for the 8-lane XMX tile (the 140T, Alchemist).
 - **The experts' slab tile is deleted** (`ARC_MOE_W8_INLINE=2`, opt-in since earlier today). Its kernel code, plan
   fields, check stage and switch value are gone; `=2` now takes `=1`, the tile that decodes a column group's whole K
   into local memory. Measured against: the 140V -13 % (#128). The next form decodes the GGUF blocks inside the XMX
