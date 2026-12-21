@@ -275,6 +275,16 @@
     static const int e = getenv("ARC_QSA_SCAN") ? atoi(getenv("ARC_QSA_SCAN")) : -1;
     return e >= 0 ? e != 0 : gemm_defaults().qsa_scan;
   }
+  // qsa_select's scores in local memory (-DQSA_SLMN): ARC_QSA_SLM=0 / 1, else the kind's GpuDefaults::qsa_slm
+  // (off on every kind until measured). The words: the row's blocks rounded up to 2,048, so a few builds cover a
+  // context; 0 where they would not fit in the GPU's local memory beside the kernel's own 2 KB (today's kernel then)
+  int qsa_slm_words(int nv) const {
+    static const int e = getenv("ARC_QSA_SLM") ? atoi(getenv("ARC_QSA_SLM")) : -1;
+    if (!(e >= 0 ? e != 0 : gemm_defaults().qsa_slm) || !plan_dev_) return 0;
+    static const uint32_t slm = zrt::slm_bytes(plan_dev_->dev);
+    const int n = (std::max(nv, 1) + 2047) / 2048 * 2048;
+    return (uint64_t)n * 4 + 2048 <= slm ? n : 0;
+  }
   cl_mem qsa_kp(const Layer& L) const { return L.ix_kp ? L.ix_kp : L.ix_kn; }
   // every QSA layer's tail as after the verification pass's first `rows` rows at position p0: from the tail before the
   // pass (restored by the caller) and the pass's own indexer rows (L.ixsv), the kernel the pass ran. Flash Next's
@@ -388,7 +398,10 @@
       {
         // (up to 8 rows: the seen tiles' list too, for the decode split, where its words a thread fit, QSA_LW)
         qsa_listed_ = T <= 8 && qsa_tl_ && attn_plan().qsl && (qmw + 255) / 256 <= 8 && QR <= 16 && 16 % QR == 0;
-        const std::string sdefs = defs + (qsa_listed_ ? " -DQSA_LIST" : "") + (qsa_scan() ? " -DQSA_SCAN" : "");
+        // (the scores in local memory, sized for the last row's blocks: QSA_SLMN, qsa_slm_words)
+        const int slmn = qsa_slm_words((p0 + rr + R) / QR);
+        const std::string sdefs = defs + (qsa_listed_ ? " -DQSA_LIST" : "") + (qsa_scan() ? " -DQSA_SCAN" : "") +
+                                  (slmn ? " -DQSA_SLMN=" + std::to_string(slmn) : std::string());
         cl_kernel k = kernel("ops", sdefs, "qsa_select");
         set_args(k, 0, qsa_sc_, lds, rr, p0, nt, qsa_mask_, qmw);
         if (qsa_listed_) {

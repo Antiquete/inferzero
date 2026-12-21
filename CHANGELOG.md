@@ -5,6 +5,10 @@
 - **`ARC_MOE_XUNPACK` and `ARC_MOE_XGROUP` only where the expert tile runs on XMX.** On DP4a (Xe-LPG, the Arc 140T)
   the plain tile runs instead, with one log line: every DP4a reading was a loss (the 140T's Qwen4 4K prompt 664 tok/s
   unset, 209-595 with XUNPACK, #127). `ARC_MOE_W8_INLINE` set by itself stays.
+- **Qwen4 / Flash Next: `qsa_select` can keep a row's block scores in local memory** (`ARC_QSA_SLM=1`, opt-in, off
+  on every kind). The sparse attention's top-k then reads the scores from local memory instead of global memory on
+  each pass; the same mask and list, so the results stay bit for bit. On the laptop's Xe-LPG it is no faster (the
+  selection is ~1.4 % of a token at 78K); GPUs with more local memory bandwidth may measure it.
 
 ## 2026-12-22: released as 2026.12.22.01
 

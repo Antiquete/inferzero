@@ -548,6 +548,12 @@ inline gemm::Kind kind_for(ze_device_handle_t dev) {
   for (uint32_t i = 0; i < cp.numSubGroupSizes && i < ZE_SUBGROUPSIZE_COUNT; ++i) sg8 = sg8 || cp.subGroupSizes[i] == 8;
   return gemm::kind_of(p.deviceId, (p.flags & 1u) != 0, false, sg8);  // (flags bit 0: integrated)
 }
+// The local memory one work-group may take on a GPU (its maxSharedLocalMemory), 0 when the driver does not say
+inline uint32_t slm_bytes(ze_device_handle_t dev) {
+  ze_device_compute_properties_t cp{};
+  cp.stype = ZE_STYPE_DEVICE_COMPUTE_PROPERTIES;
+  return zeDeviceGetComputeProperties(dev, &cp) != 0 ? 0u : cp.maxSharedLocalMemory;
+}
 inline int batch_default_for(ze_device_handle_t dev) {
   ze_device_properties_t p{};
   p.stype = ZE_STYPE_DEVICE_PROPERTIES;

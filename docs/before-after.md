@@ -80,6 +80,14 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, `qsa_select`'s scores in local memory** (`ARC_QSA_SLM`, opt-in; `zero/kernels/ops_flashnext.cl`,
+  `zero/engine_qwen.h` qsa_slm_words). The laptop, Qwen4 35B-A3B UD-IQ4_XS, `--dump-logits` + 32 tokens and
+  `ARC_DBG_QSA=3`'s mask dump, unset / =1 / =1 / unset:
+  - 25,535-token prompt: logits CAA1E8B222C5, mask 1E15C119443D in all four; `--prof-gen` 64 tokens: qsa_select
+    29.72 -> 32.93 ms over 640 launches (14.38 tok/s both).
+  - 78,262-token prompt: logits EF91E290AAE2, mask B3B30ECE110C in all four; qsa_select 61.56 -> 61.67 ms (640
+    launches), 1.4 % of the time.
+  The same within noise on Xe-LPG: it stays off. Memory: none (local memory only, where the row's blocks fit).
 - **2026-12-22, `ARC_MOE_XUNPACK` / `ARC_MOE_XGROUP` refused where the expert tile runs on DP4a**
   (`zero/gemm/strategies/expert.h`). Why: the Arc 140T (#127), Qwen4 4K prompt, 664 tok/s unset, XUNPACK_NT 1 / 2 / 4 /
   8 595 / 209 / 544 / 473. The laptop, `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`, `qwen-prose-3584` + 16, `--dump-logits`:
