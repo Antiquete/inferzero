@@ -314,11 +314,11 @@ inline std::vector<uint8_t> encode_random(const F& x, uint32_t type) {
       got = std::sqrt(got / blk) + 1e-12;
     }
     // (the blocks with one scale and codes stored with an offset (Q4_0's q - 8, Q5_0's q - 16, Q2_0's q - 1): random
-    //  codes have a mean of half a step off zero, the same sign in every row, and that shared part grew layer by layer until
-    //  the tiny model's output no longer depended on its input (Glimmer's Q2_0 / Q4_0 / Q5_0 files: 1 / 3 / 29 distinct
-    //  top tokens over 200 positions, 115-133 for the other types; 2026-12-21). The scale's sign from a hash of the
-    //  block's index makes that part random from row to row; the random numbers are not drawn, the other types' blocks
-    //  the same)
+    //  codes have a mean of half a step off zero, the same sign in every row, and that shared part grew layer by layer
+    //  until the tiny model's output no longer depended on its input (Glimmer's Q2_0 / Q4_0 / Q5_0 files: 1 / 3 / 29
+    //  distinct top tokens over 200 positions, 115-133 for the other types; 2026-12-21). The scale's sign from a hash
+    //  of the block's index makes that part random from row to row; the random numbers are not drawn, the other
+    //  types' blocks the same)
     float sg = 1.0f;
     if (type == GGML_Q4_0 || type == GGML_Q5_0 || type == GGML_Q2_0) {
       uint64_t h = (uint64_t)b * 0x9E3779B97F4A7C15ull;

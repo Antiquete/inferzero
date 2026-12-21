@@ -36,7 +36,8 @@ const int E = 256, NL = 6, H = 8, HKV = 2, D = 128, FF = 1024, SWA = 16, NV = 51
 const std::vector<int64_t> SWA_PATTERN = {1, 1, 0, 1, 1, 0};
 double g_init = 1.0;                // (--scale S)
 uint32_t g_mats_type = kNoType;     // (--mats-type T)
-std::vector<std::pair<std::string, uint32_t>> g_tensor_types;  // (--tensor-type SUBSTR=T, in order, the last match wins)
+// (--tensor-type SUBSTR=T, in order, the last match wins)
+std::vector<std::pair<std::string, uint32_t>> g_tensor_types;
 
 // (--mats-type T: a 2D matrix of type T where its rows are whole blocks of it; the norms stay F32)
 uint32_t glimmer_type(const std::string& name, uint32_t type, const std::vector<uint64_t>& shape) {
@@ -56,7 +57,8 @@ uint32_t glimmer_type(const std::string& name, uint32_t type, const std::vector<
 
 int main(int argc, char** argv) {
   if (argc < 2 || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
-    LOG_ERR("usage: make_tiny_glimmer OUT.gguf [--seed N] [--mats-type T] [--tensor-type SUBSTR=T] [--scale S] [--byte-vocab]\n");
+    LOG_ERR("usage: make_tiny_glimmer OUT.gguf [--seed N] [--mats-type T] [--tensor-type SUBSTR=T] [--scale S] "
+            "[--byte-vocab]\n");
     return 2;
   }
   const std::string out = argv[1];
