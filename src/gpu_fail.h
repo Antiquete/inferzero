@@ -200,15 +200,20 @@ constexpr bool kLinux =
 // a marker the runtime is to probe before refusing (check_marker sets it; zero/clrt.h's ze_start runs the probe on
 // the card pci= names and then calls probe_done)
 inline std::map<std::string, std::string> pending_probe;
+// (#252, MaineTim: the server's log file, left closed while the marker was live (src/server_log.h open_default), opened
+//  once probe_done clears it; returns where the earlier run's log was kept, empty if none. Unset in the other programs)
+inline std::string (*on_marker_cleared)() = nullptr;
 // after the probe: clear the marker with one warning line, or refuse as check_marker would have (code 3)
 // (why: what became of the test, said when it refuses)
 inline void probe_done(bool ok, const char* why = "did not run correctly") {
   std::map<std::string, std::string>& kv = pending_probe;
   if (probe_clears(probe_allowed(kv, kLinux), ok)) {
     plat::remove_file(marker_path());
+    const std::string kept = on_marker_cleared ? on_marker_cleared() : std::string();
     LOG_WRN("inferzero: the GPU (%s) was reset by the driver after %s in %s at %s; a test fill and copy on it ran correctly, "
             "so the marker was cleared\n", kv["pci"].c_str(), kv["kind"] == "lost" ? "a lost device" : "a hang",
             kv["kernel"].c_str(), kv["time"].c_str());
+    if (!kept.empty()) LOG_WRN("inferzero: the log of the run before is kept as %s\n", kept.c_str());
     kv.clear();
     return;
   }
