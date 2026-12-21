@@ -165,8 +165,9 @@ inline bool zip_one(const fs::path& src, const fs::path& dst) {
 }
 
 // an earlier run's log moved into dir as server_<its time>.log; false if it could not be moved (in use: a file another
-// process holds open, which Windows will not rename or remove; nothing changed then, a copy made on the way removed)
-inline bool keep_earlier(const fs::path& dir, const fs::path& log) {
+// process holds open, which Windows will not rename or remove; nothing changed then, a copy made on the way removed).
+// kept: where it went
+inline bool keep_earlier(const fs::path& dir, const fs::path& log, fs::path* kept = nullptr) {
   std::error_code ec;
   const std::string st = stamp_of(log);
   fs::path dest = dir / ("server_" + st + ".log");
@@ -185,6 +186,7 @@ inline bool keep_earlier(const fs::path& dir, const fs::path& log) {
     }
   }
   gpufail::marker_log_moved(log, dest);  // (a GPU fault's marker names the log of its run)
+  if (kept) *kept = dest;
   return true;
 }
 
@@ -296,6 +298,56 @@ inline void roll_now() {
 constexpr size_t kRollBytes = 256ull << 20;
 
 // The server's log at its start (see the top): cli_dir is --log-dir's value or "". Sets zlog's dfile and its path.
+// a file of this run's own: server_pid<N>.log, an earlier run's name, so the rotation keeps and prunes it later
+inline void own_file(const fs::path& dir, const char* why) {
+  zlog::Config& c = zlog::cfg();
+  const fs::path mine = dir / ("server_pid" + std::to_string(plat::process_id()) + ".log");
+  c.dfile = plat::fopen_path(mine, "wb");
+  if (c.dfile) snprintf(c.dfile_path, sizeof c.dfile_path, "%s", plat::path_utf8(mine).c_str());
+  LOG_WRN("inferzero: %s: this run's log is %s\n", why, c.dfile ? plat::path_utf8(mine).c_str() : "on stderr only");
+}
+// the log file's opening once its folder is settled and no other start owns it: earlier runs' logs kept, server.log
+// opened anew; returns where the last run's server.log was kept (empty: none)
+inline std::string open_in(const fs::path& dir) {
+  zlog::Config& c = zlog::cfg();
+  const fs::path log = dir / "server.log";
+  snprintf(c.dfile_path, sizeof c.dfile_path, "%s", plat::path_utf8(log).c_str());
+  std::error_code ec;
+  // (the place before 2026-11-23: the data folder's top, zero-server.ps1's server.log there; an earlier run now)
+  const fs::path top = app_dir() / "server.log";
+  if (fs::exists(top, ec) && !fs::equivalent(top, log, ec)) {
+    bool same = false;
+    if (FILE* f = plat::fopen_path(top, "rb")) {
+      same = plat::same_file(stderr, f);
+      fclose(f);
+    }
+    if (!same) keep_earlier(dir, top);
+  }
+  fs::path kept;
+  if (fs::exists(log, ec) && !keep_earlier(dir, log, &kept)) {  // (in use: never truncated)
+    own_file(dir, ("the last run's log " + plat::path_utf8(log) + " is in use").c_str());
+    return std::string();
+  }
+  prune(dir);
+  c.dfile = plat::fopen_path(log, "wb");
+  if (!c.dfile) {
+    LOG_WRN("inferzero: cannot open the log file %s: the log on stderr only\n", plat::path_utf8(log).c_str());
+    c.dfile_path[0] = 0;
+    return kept.empty() ? std::string() : plat::path_utf8(kept);
+  }
+  roll_log() = log;
+  c.dfile_cap = kRollBytes;
+  if (const char* e = getenv("ARC_LOG_ROLL_KB")) c.dfile_cap = (size_t)(std::max(0.1, atof(e)) * 1024);  // (tests)
+  c.dfile_roll = roll_now;
+  LOG_INF("inferzero: log file %s (earlier runs' next to it)\n", plat::path_utf8(log).c_str());
+  return kept.empty() ? std::string() : plat::path_utf8(kept);
+}
+// (#252: the folder open_default left closed for a live hang marker, opened by gpufail::probe_done once it clears it)
+inline fs::path& marker_dir() { static fs::path d; return d; }
+inline std::string open_after_marker() {
+  gpufail::on_marker_cleared = nullptr;
+  return marker_dir().empty() ? std::string() : open_in(marker_dir());
+}
 inline void open_default(const fs::path& cli_dir) {
   zlog::Config& c = zlog::cfg();
   if (c.disabled) return;
@@ -315,18 +367,10 @@ inline void open_default(const fs::path& cli_dir) {
     }
   }
   const fs::path log = dir / "server.log";
-  // (a file of this run's own: server_pid<N>.log, an earlier run's name, so the rotation keeps and prunes it later)
-  auto own_file = [&](const char* why) {
-    const fs::path mine = dir / ("server_pid" + std::to_string(plat::process_id()) + ".log");
-    c.dfile = plat::fopen_path(mine, "wb");
-    if (c.dfile) snprintf(c.dfile_path, sizeof c.dfile_path, "%s", plat::path_utf8(mine).c_str());
-    LOG_WRN("inferzero: %s: this run's log is %s\n", why,
-            c.dfile ? plat::path_utf8(mine).c_str() : "on stderr only");
-  };
   unsigned long holder = 0;
   if (!take_lock(dir, &holder)) {  // (another serverz owns this folder's server.log: it is left alone)
     const std::string why = "another server (process " + std::to_string(holder) + ") writes " + plat::path_utf8(log);
-    own_file(why.c_str());
+    own_file(dir, why.c_str());
     return;
   }
   snprintf(c.dfile_path, sizeof c.dfile_path, "%s", plat::path_utf8(log).c_str());
@@ -336,37 +380,14 @@ inline void open_default(const fs::path& cli_dir) {
     fclose(f);
     if (same) return;
   }
-  // (a GPU hang marker this start will refuse on: nothing rotated, so the run it names stays; the refusal follows)
+  // (a GPU hang marker this start will refuse on: nothing rotated, so the run it names stays; the refusal follows.
+  //  One a probe may clear (a discrete card under Linux, #114): opened then, open_after_marker, #252)
   if (gpufail::marker_live()) {
     c.dfile_path[0] = 0;
+    marker_dir() = dir;
+    gpufail::on_marker_cleared = open_after_marker;
     return;
   }
-  std::error_code ec;
-  // (the place before 2026-11-23: the data folder's top, zero-server.ps1's server.log there; an earlier run now)
-  const fs::path top = app_dir() / "server.log";
-  if (fs::exists(top, ec) && !fs::equivalent(top, log, ec)) {
-    bool same = false;
-    if (FILE* f = plat::fopen_path(top, "rb")) {
-      same = plat::same_file(stderr, f);
-      fclose(f);
-    }
-    if (!same) keep_earlier(dir, top);
-  }
-  if (fs::exists(log, ec) && !keep_earlier(dir, log)) {  // (in use: never truncated)
-    own_file(("the last run's log " + plat::path_utf8(log) + " is in use").c_str());
-    return;
-  }
-  prune(dir);
-  c.dfile = plat::fopen_path(log, "wb");
-  if (!c.dfile) {
-    LOG_WRN("inferzero: cannot open the log file %s: the log on stderr only\n", plat::path_utf8(log).c_str());
-    c.dfile_path[0] = 0;
-    return;
-  }
-  roll_log() = log;
-  c.dfile_cap = kRollBytes;
-  if (const char* e = getenv("ARC_LOG_ROLL_KB")) c.dfile_cap = (size_t)(std::max(0.1, atof(e)) * 1024);  // (tests)
-  c.dfile_roll = roll_now;
-  LOG_INF("inferzero: log file %s (earlier runs' next to it)\n", plat::path_utf8(log).c_str());
+  open_in(dir);
 }
 }  // namespace slog

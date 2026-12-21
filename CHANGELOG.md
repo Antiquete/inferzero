@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A Linux start that clears a hang marker now writes its log file** (#252, MaineTim). A discrete card the driver
+  recovered after a hang is tested at the start and the marker cleared when the test passes, but the server had
+  left its log file closed while the marker was live, so the whole recovery run went to stderr only. The log opens
+  once the marker is cleared: the hung run's `server.log` is kept as `server_<time>.log` (named in the warning that
+  the marker was cleared) and a new `server.log` is written. A start the test refuses is as before: nothing rotated,
+  exit code 3.
 - **Docker: the image takes the server package again, not the kit** (#248, TheK0tYaRa). Since releases carry a
   `-kit-linux-x64.tar.gz` too, the Dockerfile could pick the kit; it now skips it.
 

@@ -139,6 +139,10 @@ opens them.
 - **A long run rolls over at 256 MB:** `server.log` becomes an earlier run and starts anew, so a service at `-lv 3`
   doesn't grow one file without end.
 - **After a GPU hang,** while the hang marker refuses starts, nothing is rotated, so the run the marker names stays.
+  On Linux, a discrete card the driver recovered is tested at the start instead (docs/gpu-failsafe.md). When the test
+  passes and the marker is cleared, the log file opens then: the hung run's `server.log` is kept as
+  `server_<time>.log`, a W line names it, and this run writes a new `server.log` from there on. The lines printed
+  before the test (the start's banner) are on stderr only. Before 2026-12-21 such a run wrote no log file at all (#252).
 - `zero-server -LogDir D` is kept (in `log-dir.txt`) for later starts, `logs` and `doctor`; `-LogDir default` forgets it.
   A relative folder is made absolute.
 - Before 2026-11-23 the current log was `%USERPROFILE%\.inferzero\server.log`, at the folder's top. The first start
