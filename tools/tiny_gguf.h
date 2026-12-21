@@ -263,6 +263,20 @@ inline std::vector<uint8_t> encode_random(const F& x, uint32_t type) {
   for (size_t b = 0; b < x.size() / blk; ++b) {
     uint8_t* p = o.data() + b * bytes;
     for (int i = 0; i < bytes; ++i) p[i] = (uint8_t)(rng.next() >> 56);
+    // (Q2_0's values q - 1 in {-1, 0, 1, 2}: uniform codes have a mean of 0.41 of their rms, more than the scale's sign
+    //  below hides (15 distinct top tokens of 200); its codes drawn instead with p 0.4 / 0.3 / 0.2 / 0.1, mean 0 and
+    //  variance 1, every code used, from a hash of the block and the element (the random numbers as before))
+    if (type == GGML_Q2_0) {
+      for (int j = 0; j < blk; ++j) {
+        uint64_t h = ((uint64_t)b * 64 + (uint64_t)j + 1) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 29;
+        h *= 0xBF58476D1CE4E5B9ull;
+        h ^= h >> 32;
+        const int u = (int)(h % 10), q = u < 4 ? 0 : u < 7 ? 1 : u < 9 ? 2 : 3;
+        uint8_t& c = p[2 + j / 4];
+        c = (uint8_t)((c & ~(3 << (2 * (j % 4)))) | (q << (2 * (j % 4))));
+      }
+    }
     double want = 0;
     for (int i = 0; i < blk; ++i) want += (double)x[b * blk + i] * x[b * blk + i];
     want = std::sqrt(want / blk) + 1e-6;
@@ -299,7 +313,20 @@ inline std::vector<uint8_t> encode_random(const F& x, uint32_t type) {
       for (float v : back) got += (double)v * v;
       got = std::sqrt(got / blk) + 1e-12;
     }
-    put_scale(p, fs, (float)(want / got), 127 + (int)std::lround(std::log2(want / got)), (float)(zc * want / got));
+    // (the blocks with one scale and codes stored with an offset (Q4_0's q - 8, Q5_0's q - 16, Q2_0's q - 1): random
+    //  codes have a mean of half a step off zero, the same sign in every row, and that shared part grew layer by layer until
+    //  the tiny model's output no longer depended on its input (Glimmer's Q2_0 / Q4_0 / Q5_0 files: 1 / 3 / 29 distinct
+    //  top tokens over 200 positions, 115-133 for the other types; 2026-12-21). The scale's sign from a hash of the
+    //  block's index makes that part random from row to row; the random numbers are not drawn, the other types' blocks
+    //  the same)
+    float sg = 1.0f;
+    if (type == GGML_Q4_0 || type == GGML_Q5_0 || type == GGML_Q2_0) {
+      uint64_t h = (uint64_t)b * 0x9E3779B97F4A7C15ull;
+      h ^= h >> 31;
+      h *= 0xBF58476D1CE4E5B9ull;
+      sg = (h >> 40) & 1 ? -1.0f : 1.0f;
+    }
+    put_scale(p, fs, sg * (float)(want / got), 127 + (int)std::lround(std::log2(want / got)), (float)(zc * want / got));
     dequant_row(type, p, blk, back.data());
     for (float v : back)
       if (!std::isfinite(v)) throw std::runtime_error(std::string("encode: ") + ggml_type_name(type) + " gave a non-finite value");

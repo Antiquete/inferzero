@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Muse Glimmer is checked on every weight type.** `tools/make_tiny_glimmer` writes a small Glimmer with the real
+  file's layout and random weights, of any GGUF type or the real file's mix; it shares its encoders and writer with
+  `make_tiny_inkling2` (`tools/tiny_gguf.h`). KL against the f32 reference on 26 types: 0.0006-0.0044 (the real mix
+  0.0074), the same on the tensor split over 2, 3 and 4 GPUs; the layer split equal to one GPU bit for bit. Its Q2_0,
+  Q4_0 and Q5_0 test files are no longer degenerate. `gemm_check` also checks each model's attention shapes, and
+  `ref_forward`'s `REF_ATTQ` works on Glimmer.
 - **`ARC_HC_FLAT=0` works again** (#128, a1ex4). With the fused combine on by default (`ARC_HC_CFUSE`), `ARC_HC_FLAT=0`
   did nothing. It now turns off Qwen4 / Flash Next's flat mixer layout, and the fused combine with it, which needs that
   layout. Nothing changes when it is not set (the same logits bit for bit).

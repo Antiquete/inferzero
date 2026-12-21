@@ -14,15 +14,18 @@
 //    IQ3_S, the embeddings IQ4_XS, norms F32; the real logit scale (0.196) and softcap (20).
 // --mats-type T: every 2D matrix (the embeddings and the head too) of type T where its rows are whole blocks of it, the
 //   rest of the default mix; the check of every type the engine reads (CONTRIBUTING.md 3.2).
+// --tensor-type SUBSTR=T: the 2D matrices whose name holds SUBSTR of type T (after --mats-type; several, the last match
+//   wins), e.g. attn_gate=q5_k: a mix's types one at a time.
 // --scale S: every matrix drawn S times its default size.
 // --byte-vocab: tokens 0..255 are GPT-2's byte characters, so text encodes (serverz tests).
 //
-// usage: make_tiny_glimmer OUT.gguf [--seed N] [--mats-type T] [--scale S] [--byte-vocab]
+// usage: make_tiny_glimmer OUT.gguf [--seed N] [--mats-type T] [--tensor-type SUBSTR=T] [--scale S] [--byte-vocab]
 #include "tiny_gguf.h"  // (Rng, the encoders, Model: the GGUF writer)
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -33,20 +36,27 @@ const int E = 256, NL = 6, H = 8, HKV = 2, D = 128, FF = 1024, SWA = 16, NV = 51
 const std::vector<int64_t> SWA_PATTERN = {1, 1, 0, 1, 1, 0};
 double g_init = 1.0;                // (--scale S)
 uint32_t g_mats_type = kNoType;     // (--mats-type T)
+std::vector<std::pair<std::string, uint32_t>> g_tensor_types;  // (--tensor-type SUBSTR=T, in order, the last match wins)
 
 // (--mats-type T: a 2D matrix of type T where its rows are whole blocks of it; the norms stay F32)
-uint32_t glimmer_type(const std::string&, uint32_t type, const std::vector<uint64_t>& shape) {
-  if (g_mats_type == kNoType || type == GGML_F32 || shape.size() != 2) return type;
-  int blk = 0, bytes = 0;
-  ggml_block_info(g_mats_type, blk, bytes);
-  return blk > 0 && shape.back() % (uint64_t)blk == 0 ? g_mats_type : type;
+uint32_t glimmer_type(const std::string& name, uint32_t type, const std::vector<uint64_t>& shape) {
+  if (type == GGML_F32 || shape.size() != 2) return type;
+  auto fits = [&](uint32_t t) {
+    int blk = 0, bytes = 0;
+    ggml_block_info(t, blk, bytes);
+    return blk > 0 && shape.back() % (uint64_t)blk == 0;
+  };
+  if (g_mats_type != kNoType && fits(g_mats_type)) type = g_mats_type;
+  for (const auto& tt : g_tensor_types)
+    if (name.find(tt.first) != std::string::npos && fits(tt.second)) type = tt.second;
+  return type;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2 || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
-    LOG_ERR("usage: make_tiny_glimmer OUT.gguf [--seed N] [--mats-type T] [--scale S] [--byte-vocab]\n");
+    LOG_ERR("usage: make_tiny_glimmer OUT.gguf [--seed N] [--mats-type T] [--tensor-type SUBSTR=T] [--scale S] [--byte-vocab]\n");
     return 2;
   }
   const std::string out = argv[1];
@@ -63,6 +73,15 @@ int main(int argc, char** argv) {
         LOG_ERR("--mats-type: a GGUF type name (q4_k, iq2_xxs, mxfp4, f16, ...)\n");
         return 2;
       }
+    } else if (a == "--tensor-type" && i + 1 < argc) {
+      const std::string v = argv[++i];
+      const size_t eq = v.find('=');
+      const uint32_t t = eq == std::string::npos ? kNoType : type_by_name(v.substr(eq + 1));
+      if (t == kNoType || eq == 0) {
+        LOG_ERR("--tensor-type: SUBSTR=T, T a GGUF type name\n");
+        return 2;
+      }
+      g_tensor_types.push_back({v.substr(0, eq), t});
     } else {
       LOG_ERR("make_tiny_glimmer: unknown option %s\n", a.c_str());
       return 2;
