@@ -33,7 +33,7 @@ WORKDIR /opt
 RUN set -e; \
     if [ "$INFERZERO_RELEASE" = "latest" ]; then api=https://api.github.com/repos/rizagp/inferzero/releases/latest; \
     else api=https://api.github.com/repos/rizagp/inferzero/releases/tags/$INFERZERO_RELEASE; fi; \
-    url=$(curl -fsSL "$api" | grep -o '"browser_download_url": *"[^"]*linux-x64\.tar\.gz"' | head -1 | sed 's/.*"\(http[^"]*\)"/\1/'); \
+    url=$(curl -fsSL "$api" | grep -o '"browser_download_url": *"[^"]*linux-x64\.tar\.gz"' | grep -v 'kit-linux-x64' | head -1 | sed 's/.*"\(http[^"]*\)"/\1/'); \
     [ -n "$url" ] || { echo "no Linux package in release $INFERZERO_RELEASE"; exit 1; }; \
     curl -fsSL "$url" -o /tmp/iz.tar.gz && tar -xzf /tmp/iz.tar.gz -C /opt && rm /tmp/iz.tar.gz; \
     ln -s /opt/inferzero-*-linux-x64 /opt/inferzero

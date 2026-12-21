@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Docker: the image takes the server package again, not the kit** (#248, TheK0tYaRa). Since releases carry a
+  `-kit-linux-x64.tar.gz` too, the Dockerfile could pick the kit; it now skips it.
+
 ## 2026-12-21: released as 2026.12.21.02
 
 - **Qwen4's one-token mixer: hc_down1 reads its weights first, opt-in** (`ARC_HC_DOWN_AHEAD=1`, off on every kind).
