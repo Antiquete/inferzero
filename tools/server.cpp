@@ -1485,8 +1485,8 @@ static int server_main(int argc, char** argv) {
       plat::set_env("ARC_FN_PRECISE", "1");
     } else if (fast) {
       plat::set_env("ARC_FN_PRECISE", "0");
-      zlog::eprintf("fast mode: on (Qwen3.8 Flash Next: one int8 pass, about 1.7x the prompt speed, KL up to ~0.05 on "
-                    "markdown and code)\n");
+      zlog::eprintf("fast mode: on (Qwen4 / Qwen3.8 Flash Next: one int8 pass, about 1.7x the prompt speed, KL up to "
+                    "~0.05 on markdown and code)\n");
     }
     // (--faster-precise: Qwen4 precise mode keeps the int8 KV cache, as ARC_KV8_PRECISE=1; ignored in fast mode or
     //  on other models by the engine, one log line)
@@ -1559,7 +1559,7 @@ static int server_main(int argc, char** argv) {
             "  --mtp                 faster answers with the model's own drafts, the same text\n"
             "  --gpus N              one model over N GPUs (--split layer: by layers; docs/multi-gpu.md)\n"
             "  --slots N             N conversations at once (1..8)\n"
-            "  --fast                Qwen3.8 Flash Next's fast mode (prompts ~1.7x as fast, less exact on code)\n"
+            "  --fast                Qwen4 / Qwen3.8 Flash Next's fast mode (prompts ~1.7x as fast, less exact)\n"
             "  --faster-precise      Qwen4 precise mode, int8 KV cache (opt-in; ignored in fast mode or other models)\n"
             "  --think-budget N      at most N reasoning tokens a reply\n"
             "  --alias NAME          the model's id in the API (default: the file name)\n"
@@ -1690,12 +1690,13 @@ static int server_main(int argc, char** argv) {
             "  --attn-f32            f32 attention (tests)\n"
             "  --act256              one activation scale per 256 values in the prompt GEMMs (not 32; faster on XMX\n"
             "                        GPUs perhaps, less accurate: check the KL first)\n"
-            "  --fast                Qwen3.8 Flash Next's fast mode (as ARC_FN_PRECISE=0): one int8 pass, Q8_0 rows for the\n"
-            "                        PLE block, requantized Q4_K prompt rows: about 1.7x the prompt speed, KL on markdown\n"
-            "                        0.0033 -> 0.0415, prose 0.0073 -> 0.0109; other models are unchanged. The default is\n"
-            "                        the precise mode (--precise: BF16 hyper-connection, router and PLE rows, two int8 passes\n"
-            "                        everywhere, f16 keys and values). With ARC_XCPU (the CPU computing missed\n"
-            "                        experts: the default on discrete 16-lane cards) the CPU's experts run one pass by default;\n"
+            "  --fast                Qwen4 / Qwen3.8 Flash Next's fast mode (ARC_FN_PRECISE=0): one int8 pass, Q8_0\n"
+            "                        rows for the PLE block, requantized Q4_K prompt rows: about 1.7x the prompt\n"
+            "                        speed, KL on markdown 0.0033 -> 0.0415, prose 0.0073 -> 0.0109 (Flash Next's);\n"
+            "                        other models are unchanged. The default is the precise mode (--precise: BF16\n"
+            "                        hyper-connection, router and PLE rows, two int8 passes everywhere, f16 keys and\n"
+            "                        values). With ARC_XCPU (the CPU computing missed experts: the default on\n"
+            "                        discrete 16-lane cards) the CPU's experts run one pass by default;\n"
             "                        ARC_XCPU_Q2=1: both (exact)\n"
             "  --faster-precise      Qwen4 precise mode keeps the int8 KV cache: four 64-dim scale blocks a row,\n"
             "                        a f16 ring of the last 128 tokens' K/V for decode (single slot); about 0.6 GiB\n"

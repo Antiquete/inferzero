@@ -92,7 +92,7 @@ MODEL
                                  inkling: Inkling 2 Mini (text only); flash: Qwen3.8 Flash Next; Qwen3.5 9B / 4B;
                                  Gemma 4 12B / E4B / 26B-A4B (g26: mixture of experts on the SSD, reads images) /
                                  31B (g31: Google's largest dense Gemma, slow, with its drafter)
-  <id or shortcut>-fast / -full / -precise-prompt   an option's variant of a model (Flash Next's fast mode, full
+  <id or shortcut>-fast / -full / -precise-prompt   an option's variant of a model (Qwen4 / Flash Next's fast mode, full
                                  attention; more precise prompt reading where H8 runs), as zero-server --list shows
   <shortcut>-mtp / -vision / -std  a variant of the same file: MTP without images, images without MTP, neither
                                  (e.g. 9b-std: the most context, 27b-std, 35b-mtp-std). A shortcut must come
@@ -151,9 +151,9 @@ LAUNCHER OPTIONS
   --npu on|off, -Npu             the NPU (Intel AI Boost) computes part of each prompt chunk next to the GPU
                                  (Qwen3.8 27B +15 %, Gemma 4 12B +10 %; other models stay off). Kept when you switch
                                  models (/model, zero-pi on another model) and on a restart; off after zero-server stop
-  --fast, -Fast                  Qwen3.8 Flash Next's fast mode: prompts about 1.7x as fast, less exact (KL on
-                                 markdown 0.0033 -> 0.0415); its default is the precise mode. Kept like --npu
-                                 (--precise: back to precise; --no-precise: --fast)
+  --fast, -Fast                  Qwen4 / Qwen3.8 Flash Next's fast mode: prompts about 1.7x as fast, less exact (KL
+                                 on Flash Next's markdown 0.0033 -> 0.0415); its default is the precise mode. Kept like
+                                 --npu (--precise: back to precise; --no-precise: --fast)
   --gpus <N>, -Gpus              one model split over N GPUs (1-64; tensor parallel: Qwen3.5 / 3.6 / 3.8, Flash
                                  Next, DeepSeek-V4.1; by layers, zero-server -Opt split_layer: Qwen dense and the
                                  35B-A3B only; Gemma 4 on neither; a split has no DFlash2 drafting or saved
