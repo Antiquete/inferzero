@@ -787,6 +787,8 @@ class Server {
   // own step: that one runs both in one engine pass (Engine::forward_batch / verify_batch: every slot drafts in its
   // own state, one pass verifies all rows) and hands back the rows; each request then samples and settles its drafts
   // as before. The weights are read once for both: 27B two slots 1.45x (drafts) / 1.8x (none) the tokens per second.
+  // (The 1.45x was two DFlash2 slots in one 16-row pass; since 2026-12-21 a drafted pass holds at most 8 rows,
+  //  batch_verify_rows, so they verify in turn and each equals its answer alone)
   struct GenStep {
     int slot = 0, tok = 0, max_drafts = 0;  // max_drafts 0: one token without drafts
     bool done = false, alone = false;       // done: run by another request; alone: run it yourself
@@ -889,7 +891,7 @@ class Server {
     std::vector<int> sl;
     for (GenStep* g : st) sl.push_back(g->slot);
     if (st[0]->max_drafts > 0) {
-      const int nd = eng_.batch_rows() / (int)st.size() - 1;  // (the rows of every slot within one pass)
+      const int nd = eng_.batch_verify_rows() / (int)st.size() - 1;  // (the rows of every slot within one pass)
       std::vector<std::vector<int>> rows;
       for (GenStep* g : st) {
         eng_.bind(g->slot);
@@ -916,7 +918,8 @@ class Server {
   void gen_step(std::unique_lock<std::mutex>& lk, GenStep& me, int slot) {
     bool can = slots_.size() > 1;
     static const bool off = getenv("ARC_NO_BATCH") && atoi(getenv("ARC_NO_BATCH")) != 0;  // (A/B: turns only)
-    can = can && !off && (me.max_drafts == 0 ? eng_.batch_ok() : eng_.batch_verify_ok() && eng_.batch_rows() >= 4);
+    can = can && !off &&
+          (me.max_drafts == 0 ? eng_.batch_ok() : eng_.batch_verify_ok() && eng_.batch_verify_rows() >= 4);
     if (!can && !gen_wait_.empty()) {
       // (this step cannot lead a pass, e.g. Gemma's MTP drafts with --slots: the waiting steps run alone now, else
       //  a step without drafts waited for the other request's whole answer)
@@ -928,10 +931,19 @@ class Server {
       if (!can) break;
       if (!gen_wait_.empty()) {  // lead: this step and the waiting ones of the same kind that fit one pass
         std::vector<GenStep*> st{&me};
-        const size_t most = me.max_drafts > 0 ? (size_t)eng_.batch_rows() / 2 : (size_t)eng_.batch_rows();
+        // (drafted steps: only slots whose token and drafts all fit batch_verify_rows() together, each keeping its own
+        //  drafts; the others run alone. Two DFlash2 slots (1 + 7 rows each) verify in turn since 2026-12-21, MTP
+        //  slots of 1 + 3 still two to a pass)
+        const size_t most = me.max_drafts > 0 ? (size_t)eng_.batch_verify_rows() / 2 : (size_t)eng_.batch_rows();
+        int vrows = 1 + me.max_drafts;
         for (GenStep* g : gen_wait_) {
-          if ((g->max_drafts > 0) == (me.max_drafts > 0) && st.size() < most) st.push_back(g);
-          else g->alone = true;
+          const bool fits = me.max_drafts == 0 || vrows + 1 + g->max_drafts <= eng_.batch_verify_rows();
+          if ((g->max_drafts > 0) == (me.max_drafts > 0) && st.size() < most && fits) {
+            st.push_back(g);
+            if (me.max_drafts > 0) vrows += 1 + g->max_drafts;
+          } else {
+            g->alone = true;
+          }
         }
         gen_wait_.clear();
         run_steps(st);

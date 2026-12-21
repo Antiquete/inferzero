@@ -2842,10 +2842,19 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     const GpuWeight& H = hw ? *hw : lm_head_;
     const int nl = hw ? hw->N : n_logits();
     // (a logit softcap outside Gemma 4's own head (its two passes and softcap_rows) is the head GEMVs' epilogue,
-    //  head_defs, at most 8 rows: more would take a GEMM route without it. Muse Glimmer's heads today: one row, the
-    //  slots' 8, a verify of 1 + 7 copy drafts; a DFlash block of 16 needs the cap first)
-    if (hp.softcap > 0.0f && !hp.gemma && n > 8)
-      throw std::logic_error("output head with a logit softcap over more than 8 rows");
+    //  head_defs, at most 8 rows: more would take a GEMM route without it. So more rows go in passes of 8, each
+    //  into its own logits rows (and hout rows): the same GEMV a row as one pass, bit for bit. Muse Glimmer's slots
+    //  verifying drafts together reach 4 x 8 rows; they threw here until 2026-12-21, runz --bench-batch --dflash)
+    if (hp.softcap > 0.0f && !hp.gemma && n > 8) {
+      const cl_mem lg0 = logits_;
+      const size_t hrow = (size_t)(hp.hc ? hp.hce() : hp.n_embd) * 4;
+      for (int c = 0; c < n; c += 8) {
+        logits_ = from(lg0, (size_t)c * nl * 4);
+        head_rows(r0 + c, std::min(8, n - c), normw, hout ? from(hout, (size_t)c * hrow) : nullptr, hw);
+      }
+      logits_ = lg0;
+      return;
+    }
     const int saved = cur_T_;
     cur_T_ = n;
     if (hp.ds41) {  // DeepSeek-V4.1: the streams collapsed with the last FFN site's pre, then the output norm
