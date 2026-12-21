@@ -108,6 +108,9 @@ The limit (`ARC_GPU_WAIT_S`), as built (2026-11-23; the design above proposed 12
   be an earlier one of the same wait (#125: `moe_route1`, after which the engine waits to read a token's experts,
   named for a hang in any kernel of that layer before it). `ARC_ZE_SYNC_EACH=1` waits after every launch, so the
   name is the kernel that hung (slow; for reproducing a hang only).
+  On a split model the name is shared by all its GPUs' threads, so it can be another GPU's. A split GPU's own wait
+  past its limit names that GPU's last kernel, `GPU 0: its work did not finish within 120 s (the GPU hangs?; the last
+  kernel launched on it: ple_gate)`, and writes it in the hang marker (`zrt::last_k`, kept per thread; #131).
 - **A write past a buffer's end:** `ARC_ZE_GUARD=1` (a test mode, 2026-12-22) gives every buffer a 64 KiB guard zone
   after its end. After each kernel the host waits and reads the guard zones of the buffers the kernel was given, and a
   changed byte names the kernel and the buffer (its size, and the file and line that made it). On a GPU with nothing

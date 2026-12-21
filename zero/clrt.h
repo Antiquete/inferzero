@@ -247,6 +247,12 @@ struct Dev {
 struct GpuWaitError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
+// the launch this thread is appending (src/crash_log.h prints it when the process crashes inside the driver's
+// append: its kernel, sizes and arguments, and which 8-byte arguments lie in no live buffer of this GPU). A split
+// model's GPU has a thread of its own, so this is also the last kernel launched on that GPU: its hang message and
+// marker name it (2026-12-22, #131: the shared gpufail::last_kernel can be another GPU's)
+inline thread_local const ZKernel* last_k = nullptr;
+inline const char* last_k_name() { return last_k ? last_k->name.c_str() : nullptr; }
 // runz --spill-scan (docs/spills.md): every distinct kernel and build options this process creates, with the driver's
 // private and spill bytes (zeKernelGetProperties) and the phase that created it: 0 the load (its start checks and
 // self-checks included), 1 a forward pass. Off unless runz sets spill_scan_on; one null test a kernel made otherwise
@@ -1032,9 +1038,10 @@ inline void sync() {
       if (std::atomic<bool>* f = gd.fault.load()) f->store(true);
       // (a split model's GPU past its limit: the hang marker too, so no later start piles onto it, though TpEngine goes
       //  on with the failover; audit 2026-11-23 M5)
-      gpufail::write_marker(gpufail::Hang, gpufail::last_kernel.load(), "split=1");
+      gpufail::write_marker(gpufail::Hang, last_k_name() ? last_k_name() : gpufail::last_kernel.load(), "split=1");
       throw GpuWaitError("GPU " + std::to_string(d.index) + ": its work did not finish within " +
-                         std::to_string(lim / 1000000000ull) + " s (the GPU hangs?)");
+                         std::to_string(lim / 1000000000ull) + " s (the GPU hangs?; the last kernel launched on it: " +
+                         (last_k_name() ? last_k_name() : "none") + ")");
     }
   }
 }
@@ -1122,9 +1129,10 @@ inline void wait_guarded(W w) {
       if (std::atomic<bool>* f = gd.fault.load()) f->store(true);
       // (a split model's GPU past its limit: the hang marker too, so no later start piles onto it, though TpEngine goes
       //  on with the failover; audit 2026-11-23 M5)
-      gpufail::write_marker(gpufail::Hang, gpufail::last_kernel.load(), "split=1");
+      gpufail::write_marker(gpufail::Hang, last_k_name() ? last_k_name() : gpufail::last_kernel.load(), "split=1");
       throw GpuWaitError("GPU " + std::to_string(d.index) + ": its copies did not finish within " +
-                         std::to_string(lim / 1000000000ull) + " s (the GPU hangs?)");
+                         std::to_string(lim / 1000000000ull) + " s (the GPU hangs?; the last kernel launched on it: " +
+                         (last_k_name() ? last_k_name() : "none") + ")");
     }
   }
 }
@@ -2378,9 +2386,6 @@ inline cl_int clSetKernelArg(cl_kernel k, cl_uint i, size_t sz, const void* v) {
   return CL_SUCCESS;
 }
 namespace zrt {
-// the launch this thread is appending (src/crash_log.h prints it when the process crashes inside the driver's
-// append: its kernel, sizes and arguments, and which 8-byte arguments lie in no live buffer of this GPU)
-inline thread_local const ZKernel* last_k = nullptr;
 inline thread_local uint32_t last_gs[3]{}, last_ls[3]{};
 inline void print_last_launch() {
   if (!last_k) return;

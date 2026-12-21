@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **A split model's hang names the hung GPU's own last kernel** (#131): `GPU 0: its work did not finish within
+  120 s (the GPU hangs?; the last kernel launched on it: ...)`, the same name in the hang marker. Before, the message
+  named none, and the marker the last kernel of any GPU.
+- **Fixed: a page fault on GPU 0 of a split Qwen4 / Flash Next prompt with `--mtp`** (#131, 4 Arc Pro B50s). The
+  prompt attention kernels are built once at the load for a GPU's share of the heads (4 q heads, 1 KV head on 4
+  GPUs), but GPU 0's MTP layer runs with the model's whole counts (16 / 2). Its prompt pieces needing no QSA mask
+  took those kernels: on XMX the flash attention (`attn_fx`) read two KV heads past the MTP layer's cache, the fault;
+  `attn_q8` stayed within it but gave 8 of the 16 heads, half of them against the wrong KV head. Nothing read those
+  rows: the prompt pass only fills the MTP layer's KV cache (from its K / V projections), and the drafts come from
+  passes of up to 8 rows, on the single-token route. So the fault was the only effect: on a 4-GPU split (emulated on
+  one GPU) the greedy tokens and the drafts' acceptance are the same before and after, 37 of 45 at 3,584 tokens and
+  65 of 122 at 1,500. The MTP layer's pieces now take `attn_q8` built for its own counts, at the load (a build that
+  fails there: one line, the split runs without MTP). One GPU and the shards' own layers bit for bit.
+- **Fixed: `ARC_MOE_XGROUP` stopped the load on the B-series** (#131, two B70s: "the lean tile asked for outside
+  16-lane XMX's layouts"). With the lean expert tile on (the B-series default) XGROUP now gives way to it, with one
+  line; use `ARC_MOE_LEAN=0` to try XGROUP. A lean form or an XMX tile asked for where none exists falls back to the
+  plain tile with one line instead of a stop. On two B70s XGROUP measured -11.9 / -15.5 / -31.9 % at N 2 / 4 / 8: it
+  stays off.
 - **`ARC_MOE_XUNPACK` and `ARC_MOE_XGROUP` only where the expert tile runs on XMX.** On DP4a (Xe-LPG, the Arc 140T)
   the plain tile runs instead, with one log line: every DP4a reading was a loss (the 140T's Qwen4 4K prompt 664 tok/s
   unset, 209-595 with XUNPACK, #127). `ARC_MOE_W8_INLINE` set by itself stays.

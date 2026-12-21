@@ -80,6 +80,19 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, fixed: a split's MTP layer took the attention kernels built for a GPU's share of the heads** (#131;
+  `zero/gemm/strategies/attn.h` attn_hpg_differs / attn_own_q8, `zero/engine_qwen.h`, `zero/engine_load.h`). The
+  laptop, Qwen4 35B-A3B UD-IQ4_XS, `bench/prompts/qwen-prose-3584.ids.txt` + 32 tokens, `--dump-logits`, main /
+  fix / fix / main: one GPU 598477DB6B1E, with `--mtp` 04826E244FE5, bit for bit. The 4-GPU split emulated
+  (`ARC_TP_SIM=1`, the B50s' env, `--mtp`): on the MTP layer's 1,024-row pieces the old kernel's heads 4-7 differ
+  from the new one's by up to their whole range and heads 8-15 were not written; greedy tokens and acceptance the same
+  before and after (37 of 45 at 3,584 tokens with the B50s' attention forms emulated, 35 of 49 with the laptop's own,
+  65 of 122 at 1,500), as nothing reads those rows. With `ARC_ZE_GUARD=1` and the B50s' forms: no line. Speed and
+  memory: the same (one more kernel build at the load on GPU 0 of a split with `--mtp`).
+- **2026-12-22, fixed: `ARC_MOE_XGROUP` stopped the load with the lean tile on** (#131, two B70s;
+  `zero/gemm/strategies/expert.h`). The laptop, Qwen4 `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`, 3,584 + 16 tokens:
+  3AA99C5245D1 unset, `ARC_MOE_XGROUP=4`, `ARC_MOE_XEMU=3` (the lean form emulated), both, and both on main. The
+  B70's form (c + b) needs real XMX and 2D block reads: its owner checks.
 - **2026-12-22, `ARC_MOE_XUNPACK` / `ARC_MOE_XGROUP` refused where the expert tile runs on DP4a**
   (`zero/gemm/strategies/expert.h`). Why: the Arc 140T (#127), Qwen4 4K prompt, 664 tok/s unset, XUNPACK_NT 1 / 2 / 4 /
   8 595 / 209 / 544 / 473. The laptop, `ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`, `qwen-prose-3584` + 16, `--dump-logits`:
@@ -115,6 +128,10 @@ That property is what every speed change is held to:
   | Qwen4 | 256.4 / 268.5 | 218.9 | 194.2 | 194.2 |
   | Qwen3.6 | 751.3 / 741.6 | 467.0 | 424.6 | 405.2 |
   Slower on Xe-LPG (DP4a); the B70 / B60 / B50 to measure on XMX. Memory: none.
+  Measured on two B70s (Chief-Parrott, #131, 2026-12-22, `ARC_MOE_LEAN=0` forced, which XGROUP needed then): -11.9 /
+  -15.5 / -31.9 % at N 2 / 4 / 8, no saving in `decode_w8`. A loss on both kinds measured: it stays opt-in and off.
+  Since 2026-12-22 the lean tile (the B-series default) keeps its matrices, with one line, instead of a stop at the
+  load.
 
 - **2026-12-21, the experts' decoding tile in registers** (`ARC_MOE_XUNPACK`, `_NT`; `zero/kernels/gemm.cl` -DW8I_REG,
   `zero/gemm/strategies/expert.h`, `zero/gemm_check.h`; the user: "unpack inside the XMX expert tile itself").

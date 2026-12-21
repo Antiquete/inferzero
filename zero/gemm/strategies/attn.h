@@ -113,6 +113,36 @@ cl_kernel attn_ps_kernel(int hd) {
   return nullptr;
 }
 bool attn_q8x_on_ = false;  // (k_attn_q8_ is the XMX form: attnx_init built it, its check passed)
+// attn_q8's build options for the current head counts (the load's k_attn_q8_ and attn_q8_defs_, attnx_init's XMX form)
+std::string attn_q8_opts(int tpw) const {
+  const bool sized = attn_plan().prep == gemm::AttnPrep::Sized;
+  return "-cl-intel-256-GRF-per-thread -DHPG=" + std::to_string(hp.n_head / hp.n_head_kv) + " -DHS=" +
+         std::to_string(attn_hs()) + " -DTPW=" + std::to_string(tpw) + sb_opt(256) +
+         (hp.qwen3 || sized ? " -DHD=" + std::to_string(hp.head_dim) : std::string()) + v4r_opt();
+}
+// The q heads a KV head that k_attn_q8_ and k_attn_fx_ were built for, at the load (0 before). A split's MTP layer on
+// GPU 0 runs with the model's whole head counts (MtpDims, zero/mgpu/engine_tp_shard.h: Qwen4 35B 16 q / 2 KV heads
+// against a quarter's 4 / 1), so those kernels do not fit it: attn_fx's grid then covered KV heads 2 and 3 of a cache
+// of 2, a read past it (#131: a page fault on GPU 0 of four Pro B50s with --mtp), and attn_q8 left heads 8-15 out.
+// Such a layer's prompt chunks without masks take attn_q8 built for its own: k_attn_q8_mtp_, built at the load with
+// the layer (engine_load.h; a build that fails there leaves the split without MTP, one line), its tokens a work-group
+// attn_q8_mtp_tpw_
+int attn_built_hpg_ = 0;
+cl_kernel k_attn_q8_mtp_ = nullptr;
+int attn_q8_mtp_tpw_ = 0;
+bool attn_hpg_differs() const { return attn_built_hpg_ > 0 && hp.n_head / hp.n_head_kv != attn_built_hpg_; }
+// attn_q8 on DP4a for the current head counts, the form the XMX ones are checked against, and its tokens a
+// work-group: the plan's, or 32 / nsp where the driver does not take that group. Unlike attn_q8_kernel it leaves the
+// plan's tpw alone, which the load's kernels were built with
+cl_kernel attn_own_q8(int& tpw) {
+  const std::string k4 = attn_plan().k4 ? " -DQ8_K4" : "";
+  tpw = attn_tpw();
+  cl_kernel k = kernel("ops", attn_q8_opts(tpw) + k4, "attn_q8");
+  uint32_t lim = 0;
+  if (kernel_group_fits(k, (uint32_t)(16 * attn_nsp() * tpw), &lim)) return k;
+  tpw = 32 / attn_nsp();
+  return kernel("ops", attn_q8_opts(tpw) + k4, "attn_q8");
+}
 
 static gemm::Route attn_catalog_route(gemm::AttnRoute r) {
   switch (r) {
