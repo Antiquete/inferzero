@@ -86,6 +86,8 @@ try {
     Check "Inkling 2 with no drafter found: none" ($r.ok -and $r.cmd -notmatch '--dspark') $r.out
     $r = Dry @("-Model", "qwen-4b")
     Check "another model: --mtp, no --dspark" ($r.ok -and $r.cmd -match '--mtp' -and $r.cmd -notmatch '--dspark') $r.out
+    $r = Dry @("-Model", "qwen-4b", "-FasterPrecise")
+    Check "-FasterPrecise: --faster-precise" ($r.ok -and $r.cmd -match '--faster-precise') $r.out
     $refused = @(
       @{ what = "-Drafter dspark for another model"; args = @("-Model", "qwen-4b", "-Drafter", "dspark"); msg = "is not Inkling 2" },
       @{ what = "-DSpark <file> for another model"; args = @("-Model", "qwen-4b", "-DSpark", $ownDraft); msg = "is not Inkling 2" },

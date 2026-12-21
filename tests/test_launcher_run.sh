@@ -112,6 +112,12 @@ fresh
 STUB_SERVERZ=exit0 start --port "$(free_port)"
 [ "$RC" -eq 0 ] && ! has "$OUT" "reachable from your network"; check $? "default host: no note (code $RC)"
 
+# 4b. --faster-precise reaches serverz
+fresh
+STUB_SERVERZ=exit0 start --port "$(free_port)" --faster-precise
+[ "$RC" -eq 0 ] && grep -qx -- --faster-precise "$STUB_DIR/serverz.args"
+check $? "--faster-precise passed to serverz (code $RC)"
+
 # 5. Downloads (the catalog's 4b), each answered by the stand-in curl: refused with its message, nothing downloaded.
 dl() {  # STUB_CURL MESSAGE LABEL
   fresh
