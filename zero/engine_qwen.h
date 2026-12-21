@@ -891,6 +891,9 @@
     const gemm::AttnPlan& ap = attn_plan();
     // (attn_fx / attn_fxq read one scale a row: Qwen4 KV8's four scale blocks keep to attn_q8 / attn_ps / attn_decode)
     if (kv8_sb(hd) > 1 && ar == gemm::AttnRoute::Fx) ar = gemm::AttnRoute::Q8;
+    // (a split's MTP layer, its whole head counts: k_attn_fx_ / k_attn_q8_ hold the shard's; attn_q8 built for its
+    //  own instead, zero/gemm/strategies/attn.h attn_hpg_differs, #131)
+    if (attn_hpg_differs() && (ar == gemm::AttnRoute::Fx || ar == gemm::AttnRoute::Q8x)) ar = gemm::AttnRoute::Q8;
     // (attn_ps whose work-group the built kernel cannot take: its keys go off, and the chunk takes the next route)
     cl_kernel kps = ar == gemm::AttnRoute::Ps ? attn_ps_kernel(hd) : nullptr;
     if (ar == gemm::AttnRoute::Ps && !kps) ar = attn_route(qsa, T, pos);
@@ -936,12 +939,14 @@
       attn_note(ar, T, ar == gemm::AttnRoute::Q8x ? "on XMX, checked" : "DP4a");
       int p0 = pos, cx = lcap;
       int win = lwin, nlo = -1, nhi = -1;
-      set_args(k_attn_q8_, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cx, nh, p0, T, o_, win, nlo, nhi);
-      const int tpw = attn_tpw(), lsz = attn_lsz();
+      const bool own = attn_hpg_differs() && k_attn_q8_mtp_;  // (k_attn_q8_mtp_ is null only in a dry load)
+      const int tpw = own ? attn_q8_mtp_tpw_ : attn_tpw(), lsz = 16 * attn_nsp() * tpw;
+      cl_kernel kq8 = own ? k_attn_q8_mtp_ : k_attn_q8_;
+      set_args(kq8, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cx, nh, p0, T, o_, win, nlo, nhi);
       size_t gws[2] = {(size_t)(T + tpw - 1) / tpw * lsz, (size_t)nkv}, lws[2] = {(size_t)lsz, 1};
       launch_bytes(attn_bytes(nkv, hd, keys(pos, T), T, nh, 0), attn_ops(nh, hd, pos, T, lwin),
                    ar == gemm::AttnRoute::Q8x);
-      run("attention", k_attn_q8_, 2, gws, lws);
+      run("attention", kq8, 2, gws, lws);
     } else {
       attn_note(ar, T, "float");
       int p0 = pos, cx = ctx;

@@ -997,12 +997,21 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
     const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead(gqt, i < 2) ? 8 : 0);
     // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
     const bool w8i = x.w8_inline && !xw8 && moe_gemm_w8i_ok(gqt, nv16g, ink_up, K, x.w8i_reg);
-    // (x.xgroup: the tile groups over decode_w8's words, gemm.cl -DW8I_LOAD; its layouts, no situ, not 8-lane XMX)
-    const bool xgl = !w8i && !xw8 && x.xgroup > 0 && !ink_up && !nv16g && (gqt == 8 || (gqt >= 100 && gqt <= 103)) &&
-                     !(cl_.sg8 && (gxmx < 0 ? xmx_ && moe_x8_ok_ : gxmx != 0) && moe_x8_env());
+    // (x.xgroup: the tile groups over decode_w8's words, gemm.cl -DW8I_LOAD; its layouts, no situ, not 8-lane XMX,
+    //  not the lean tile (the B-series default: its forms c / c + b have no W8I_LOAD form, and masking them left a
+    //  form outside the lean list, a stop at the load on two B70s, #131): the plain tile with the lean one, said once)
+    const bool xg_ask = !w8i && !xw8 && x.xgroup > 0 && !ink_up && !nv16g && (gqt == 8 || (gqt >= 100 && gqt <= 103)) &&
+                        !(cl_.sg8 && (gxmx < 0 ? xmx_ && moe_x8_ok_ : gxmx != 0) && moe_x8_env());
+    const bool xgl = xg_ask && lean == 0;
+    if (xg_ask && lean) {
+      static std::atomic<bool> said{false};
+      if (!said.exchange(true))
+        LOG_WRN("inferzero: ARC_MOE_XGROUP: not with the lean expert tile (ARC_MOE_LEAN, on by default on the "
+                "B-series); the lean tile instead (ARC_MOE_LEAN=0 for XGROUP)\n");
+    }
     cl_kernel k = w8i   ? moe_gemm_w8i_kernel(L, i, gqt, gxmx, lean, dmin, K, x.w8i_wy, x.w8i_reg ? x.w8i_nt : 0)
                   : xw8 ? moe_xw8_kernel(gqt, xnc, xwg)
-                  : xgl ? moe_gemm_kernel(gqt, gxmx, false, i < 2, lean & ~(8 | 4), x.xgroup, x.w8i_wy)
+                  : xgl ? moe_gemm_kernel(gqt, gxmx, false, i < 2, 0, x.xgroup, x.w8i_wy)
                         : moe_gemm_kernel(gqt, gxmx, ink_up, i < 2, lean);
     // tile work-groups per launch: about the average tile count of a group (more loop over the tiles)
     // (the plan's column groups (ARC_MOE_CG, the kind's entry) where they divide this matrix's rows, else 1; its tile
@@ -1169,15 +1178,26 @@ cl_kernel moe_gemm_w8i_kernel(const Layer& L, int i, int qtype, int xmx, int lea
 cl_kernel moe_gemm_kernel(int qtype, int xmx = -1, bool situ = false, bool gu = false, int lean = 0, int xg = 0,
                           int wy = 8) {
   const int lf = lean & ~8;  // (the form; +8 its rows a step ahead, on forms a and a + b)
+  // (a lean form outside its list: a caller's bug; the plain tile, said once, rather than a stop: the server must not
+  //  crash on an opt-in either)
   if (lean && (cl_.sg8 || !(xmx < 0 ? xmx_ : xmx != 0) || xmx_emulated() || ((lean & 8) && !(lf & 1)) ||
                !((qtype == 100 || qtype == 101) ? lf == 1 || lf == 3 || ((lf == 4 || lf == 6) && cl_.block2d)
-                                                : qtype == (int)GGML_Q8_0 && lf == 1)))
-    throw std::logic_error("moe_gemm_kernel: the lean tile asked for outside 16-lane XMX's layouts 100 / 101 "
-                           "(a, a + b, c, c + b) and 8 (a)");
+                                                : qtype == (int)GGML_Q8_0 && lf == 1))) {
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true))
+      LOG_WRN("inferzero: the lean expert tile (form %d) asked for outside 16-lane XMX's layouts 100 / 101 (a, a + b, "
+              "c, c + b) and 8 (a), layout %d: the plain tile (please report)\n", lean, qtype);
+    lean = 0;
+  }
   // (Q8_16, NVFP4 exact per 16 (QTYPE 9), has no XMX tile form and no XMX check: never on XMX (engine_moe.h asks
-  //  for it with xmx 0); asked for there, a bug: stop rather than run an unchecked tile)
-  if (qtype == 9 && (xmx < 0 ? xmx_ : xmx != 0))
-    throw std::logic_error("moe_gemm_kernel: the Q8_16 expert tile (QTYPE 9) asked for on XMX, which has no form of it");
+  //  for it with xmx 0); asked for there, a bug: its DP4a tile, said once)
+  if (qtype == 9 && (xmx < 0 ? xmx_ : xmx != 0)) {
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true))
+      LOG_WRN("inferzero: the Q8_16 expert tile (QTYPE 9) asked for on XMX, which has no form of it: DP4a (please "
+              "report)\n");
+    xmx = 0;
+  }
   if (cl_.sg8 && (xmx < 0 ? xmx_ && moe_x8_ok_ : xmx != 0) && moe_x8_env()) {
     static const int t = getenv("ARC_XMX_TRY") ? atoi(getenv("ARC_XMX_TRY")) : 0;
     return kernel("x8", moe_gemm_grf() + "-DACT32 -DMOE_TILES -DQTYPE=" + std::to_string(qtype) +

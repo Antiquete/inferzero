@@ -144,13 +144,10 @@
     gdn_recur_defs_ = big + gpf;  // (ARC_GDN_NORM_EPI's form adds to these, engine_qwen.h)
     k_gdn_recur_ = kernel("ops", big + gpf, "gdn_recur");
     k_gdn_recur_g_ = kernel("ops", big + gpf + " -DFUSE_GATES", "gdn_recur");
-    auto att = [&](int tpw) {
-      return "-cl-intel-256-GRF-per-thread -DHPG=" + std::to_string(hp.n_head / hp.n_head_kv) + " -DHS=" +
-             std::to_string(attn_hs()) + " -DTPW=" + std::to_string(tpw) + sb_opt(256) +
-             (hp.qwen3 || sized ? " -DHD=" + std::to_string(hp.head_dim) : std::string()) + v4r_opt();
-    };
+    auto att = [&](int tpw) { return attn_q8_opts(tpw); };
     // (a hand-set tpw past the driver's limit for the built kernel goes back to the default here: zero/gemm/strategies/attn.h)
     k_attn_q8_ = attn_q8_kernel(att);
+    attn_built_hpg_ = hp.n_head / hp.n_head_kv;
     attn_q8_defs_ = att(attn_tpw());  // (attnx_init builds the XMX form with the same options: zero/xe2/engine_xe2.h)
     k_attn_comb_ = kernel("ops", "", "attn_combine");
     k_mtp_concat_ = kernel("ops", "", "mtp_concat");
@@ -1223,6 +1220,20 @@
     struct MtpBytes { Engine& e; size_t g0; ~MtpBytes() { e.mem_mtp_ += e.gpu_bytes - g0; } } mtp_bytes{*this, g_mtp};
     bool mtp_here = opt.mtp && opt.mtp_block && pp_last() && f_.find(mp + "nextn.eh_proj.weight");
     if (mtp_here && opt.tp_size > 1) mtp_here = mtp_split_place(mp);  // (a split: GPU 0 only, if it fits)
+    if (mtp_here && opt.tp_size > 1 && !opt.dry && !hp.gemma) {  // (its attention for its whole head counts, #131)
+      MtpDims mtp_dims(*this);
+      if (attn_hpg_differs()) {
+        try {
+          k_attn_q8_mtp_ = attn_own_q8(attn_q8_mtp_tpw_);
+        } catch (const std::exception& e) {
+          LOG_WRN("inferzero: the MTP layer's attention kernel for its %d q heads a KV head did not build (%s): the "
+                  "split runs without MTP (copy drafting still works)\n", hp.n_head / hp.n_head_kv, e.what());
+          mtp_here = false;  // (as mtp_split_place's refusal: zero/mgpu/engine_tp_shard.h)
+          opt.mtp = false;
+          mtp_g_nh_ = mtp_g_nkv_ = mtp_g_ff_ = 0;
+        }
+      }
+    }
     if (mtp_here) {
       MtpDims mtp_dims(*this);
       has_mtp = mtp_block_ = true;
