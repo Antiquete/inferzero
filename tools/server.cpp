@@ -1235,7 +1235,9 @@ static int server_main(int argc, char** argv) {
       {"--expert-cache-gb", "GiB, e.g. 6"}, {"--expert-cache-pct", "a percentage, e.g. 40"}, {"--expert-ram-gb", "GiB, e.g. 200"}, {"--driver-reserve-gb", "GiB, 0 to 8, e.g. 0.5"},{"--no-stream", ""},
       {"--pack", "a MoE .gguf file (its -00001-of- part when split)"}, {"--alias", "a model id"},
       {"--webui", "a folder with index.html"}, {"--budget", "GiB"}, {"--fit", "auto, speed, context or weights"},{"--attn-f32", ""}, {"--act256", ""}, {"--precise", ""}, {"--fast", ""}, {"--npu", "on, off or force"},
-      {"--mtp", ""}, {"--mtp-model", "an MTP head .gguf"}, {"--dflash", "a DFlash2 drafter folder (with model.safetensors)"}, {"--dspark", "a DSpark drafter .gguf"}, {"--no-dflash", ""},
+      {"--mtp", ""}, {"--mtp-model", "an MTP head .gguf"},
+      {"--dflash", "a DFlash2 drafter folder (with model.safetensors) or .gguf file"},
+      {"--dspark", "a DSpark drafter .gguf"}, {"--no-dflash", ""},
       {"--draft", "auto, mtp or dflash"}, {"--mmproj", "an mmproj .gguf file"}, {"--no-mmproj", ""},
       {"--image-min-tokens", "a number of tokens"}, {"--image-max-tokens", "a number of tokens"},
       {"--mtp-drafts", "a number, e.g. 3"}, {"--mtp-min-p", "a probability, e.g. 0.5"}, {"--copy-draft", ""}, {"--think-budget", "a number of tokens"}, {"--preserve-thinking", ""},
@@ -1515,7 +1517,11 @@ static int server_main(int argc, char** argv) {
     if (!model.empty() && model != "none") check("-m", model, false, ".gguf");
     if (model == "none" && !swap) throw std::runtime_error("-m none: a chat model loads later on request, which --no-swap turns off");
     if (!so.mmproj.empty() && so.mmproj != "-") check("--mmproj", so.mmproj, false, ".gguf");
-    if (!so.eo.dflash.empty()) check("--dflash", so.eo.dflash, true, "model.safetensors");
+    // (a DFlash2 drafter: Qwen's safetensors folder, or a GGUF file, Muse Glimmer's, zero/engine_drafters.h)
+    if (!so.eo.dflash.empty()) {
+      if (fs::path(so.eo.dflash).extension() == ".gguf") check("--dflash", so.eo.dflash, false, ".gguf");
+      else check("--dflash", so.eo.dflash, true, "model.safetensors");
+    }
     if (!so.eo.dspark.empty()) check("--dspark", so.eo.dspark, false, ".gguf");
     if (!so.webui.empty()) check("--webui", so.webui, true, "index.html");
     if (!word(whisper_opt)) check("--whisper", whisper_opt, true, "model.bin");
@@ -1614,8 +1620,9 @@ static int server_main(int argc, char** argv) {
             "                        by step (a prompt piece, a generated token), and requests generating at the same\n"
             "                        time run their next tokens and drafts in one pass (Qwen, Gemma 4; Flash Next\n"
             "                        without a drafter; ARC_NO_BATCH=1: turns only)\n"
-            "  --dflash DIR          speculative decoding with a DFlash2 block drafter (z-lab Qwen3.8 27B, incoai\n"
-            "                        Qwen3.6 35B-A3B; 7 drafts per step); default with --mtp: a *DFlash2* drafter\n"
+            "  --dflash DIR|FILE     speculative decoding with a DFlash2 block drafter (z-lab Qwen3.8 27B, incoai\n"
+            "                        Qwen3.6 35B-A3B: a folder; Muse Glimmer: unsloth's dflash-*.gguf; 7 drafts per\n"
+            "                        step); default with --mtp: a *DFlash2* drafter\n"
             "                        for the model in the Hugging Face cache or the extra model folders, if any\n"
             "                        (incoai Qwen3.8 Flash Next: with --dflash DIR only; no faster on an SSD-bound laptop)\n"
             "  --no-dflash           no DFlash2 drafter (--mtp: the model's MTP block only)\n"

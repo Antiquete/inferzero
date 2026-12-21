@@ -1267,7 +1267,17 @@
     bind_qsa_tails();
     // DFlash2 (with or without the MTP block: with both, mtp_draft picks one per step; Flash Next: the features are the
     // means of the residual streams, the PLE / QSA state rolled back in verify_done)
-    if (!opt.dflash.empty()) load_dflash(opt.dflash);
+    // (a drafter that cannot be read (a tensor or key missing, a shape, the GPU's memory): one line, and the model runs
+    //  without it, its buffers released; it stopped the load before 2026-12-21)
+    if (!opt.dflash.empty()) {
+      const size_t m0 = mems_.size();
+      try {
+        load_dflash(opt.dflash);
+      } catch (const std::exception& e) {
+        LOG_WRN("--dflash: %s; the model runs without the drafter\n", e.what());
+        dfl_drop(m0);
+      }
+    }
     // (--mtp with a DFlash2 drafter, an auto-found one too, on a file without the MTP block: the drafter drafts alone.
     //  The start-up line said "DFlash2 and the MTP block" and the stats showed 0 MTP steps; cjm801, #81, 2026-11-23)
     if (opt.mtp && !opt.dflash.empty() && opt.mtp_block && pp_last() && !mtp_block_ && !opt.dry)

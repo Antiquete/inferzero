@@ -2752,9 +2752,29 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       if (!drafter && !hp.gemma && hd == 256 && hpg % 2 == 0 && alch_ds && pos0 + r0 + n > ds_from_env)
         n = std::max(1, ds_from_env - (pos0 + r0));
       if (16 * nsp * tpw >= 128) {
+        // (the model's own rows, 2026-12-21: each row's split length and start as when decoded alone, so a group holds
+        //  only the rows that agree on both. attn_split skips the tiles outside a row's keys and an empty split adds
+        //  exactly 0 in attn_combine, which a split past a row's last key is: a verification row gets the values of
+        //  its token decoded alone, the K / V still read once a group. Before, the split followed the group's
+        //  sub-groups: Muse Glimmer's 16 q heads a kv head drifted from plain decoding at a 3-row pass after 638
+        //  positions. A drafter's own layers keep the group's split)
+        auto split_of = [&](int r, int& S, int& ks) {
+          int ns1;
+          pick_split(win ? std::max(0, pos0 + r - win + 1) : 0, pos0 + r, nsp, dec_smax, dec_sg, S, ks, ns1);
+        };
+        int S1 = 0, ks1 = 0;
+        if (!drafter) {
+          split_of(r0, S1, ks1);
+          for (int m = 1; m < n; ++m) {
+            int Sm, ksm;
+            split_of(r0 + m, Sm, ksm);
+            if (Sm != S1 || ksm != ks1) { n = m; break; }
+          }
+        }
         const int lsz = 16 * nsp * tpw, plast = pos0 + r0 + n - 1, lo = win ? std::max(0, pos0 + r0 - win + 1) : 0;
         int S, kstart, ns, p0 = pos0 + r0, nv = n, q0 = r0;
-        pick_split(lo, plast, lsz / 16, dec_smax, dec_sg, S, kstart, ns);
+        if (drafter) pick_split(lo, plast, lsz / 16, dec_smax, dec_sg, S, kstart, ns);
+        else S = S1, kstart = ks1, ns = (plast - kstart) / S + 1;
         cl_kernel k = kernel("ops", opts(tpw), "attn_split");
         set_args(k, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cp, nn, p0, nv, apart_, w, kstart, S, ns, q0);
         size_t gws[2] = {(size_t)ns * lsz, (size_t)nkv}, lws[2] = {(size_t)lsz, 1};
