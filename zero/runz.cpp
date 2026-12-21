@@ -1243,7 +1243,7 @@ static int run_main(int argc, char** argv) {
             "  --snap-test           a snapshot (device, then host) restored after other tokens, the next tokens' logits\n"
             "                        against a fresh run, bit for bit (DeepSeek-V4.1's rings and pending rows; the\n"
             "                        shared attention's rings, Muse Glimmer: the window copied, put back; a rewind).\n"
-            "                        With --gpus N (the tensor split): on every shard, as serverz --gpus drives them\n"
+            "                        With --gpus N (either split): on every GPU, as serverz --gpus drives them\n"
             "  --mtp                 speculative decoding (MTP block / Gemma drafter)\n"
             "  --mtp-drafts N        drafts per step, 2..7 (default: 27B 7 on iGPUs, 4 on the A770 / B60 / B65 / B580, 3 on\n"
             "                        the B70; 35B-A3B 5; Qwen 4B and smaller, Qwen4, Flash Next 3; 9B 2; with\n"
@@ -1626,6 +1626,11 @@ static int run_main(int argc, char** argv) {
     return 0;
   }
   warn_gpu_neighbours();
+  if (gpus > 1 && split_mode == "layer" && snap_test) {  // (the last stage drives the split, its calls mirrored)
+    PpEngine pp(model, eo, gpus, split_shares);
+    pp.serve();
+    return run_snap_test(pp.last(), toks, true);
+  }
   if (gpus > 1 && split_mode == "layer") {
     return run_pp(model, eo, gpus, split_shares, toks, n_gen, bench_pp, dump_logits, show, prof || prof_gen, prof_gen,
                   must_fit);

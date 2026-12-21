@@ -1323,7 +1323,7 @@ class TpEngine {
                                  std::to_string(shards_[r]->max_chunk) + ", ctx " + std::to_string(shards_[r]->ctx) +
                                  "): give --budget, --chunk and --ctx");
     for (int r = 1; r < n; ++r) comm_.vocab_start[r] = comm_.vocab_start[r - 1] + shards_[r - 1]->n_logits();
-    comm_.mtp_on = e0.mtp_placed() || e0.dsp_on();
+    comm_.mtp_on = e0.mtp_placed() || e0.dsp_on() || e0.dfl_;
     for (int r = 0; r < n; ++r) shards_[r]->mtp_split_on_ = comm_.mtp_on;
     comm_.mtp_row.assign((size_t)e0.hp.n_embd, 0.0f);
     if (o.mtp) zlog::eprintf("inferzero: MTP drafting on the split: %s\n", comm_.mtp_on ? "on (the MTP layer is on GPU 0)" : "off (copy drafting only)");
@@ -1331,6 +1331,12 @@ class TpEngine {
       comm_.dsp_part = std::max((size_t)8 * e0.hp.n_embd, (size_t)2 * 7 * 64);
       comm_.dsp_x.assign((size_t)n * comm_.dsp_part, 0.0f);
       zlog::eprintf("inferzero: DSpark drafting on the split: the block on GPU 0, the candidates on every GPU\n");
+    }
+    if (e0.dfl_) {  // (DFlash2: its 15 draft rows of n_embd from GPU 0, or 15 rows x (2 top-K + 2) floats a shard)
+      comm_.dsp_part = std::max({comm_.dsp_part, (size_t)15 * e0.hp.n_embd,
+                                  (size_t)15 * (2 * e0.dfl_top_k() + 2)});
+      comm_.dsp_x.assign((size_t)n * comm_.dsp_part, 0.0f);
+      zlog::eprintf("inferzero: DFlash2 drafting on the split: the drafter on GPU 0, the head on every GPU\n");
     }
     comm_.slot_floats = (size_t)e0.max_chunk * e0.hp.n_embd;
     zrt::oom_throws = true;

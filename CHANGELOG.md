@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **DFlash2 drafting on split models, and Muse Glimmer over 3 or 4 GPUs.** `--dflash` now works with `--gpus N`
+  on both splits; until now it was turned off there.
+  - By layers: each GPU adds its own layers' share of the drafter's context and passes it on, and the last one drafts.
+    The logits are one GPU's bit for bit (Glimmer and the Qwen3.6 35B-A3B over 2 and 3 GPUs, with `ARC_TP_SIM=1`).
+  - By tensors: the drafter runs on GPU 0, every GPU runs the head over its share of the vocabulary, and GPU 0 picks
+    the drafts from their joined candidates. The drafted text is the split's plain text (the 35B-A3B over 2, Glimmer
+    over 3).
+  - Muse Glimmer's tensor split takes 3 or 4 GPUs: the GPUs share its 2 kv-heads, each holding some of their q-heads.
+    KL against the f32 reference 0.0018 / 0.0017 over 3 / 4 GPUs (0.0019 over 2); snapshots and rewinds bit for bit.
+  - `runz --snap-test` runs on a layer split too.
 - **Muse Glimmer drafts faster again: prose 5.0 -> 6.0 tok/s on the laptop (1.55x plain decoding), code 8.6 -> 9.9
   (2.6x).** The DFlash2 drafter's products over its 16-row block now run as one pass of the many-row GEMV, which reads
   each weight once (two passes of 8 rows read its 2.6 GB twice: 109 -> 64 ms a step), and its output head runs only for

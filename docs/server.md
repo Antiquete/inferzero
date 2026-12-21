@@ -418,8 +418,8 @@ Qwen4, DeepSeek-V4.1 and Inkling 2), and each reads 1/N of the weights per token
 - the heads and FFN columns are divided, and the MoE models' experts too;
 - `--slots` gives batched decoding over the split.
 
-Not yet on a split model: DFlash2, and the prompt and session caches on disk. MTP drafting works on both splits (by
-tensors since 2026-12-10, by layers since 2026-12-16) and images too (2026-12-15). A model that cannot be
-split loads on one GPU. A GPU that hangs makes `/health` answer 503 with `"status": "error"` until a restart, also
-while a model loads (its 503 says `"loading"` or `"compiling"`). Details and failsafes:
+Not yet on a split model: the prompt and session caches on disk. MTP drafting works on both splits (by tensors since
+2026-12-10, by layers since 2026-12-16), DFlash2 too (2026-12-21, docs/multi-gpu.md), and images (2026-12-15). A
+model that cannot be split loads on one GPU. A GPU that hangs makes `/health` answer 503 with `"status": "error"`
+until a restart, also while a model loads (its 503 says `"loading"` or `"compiling"`). Details and failsafes:
 [docs/multi-gpu.md](multi-gpu.md). `ARC_TP_SIM=1` runs the split on one GPU (a correctness test).

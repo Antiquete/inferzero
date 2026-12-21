@@ -98,7 +98,54 @@
   // output head, then the candidate selector (top-k per position, a greedy path through bilinear codebook scores).
  public:
   bool dfl_ = false;
+  int dfl_top_k() const { return dfl_topk_; }  // (a tensor split's exchange buffer: TpEngine)
+  // A layer split (zero/mgpu/engine_pp.h, 2026-12-21): the drafter, its head and its rings on the last stage (GPU 0,
+  // the output head's); every stage captures the features of its own target layers, with their fc columns only, into
+  // its accumulator (dfl_capture: acc += fc_l x_l, the first target layer's written, the others added). After a stage's
+  // call its accumulator's rows go to the next stage's (dfl_hand_out / dfl_hand_in, through host memory), which adds
+  // its own layers to them as one GPU's later layers do: the last stage's context is one GPU's, bit for bit.
+  // (acc rows v * max_chunk + r: the rows this call wrote or took, passed on after it)
+  int dfl_rows_lo_ = INT_MAX, dfl_rows_hi_ = 0;
+  void dfl_hand_out(Engine& to) {
+    const int lo = dfl_rows_lo_, hi = dfl_rows_hi_, M = max_chunk;
+    dfl_rows_lo_ = INT_MAX, dfl_rows_hi_ = 0;
+    to.dfl_hand_lo_ = to.dfl_hand_hi_ = 0;
+    if (!dfl_ || !to.dfl_ || hi <= lo || to.max_chunk != M) return;
+    const size_t E = hp.n_embd;
+    to.dfl_hand_.resize((size_t)(hi - lo) * E);
+    for (int a = lo; a < hi;) {
+      const int v = a / M, b = std::min(hi, (v + 1) * M);
+      if (v >= (int)dfl_acc_.size()) break;
+      const size_t off = (size_t)(a - v * M) * E * 4, nb = (size_t)(b - a) * E * 4;
+      CL_CHECK(clEnqueueReadBuffer(cl_.queue, dfl_acc_[v], CL_TRUE, off, nb,
+                                   to.dfl_hand_.data() + (size_t)(a - lo) * E, 0, nullptr, nullptr));
+      a = b;
+    }
+    to.dfl_hand_lo_ = lo, to.dfl_hand_hi_ = hi;
+  }
+  void dfl_hand_in() {
+    const int lo = dfl_hand_lo_, hi = dfl_hand_hi_, M = max_chunk;
+    dfl_hand_lo_ = dfl_hand_hi_ = 0;
+    if (!dfl_ || hi <= lo) return;
+    const size_t E = hp.n_embd;
+    for (int a = lo; a < hi;) {
+      const int v = a / M, b = std::min(hi, (v + 1) * M);
+      if (v >= (int)dfl_acc_.size()) break;
+      const size_t off = (size_t)(a - v * M) * E * 4, nb = (size_t)(b - a) * E * 4;
+      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dfl_acc_[v], CL_TRUE, off, nb,
+                                    dfl_hand_.data() + (size_t)(a - lo) * E, 0, nullptr, nullptr));
+      a = b;
+    }
+    dfl_rows_lo_ = std::min(dfl_rows_lo_, lo), dfl_rows_hi_ = std::max(dfl_rows_hi_, hi);  // (passed on in turn)
+  }
  private:
+  std::vector<float> dfl_hand_;
+  int dfl_hand_lo_ = 0, dfl_hand_hi_ = 0;
+  // a target layer's fc on this stage: where its capture runs (one GPU: every one)
+  bool dfl_fc_here(size_t i) const {
+    const int il = dfl_tl_[i], at = dfl_mixed(il) ? il + 1 : il;
+    return at >= pp_lo() && at < pp_hi();
+  }
   struct DflLayer {
     GpuWeight q, k, v, o, gate, up, down, akp, mkp;
     cl_mem in_norm = nullptr, post_norm = nullptr, qn = nullptr, kn = nullptr, abase = nullptr, mbase = nullptr,
@@ -261,6 +308,18 @@
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
     const int nl = ext == ".gguf" ? load_dflash_gguf(path) : load_dflash_st(path);
     has_mtp = dfl_ = true;
+    if (opt.tp_rank > 0) {
+      zlog::eprintf("DFlash2 drafter: GPU %d runs the head over its vocabulary rows (the drafter on GPU 0)\n",
+                    opt.tp_rank);
+      return;
+    }
+    if (!pp_last()) {  // (a layer split's earlier stage: the features of its target layers, passed on)
+      int here = 0;
+      for (size_t i = 0; i < dfl_tl_.size(); ++i) here += dfl_fc_here(i) ? 1 : 0;
+      zlog::eprintf("DFlash2 drafter: layers %d-%d capture %d of its %zu target layers\n", pp_lo(), pp_hi() - 1, here,
+                    dfl_tl_.size());
+      return;
+    }
     zlog::eprintf("DFlash2 drafter: %d layers, block %d%s, %zu target layers, %s\n", nl, dfl_B_,
                   dfl_causal_ ? " (causal)" : "", dfl_tl_.size(), path.c_str());
   }
@@ -305,6 +364,10 @@
     for (int l = 0; ok && l < nl; ++l) ok = (*pat)[l] != 0;
     if (!ok) throw std::runtime_error("DFlash: unsupported drafter configuration");
     dfl_check_config();
+    if (opt.tp_rank > 0) {  // (a tensor split's other shards: the drafts' final norm, then the head over their rows)
+      dfl_norm_ = f32_from(d, "output_norm.weight");
+      return nl;
+    }
     // fc: [E x E * targets], one weight per target layer's columns (whole rows of the file's blocks: E % 256)
     const GgufTensor& fc = mat(d.get("fc.weight"));
     const size_t nt = dfl_tl_.size(), rb = fc.nbytes / (size_t)E;
@@ -312,10 +375,15 @@
       throw std::runtime_error("DFlash: fc.weight is not " + std::to_string(E) + " x " + std::to_string(E * nt));
     const size_t cb = rb / nt;
     for (size_t i = 0; i < nt; ++i) {
+      if (!dfl_fc_here(i)) {  // (a layer split: another stage's target layer)
+        dfl_fc_.push_back(GpuWeight{});
+        continue;
+      }
       std::vector<uint8_t> q((size_t)E * cb);
       for (int r = 0; r < E; ++r) memcpy(&q[(size_t)r * cb], fc.data + (size_t)r * rb + i * cb, cb);
       dfl_fc_.push_back(make_weight(fc.type, q.data(), q.size(), E, E));
     }
+    if (!pp_last()) return nl;  // (a layer split's earlier stage: its features only)
     dfl_hnorm_ = f32_from(d, "enc.output_norm.weight");
     dfl_norm_ = f32_from(d, "output_norm.weight");
     dfl_hproj_ = dfl_gw(d.get("selector_hidden.weight"));
@@ -384,7 +452,13 @@
     dfl_check_config();
     dfl_open(path);
     const int nl = (int)cfg["num_hidden_layers"].as_int();
-    for (size_t i = 0; i < dfl_tl_.size(); ++i) dfl_fc_.push_back(dfl_w("fc.weight", (int)i * E, E));
+    if (opt.tp_rank > 0) {  // (a tensor split's other shards: the drafts' final norm, then the head over their rows)
+      dfl_norm_ = dfl_vec("norm.weight");
+      return nl;
+    }
+    for (size_t i = 0; i < dfl_tl_.size(); ++i)
+      dfl_fc_.push_back(dfl_fc_here(i) ? dfl_w("fc.weight", (int)i * E, E) : GpuWeight{});
+    if (!pp_last()) return nl;  // (a layer split's earlier stage: its features only)
     dfl_hnorm_ = dfl_vec("hidden_norm.weight");
     dfl_norm_ = dfl_vec("norm.weight");
     dfl_hproj_ = dfl_w("candidate_selector.hidden_projection.weight");
@@ -423,7 +497,13 @@
     const int E = hp.n_embd, M = max_chunk;
     const size_t R = 16;  // block rows (padded)
     const int nv = (dfl_win_ + M - 1) / M + 1;  // chunks overlapping the last dfl_win_ positions of a prompt
+    if (opt.tp_rank > 0) {  // (a tensor split's other shards: the draft rows from GPU 0 and their head's logits)
+      dfl_x_ = buf(R * E * 4);
+      dfl_lg_.resize((size_t)(dfl_B_ - 1) * n_logits());
+      return;
+    }
     for (int i = 0; i < nv; ++i) dfl_acc_.push_back(buf((size_t)M * E * 4));
+    if (!pp_last()) return;  // (a layer split's earlier stage: the accumulator alone)
     dfl_x_ = buf(R * E * 4);
     dfl_h_ = buf(R * E * 4);
     dfl_t_ = buf(R * E * 4);
@@ -460,9 +540,11 @@
     if (it != dfl_tl_.end() && mixed != dfl_mixed(il)) return;  // (taken at the other place)
     if (it == dfl_tl_.end() || pos + T <= dfl_cap_lo_ || pos < dfl_cap_base_) return;
     const int v = (pos - dfl_cap_base_) / max_chunk, li = (int)(it - dfl_tl_.begin());
-    if (v >= (int)dfl_acc_.size()) return;
+    if (v >= (int)dfl_acc_.size() || li >= (int)dfl_fc_.size() || dfl_fc_[li].N == 0) return;  // (another GPU's)
     // (a prompt in passes of 8 rows, see forward: each pass at its rows of the chunk's accumulator)
     const int r = pos - dfl_cap_base_ - v * max_chunk;
+    dfl_rows_lo_ = std::min(dfl_rows_lo_, v * max_chunk + r);
+    dfl_rows_hi_ = std::max(dfl_rows_hi_, v * max_chunk + r + T);
     const int a32 = act32_for(false);
     if (hp.hc && !mixed) hc_mean(T);
     quant_rows(hp.hc ? hco_ : x_, hp.n_embd, Mp, T, a32);
@@ -470,7 +552,7 @@
   }
   // the context K / V of rows r0 .. r0 + n of accumulator v (positions p0 ..) into every drafter layer's ring
   void dfl_commit(int v, int r0, int n, int p0, cl_mem src = nullptr) {
-    if (n <= 0) return;
+    if (n <= 0 || !pp_last() || opt.tp_rank > 0) return;  // (a split: the drafter's rings on GPU 0 alone)
     if (!src) src = dfl_acc_[v];
     const int saved = cur_T_, E = hp.n_embd, KW = dfl_nkv_ * 128;
     for (int c0 = 0; c0 < n; c0 += max_chunk) {
@@ -609,8 +691,17 @@
     aq_ = aq0, asc_ = asc0, absum_ = ab0, cur_T_ = saved;
   }
   std::vector<int> dflash_draft(int tok, int max_drafts) {
-    const int E = hp.n_embd, B = dfl_B_, saved = cur_T_, start = pos, V = hp.n_vocab, F = dfl_F_;
+    const int E = hp.n_embd, B = dfl_B_, saved = cur_T_, start = pos, F = dfl_F_;
     const int QW = dfl_nh_ * 128, KW = dfl_nkv_ * 128, ldd = 2 * dfl_K_ * (E / dfl_G_);
+    const bool split = tp_on() && tp_;  // (a tensor split: the block on GPU 0, its draft rows to every shard)
+    if (split && opt.tp_rank != 0) {
+      const int nh = std::min(B - 1, std::max(1, max_drafts));
+      dfl_xs_.resize((size_t)nh * E);
+      tp_bcast0(dfl_xs_.data(), nh * E);
+      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dfl_x_, CL_TRUE, (size_t)E * 4, (size_t)nh * E * 4, dfl_xs_.data(), 0,
+                                    nullptr, nullptr));
+      return dflash_head(tok, max_drafts, split);
+    }
     cur_T_ = B;
     {
       const size_t rb = tok_embd_->nbytes / hp.n_vocab;
@@ -641,6 +732,8 @@
         size_t g2[2] = {(size_t)16 * dfl_nkv_, (size_t)B};
         run("dfl", k, 2, g2, lws);
       }
+      // (both kernels: the window within the context ring, win + 64 <= R, and dfl_attn's 4160 scores, win - 1 + B,
+      //  checked once at load, dfl_check_config: a drafter outside them is dropped there with one line)
       if (dfl_attn_tiled() && dfl_nh_ % dfl_nkv_ == 0 && dfl_nh_ / dfl_nkv_ <= 8) {  // (ops_dflash.cl dfl_attn_t)
         cl_kernel k = kernel("ops", "-DDFT_G=" + std::to_string(dfl_nh_ / dfl_nkv_), "dfl_attn_t");
         int R = dfl_R_, st = start, rows = B, win = dfl_win_, nh = dfl_nh_, nkv = dfl_nkv_;
@@ -652,10 +745,6 @@
         cl_kernel k = kernel("ops", "", "dfl_attn");
         int R = dfl_R_, st = start, rows = B, win = dfl_win_, nh = dfl_nh_, nkv = dfl_nkv_;
         int causal = dfl_causal_ ? 1 : 0;
-        if (win - 1 + rows > 4096 + 64)  // (dfl_attn keeps up to win - 1 context + rows scores in local memory)
-          throw std::runtime_error("dfl_attn: window " + std::to_string(win) + " + " + std::to_string(rows) + " rows exceed its 4160 scores");
-        if (win - 1 > R)  // (the context ring holds R positions: an older one would already be overwritten)
-          throw std::runtime_error("dfl_attn: window " + std::to_string(win) + " is longer than the context ring (" + std::to_string(R) + ")");
         set_args(k, 0, dfl_q_, dfl_k_, dfl_v_, D.rk, D.rv, R, st, rows, win, nh, nkv, dfl_o_, causal);
         size_t gws[2] = {128, (size_t)B * dfl_nh_}, lws[2] = {128, 1};
         run("dfl_attn", k, 2, gws, lws);
@@ -680,68 +769,151 @@
       dfl_conv(dfl_t_, D.mbase, 1, dfl_h_, B);
       dfl_add(dfl_x_, dfl_h_, B);
     }
-    // the drafts' rows 1 .. B-1: final norm, the target's head, the selector's projection
-    const int nd = B - 1;
+    cur_T_ = saved;
+    if (split) {
+      const int nh = std::min(B - 1, std::max(1, max_drafts));
+      dfl_xs_.resize((size_t)nh * E);
+      CL_CHECK(clEnqueueReadBuffer(cl_.queue, dfl_x_, CL_TRUE, (size_t)E * 4, (size_t)nh * E * 4, dfl_xs_.data(), 0,
+                                   nullptr, nullptr));
+      tp_bcast0(dfl_xs_.data(), nh * E);
+    }
+    return dflash_head(tok, max_drafts, split);
+  }
+  // the drafts' rows 1 .. B-1 (dfl_x_): final norm, the target's head, the selector's projection, the selector
+  std::vector<int> dflash_head(int tok, int max_drafts, bool split) {
+    const int saved = cur_T_, nd = dfl_B_ - 1;
     // (a model with a logit softcap: a copy of the head's description, so the cap stays out of its GEMVs (head_defs);
     //  the drafts' logits as llama.cpp's DFlash2 has them, the scale and cap its drafter's own keys. In passes of up
     //  to 8 rows, the head GEMVs' most: a block of 16 has 15 draft rows, whose GEMM would decode the whole head into
     //  staging buffers sized for the layers)
     // (only the rows that can become drafts, max_drafts of the B - 1: Glimmer's 7 of 15, one pass of the head instead
     //  of two; with the 9-16-row GEMV one pass in any case)
+    // (a tensor split: the head over this shard's vocabulary rows, nl of them, the selector's projection on GPU 0)
     const GpuWeight head_nocap = lm_head_;
-    const int nh = std::min(nd, std::max(1, max_drafts));
-    const bool one = dfl_gemv_form() == 1 && !lm_head_.wq;
-    const Mt16 m16(*this, one);
-    for (int r0 = 0; r0 < nh; r0 += one ? 16 : 8) {
-      const int n = std::min(one ? 16 : 8, nh - r0);
-      cur_T_ = n;
-      dfl_norm(dfl_x_, 1 + r0, dfl_norm_, n, nullptr);
-      const cl_mem lg = r0 ? from(logits_, (size_t)r0 * V * 4) : logits_;
-      linear("dfl_head", hp.softcap > 0.0f ? head_nocap : lm_head_, 16, lg, V, 0, 0, true);
-      linear("dfl", dfl_hproj_, 16, r0 ? from(dfl_hp_, (size_t)r0 * dfl_rank_ * 4) : dfl_hp_, dfl_rank_, 0, 0, true);
+    const int nh = std::min(nd, std::max(1, max_drafts)), nl = n_logits();
+    const bool one = dfl_gemv_form() == 1 && !lm_head_.wq, sel = dfl_hproj_.N > 0;
+    {
+      const Mt16 m16(*this, one);
+      for (int r0 = 0; r0 < nh; r0 += one ? 16 : 8) {
+        const int n = std::min(one ? 16 : 8, nh - r0);
+        cur_T_ = n;
+        dfl_norm(dfl_x_, 1 + r0, dfl_norm_, n, nullptr);
+        const cl_mem lg = r0 ? from(logits_, (size_t)r0 * nl * 4) : logits_;
+        linear("dfl_head", hp.softcap > 0.0f ? head_nocap : lm_head_, 16, lg, nl, 0, 0, true);
+        if (sel)
+          linear("dfl", dfl_hproj_, 16, r0 ? from(dfl_hp_, (size_t)r0 * dfl_rank_ * 4) : dfl_hp_, dfl_rank_, 0, 0, true);
+      }
     }
-    CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_FALSE, 0, (size_t)nh * V * 4, dfl_lg_.data(), 0, nullptr,
+    CL_CHECK(clEnqueueReadBuffer(cl_.queue, logits_, CL_TRUE, 0, (size_t)nh * nl * 4, dfl_lg_.data(), 0, nullptr,
                                  nullptr));
-    CL_CHECK(clEnqueueReadBuffer(cl_.queue, dfl_hp_, CL_TRUE, 0, (size_t)nh * dfl_rank_ * 4, dfl_hph_.data(), 0,
-                                 nullptr, nullptr));
+    if (sel)
+      CL_CHECK(clEnqueueReadBuffer(cl_.queue, dfl_hp_, CL_TRUE, 0, (size_t)nh * dfl_rank_ * 4, dfl_hph_.data(), 0,
+                                   nullptr, nullptr));
     cur_T_ = saved;
-    // candidate selector: per position the top-k logits; score = logit + <pred[prev] * h, succ[cand]>, greedy path
-    std::vector<int> out;
-    int prev = tok;
-    const int rk = dfl_rank_, K = std::min(dfl_topk_, V);
-    std::vector<int> idx(V);
+    // each draft row's top-K candidates (logit, token), its largest logit and its sum of exponentials over the
+    // vocabulary (this GPU's rows of it on a tensor split)
     // (the top-K in one pass instead of nth_element over the whole vocabulary per position, ~2 ms each on the host:
     //  code answers 35B 48.4 -> 52.7, 27B 16.9 -> 18.3 tok/s with the same drafts)
-    // drafts are kept while the drafter's own probability of the chosen path stays >= ARC_DFL_P (each draft verified
-    // costs more rows in the main model's pass: an unlikely tail is cheaper not to check)
-    static const double min_p = getenv("ARC_DFL_P") ? atof(getenv("ARC_DFL_P")) : 0.3;  // (code 11.4 -> 11.6 tok/s, prose up)
-    double path_p = 1.0;
+    const int K = std::min(dfl_topk_, nl);
+    std::vector<std::vector<std::pair<float, int>>> cand((size_t)nh);
+    std::vector<float> mx((size_t)nh);
+    std::vector<double> z((size_t)nh);
+    std::vector<int> idx((size_t)nl);
     for (int t = 0; t < nh; ++t) {
-      const float* l = &dfl_lg_[(size_t)t * V];
-      logit_scan::top_k(l, V, K, idx.data());
+      const float* l = &dfl_lg_[(size_t)t * nl];
+      logit_scan::top_k(l, nl, K, idx.data());
+      float m = l[idx[0]];
+      for (int k = 0; k < K; ++k) cand[t].push_back({l[idx[k]], idx[k]}), m = std::max(m, l[idx[k]]);
+      mx[t] = m;
+      z[t] = logit_scan::exp_sum(l, nl, m);
+    }
+    if (split) return dfl_select_split(tok, nh, cand, mx, z);
+    std::vector<int> out = dfl_select(tok, nh, cand, mx.data(), z.data());
+    ++dfl_steps_;
+    collect_profile();
+    return out;
+  }
+  // The candidate selector: for each draft row, its candidates' score = logit + <pred[prev] * h, succ[cand]>, a greedy
+  // path. Drafts are kept while the drafter's own probability of the chosen path stays >= ARC_DFL_P (each draft
+  // verified costs more rows in the main model's pass: an unlikely tail is cheaper not to check). mx / z: each row's
+  // largest logit and sum of exponentials over the whole vocabulary
+  std::vector<int> dfl_select(int tok, int nh, const std::vector<std::vector<std::pair<float, int>>>& cand,
+                              const float* mx, const double* z) {
+    static const double min_p = getenv("ARC_DFL_P") ? atof(getenv("ARC_DFL_P")) : 0.3;  // (code 11.4 -> 11.6, prose up)
+    std::vector<int> out;
+    int prev = tok;
+    const int rk = dfl_rank_;
+    double path_p = 1.0;
+    for (int t = 0; t < nh && !cand[t].empty(); ++t) {
       const float* h = &dfl_hph_[(size_t)t * rk];
       float ph[1024], sv[1024];
       dfl_cb_row(false, prev, ph);
       for (int r = 0; r < rk; ++r) ph[r] *= h[r];
       double best = -1e300;
-      int bt = idx[0];
-      for (int k = 0; k < K; ++k) {
-        const int c = idx[k];
-        double sc = l[c];
+      int bt = cand[t][0].second;
+      float lb = cand[t][0].first;
+      for (const auto& [v, c] : cand[t]) {
+        double sc = v;
         dfl_cb_row(true, c, sv);
         for (int r = 0; r < rk; ++r) sc += ph[r] * sv[r];
-        if (sc > best) { best = sc; bt = c; }
+        if (sc > best) best = sc, bt = c, lb = v;
       }
       if (min_p > 0) {
-        float mx = l[idx[0]];
-        for (int k = 1; k < K; ++k) mx = std::max(mx, l[idx[k]]);
-        const double z = logit_scan::exp_sum(l, V, mx);
-        path_p *= std::exp((double)l[bt] - mx) / z;
+        path_p *= std::exp((double)lb - mx[t]) / z[t];
         if (t > 0 && path_p < min_p) break;  // (the first draft always goes)
       }
       out.push_back(bt);
       prev = bt;
     }
+    return out;
+  }
+  // A tensor split (2026-12-21): every shard's top-K of its vocabulary rows (as token ids), its largest logit and sum
+  // of exponentials to all; GPU 0 joins them (each row's K largest, the lower id first on equal values; the sums
+  // rebased to the largest of all), runs the selector, and sends the drafts to every shard, which all verify the same
+  // rows
+  std::vector<float> dfl_xs_;
+  std::vector<int> dfl_select_split(int tok, int nh, const std::vector<std::vector<std::pair<float, int>>>& cand,
+                                    const std::vector<float>& mx, const std::vector<double>& z) {
+    const int K = std::min(dfl_topk_, hp.n_vocab), n = opt.tp_size, W = 2 * K + 2, vs = (int)tpv_.first;
+    std::vector<float> mine((size_t)nh * W, 0.0f), all((size_t)n * nh * W);
+    for (int t = 0; t < nh; ++t) {
+      float* p = &mine[(size_t)t * W];
+      for (int k = 0; k < K; ++k) {
+        const int g = k < (int)cand[t].size() ? vs + cand[t][k].second : -1;
+        memcpy(&p[k], &g, 4);
+        p[K + k] = k < (int)cand[t].size() ? cand[t][k].first : -INFINITY;
+      }
+      p[2 * K] = mx[t], p[2 * K + 1] = (float)z[t];
+    }
+    tp_allgather(mine.data(), nh * W, all.data());
+    std::vector<float> res((size_t)nh + 1, 0.0f);
+    if (opt.tp_rank == 0) {
+      std::vector<std::vector<std::pair<float, int>>> jc((size_t)nh);
+      std::vector<float> jm((size_t)nh, -INFINITY);
+      std::vector<double> jz((size_t)nh, 0.0);
+      for (int t = 0; t < nh; ++t) {
+        for (int sh = 0; sh < n; ++sh) jm[t] = std::max(jm[t], all[((size_t)sh * nh + t) * W + 2 * K]);
+        for (int sh = 0; sh < n; ++sh) {
+          const float* p = &all[((size_t)sh * nh + t) * W];
+          jz[t] += (double)p[2 * K + 1] * std::exp((double)p[2 * K] - jm[t]);
+          for (int k = 0; k < K; ++k) {
+            int g;
+            memcpy(&g, &p[k], 4);
+            if (g >= 0) jc[t].push_back({p[K + k], g});
+          }
+        }
+        std::sort(jc[t].begin(), jc[t].end(), [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+          return a.first > b.first || (a.first == b.first && a.second < b.second);
+        });
+        if ((int)jc[t].size() > K) jc[t].resize(K);
+      }
+      const std::vector<int> d = dfl_select(tok, nh, jc, jm.data(), jz.data());
+      res[0] = (float)d.size();
+      for (size_t i = 0; i < d.size(); ++i) res[1 + i] = (float)d[i];  // (ids below 2^24: exact as floats)
+    }
+    tp_bcast0(res.data(), nh + 1);
+    std::vector<int> out;
+    for (int i = 0; i < (int)res[0]; ++i) out.push_back((int)res[1 + i]);
     ++dfl_steps_;
     collect_profile();
     return out;
@@ -1073,6 +1245,11 @@
     // split: GPUs 1.. have no MTP layer (has_mtp false) and must reach mtp_draft_split with GPU 0 (its collectives)
     if (!has_mtp && !tp_on()) return {};
     dfl_used_ = dfl_ && (!mtp_block_ || dfl_pick());
+    if (dfl_ && tp_on() && tp_) {  // (a tensor split: GPU 0's choice, which alone holds the MTP block, on every shard)
+      float u = dfl_used_ ? 1.0f : 0.0f;
+      tp_bcast0(&u, 1);
+      dfl_used_ = u != 0.0f;
+    }
     if (dfl_used_) {
       if (mtp_block_) mtp_sync_rows(tok);
       max_drafts = std::clamp(max_drafts, 1, std::clamp(opt.mtp_drafts, 1, std::min(kMaxDrafts, dfl_B_ - 1)));
