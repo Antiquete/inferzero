@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **MTP's verification passes on Qwen4 and Flash Next: the mixers' kernels take less local memory.** `hc_down1` and
+  `hc_up1` sized their staged rows for the largest model, 40 KB / 32 KB a work-group at 8 rows, so on the laptop's
+  Xe-LPG only 1-2 groups fit on a Xe-core where one token runs 7. They now take the model's own sizes. The laptop's
+  Qwen4 at 8 rows (`pp_kit hc`): the two kernels 438 -> 382 us, `hc_up1` 162 -> 109 us. The same values, bit for bit.
+
 - **A DFlash2 drafter with BF16, F16 or F32 matrices loads.** `--dflash` refused such matrices (AtomicChat's Muse
   Glimmer drafter has 13 of them, #122); they are now requantized to Q8_0 at load, as the main model's float matrices
   are. A drafter only proposes tokens, so the output stays the target's, bit for bit.

@@ -1155,6 +1155,25 @@ inline float q8ssb_dot_r(float s, uint4 q, __local const float* x) {
 #ifndef HC_RT
 #define HC_RT 1  // rows (single tokens: 1; the 2-8 rows of a verification pass, each computed as a single token is)
 #endif
+// The staged activations' local arrays, a row each (2026-12-22): sized to the shape where the build knows it, else to
+// the largest model's (HCK / HC_KS, 1,024). At 8 rows the largest sizes took 40 KB (hc_down1) / 32 KB (hc_up1) a
+// work-group, so on the laptop's Xe-LPG (64 KB a Xe-core) 1 / 2 groups ran where one token runs 7: 8 rows 4.8x one
+// token's time (`pp_kit hc`). Qwen4's at 8 rows: 32 / 8 KB. hc_up1's verification builds have no HC_SHAPE (it spilled
+// there), so they pass the low rank's padded width alone, -DHC_SKPC (KP rounded up to 256; verification rows only).
+// Every index stays below the shape's size (HC_XT keeps an element in its superblock): the same values, bit for bit
+#ifdef HC_SHAPE
+#define HC_DXS (HC_SHC * HC_SE / HC_KS)
+#define HC_UXS HC_SKP
+#elif defined(HC_SKPC)
+#if HC_RT == 1
+#error "HC_SKPC: a verification pass's rows only (one token builds hc_up1 with HC_SHAPE)"
+#endif
+#define HC_DXS (HCK / HC_KS)
+#define HC_UXS HC_SKPC
+#else
+#define HC_DXS (HCK / HC_KS)
+#define HC_UXS 1024
+#endif
 // -DHC_SHAPE (ARC_HC_FLAT=1, 2026-12-07, opt-in): the mixer's shape as build constants (HC_SE = E, HC_SHC = HC,
 // HC_SN = N, and for hc_up1 HC_SKP = KP, HC_SLR = LR; work-groups of 256), so every loop's trip count is known and
 // unrolled: a work-item's loads of a step go out together instead of one loop step's at a time. hc_down1 had 8 + 4 + 4
@@ -1203,7 +1222,7 @@ __kernel void hc_down1(__global const float* res, int r0, __global const float* 
 #else
   const int ls = get_local_size(0);
 #endif
-  __local float xs[HC_RT][HCK / HC_KS];
+  __local float xs[HC_RT][HC_DXS];
   __local float rs[HC_RT];
   const int li = get_local_id(0), ks = get_group_id(1), SL = HC * E / HC_KS;
   const int k0 = ks * SL, c = k0 / E;  // (a slice lies in one stream: E is a multiple of SL)
@@ -1402,7 +1421,7 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
 #ifdef HC_SHAPE
   E = HC_SE, HC = HC_SHC, N = HC_SN, KP = HC_SKP, LR = HC_SLR;
 #endif
-  __local float xs[HC_RT][1024];
+  __local float xs[HC_RT][HC_UXS];
   const int li = get_local_id(0);
   // (k up to N too: Qwen4's inject logits, rows 256..259, lie past its padded low rank KP = 256; Flash Next's N 336 is
   //  within its KP 512, so its loop is the same as before)
