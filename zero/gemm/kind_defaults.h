@@ -372,7 +372,9 @@ struct GpuDefaults {
   // hc_norm_quant's second loop (hc_cnorm / hc_norm, a prompt chunk's mixer norms) with a lane's 16 values read and
   // written as one vector each (-DHN_VEC, ARC_HC_CNORM_VEC; bit for bit): on Xe-LPG since 2026-12-19 (the laptop's
   // 125H, Qwen4 UD-IQ4_XS, a 4,466-token prompt, fast, old vec vec old 482.9 / 534.5 / 536.3 / 503.4 tok/s, +8.6 %;
-  // hc_cnorm 402.7 -> 256.0 ms, precise 388.9 -> 265.9 ms); off until a card of the kind measures it
+  // hc_cnorm 402.7 -> 256.0 ms, precise 388.9 -> 265.9 ms); on the B-series since 2026-12-22 (skipzx-lab's Pro B60,
+  // Qwen4 GSQ-RCO Q2_K_XL fast, an 8,036-token prompt: hc_cnorm 174.9 -> 89.6 ms, time to first token -4.3 %, #121);
+  // off until a card of the kind measures it
   bool hc_cnorm_vec = false;  // (set in defaults_for)
   int gdn_rows = 8;  // (gdn_state's state rows a sub-group, 8 or 4, ARC_GDN_ROWS; set in defaults_for)
   // ... and the streams' values kept in local memory between its two loops, read once (-DHN_SLM, ARC_HC_CNORM_SLM; with
@@ -542,7 +544,7 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.moe_rg_tm = e.moe_rg_tm;
   d.moe_rg_xmx = e.moe_rg_xmx, d.moe_rg_fold = e.moe_rg_fold, d.hc_w8 = e.hc_w8, d.hc_upmix = e.hc_upmix;
   d.hc_cnorm = e.hc_cnorm;
-  d.hc_cnorm_vec = k == Kind::XeLPG;
+  d.hc_cnorm_vec = k == Kind::XeLPG || k == Kind::Xe2HPG;
   d.gdn_ahead = e.gdn_ahead;
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
   d.moe_lean = e.moe_lean && dpas, d.h8_dense = e.h8_dense && dpas, d.moe_gemm_q8 = dpas ? e.moe_gemm_q8 : 0;
@@ -705,7 +707,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   // (2026-12-19, bit for bit: the down's lean tile with 2D block reads, c + b. On on the B-series: pp_kit moe on a B70,
   //  0.771 against a + b's 0.794 ms and 0.824 against 0.850 in its two sections (WitcherWanderer, #122, .04))
   d.moe_lean_dn2d = k == Kind::Xe2HPG;
-  d.mt_stack = k == Kind::XeHPG;  // (two A770s: +2.3-5.5 % with MTP on the 35B MoE models, #228)
+  // (bit for bit: two A770s +2.3-5.5 % with MTP on the 35B MoE models, #228; on the B-series since 2026-12-22, two
+  //  Pro B70s with Qwen4 --mtp, 256 tokens, off / on / on / off: 172.6 / 177.6 / 177.7 / 173.8 tok/s (Chief-Parrott)
+  //  and 167.0 / 168.9 / 169.3 / 167.8 (WitcherWanderer), the same text and drafts, #122)
+  d.mt_stack = k == Kind::XeHPG || k == Kind::Xe2HPG;
   // (2026-12-20, bit for bit: 32-token tiles for the DP4a products of f32 activations. On on the 140T: its kernel kit
   //  (pengsolaris, #127, Qwen4 UD-Q4_K_XL, chunk 4096, Linux), against 16 tokens: gemm_qkv -7.6 %, gemm_q -7.0 %,
   //  gemm_z -9.9 %, gemm_ssm_out -10.0 %, gemm_o -11.7 %, gemm_v -8.9 %, qsa_ix -3.5 %, ~180 ms of a 12,917 ms pass.

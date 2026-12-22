@@ -80,6 +80,18 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, the B-series' defaults: `ARC_MT_STACK=1` and `ARC_HC_CNORM_VEC=1`** (`zero/gemm/kind_defaults.h`
+  mt_stack, hc_cnorm_vec). Owners' runs, before (off) and after (on):
+
+  | card, owner | measured | before | after |
+  |---|---|---|---|
+  | Pro B70, Chief-Parrott ([c7870581994](https://github.com/rizagp/inferzero/issues/122#issuecomment-7870581994)) | Qwen4 `--mtp` 256 tokens, `ARC_MT_STACK`, off on on off | 172.6 / 173.8 tok/s | 177.6 / 177.7 |
+  | Pro B70, WitcherWanderer ([c7876966406](https://github.com/rizagp/inferzero/issues/122#issuecomment-7876966406)) | the same | 167.0 / 167.8 | 168.9 / 169.3 |
+  | Pro B60, skipzx-lab ([c7867819778](https://github.com/rizagp/inferzero/issues/121#issuecomment-7867819778)) | Qwen4 fast, 8,036-token prompt, `ARC_HC_CNORM_VEC`: TTFT / `hc_cnorm` | 2,931.9 ms / 174.9 ms | 2,767.8-2,845.9 / 89.6 |
+
+  The same text, drafts and acceptance with `ARC_MT_STACK` in all four runs on both cards; `ARC_HC_CNORM_VEC` is
+  bit for bit by construction (one lane's 16 values read and written as vectors, the same sums). No memory added.
+  Xe-LPG unchanged (`ARC_HC_CNORM_VEC` already on), the other kinds too.
 - **2026-12-22, Lunar Lake's defaults: `ARC_MTP_VOCAB=65536` and `ARC_HC_UPMIX=1`** (#128; `zero/gemm/kind_defaults.h`
   Xe2LPG's entry and mtp_vocab). Owners' runs on Qwen4 UD-IQ4_XS, before (the switch off) and after (on):
 

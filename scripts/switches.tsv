@@ -206,7 +206,7 @@ ARC_HC_CFUSE	a model's own path: Flash Next	yes	kind	the default since 2026-12-0
 ARC_HC_CNORM	a model's own path: Flash Next	yes	kind	the default for Qwen4 on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, on Xe3-LPG since 2026-12-16, where hc_upmix reads the streams (bit for bit; the laptop +12 % fast pp4096, +3.9 % precise), =0 off; =1 elsewhere to try, then the default where it wins
 ARC_HC_CNORM_ILP	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit, the norm's sums of all streams in one loop; the laptop already at ~95 % of its bandwidth, a little slower): the B70 / B60 to measure hc_cnorm, then the default where it wins
 ARC_HC_CNORM_SLM	a model's own path: Flash Next	yes	docs	opt-in everywhere (bit for bit, with HC_CNORM_VEC; slower on the laptop): the B70 / B60 to measure hc_cnorm, then the default where it wins
-ARC_HC_CNORM_VEC	a model's own path: Flash Next	yes	docs	on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit), opt-in on the other kinds: the B70 / B60 to measure hc_cnorm, then the default where it wins
+ARC_HC_CNORM_VEC	a model's own path: Flash Next	yes	docs	on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit) and the B-series since 2026-12-22 (a Pro B60's hc_cnorm -49 %, TTFT -4.3 %, #121), opt-in on the other kinds
 ARC_HC_DOWN_AHEAD	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit, one token's and a verification pass's hc_down1 with its weights read first; the laptop 13 % slower): the B70 / B60 to measure, then the default where it wins
 ARC_HC_DOWN_GRF	a model's own path: Flash Next	yes	kind	catalog + tuner
 ARC_HC_DOWN_WAVE	a model's own path: Flash Next	yes	kind	the default on the B-series above 1,280 threads since 2026-12-13 (bit for bit, single tokens; a B70 +1.1 %), =0 off; =1 elsewhere to try
@@ -330,7 +330,7 @@ ARC_MOE_XUNPACK	the experts	yes	kind	catalog + tuner
 ARC_MOE_XUNPACK_NT	the experts	yes	kind	catalog + tuner
 ARC_MOE_XW8	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_XW8_TEST	tests	no	kind	stays hidden: test / log / profile
-ARC_MT_STACK	the generation GEMVs and the head	yes	kind	the default on Alchemist since 2026-12-19 (bit for bit: two A770s +2.3-5.5 % with MTP on the 35B MoE models, #228); other kinds to measure before default
+ARC_MT_STACK	the generation GEMVs and the head	yes	kind	the default on Alchemist since 2026-12-19 (bit for bit: two A770s +2.3-5.5 % with MTP on the 35B MoE models, #228) and the B-series since 2026-12-22 (two B70s +2.6 % / +1 %, #122); other kinds to measure before default
 ARC_MTP_AUTO	drafting	no	docs	stays: the server's drafting guard, on by default since 2026-12-10 (a slot drafts only while drafting is faster than plain decoding, measured per slot); =0 drafts at every step, as before
 ARC_MTP_TRACE	drafting	no	docs	registry row
 ARC_MTP_VOCAB	drafting	no	user,test	stays: a user option

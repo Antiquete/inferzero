@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The B-series: a drafted pass's stacked matrices in one launch and the mixers' vector norm by default** (bit for
+  bit). `ARC_MT_STACK=1`, Alchemist's default since 2026-12-19: two Pro B70s, Qwen4 `--mtp`, 256 tokens, off / on /
+  on / off 172.6 / 177.6 / 177.7 / 173.8 tok/s (+2.6 %, Chief-Parrott) and 167.0 / 168.9 / 169.3 / 167.8 (+1 %,
+  WitcherWanderer), the same text and drafts (#122). `ARC_HC_CNORM_VEC=1`, Xe-LPG's since 2026-12-19: a Pro B60,
+  Qwen4 fast, an 8,036-token prompt, `hc_cnorm` 174.9 -> 89.6 ms, time to first token -4.3 % (skipzx-lab, #121).
+  `=0` turns either off.
 - **Lunar Lake (Arc 140V / 130V): the smaller draft vocabulary and the HC mixers' one-launch up projection by
   default** (#128, bit for bit). `ARC_MTP_VOCAB=65536`, the default on the B-series and Xe-LPG since 2026-12-19: a
   140V's Qwen4 fast `--mtp`, 256 tokens, code 42.3 -> 48.0 tok/s, chat 26.7 -> 30.2, a tool call 33.4 -> 40.7, the
