@@ -80,6 +80,22 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, a prompt's expert products, the decoding's share: `pp_kit slab`** (`bench/pp_kit_slab.h`; a kit
+  part, no engine route). IQ4_XS rows (random values), decoded (`decode_w8`) and multiplied by the engine's expert
+  tile for the GPU (16-lane XMX: the lean tile and a + b ahead; else the DP4a tile), at 128 and 256 registers.
+  - The command, from the package's root: `bin\pp_kit slab` (Windows), `bin/pp_kit slab` (Linux).
+  - The laptop's 125H, the DP4a tile at 256 registers (0 spills; 128 registers spill 5.9 KB and run 12-16x slower),
+    ms a call, decode / tile / decode + tile, and the decoding's share:
+
+    | shape | decode | tile | decode + tile | share | decoding tile, best |
+    |---|---|---|---|---|---|
+    | gate / up 512 x 2,048, 64 tokens an expert | 1.73 | 1.49 | 3.22 | 54 % | 10.86 (+237 %) |
+    | gate / up, 128 tokens an expert | 1.79 | 2.50 | 4.26 | 42 % | 11.10 (+161 %) |
+    | gate / up, 256 tokens an expert | 1.73 | 5.02 | 6.74 | 26 % | 12.48 (+85 %) |
+    | down 2,048 x 512, 128 tokens an expert | 1.74 | 2.89 | 4.57 | 38 % | 3.70 (-19 %) |
+    | dense 25,600 x 5,120, 16 rows | 5.24 | 1.94 | 7.33 | 71 % | needs 94 KB of local memory |
+
+  - `PK_EMU=1` (the 16-lane forms emulated): all 48 decoding-tile forms the same bits as decode + tile.
 - **2026-12-22, the mixers' local arrays in verification passes sized to the model** (`zero/kernels/ops_flashnext.cl`
   HC_DXS / HC_UXS, `-DHC_SKPC`; `zero/engine_flashnext.h`). Before: `hc_down1` / `hc_up1` staged their rows in
   arrays for the largest model (1,024 values a row), 40 / 32 KB a work-group at 8 rows. After: the shape's sizes

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the
+  engine's expert tile alone, both together, and the tile that decodes its own weights, on Qwen4's expert shapes and
+  a 5,120 x 25,600 dense matrix. It prints the decoding's share, the most a form that reads the weights once could
+  save on that GPU. Every form is checked bit for bit against decode + tile. No engine change.
 - **MTP's verification passes on Qwen4 and Flash Next: the mixers' kernels take less local memory.** `hc_down1` and
   `hc_up1` sized their staged rows for the largest model, 40 KB / 32 KB a work-group at 8 rows, so on the laptop's
   Xe-LPG only 1-2 groups fit on a Xe-core where one token runs 7. They now take the model's own sizes. The laptop's
