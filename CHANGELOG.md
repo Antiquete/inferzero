@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Alchemist (the A770): Inkling 2's prompt attention on XMX by default** (`ARC_ATTN_PLAN=tile=3`, `ink_attn_x8`,
+  opt-in since 2026-12-18). skipzx-lab's A770, Inkling 2 Mini UD-IQ4_XS, A B B A after a warm-up: the warm 4K prompt
+  1,150.9 -> 1,209.2 tok/s (+5.1 %), 16K 1,000.0 -> 1,071.9 (+7.2 %), the first prompt +2.6 % / +6.1 %, generation
+  +1.8 % / +2.3 % (#125). Other logits (f16 rounding in the attention): KL against f32 0.00380 / 0.00474 on code /
+  prose, against tile 1's 0.00444 / 0.00450. `ARC_ATTN_PLAN=tile=1` gives the form of before.
 - **Alchemist (the A770): the 27B's prompt GEMMs about 4 % faster by default** (bit for bit). The H8 / XMX prompt
   GEMMs sweep 8 token rows per weight slice in place of 4 (`ARC_GEMM_RG=8`) and the big XMX tile runs 4 x 4
   sub-groups for every GEMM in place of 4 x 8 (`ARC_GEMM_XW_SLM_WG=4,4`): lact-lab's A770, the 27B GSQ IQ3_S,

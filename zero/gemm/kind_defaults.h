@@ -92,11 +92,13 @@ struct KindAttn {
 //  (fa_fz_from): jinjnjn's A770 on Linux, #125, 8K flat, 16K +3.0 %, 32K +6.7 % (attention -17.6 %).
 //  Inkling's prompt attention with 3 q heads a sub-group since 2026-12-15 (ink_pp_gq): skipzx-lab's A770, #125,
 //  ink_attn 1,087 -> 878 ms in a 4K prompt, 9,640 -> 7,347 in a 16K one; bit for bit. And 16 keys a tile the same day
-//  (ink_pp_tile, KL-checked): the same card, the prompt +11.1 % at 4K, +21.4 % at 16K. Tile 3 by hand since 2026-12-18:
-//  ink_attn_x8, timed by pp_kit iattn on skipzx-lab's A770 1.47x / 1.28x as fast as ink_attn_pt at 4K / 16K; the
-//  default after the card's A B B A)
+//  (ink_pp_tile, KL-checked): the same card, the prompt +11.1 % at 4K, +21.4 % at 16K. Tile 3 (ink_attn_x8, on
+//  8-lane XMX) since 2026-12-22, by hand from 2026-12-18: skipzx-lab's A770, #125 c7852926991, A B B A with a warm-up,
+//  Inkling 2 Mini UD-IQ4_XS, the warm 4K prompt 1,150.9 -> 1,209.2 tok/s (+5.1 %), 16K 1,000.0 -> 1,071.9 (+7.2 %),
+//  generation +1.8 / +2.3 %; KL-checked, not bit for bit (the laptop, emulated as on 8 lanes: docs/before-after.md
+//  2026-12-18))
 inline constexpr KindAttn kAttnXeHPG{false, false, 2, 2, 32, 2, false, 1, false, 0, 0, 0,
-                                     0, 0, 512, 256, 8, 256, 16384, false, 0, false, 1, false, false, 8192, 3, 1};
+                                     0, 0, 512, 256, 8, 256, 16384, false, 0, false, 1, false, false, 8192, 3, 3};
 // (Xe-LP, an iGPU or DG1: Alchemist's values with attn_fa at 1 q head a sub-group and fz 16)
 inline constexpr KindAttn kAttnXeLP{false, false, 1, 1, 32, 2, false, 1, false, 0, 0, 0, 0, 0, 512, 256, 8, 256, 16384, false};
 // (Meteor Lake, the 125H: attn_fa at 1 sub-group a work-group (fz 1) since 2026-12-11, the laptop A B B A: Qwen4 35B

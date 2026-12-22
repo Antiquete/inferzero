@@ -80,6 +80,19 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Inkling 2's prompt attention on 8-lane XMX by default on Alchemist** (`kAttnXeHPG` ink_pp_tile 1 -> 3,
+  `zero/gemm/kind_defaults.h`; the form is the 2026-12-18 row below). skipzx-lab's A770
+  ([c7852926991](https://github.com/rizagp/inferzero/issues/125#issuecomment-7852926991)), Linux, 150 W, Inkling 2 Mini
+  UD-IQ4_XS with 82 % of its experts on the card, `runz --ctx 32768 --bench-pp N --n 64`, a warm-up each, A B B A:
+
+  | Prompt | measured | before (tile 1) | after (tile 3) |
+  |---|---|---:|---:|
+  | 4K | first prompt / warm / generation, tok/s | 734.0 / 1,150.9 / 36.26 | 753.2 / 1,209.2 / 36.89 |
+  | 16K (`docs/architecture.md` three times) | the same | 868.6 / 1,000.0 / 31.49 | 921.3 / 1,071.9 / 32.22 |
+
+  The start check passed in every run for both layer kinds (max difference 2.0e-04 against `ink_attn_pt`). KL against
+  f32, the laptop with the DPAS emulated as on 8 lanes (2026-12-18): code 0.00380 (max 0.112), top token 99.1 %; prose
+  0.00474 (max 0.087), 98.3 %; tile 1 0.00444 / 0.00450. No memory added. The 140T keeps tile 1 (not timed whole).
 - **2026-12-22, Alchemist's prompt GEMMs: row groups 8 and the big tile at 4 x 4 by default** (`ARC_GEMM_RG=8`,
   `ARC_GEMM_XW_SLM_WG=4,4`; `zero/gemm/kind_defaults.h` prompt_rg / xw_wg44, read by `zero/xe2/engine_xw.h`
   xw_rg, xw_big_make, xw_big_gu_make and the H8 / 16-lane XMX launches). Owners' A770 runs, the 27B, before (the

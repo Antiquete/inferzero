@@ -211,7 +211,7 @@ struct AttnPlan {
   // (16 keys a tile, ink_attn_pt, the kind's ink_pp_tile: 0 off, 1 on, 2 with the tile's V rows fetched into L1 beside
   //  its K rows, only on the kinds with 64-byte registers, whose compiler has the block prefetch; one row a sub-group;
   //  3 on 16-lane XMX, ink_attn_x, the B-series' default since 2026-12-18; ARC_ATTN_PLAN=tile=2 the form before;
-//  on 8-lane XMX ink_attn_x8 (ink_x8), by hand until an A770 has timed it whole, where not tile 1 the form before)
+  //  on 8-lane XMX ink_attn_x8 (ink_x8), Alchemist's default since 2026-12-22, where tile 1 is the form before)
   int ink_tile = 0;
   bool ink_x8 = false;
   // up to 8 rows (attn_decode_rows): the key split's target sub-groups and longest split, the register file, 8-word K
