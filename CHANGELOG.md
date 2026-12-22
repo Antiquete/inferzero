@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **DFlash2 drafts from the common tokens too, and Muse Glimmer has its token list** (#239). DFlash2's drafts read
+  the whole output head: 759 MB a pass for Glimmer, whose vocabulary (202,048 tokens) had no list, so Andr010-lang's
+  B60 printed "no scripts/draft-vocab/vocab-202048.txt". They now read the rows `ARC_MTP_VOCAB` loads, as the MTP
+  drafts do (65,536 on the B-series, Xe-LPG and Lunar Lake), and `scripts/draft-vocab/vocab-202048.txt` ranks Glimmer's
+  tokens over this repository's files and its own answers in Indonesian, Chinese and Spanish. On the laptop the head
+  reads a third of the bytes: Glimmer's drafting takes 9 % less time with the same text, Qwen4's with its DFlash2
+  drafter 39-55 % less. `tools/make_draft_vocab.ps1` reads each vocabulary's answers from
+  `scripts/draft-vocab/corpus/<size>/`.
+
 ## 2026-12-22: released as 2026.12.22.05
 
 - **Alchemist (the A770): small dense models' prompts 6-10 % faster and closer to f32** (`ARC_140T_Q8`, new, on
