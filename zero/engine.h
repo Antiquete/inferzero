@@ -99,6 +99,7 @@ struct Hparams {
   //  Layer::attn_out_norm / ffn_out_norm, before the residual add, post_norms (block_out); the logits times
   //  logit_scale before the softcap, folded into output_norm's weights (load_head))
   bool embd_norm = false, post_norms = false;
+  bool geglu = false;  // (the FFN's gate through gelu instead of silu: Gemma 4)
   float post_eps = 0.0f, logit_scale = 1.0f;
   // Gemma 4 (head_dim above = the largest head size, for buffer sizing)
   int n_swa = 0, hd_swa = 0, hd_full = 0;
@@ -2503,13 +2504,6 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     gpufail::last_layer.store(L.il, std::memory_order_relaxed);
     gpufail::last_rows.store(T, std::memory_order_relaxed);
     struct Reset { int& g; ~Reset() { g = -1; } } reset{prof_group_};
-    if (hp.gemma) {  // (ARC_DUMP_ROWS after each half as below: before 2026-12-03 this branch returned first, #125)
-      layer_gemma_attn(L, T, Mp);
-      if (dbg_rows) dbg_row(T - 1);
-      layer_gemma_ffn(L, T, Mp);
-      if (dbg_rows) dbg_row(T - 1);
-      return;
-    }
     if (hp.ds41) return ds_layer(L, T, Mp);
     if (hp.inkling) {  // (Inkling 2: the whole looped graph on the first layer, zero/engine_inkling.h)
       if (&L == &layers_.front()) ink_forward(T, Mp);
@@ -2569,8 +2563,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     else if (tp_att_idle_) tp_attn_idle(L.attn_out_norm);  // (ARC_TP_ATT_KVSPLIT: no attention here, its weights, KV)
     else layer_attn(L, T, Mp);
     if (dbg_rows) dbg_row(T - 1);
-    if (hp.moe) layer_moe(L, T, Mp);
-    else layer_ffn(L, T, Mp);
+    if (hp.moe && !hp.gemma) layer_moe(L, T, Mp);
+    else layer_ffn(L, T, Mp);  // (Gemma 4's 26B: the experts beside the dense FFN, ffn_out)
     if (dbg_rows) dbg_row(T - 1);
     if (dfl_) dfl_capture(L.il, T, Mp);
   }
@@ -2586,7 +2580,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     dbg_.push_back(std::move(v));
   }
 
-#include "engine_gemma.h"  // (Gemma 4 layers)
+#include "engine_gemma.h"  // (what Gemma 4's layers have of their own)
 
   // x_ = (x_ + rmsnorm(big_) * w) * s over the first T rows, then the next GEMV input from the new x_ (rmsnorm * w2,
   // or plain with norm2 = false) into aq_ / asc_ / absum_
@@ -2686,7 +2680,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     // the Gemma 4 assistant drafter's layers (n_q_heads given) keep the original kernels and split choices
     const bool drafter = n_q_heads != 0;
     // heads per sub-group: one at HD 512 (registers); else as the prompt kernels. (Gemma 4's own layers run their
-    // float attention in layer_gemma_attn; only its assistant drafter comes here)
+    // float attention in layer_float_attn; only its assistant drafter comes here)
     const int hs = hd >= 512 ? 1 : attn_hs_for(hpg), nsp = hpg / hs;
     // (the split's values are the attention plan's since 2026-12-05, zero/gemm/attn_plan.h: the GPU kind's entry, or
     //  ARC_ATTN_PLAN's keys dsg / dsmax / dgrf / kw8 / ds / dslen / dsfrom, or the switches below; the Gemma 4 assistant
