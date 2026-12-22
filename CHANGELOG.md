@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The launch budget on Linux: `tests/test_launch_budget.sh`.** The same checks as the PowerShell test, against the
+  same rows (a token's and a 512-row chunk's launches, the activation bytes, the host time at 1.5 times its row), with
+  `timeout` around each run and `ZE_AFFINITY_MASK` picking the GPU. Models are found by path, under
+  `$INFERZERO_MODELS`, or in the Hugging Face cache. `--write` records a card's rows from a run on main.
 - **`bench/kl_options` takes rows of your own: `--rows "A=1 B=0;C=1"` (`-Rows` in PowerShell).** Each row's switches
   run against the same f32 reference after the default, and each run's log with its GEMM and attention plan lines is kept
   as `row-N.log` beside the references: a bisect of a high KL in one command, the routes of each row to compare.
