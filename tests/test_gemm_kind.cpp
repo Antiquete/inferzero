@@ -146,6 +146,11 @@ int main() {
       d(K::XeLPG, 896).moe_q2_gemm && d(K::XeLPGPlus, 1024).moe_q2_gemm && d(K::XeHPG, 4096).moe_q2_gemm &&
           d(K::Xe2HPG, 1280).moe_q2_gemm && d(K::Xe2LPG, 0).moe_q2_gemm && !d(K::Xe3LPG, 0).moe_q2_gemm &&
           !d(K::XeLP, 0).moe_q2_gemm);
+  def("the two-pass experts' down without mins through decode + GEMM on the B-series and Alchemist only",
+      d(K::Xe2HPG, 1280).moe_q2_down == 2 && d(K::Xe2HPG, 2048).moe_q2_down == 2 &&
+          d(K::XeHPG, 4096).moe_q2_down == 2 && d(K::XeLPG, 896).moe_q2_down == 0 &&
+          d(K::XeLPGPlus, 1024).moe_q2_down == 0 && d(K::Xe2LPG, 0).moe_q2_down == 0 &&
+          d(K::Xe3LPG, 0).moe_q2_down == 0 && d(K::XeLP, 0).moe_q2_down == 0);
   def("the GEMV's window ahead on Alchemist's dense models, not its MoE models or the iGPUs",
       d(K::XeHPG, 4096).gemv_pf == 1 && gemm::defaults_for(K::XeHPG, true, 4096, true).gemv_pf == 0 &&
           d(K::Xe2HPG, 2048).gemv_pf == 1 && gemm::defaults_for(K::Xe2HPG, true, 2048, true).gemv_pf == 2 &&

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Precise mode's expert down projection on XMX for IQ2_XS, IQ2_S and the other types without mins, by default on
+  the B-series and Alchemist (`ARC_MOE_Q2_DOWN=2`; `=0`: off).** In precise mode's long prompt chunks the gate / up products already run through decode +
+  GEMM; the down stayed on `moe_rg`, whose XMX form takes only one scale per 32 values, so a down of IQ2_XS or IQ2_S
+  (a scale per 16) ran on DP4a. A B580's Qwen4 UD-IQ2_XXS precise 4K prompt spent 504 ms there at 8-10 TOPS. `=2`
+  sends such a down through decode + GEMM too, in two passes as gate / up, on the expert tile (XMX where it is on); a
+  Q4_K / Q5_K down stays on `moe_rg` (`=1` as before, `=3` both).
+  Precise 4K prompt: a B580 +7.6 % (16K +7.3 %), an A770 +11.4 %. Not bit for bit with `moe_rg`: the same weights
+  and activations, its sums in another order. KL against f32, 480 tokens: a B580 0.0080 on prose and 0.0062 on code
+  against the old path's 0.0070 / 0.0066, the same top token 98.0 % of the positions without near-ties (97.9 %
+  before); an A770 0.0083 on prose against 0.0086. Off on the iGPUs (not measured there); the B60 / B70 take the
+  B580's result.
 - **Qwen4 files with Q4_K mixer rows take the fused mixer kernel too.** The prompt's mixer kernel that does the up
   projection and the gated mean in one launch (`ARC_HC_UPMIX`, on by default for Qwen4) took only Q8_0 / Q8S rows, so
   a file whose mixers are Q4_K (unsloth's UD-IQ2_XXS) ran the separate launches: on a B580's 4K prompt 288 ms of
