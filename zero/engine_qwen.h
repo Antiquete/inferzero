@@ -439,7 +439,7 @@
     const int nh = hp.n_head, nkv = hp.n_head_kv, hd = hp.head_dim, hpg = nh / nkv, QR = L.qr;
     const std::string q = qsa_att_opt(QR);
     int qmw = qsa_mask_words(ctx);
-    if (T > 8 && kfx) {
+    if (T > dec_rows_max() && kfx) {
       set_args(kfx, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, ctx, nh, pos0, T, o_, qsa_mask_, qmw);
       size_t gws[2], lws[2];
       attnfx_grid(T, nkv, gws, lws);
@@ -447,7 +447,7 @@
       run("attention", kfx, 2, gws, lws);
       return;
     }
-    if (T > 8) {
+    if (T > dec_rows_max()) {
       cl_kernel k = qsa_q8_kernel(QR);
       int p0 = pos0, cx = ctx, nn = nh, TT = T, win = 0, nlo = -1, nhi = -1;
       set_args(k, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cx, nn, p0, TT, o_, win, nlo, nhi, qsa_mask_, qmw);

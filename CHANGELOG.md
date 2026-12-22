@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Qwen4 with MTP or DFlash2 gives plain decoding's text again, bit for bit.** In the default precise mode one
+  token reads its newest 128 keys from an f16 copy of the cache; in a verification pass only the last row did, the
+  others read them from int8, and DFlash2's 16-row passes read every key from int8. Every verification row now reads
+  them as a single token does. With DFlash2 loaded, its capture of the mixed rows also overwrote the int8 rows the
+  next block reads, in prompt chunks and 16-row passes; it now uses free scratch memory. On the laptop the story
+  prompt's drafted text left plain's at token 36; now plain's, and its logits are the same as plain's at every token
+  with both drafters, on prose and code. No speed is lost: MTP and DFlash2 are as fast or faster, and accept more.
 - **`bench/gpu_guard.ps1` takes a bare "-" in Windows PowerShell 5.1.** 5.1's `-File` refuses an argument "-"
   (`serverz --mmproj -`) before the script runs. `-ArgFile F` now reads more of the command's arguments from a
   file, one a line, and `-PrintCommand` prints the command without running it; `tests/test_ps_compat.ps1` checks
