@@ -80,6 +80,28 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, DFlash2's head drafts from the common tokens; Muse Glimmer's list** (#239; `zero/engine_drafters.h`
+  dflash_head, `scripts/draft-vocab/vocab-202048.txt`, `tools/make_draft_vocab.ps1`). Before: DFlash2's drafts read the
+  whole output head, and Glimmer's vocabulary had no list, so `ARC_MTP_VOCAB` drafted from all 202,048 rows (759 MB a
+  pass on Andr010-lang's B60). After: the 65,536 rows that `ARC_MTP_VOCAB` loads (the default on the B-series,
+  Xe-LPG and Lunar Lake), the list ranked as Qwen's was, over this repository's files and Glimmer's own answers in
+  Indonesian, Chinese and Spanish (9 prompts, greedy, thinking off, `scripts/draft-vocab/corpus/202048`).
+  Verification reads every row. The laptop (Core Ultra 5 125H), Glimmer UD-IQ4_XS with its Q8_0 drafter,
+  `tests/draft_prompt_code.txt`, 64 tokens, `--dflash --mtp-drafts 3 --prof-gen`, full head
+  (`ARC_MTP_VOCAB=0`) / list / list / full head:
+  - dfl_head 758.9 -> 246.2 MB a pass, 337.9 / 354.6 -> 109.1 / 122.1 ms an answer; drafting 2,646.9 / 2,668.5 ->
+    2,403.0 / 2,407.6 ms (-9 %); 5.88 / 5.79 -> 5.90 / 5.89 tok/s (verification 8,437 of the
+    10,851 ms, the list's first run).
+  - The generated ids the same in all five runs, plain decoding's (sha256 48f931512dae768e), 33 of 60 drafts accepted
+    in each. dfl_mm unchanged (41.5-41.8 GB/s).
+  - Qwen4 35B-A3B UD-IQ4_XS (the default precise mode) with incoai's DFlash2 drafter, which drafts from Qwen's
+    `vocab-248320.txt` now as well, 128 tokens. Code, full / list / list / full: dfl_head 195.6 / 184.6 -> 49.1 / 51.8
+    ms, drafting 2,486.3 / 1,673.3 -> 1,425.1 / 1,013.0 ms, 11.85 (the first run) / 15.71 -> 15.98 / 15.49 tok/s, the
+    same text in all four (84 of 118 accepted). Story, full / list / plain / list / full: drafting 2,166.5 / 1,822.8
+    -> 1,073.3 / 816.6 ms, 10.17 / 12.16 -> 11.61 / 13.93 tok/s (plain 16.39); 58 of 158 -> 59 of 153 accepted.
+  - The story's text is not plain's in either form: both leave it at token 36 (the release's DFlash2 on Qwen4 already;
+    its verification passes' sums differ from one-token decoding's), and the two differ from each other from token 44,
+    where their drafts, and so their passes' row counts, differ. Each form gives the same text run after run.
 - **2026-12-22, Alchemist's XMX + H8 preset with the Q8_0-type weights in H8 too** (`ARC_140T_Q8`, new;
   `gemm::GpuDefaults::p140_q8`, `zero/xe2/engine_xe2.h` p140_q8_take, `zero/engine_h8.h` h8_takes). Before: in the
   preset's chunks only the W8 types ran in H8 on XMX; the Q8_0-type weights (a GGUF's Q8_0, and Q6_K, which decodes to

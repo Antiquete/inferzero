@@ -811,9 +811,16 @@
     // (only the rows that can become drafts, max_drafts of the B - 1: Glimmer's 7 of 15, one pass of the head instead
     //  of two; with the 9-16-row GEMV one pass in any case)
     // (a tensor split: the head over this shard's vocabulary rows, nl of them, the selector's projection on GPU 0)
+    // (the drafts' own head where ARC_MTP_VOCAB loaded one, draft_head_, one GPU: its N common tokens' rows, mapped
+    //  back through draft_ids_, in place of the whole vocabulary, as the MTP drafts read it since 2026-11-21. Without
+    //  a softcap in its GEMV, as head_nocap. The selector's probabilities then come from the N rows' sums; a token
+    //  outside them is never drafted, the verification reads every row: the text is unchanged. Andr010-lang's B60,
+    //  Muse Glimmer, #239: the whole head, 759 MB, read for every pass)
     const GpuWeight head_nocap = lm_head_;
-    const int nh = std::min(nd, std::max(1, max_drafts)), nl = n_logits();
-    const bool one = dfl_gemv_form() == 1 && !lm_head_.wq, sel = dfl_hproj_.N > 0;
+    const bool dh = draft_head_on() && !split;
+    const GpuWeight& hw = dh ? draft_head_ : hp.softcap > 0.0f ? head_nocap : lm_head_;
+    const int nh = std::min(nd, std::max(1, max_drafts)), nl = dh ? draft_head_.N : n_logits();
+    const bool one = dfl_gemv_form() == 1 && !hw.wq, sel = dfl_hproj_.N > 0;
     {
       const Mt16 m16(*this, one);
       for (int r0 = 0; r0 < nh; r0 += one ? 16 : 8) {
@@ -821,7 +828,7 @@
         cur_T_ = n;
         dfl_norm(dfl_x_, 1 + r0, dfl_norm_, n, nullptr);
         const cl_mem lg = r0 ? from(logits_, (size_t)r0 * nl * 4) : logits_;
-        linear("dfl_head", hp.softcap > 0.0f ? head_nocap : lm_head_, 16, lg, nl, 0, 0, true);
+        linear("dfl_head", hw, 16, lg, nl, 0, 0, true);
         if (sel)
           linear("dfl", dfl_hproj_, 16, r0 ? from(dfl_hp_, (size_t)r0 * dfl_rank_ * 4) : dfl_hp_, dfl_rank_, 0, 0, true);
       }
@@ -845,7 +852,8 @@
       const float* l = &dfl_lg_[(size_t)t * nl];
       logit_scan::top_k(l, nl, K, idx.data());
       float m = l[idx[0]];
-      for (int k = 0; k < K; ++k) cand[t].push_back({l[idx[k]], idx[k]}), m = std::max(m, l[idx[k]]);
+      for (int k = 0; k < K; ++k)
+        cand[t].push_back({l[idx[k]], dh ? draft_ids_[idx[k]] : idx[k]}), m = std::max(m, l[idx[k]]);
       mx[t] = m;
       z[t] = logit_scan::exp_sum(l, nl, m);
     }
@@ -1095,7 +1103,8 @@
   // Verification keeps the whole vocabulary: a draft is kept only when the model's own pass picks the same token, so
   // the text is plain's; a token outside the N is just never drafted (fewer drafts accepted, never a different text).
   // The confidence test for a further draft (opt.mtp_min_p) then reads the probability within the N. Qwen's MTP block
-  // and Flash Next's; not Gemma's drafter or DFlash2, not a split model's shards
+  // and Flash Next's, DFlash2's head too since 2026-12-22 (dflash_head; Muse Glimmer's list vocab-202048.txt); not
+  // Gemma's drafter, not a split model's shards
   GpuWeight draft_head_;        // (empty when off)
   std::vector<int> draft_ids_;  // (row i of draft_head_ is token draft_ids_[i], ascending)
   // (the variable's value, -1 when unset)
