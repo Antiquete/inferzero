@@ -164,14 +164,19 @@ gemm::AttnLayer attn_layer(int il) const {
 int att_cap(const gemm::AttnLayer& a, int c) const {
   return a.ring ? std::min(c, (a.window + max_chunk + 15) / 16 * 16) : c;
 }
+// the rows a pass takes the decode attention for, row by row as single tokens: 8, or 16 with Qwen4's KV8 f16 ring
+// (kv8_ring: one token reads its last kv8_win() keys from the f16 ring, the rest from int8). DFlash2 verifies 16
+// rows: through attn_q8 they read every key from int8, and drafted text left plain decoding's (Qwen4 story prompt:
+// at token 36, 2026-12-22). attn_prep writes the f32 q rows the ring's reads take for up to 16 rows
+int dec_rows_max() const { return kv8_ring() > 0 ? 16 : 8; }
 // The route of one layer's attention over T rows from position p0 (layer_attn's order): the float attention where
 // the model keeps float K / V (Qwen4 / Flash Next precise); the sparse masks' attn_q8 -DQSA (layer_attn takes
 // attn_fxq there where the plan's qfx asks for it and its check passed) / attn_decode -DQSA; up to
-// 8 rows the decode; a prompt chunk by the plan (attn_prompt_route)
+// dec_rows_max() rows the decode; a prompt chunk by the plan (attn_prompt_route)
 gemm::AttnRoute attn_route(bool sparse, int T, int p0) const {
   if (!opt.attn_int8) return gemm::AttnRoute::Fa;
-  if (sparse) return T > 8 ? gemm::AttnRoute::Q8 : gemm::AttnRoute::Dec;
-  if (T <= 8) return gemm::AttnRoute::Dec;
+  if (sparse) return T > dec_rows_max() ? gemm::AttnRoute::Q8 : gemm::AttnRoute::Dec;
+  if (T <= dec_rows_max()) return gemm::AttnRoute::Dec;
   return gemm::attn_prompt_route(attn_plan(), T, p0, k_attn_fx_ != nullptr, attn_q8x_on_);
 }
 // ARC_GEMM_PLAN=1: the attention's line, once a distinct plan an engine, with its catalog entry (a route the kind's

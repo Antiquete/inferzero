@@ -2524,7 +2524,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         hc_pend_ld_ = -1;
         hc_mix(L.hc_norm[0], L.hc_down[0], L.hc_up[0], T, Mp, act32_for(false), 0,
                L.il == hp.ple_layer ? -1 : 2 * L.il - 1, cmb0);
-        if (dfl_) dfl_capture(L.il - 1, T, Mp, true);  // (quantized again for fc: the same rows, aq_ unchanged)
+        if (dfl_) dfl_capture(L.il - 1, T, Mp, true);  // (quantized again for fc, aq_ unchanged: dfl_capture)
         if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
         else layer_attn(L, T, Mp);
         // (ARC_HC_CFUSE: one row's combine done inside the FFN mixer right after it, hc_mix's cmb_ld; not with the
@@ -2727,13 +2727,17 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       const bool alch_ds = qwen_ds < 0 && hpg < ap.ds_hpg && ds_from_env >= 0;
       if (!drafter && !hp.gemma && hd == 256 && hpg % 2 == 0 &&
           (qwen_ds == 1 || (qwen_ds < 0 && hpg >= ap.ds_hpg) || (alch_ds && pos0 + r0 >= ds_from_env))) {
-        const int hg = hpg % 4 == 0 && qwen_ds != 1 ? 4 : 2, n = hg == 4 ? 1 : std::min(left, 2), tr = n, nsub = 4;
+        // (Qwen4's KV8 f16 ring: one row a launch, each reading its own window from the ring as a single token does;
+        //  before 2026-12-22 only a pass's last row did, the others read the window from int8: MTP / DFlash2 text
+        //  left plain decoding's)
+        const int hg = hpg % 4 == 0 && qwen_ds != 1 ? 4 : 2;
+        const int n = hg == 4 || kv8_ring() > 0 ? 1 : std::min(left, 2), tr = n, nsub = 4;
         const int sgs = hpg / hg * nsub, lsz = 16 * sgs;
         const int lo = win ? std::max(0, pos0 + r0 - win + 1) : 0, plast = pos0 + r0 + n - 1;
         const int qs_len = ap.ds_len;  // (ARC_QWEN_DS_S, at least 256: apart_ holds ctx / 256 + 1 splits)  // (experiment)
         int S = qs_len, kstart = lo / S * S, ns = (plast - kstart) / S + 1;
         int wsplit = -1, wstart = 0;
-        const bool kw8 = kv8_ring() > 0 && left == 1 && win == 0 && !drafter;
+        const bool kw8 = kv8_ring() > 0 && n == 1 && win == 0 && !drafter;
         if (kw8) {
           const int W = kv8_win(), p = pos0 + r0;
           wstart = p + 1 > W ? ((p + 1 - W + S - 1) / S) * S : 0;

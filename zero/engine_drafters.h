@@ -567,10 +567,29 @@
     const int r = pos - dfl_cap_base_ - v * max_chunk;
     dfl_rows_lo_ = std::min(dfl_rows_lo_, v * max_chunk + r);
     dfl_rows_hi_ = std::max(dfl_rows_hi_, v * max_chunk + r + T);
-    const int a32 = act32_for(false);
+    const int a32 = act32_for(false), E = hp.n_embd;
     if (hp.hc && !mixed) hc_mean(T);
-    quant_rows(hp.hc ? hco_ : x_, hp.n_embd, Mp, T, a32);
-    linear("dfl_fc", dfl_fc_[li], Mp, from(dfl_acc_[v], (size_t)r * hp.n_embd * 4), hp.n_embd, 0, li > 0 ? 1 : 0, a32);
+    // (the mixed rows: the next block reads the mixer's int8 rows in aq_ after this, and from 9 rows the mixer leaves
+    //  them in its own form (the mean's fused quantization), not quant_rows': this capture's rows go to hc_gate_, free
+    //  until the next PLE block or mixer, as the mixer's own residual rows do. Before 2026-12-22 they went over aq_,
+    //  and a model with DFlash2 loaded computed its prompt and 16-row verification differently from plain decoding
+    //  (Qwen4 story prompt: every block from layer 20's on, the logits up to 1.06 apart, the text the same))
+    struct Rows {
+      Engine& e;
+      cl_mem a, s, b;
+      bool on = false;
+      ~Rows() { if (on) e.aq_ = a, e.asc_ = s, e.absum_ = b; }  // (h8_last_K_ stays -1: H8's rows are made again)
+    } rows{*this, aq_, asc_, absum_};
+    if (hp.hc && mixed && T > 8) {
+      const size_t M = max_chunk, al = 256, sa = q2mm_ ? q2_aq_ : 0, ss = q2mm_ ? q2_sc_ : 0, sb = q2mm_ ? q2_ab_ : 0;
+      const size_t os = (sa + M * E + al - 1) / al * al, ob = (os + ss + M * (E / 32) * 4 + al - 1) / al * al;
+      if (ob + sb + M * (E / 16) * 2 <= M * (size_t)hp.hce() * 4) {
+        rows.on = true;
+        aq_ = hc_gate_, asc_ = from(hc_gate_, os), absum_ = from(hc_gate_, ob);
+      }
+    }
+    quant_rows(hp.hc ? hco_ : x_, E, Mp, T, a32);
+    linear("dfl_fc", dfl_fc_[li], Mp, from(dfl_acc_[v], (size_t)r * E * 4), E, 0, li > 0 ? 1 : 0, a32);
   }
   // the context K / V of rows r0 .. r0 + n of accumulator v (positions p0 ..) into every drafter layer's ring
   void dfl_commit(int v, int r0, int n, int p0, cl_mem src = nullptr) {

@@ -80,6 +80,28 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Qwen4's verification reads the KV8 f16 ring on every row; DFlash2's capture leaves the mixer's rows**
+  (`zero/engine.h` attn_decode_rows, `zero/gemm/strategies/attn.h` dec_rows_max, `zero/engine_qwen.h`
+  qsa_attention, `ops_attn.cl` attn_prep, `zero/engine_drafters.h` dfl_capture). Before: in the precise mode a
+  verification pass's rows but its last read the newest 128 keys from int8, not the f16 ring one token reads; 9-16
+  rows (DFlash2's) went to attn_q8, all int8; and with DFlash2 loaded the mixed rows' capture rewrote `aq_` with
+  `quant_rows`' rows, which from 9 rows are not the mixer's (prompt chunks, 16-row passes). After: up to 16 rows
+  through the decode attention one row a launch, each with its ring window; the capture's rows in `hc_gate_`. The
+  laptop (Core Ultra 5 125H), Qwen4 35B-A3B UD-IQ4_XS, the default precise mode, 128 tokens:
+  - Found by dumping every row after every block, `--feed-step 1` against 4: equal to layer 3's attention (the first
+    full-attention layer), where each pass's rows 0-2 differed and row 3 matched; with DFlash2 loaded, the prompt's
+    rows from layer 20's block on (a capture layer).
+  - `--dump-logits`, plain against drafted: MTP 128 of 128 rows bit for bit (code and story), DFlash2 128 of 128
+    (both). Every run of the fix gives plain's text (story 91910b25, code f7ac7d65); main's left it with MTP on
+    both prompts and with DFlash2 on the story.
+  - tok/s, main / fix / fix / main (A B B A), drafts accepted main -> fix:
+
+    | prompt, drafter | tok/s | accepted |
+    |---|---|---|
+    | code, MTP | 23.22 / 23.70 / 23.59 / 24.10 | 88 of 112 -> 88 of 114 |
+    | code, DFlash2 | 16.60 / 17.64 / 21.63 / 21.10 | 84 of 118 -> 84 of 116 |
+    | story, MTP | 14.85 / 16.33 / 16.34 / 15.85 | 59 of 149 -> 64 of 154 |
+    | story, DFlash2 | 14.58 / 15.72 / 16.60 / 14.98 | 59 of 153 -> 65 of 140 |
 - **2026-12-22, DFlash2's head drafts from the common tokens; Muse Glimmer's list** (#239; `zero/engine_drafters.h`
   dflash_head, `scripts/draft-vocab/vocab-202048.txt`, `tools/make_draft_vocab.ps1`). Before: DFlash2's drafts read the
   whole output head, and Glimmer's vocabulary had no list, so `ARC_MTP_VOCAB` drafted from all 202,048 rows (759 MB a
