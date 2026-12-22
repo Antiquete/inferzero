@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A DFlash2 drafter with BF16, F16 or F32 matrices loads.** `--dflash` refused such matrices (AtomicChat's Muse
+  Glimmer drafter has 13 of them, #122); they are now requantized to Q8_0 at load, as the main model's float matrices
+  are. A drafter only proposes tokens, so the output stays the target's, bit for bit.
 - **The server's `/props` names the drafter:** `drafter` is `mtp`, `dflash2`, `dspark` or `none`. `mtp` stays true with any
   drafter, as before (a DFlash2 drafter showed only `mtp: true`; Chief-Parrott, #122).
 - **Alchemist: unordered kernel lists and hc_up1's own int8 rows by default** (#125). Two switches lact-lab measured on
