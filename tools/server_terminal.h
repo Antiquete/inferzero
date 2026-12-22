@@ -13,7 +13,6 @@
 #else
 #include "../src/json.h"
 #include "../src/platform_proc.h"  // (plat::ignore_sigpipe)
-#include "../src/find_dir.h"  // (finddir::exe_dir)
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -26,6 +25,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+#include "../src/find_dir.h"  // (finddir::exe_dir)
 #include <algorithm>
 #include <atomic>
 #include <chrono>
