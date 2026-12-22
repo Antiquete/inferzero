@@ -6,7 +6,8 @@
   (unsloth's UD-IQ2_XXS) loaded them as f32 rows. They now keep Q4_K's own 4-bit steps with their scales and mins (192
   bytes per 256 values against f32's 1,024): a token's mixers give the f32 rows' results bit for bit, and a prompt's
   up projection takes the int8 path, as Q6_K's rows do (`hc_gemm_q4s`; `ARC_HC_W8=0`: the f32 path). The Arc 140T
-  / 130T still requantizes them to Q8_0. Speed and KL: measured on a B580 and an A770 before the merge.
+  / 130T still requantizes them to Q8_0. Qwen4 UD-IQ2_XXS's 4K prompt: a B580 +40.8 % fast and +23.9 % precise, an
+  A770 +19.1 % / +12.2 %; generation +12-14 % on the B580 and +7-10 % on the A770, the smaller rows read.
 
 ## 2026-12-22: released as 2026.12.22.07
 

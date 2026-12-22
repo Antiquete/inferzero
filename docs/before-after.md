@@ -80,6 +80,29 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Q4_K mixer rows in an exact form, Q4S** (#125; `zero/hc_rows.h`, `zero/engine_load.h`,
+  `zero/kernels/ops_flashnext.cl` `hc_gemm_q4s` and the Q4S branches of `hc_up1` / `hc_gemm_f32`). Before: a
+  Qwen4 file whose HC mixers' up projections are Q4_K (unsloth's UD-IQ2_XXS: 80 matrices) loaded them as f32 rows,
+  1,024 bytes a 256 values, and its prompt ran them through `hc_gemm_f32`: 931 of 2,103 ms (44 %) of a B580's fast
+  4K prompt. After: Q4_K's own steps, 8 f32 scales and 8 f32 mins with the nibbles, 192 bytes a 256 values; a token's
+  mixers give the f32 rows' results bit for bit (s x q is exact), and a prompt's up projection takes the int8 path
+  (`hc_gemm_q4s`, as Q6_K's rows take `hc_gemm_q8s`). `ARC_HC_W8=0`: the f32 path, a prompt as before.
+  - Checks: `bench/hc_up1_check` ALL IDENTICAL (15 runs) and `hc_gemm_q4s` 40 rows MATCHES a CPU double reference
+    (largest error 8.09e-08) on both cards; `tests/test_hc_rows` ALL OK. The load line "80 as Q4_K's steps, 0 as
+    f32" in both modes on both cards. `ARC_HC_W8=0` gives main's logits bit for bit on both cards in both modes.
+  - The box (a B580 and an A770 LE, Ubuntu 26.04, compute runtime 26.40), Qwen4 35B-A3B UD-IQ2_XXS, plain runs
+    (no `--prof`), A B B A, `--bench-pp 4096 --n 128`; tok/s, main / the branch / the branch with `ARC_HC_W8=0`:
+
+    | card, mode | pp4096 main | pp4096 Q4S | pp4096 =0 | tg128 main | tg128 Q4S / =0 |
+    |---|---|---|---|---|---|
+    | B580, fast | 1,889 | 2,660 (+40.8 %) | 1,884 | 83.5 | 93.9 / 95.2 |
+    | B580, precise | 1,099 | 1,362 (+23.9 %) | 1,099 | 63.4 | 71.9 / 71.8 |
+    | A770, fast | 1,456 | 1,734 (+19.1 %) | 1,455 | 66.5 | 71.5 / 72.9 |
+    | A770, precise | 878 | 985 (+12.2 %) | 878 | 50.4 | 54.1 / 54.1 |
+
+  - Generation gains with `=0` too: its rows are 192 bytes a 256 values instead of 1,024 whatever the prompt's path,
+    so a token reads fewer bytes (B580 +12.5-14 %, A770 +7-9.6 %).
+  - KL against the f32 reference (the box's CPU, `bench/kl_options.sh`): to come before the merge.
 - **2026-12-22, a prompt's expert products, the decoding's share: `pp_kit slab`** (`bench/pp_kit_slab.h`; a kit
   part, no engine route). IQ4_XS rows (random values), decoded (`decode_w8`) and multiplied by the engine's expert
   tile for the GPU (16-lane XMX: the lean tile and a + b ahead; else the DP4a tile), at 128 and 256 registers.
