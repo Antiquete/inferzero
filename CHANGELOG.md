@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-22: released as 2026.12.22.06
 
 - **The hang marker names every kernel queued since the last wait.** `kernel=` names only the last kernel
   queued, and a fault shows at a later wait, so the kernel that hung could be any one before it (the B70's lost device
