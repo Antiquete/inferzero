@@ -197,13 +197,14 @@ Unit "The list of ARC_* switches the programs read is current (src/arc_switches.
 Unit "Every kernel has a route in docs/routes.md (the migration leaves none behind)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_route_table.ps1") " 0 problem\(s\)"
 Unit "Every switch has a kind and a fate in scripts/switches.tsv (the registry's first step)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_switch_registry.ps1") "is current"
 if (Test-Path .\bin\serverz.exe) {
-  $o = Run-Exe .\bin\serverz.exe @("--faster-precise", "--help")
-  Check "serverz accepts --faster-precise, --help lists it" ($script:exitCode -eq 0 -and
-      $o -match '--faster-precise')
+  $o = Run-Exe .\bin\serverz.exe @("--faster-precise", "--precise-f16", "--help")
+  Check "serverz accepts --faster-precise and --precise-f16, --help lists --precise-f16" ($script:exitCode -eq 0 -and
+      $o -match '--precise-f16')
 }
 if (Test-Path .\bin\runz.exe) {
   $o = Run-Exe .\bin\runz.exe @("--help")
-  Check "runz --help lists --faster-precise" ($script:exitCode -eq 0 -and $o -match '--faster-precise')
+  Check "runz --help lists --precise-f16 and --faster-precise" ($script:exitCode -eq 0 -and
+      $o -match '--precise-f16' -and $o -match '--faster-precise')
 }
 # (g++ in WSL refuses what MSVC lets through, e.g. narrowing in gemm::KindEntry's positional rows)
 Unit "The programs parse under g++ (WSL)" (Get-Command powershell).Source @(
@@ -684,8 +685,8 @@ foreach ($eng in $engines) {
     Check "$tag JSON nested 100,000 deep -> 400" ((Status-Line $r) -match "^HTTP/1\.[01] 400") (Status-Line $r)
     Check "$tag /health after the nested JSON" (Health $Port)
 
-    # ARC_KV8_PRECISE: saved states have their own -kv8 layout; the state saved above (switch off) is not loaded with
-    # it on.
+    # ARC_KV8_PRECISE, ARC_FN_PRECISE's alias since 2026-12-22: only Qwen4's precise mode keeps its saved states apart
+    # (-kv8); another model (this one) keeps its folder and the conversation saved above with it set
     if (-not $srv.HasExited) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue; $srv.WaitForExit() }
     $oldKv8 = $env:ARC_KV8_PRECISE
     $srv2 = $null
@@ -700,8 +701,8 @@ foreach ($eng in $engines) {
       Check "$tag ARC_KV8_PRECISE server /health" $up2
       if ($up2) {
         $state2 = Invoke-RestMethod $sessionsUrl
-        Check "$tag ARC_KV8_PRECISE keeps saved states apart (-kv8)" ($state2.conversations -eq 0 -and
-            $state2.dir -eq "$($state.dir)-kv8")
+        Check "$tag ARC_KV8_PRECISE leaves another model's saved states (Qwen4 only: -kv8)" (
+            $state2.conversations -eq $state.conversations -and $state2.dir -eq $state.dir)
       }
     } finally {
       if ($null -eq $oldKv8) { Remove-Item Env:ARC_KV8_PRECISE -ErrorAction SilentlyContinue }

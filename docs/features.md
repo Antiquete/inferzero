@@ -92,10 +92,11 @@ DFlash2, and the text is identical to plain decoding.
 - Every model is compared with an independent f32 CPU implementation: KL of the next-token distributions under
   0.015 (speech models under 0.01); perplexity at or below llama.cpp's on the same files (Qwen3.5 4B 6.056 against
   6.141). Flash Next runs its precise mode by default since 2026-11-22 (KL 0.0033 on 480 tokens of markdown); its
-  fast mode (`--fast`) reads prompts about 1.7x as fast at 0.0415. Qwen4 35B-A3B has three modes: precise by default
-  (KL 0.0133 with its sparse attention); `--faster-precise`, opt-in (PR #233): the precise mode with an int8 KV cache,
-  about 0.6 GiB less at 64K, KL 0.01107 on the prompt and 0.00738 token by token (480 tokens of USAGE.md), up to
-  ~35 % faster generation on an 8 GB A750 at 64K; and `--fast`, opt-in (0.032; on an Arc 130T 0.02377 against
+  fast mode (`--fast`) reads prompts about 1.7x as fast at 0.0415. Qwen4 35B-A3B has three modes: precise by default,
+  with an int8 KV cache since 2026-12-22 (PR #233's faster precise mode, `--faster-precise`): about 0.6 GiB less at
+  64K than f16, KL 0.00908 on the prompt and 0.00651 token by token on the laptop (480 tokens of USAGE.md), up to
+  ~35 % faster generation on an 8 GB A750 at 64K; `--precise-f16`, the f16 KV cache of before (0.00560 / 0.00293);
+  and `--fast`, opt-in (0.032; on an Arc 130T 0.02377 against
   precise 0.01400, PR #256).
 - The same prompt gives the same logits bit for bit, run after run, whatever the expert cache size; every speed
   change is held to that (56 of 56 regression runs bit-identical).

@@ -1281,8 +1281,8 @@ static int run_main(int argc, char** argv) {
             "                        cost little, but one request runs at about one card's speed. --tensor-split\n"
             "                        a,b,...: each GPU's share of the layers\n"
             "  --attn-f32           f32 attention (f16 K/V)      --act256    one activation scale per 256 values (not 32)\n"
-            "  --faster-precise     Qwen4 precise mode keeps the int8 KV cache (opt-in; ignored in the fast mode,\n"
-            "                        ARC_FN_PRECISE=0, with --attn-f32 or on other models)\n"
+            "  --precise-f16        Qwen4 precise mode with the f16 KV cache, its default before 2026-12-22\n"
+            "                        (ARC_FN_PRECISE=1); --faster-precise: the int8 one, the default now (=2)\n"
             "  --npu on|off|force    the NPU computes part of each prompt chunk next to the GPU (27B, Gemma 12B; force: any\n"
             "                        Qwen3.5 / 3.6 / 3.8 or Gemma 4 model; default off, or ARC_NPU)\n"
             "profiling:\n"
@@ -1425,7 +1425,8 @@ static int run_main(int argc, char** argv) {
     else if (a == "--driver-reserve-gb" && i + 1 < argc) plat::set_env("ARC_DRIVER_RESERVE_GB", argv[++i]);  // (Engine::driver_slack)
     else if (a == "--act256") eo.act32_all = false;
     else if (a == "--attn-f32") eo.attn_int8 = false;
-    else if (a == "--faster-precise") plat::set_env("ARC_KV8_PRECISE", "1");  // (Qwen4 precise mode, ARC_KV8_PRECISE=1)
+    else if (a == "--faster-precise") plat::set_env("ARC_FN_PRECISE", "2");  // (Qwen4's default precise mode)
+    else if (a == "--precise-f16") plat::set_env("ARC_FN_PRECISE", "1");  // (Qwen4 precise mode with the f16 KV cache)
     else if (a == "--npu") {  // the NPU next to the GPU for prompt chunks (zero/npu): on, off, force
       const std::string v = next();
       eo.npu = v == "on" ? 1 : v == "off" ? 0 : v == "force" ? 2 : -2;
