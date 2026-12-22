@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Qwen4 files with Q4_K mixer rows take the fused mixer kernel too.** The prompt's mixer kernel that does the up
+  projection and the gated mean in one launch (`ARC_HC_UPMIX`, on by default for Qwen4) took only Q8_0 / Q8S rows, so
+  a file whose mixers are Q4_K (unsloth's UD-IQ2_XXS) ran the separate launches: on a B580's 4K prompt 288 ms of
+  1,756, on an A770's 318 of 2,555. It now has a form for those rows (XMX where on, DP4a elsewhere), bit for bit the
+  separate launches' results, checked at its first use as the other forms. Speed: to be measured on a B580 and an A770.
 - **Muse Glimmer's reasoning has no presence penalty by default.** When a request sent no `presence_penalty`, the
   server used 1.5 during the reasoning, which Qwen recommends against endless reasoning. On Glimmer it turned down the
   model's own top tokens, which are what its DFlash2 drafter proposes. On the laptop, greedy, 256 tokens: 67 % of the
