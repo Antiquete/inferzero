@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-22: released as 2026.12.22.03
 
 - **MoE generation: the shared expert's SiLU and quantization in the experts' gate / up launch**
   (`ARC_MOE_GU_SWQ=1`, opt-in, off on every kind). For one token of a MoE model with a shared expert (Qwen4,
