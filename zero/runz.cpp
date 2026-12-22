@@ -1483,18 +1483,8 @@ static int run_main(int argc, char** argv) {
   //  folder last. A runz started from another folder read zero/kernels of that folder, or found none; the drafting
   //  vocabulary (scripts/draft-vocab) is looked for from this folder too, zero/engine_drafters.h)
   {
-    std::filesystem::path exe_dir;
-#ifdef _WIN32
-    std::vector<wchar_t> b(32768);
-    const DWORD n = GetModuleFileNameW(nullptr, b.data(), (DWORD)b.size());
-    if (n > 0 && n < b.size()) exe_dir = std::filesystem::path(std::wstring(b.data(), n)).parent_path();
-#else
-    std::error_code ec;
-    const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (!ec) exe_dir = exe.parent_path();
-#endif
     std::error_code cwd_ec;
-    eo.kernel_dir = finddir::kernel_dir(eo.kernel_dir, exe_dir, std::filesystem::current_path(cwd_ec));
+    eo.kernel_dir = finddir::kernel_dir(eo.kernel_dir, finddir::exe_dir(), std::filesystem::current_path(cwd_ec));
   }
   ClRt::split_gpus() = gpus;  // (a split's GPUs ordered by their host links when the runtime starts, issue #113)
   // (a layer split without --tensor-split sizes its stages by the GPUs' free VRAM through Sysman: asked for here,
