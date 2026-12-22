@@ -80,6 +80,26 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-23, the fused mixer kernel for Q4_K mixer rows** (`zero/kernels/hc_x.cl` `hc_upmix -DHX_Q4S`,
+  `zero/gemm/strategies/mixer.h`). Before: a Qwen4 file whose HC mixers' up projections are Q4_K (unsloth's
+  UD-IQ2_XXS) ran `hc_up` and `hc_mix` as separate launches, since `hc_upmix` took only Q8_0 / Q8S rows: under
+  `--prof`, 213 + 75 ms of a B580's 1,756 ms fast 4K prompt, 254 + 64 of an A770's 2,555. After: one `hc_upmix`
+  launch, 95 ms on the B580 and 165 on the A770; its first use is checked against the separate launches.
+  - Checks: `--dump-logits` after README's 8K prompt, main b260cefa against the branch: the same hashes in fast and
+    precise mode on both cards, with the load line "XMX, Q4S rows ... the separate launches' results bit for bit"
+    (DP4a on the A770). `tests/test_hc`'s 19 Q4S cases OK on the A770 and the 245K iGPU (on the B580 the test
+    program stops building an 8-lane kernel, a harness fault outside this change). The launch budget: B580 and A770
+    0 over; the iGPU's Qwen4 UD-IQ4_XS row 2,050 against 2,048 as on main.
+  - The box (a B580 and an A770 LE, Ubuntu 26.04, compute runtime 26.40), Qwen4 35B-A3B UD-IQ2_XXS, plain runs, A B
+    B A, `--bench-pp 4096 --n 128`; tok/s, main / the branch:
+
+    | card, mode | pp4096 main | pp4096 branch | tg128 main | tg128 branch |
+    |---|---|---|---|---|
+    | B580, fast | 2,341 / 2,431 | 2,865 / 2,841 (+19.6 %) | 94.0 / 93.8 | 96.8 / 96.9 |
+    | B580, precise | 1,264 / 1,267 | 1,344 / 1,343 (+6.2 %) | 71.2 / 70.3 | 71.8 / 71.7 |
+    | A770, fast | 1,717 / 1,713 | 1,823 / 1,827 (+6.4 %) | 72.5 / 73.0 | 73.0 / 73.0 |
+    | A770, precise | 977 / 975 | 1,000 / 999 (+2.4 %) | 54.0 / 54.1 | 54.2 / 54.1 |
+
 - **2026-12-22, Q4_K mixer rows in an exact form, Q4S** (#125; `zero/hc_rows.h`, `zero/engine_load.h`,
   `zero/kernels/ops_flashnext.cl` `hc_gemm_q4s` and the Q4S branches of `hc_up1` / `hc_gemm_f32`). Before: a
   Qwen4 file whose HC mixers' up projections are Q4_K (unsloth's UD-IQ2_XXS: 80 matrices) loaded them as f32 rows,

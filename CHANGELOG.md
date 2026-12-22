@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Qwen4 files with Q4_K mixer rows take the fused mixer kernel too.** The prompt's mixer kernel that does the up
+  projection and the gated mean in one launch (`ARC_HC_UPMIX`, on by default for Qwen4) took only Q8_0 / Q8S rows, so
+  a file whose mixers are Q4_K (unsloth's UD-IQ2_XXS) ran the separate launches: on a B580's 4K prompt 288 ms of
+  1,756, on an A770's 318 of 2,555. It now has a form for those rows (XMX where on, DP4a elsewhere), bit for bit the
+  separate launches' results, checked at its first use as the other forms. Qwen4 UD-IQ2_XXS's 4K prompt: a B580
+  +19.6 % fast (2,386 -> 2,853 tok/s) and +6.2 % precise, an A770 +6.4 % fast and +2.4 % precise; the logits the
+  same bits in both modes on both cards.
 - **`runz --bench-pp` waits for the PLE table's warm-up before timing.** On Qwen4 (and every model with a per-layer
   embedding table) the engine reads the table into the page cache in the background after loading. During a
   benchmark that read ran under the timed prompt and generation, and a token's own rows waited behind it on the SSD:
