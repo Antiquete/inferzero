@@ -198,6 +198,11 @@ struct Dev {
   // (host syncs of `cl` that finished: everything appended before one has run. Engine::write_nowait uses its staging
   //  again only once this has moved on since its copy; design-step-waits.md step 2)
   std::atomic<uint64_t> sync_gen{0};
+  // (the hang marker's queued= lines, src/gpu_fail.h queued_lines: the kernels appended to cl since its last host sync
+  //  that finished, qk_n of them, the newest kQueued in qk. Written by the launching thread, read only after a fault;
+  //  host bookkeeping only, the GPU's work unchanged)
+  gpufail::Queued qk[gpufail::kQueued] = {};
+  std::atomic<uint32_t> qk_n{0};
   ze_command_list_handle_t cl_tp = nullptr;  // (see tp_copy_list)
   ze_event_handle_t tp_ev[32] = {};          // (see tp_event)
   std::vector<ze_event_handle_t> ev_free;  // (see ev_get)
@@ -1026,14 +1031,17 @@ inline void sync() {
   Dev& gd = d.g();
   if (!tp_guarded || (gd.sync_timeout_ns.load() == UINT64_MAX && !gd.abort.load())) {
     wait_plain(d, [&d](uint64_t t) { return marks_and_list(d, t); }, "the work it was given");  // (a prompt's progress)
-    d.sync_gen.fetch_add(1, std::memory_order_relaxed);
+    d.sync_gen.fetch_add(1, std::memory_order_relaxed), d.qk_n.store(0, std::memory_order_relaxed);
     return;
   }
   auto t0 = std::chrono::steady_clock::now();  // (in pieces of 100 ms: see Dev::sync_timeout_ns)
   unsigned long long beat = io_beat();
   for (;;) {  // (the limit and abort read again each piece: TpEngine::disarm can call a wait off)
     const ze_result_t r = zeCommandListHostSynchronize(d.cl, 100000000ull);
-    if (r == ZE_RESULT_SUCCESS) { d.sync_gen.fetch_add(1, std::memory_order_relaxed); return; }
+    if (r == ZE_RESULT_SUCCESS) {
+      d.sync_gen.fetch_add(1, std::memory_order_relaxed), d.qk_n.store(0, std::memory_order_relaxed);
+      return;
+    }
     if (r != ZE_RESULT_NOT_READY) ZE_CHECK(r);
     if (io_alive(beat)) t0 = std::chrono::steady_clock::now();  // (a shard compiling or reading: slow, not hung)
     const std::atomic<bool>* ab = gd.abort.load();
@@ -1092,7 +1100,7 @@ inline void sync_cl_order(Dev& d) {
         sync();
       } else {
         wait_plain(d, [&d](uint64_t t) { return zeCommandListHostSynchronize(d.cl, t); }, "remaking the immediate list");
-        d.sync_gen.fetch_add(1, std::memory_order_relaxed);
+        d.sync_gen.fetch_add(1, std::memory_order_relaxed), d.qk_n.store(0, std::memory_order_relaxed);
       }
     } catch (const std::exception&) {
       return keep("its work did not finish");
@@ -2480,6 +2488,10 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
   zrt::last_k = k;
   if (zrt::dep_stats) zrt::dep_launch(k);
   gpufail::last_kernel.store(k->name.c_str(), std::memory_order_relaxed);  // (the failsafe's messages)
+  {  // (the hang marker's queued= lines: Dev::qk)
+    zrt::Dev& qd = zrt::D();
+    gpufail::queued_note(qd.qk[qd.qk_n.fetch_add(1, std::memory_order_relaxed) % gpufail::kQueued], k->name);
+  }
   for (int d = 0; d < 3; ++d) zrt::last_gs[d] = gs[d], zrt::last_ls[d] = ls[d];
   if (zrt::grp_chk && zrt::grouping()) zrt::group_launch(k);  // (ARC_ZE_GROUP_CHECK)
   ze_event_handle_t sig = ev || zrt::watch_ms > 0 ? zrt::ev_get() : nullptr;
@@ -2947,7 +2959,7 @@ struct ClRt {
     const zrt::Dev& d = zrt::D();
     snprintf(b, sizeof b, "grid=%ux%ux%u\nlocal=%ux%ux%u\npci=%s\nintegrated=%s", zrt::last_gs[0], zrt::last_gs[1],
              zrt::last_gs[2], zrt::last_ls[0], zrt::last_ls[1], zrt::last_ls[2], d.pci, d.integ < 0 ? "?" : d.integ ? "1" : "0");
-    return b;
+    return std::string(b) + "\n" + gpufail::queued_lines(d.qk, d.qk_n.load(std::memory_order_relaxed));
   }
   // (#114: the probe of a discrete card under Linux whose marker check_marker left to it, src/gpu_fail.h probe_allowed)
   // The GPU whose PCI address is pci, on any Level Zero driver: in a context of its own, a 1 MiB buffer filled with one

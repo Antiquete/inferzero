@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The hang marker names every kernel queued since the last wait.** `kernel=` names only the last kernel
+  queued, and a fault shows at a later wait, so the kernel that hung could be any one before it (the B70's lost device
+  at layer 15, #122). The marker's new `queued=` and `queued_kernels=` lines give how many were queued on that GPU
+  since its last finished host wait and the newest 64, each with its layer and rows (docs/gpu-failsafe.md). Host
+  bookkeeping only: the logits are the same bit for bit.
 - **`bench/gpu_guard.ps1` takes a bare "-" in Windows PowerShell 5.1.** 5.1's `-File` refuses an argument "-"
   (`serverz --mmproj -`) before the script runs. `-ArgFile F` now reads more of the command's arguments from a
   file, one a line, and `-PrintCommand` prints the command without running it; `tests/test_ps_compat.ps1` checks
