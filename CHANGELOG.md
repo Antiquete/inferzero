@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`runz --bench-pp` waits for the PLE table's warm-up before timing.** On Qwen4 (and every model with a per-layer
+  embedding table) the engine reads the table into the page cache in the background after loading. During a
+  benchmark that read ran under the timed prompt and generation, and a token's own rows waited behind it on the SSD:
+  a B580's precise generation had one 387 ms step and measured 54.3 against 64.2 tok/s. The benchmark now waits for
+  it first and prints how long; the server still warms in the background.
 - **Muse Glimmer's reasoning has no presence penalty by default.** When a request sent no `presence_penalty`, the
   server used 1.5 during the reasoning, which Qwen recommends against endless reasoning. On Glimmer it turned down the
   model's own top tokens, which are what its DFlash2 drafter proposes. On the laptop, greedy, 256 tokens: 67 % of the
