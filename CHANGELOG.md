@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Q4_K mixer rows in an exact form of their own (#125).** Qwen4 files whose HC mixers' up projections are Q4_K
+  (unsloth's UD-IQ2_XXS) loaded them as f32 rows. They now keep Q4_K's own 4-bit steps with their scales and mins (192
+  bytes per 256 values against f32's 1,024): a token's mixers give the f32 rows' results bit for bit, and a prompt's
+  up projection takes the int8 path, as Q6_K's rows do (`hc_gemm_q4s`; `ARC_HC_W8=0`: the f32 path). The Arc 140T
+  / 130T still requantizes them to Q8_0. Speed and KL: measured on a B580 and an A770 before the merge.
+
 ## 2026-12-22: released as 2026.12.22.07
 
 - **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the

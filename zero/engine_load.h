@@ -912,7 +912,7 @@
   // take each product as (s x q) x x, the f32 rows' sums bit for bit at 320 bytes a superblock against 1,024
   // (2026-12-07; ARC_HC_Q8EXACT=0: f32 as before)
   // (a whole matrix falls back to f32 if one value does not come back: the load's log line says how many did)
-  int hc_rows_n_[5] = {0, 0, 0, 0, 0};  // (the mixer matrices loaded as Q8_0 / Q8S / BF16 / f32 / Q8_0 not exact)
+  int hc_rows_n_[6] = {};  // (the mixer matrices loaded as Q8_0 / Q8S / BF16 / f32 / Q4S / Q8_0 not exact)
   int ple_file_n_ = 0;  // (precise mode's PLE matrices loaded as the file's weights, not f32 rows: load_exact)
   // (the Arc 140T / 130T: no f32 mixer rows at all, hc_q8exact below. A matrix neither Q8 form holds exactly, such as
   //  Qwen4 UD files' Q5_K MTP block (blk.40.hc_*, nextn.hc_head_*: 6 matrices), loads as Q8_0 requantized there: with
@@ -976,25 +976,31 @@
     if (!hc_bf16()) return q8_weight();  // (Flash Next's Q8_0 rows of before, ARC_FN_HCBF16=0)
     const bool q8ok = hc_q8exact();
     const hcrows::Form form = hcrows::form(src, N, K, q8ok);
-    const bool requant = form == hcrows::Form::F32 && q8ok && hc_f32_rows_refused();  // (the 140T: requantized; above)
-    ++hc_rows_n_[requant ? 4 : (int)form];
+    // (the 140T: requantized, above; Q4S too there, whose prompt rows hc_gemm_f32 takes, the form that lost it)
+    const bool requant = (form == hcrows::Form::F32 || form == hcrows::Form::Q4S) && q8ok && hc_f32_rows_refused();
+    ++hc_rows_n_[requant ? 5 : (int)form];
     if (requant || form == hcrows::Form::Q8) return q8_weight();
-    if (form != hcrows::Form::Q8S) return hc_exact_weight(values, N, K, form == hcrows::Form::BF16);
+    const bool q4 = form == hcrows::Form::Q4S;
+    if (form != hcrows::Form::Q8S && !q4) return hc_exact_weight(values, N, K, form == hcrows::Form::BF16);
     GpuWeight w;
-    w.type = kHcQ8S;
+    w.type = q4 ? kHcQ4S : kHcQ8S;
     w.N = N;
     w.K = K;
-    const size_t bytes = (size_t)N * (K / 256) * hcrows::kQ8sBytes;
+    const size_t bytes = (size_t)N * (K / 256) * raw_sb_bytes(w.type);
     w.raw = buf(bytes + kRawSlack, nullptr);
     if (!w.raw) return w;  // (a load on paper)
-    std::vector<uint8_t> q8s;
-    hcrows::q8s_rows(*src[0], &q8s);
-    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, bytes, q8s.data(), 0, nullptr, nullptr));
+    std::vector<uint8_t> rows;
+    hcrows::exact_rows(*src[0], &rows);
+    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, bytes, rows.data(), 0, nullptr, nullptr));
     return w;
   }
   static std::string hc_weight_defs(const GpuWeight& w) { return hc_wdefs((int)w.type); }
   static std::string hc_wdefs(int type) {
-    return type == GGML_F32 ? " -DHC_F32" : type == GGML_BF16 ? " -DHC_BF16" : type == (int)kHcQ8S ? " -DHC_Q8S" : "";
+    return type == GGML_F32    ? " -DHC_F32"
+           : type == GGML_BF16 ? " -DHC_BF16"
+           : type == (int)kHcQ8S ? " -DHC_Q8S"
+           : type == (int)kHcQ4S ? " -DHC_Q4S"
+                                 : "";
   }
   // rows of f32 values that came from BF16 (exact) stored back as BF16, for the -DHC_BF16 kernels
   template <class V> GpuWeight bf16_weight(V values, int N, int K) {
