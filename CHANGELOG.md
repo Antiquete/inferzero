@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A DFlash2 drafter with BF16, F16 or F32 matrices loads.** `--dflash` refused such matrices (AtomicChat's Muse
+  Glimmer drafter has 13 of them, #122); they are now requantized to Q8_0 at load, as the main model's float matrices
+  are. A drafter only proposes tokens, so the output stays the target's, bit for bit.
+
 ## 2026-12-22: released as 2026.12.22.06
 
 - **The hang marker names every kernel queued since the last wait.** `kernel=` names only the last kernel

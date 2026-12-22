@@ -1239,6 +1239,8 @@ static int run_main(int argc, char** argv) {
             "generation:\n"
             "  --n N                 tokens to generate (default 16)     --show   print the generated text\n"
             "  --dump-logits F       write the prompt logits and every generation step's (f32) to F, to compare runs bitwise\n"
+            "                        (plain decoding writes one row more, its last token's: a drafted run's rows are\n"
+            "                        the plain run's first N, so compare those)\n"
             "  --ring-snap-test      Gemma 4: a snapshot's ring copy restored after the rings moved on (a 7,600+ token\n"
             "                        prompt), the next tokens' logits against a fresh run, bit for bit\n"
             "  --snap-test           a snapshot (device, then host) restored after other tokens, the next tokens' logits\n"

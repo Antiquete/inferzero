@@ -335,9 +335,18 @@
                   dfl_causal_ ? " (causal)" : "", dfl_tl_.size(), path.c_str());
   }
   // a matrix of the GGUF drafter, stored as the model's own weights are (make_weight, the file's type)
+  // (a float matrix, BF16 / F16 / F32, requantized to Q8_0 rows as load_w makes them: AtomicChat's Glimmer drafter
+  //  has 13 of its 81 tensors in BF16, refused before 2026-12-22, #122)
   GpuWeight dfl_gw(const GgufTensor& t) {
     mat(t);
-    return make_weight(t.type, t.data, t.nbytes, (int)t.dims[1], (int)t.dims[0]);
+    const int N = (int)t.dims[1], K = (int)t.dims[0];
+    if (float_type(t.type)) {
+      if (K % 32) throw std::runtime_error("DFlash: " + t.name + ": float rows not whole Q8_0 blocks");
+      note_requant(t.type);
+      const std::vector<uint8_t> q = requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)N, N, K);
+      return make_weight(GGML_Q8_0, q.data(), q.size(), N, K);
+    }
+    return make_weight(t.type, t.data, t.nbytes, N, K);
   }
   // the GGUF form; returns its layer count. Names (llama.cpp's): fc, enc.output_norm (z-lab's hidden_norm),
   // output_norm, selector_hidden / _predecessor / _successor, blk.N.attn_q / k / v / output, _q_norm / _k_norm,
@@ -381,9 +390,20 @@
     }
     // fc: [E x E * targets], one weight per target layer's columns (whole rows of the file's blocks: E % 256)
     const GgufTensor& fc = mat(d.get("fc.weight"));
-    const size_t nt = dfl_tl_.size(), rb = fc.nbytes / (size_t)E;
-    if (fc.dims[0] != (uint64_t)E * nt || fc.dims[1] != (uint64_t)E || E % 256 || fc.nbytes % (size_t)E || rb % nt)
+    const size_t nt = dfl_tl_.size();
+    if (fc.dims[0] != (uint64_t)E * nt || fc.dims[1] != (uint64_t)E || E % 256 || fc.nbytes % (size_t)E)
       throw std::runtime_error("DFlash: fc.weight is not " + std::to_string(E) + " x " + std::to_string(E * nt));
+    // (a float fc as Q8_0 rows first, as dfl_gw makes them; each target's columns are then whole blocks of them)
+    std::vector<uint8_t> fcq;
+    const bool fcf = float_type(fc.type);
+    if (fcf) {
+      note_requant(fc.type);
+      fcq = requant_rows_q8_0(fc.type, fc.data, fc.nbytes / (size_t)E, E, (int)(E * nt));
+    }
+    const uint32_t fct = fcf ? (uint32_t)GGML_Q8_0 : fc.type;
+    const uint8_t* fcd = fcf ? fcq.data() : fc.data;
+    const size_t rb = (fcf ? fcq.size() : (size_t)fc.nbytes) / (size_t)E;
+    if (rb % nt) throw std::runtime_error("DFlash: fc.weight's rows do not split into its target layers");
     const size_t cb = rb / nt;
     for (size_t i = 0; i < nt; ++i) {
       if (!dfl_fc_here(i)) {  // (a layer split: another stage's target layer)
@@ -391,8 +411,8 @@
         continue;
       }
       std::vector<uint8_t> q((size_t)E * cb);
-      for (int r = 0; r < E; ++r) memcpy(&q[(size_t)r * cb], fc.data + (size_t)r * rb + i * cb, cb);
-      dfl_fc_.push_back(make_weight(fc.type, q.data(), q.size(), E, E));
+      for (int r = 0; r < E; ++r) memcpy(&q[(size_t)r * cb], fcd + (size_t)r * rb + i * cb, cb);
+      dfl_fc_.push_back(make_weight(fct, q.data(), q.size(), E, E));
     }
     if (!pp_last()) return nl;  // (a layer split's earlier stage: its features only)
     dfl_hnorm_ = f32_from(d, "enc.output_norm.weight");
