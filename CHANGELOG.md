@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-22: released as 2026.12.22.05
 
 - **Alchemist (the A770): small dense models' prompts 6-10 % faster and closer to f32** (`ARC_140T_Q8`, new, on
   there by default). In the XMX + H8 preset's chunks of 512+ tokens the Q8_0-type weights (a GGUF's Q8_0 and Q6_K) now
