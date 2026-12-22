@@ -3,6 +3,7 @@
 //   runz model.gguf (PROMPT | --text-file F | --tokens 1,2,3 | --tokens-file ids.txt) [--n 16] [--prof] [--chunk N] [--ctx N]
 //   runz model.gguf --bench-pp 2048 [--prof]
 #include "../src/full_speed.h"
+#include "../src/find_dir.h"  // (zero/kernels: the program's own folder first, as serverz does)
 #include "engine.h"  // inferzero (Level Zero)
 #include "mtp_generation.h"
 #include "../src/tokenizer.h"
@@ -1479,6 +1480,13 @@ static int run_main(int argc, char** argv) {
     else { zlog::eprintf("unknown option %s (--help: the options)\n", a.c_str()); return 1; }
   }
   std::vector<int> toks = parse_ids(tokens_arg);
+  // (zero/kernels as serverz finds it (src/find_dir.h): the program's own folder first (bin/.., then bin), the current
+  //  folder last. A runz started from another folder read zero/kernels of that folder, or found none; the drafting
+  //  vocabulary (scripts/draft-vocab) is looked for from this folder too, zero/engine_drafters.h)
+  {
+    std::error_code cwd_ec;
+    eo.kernel_dir = finddir::kernel_dir(eo.kernel_dir, finddir::exe_dir(), std::filesystem::current_path(cwd_ec));
+  }
   ClRt::split_gpus() = gpus;  // (a split's GPUs ordered by their host links when the runtime starts, issue #113)
   // (a layer split without --tensor-split sizes its stages by the GPUs' free VRAM through Sysman: asked for here,
   //  before the runtime starts, and only there)
