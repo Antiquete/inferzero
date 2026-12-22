@@ -85,7 +85,8 @@ That property is what every speed change is held to:
   `moe_q2_down_form`). Before: in precise mode's long chunks the gate / up went through decode + GEMM
   (`ARC_MOE_Q2_GEMM`) but the down stayed on `moe_rg`, whose XMX form takes one scale per 32 values only, so an
   IQ2_XS or IQ2_S down (a scale per 16) ran on DP4a. After, with `=2`: such a down through decode + GEMM too, two
-  passes on the expert tile, XMX where it is on (the Q4_K / Q5_K down with its mins as `=1`). Off on every kind.
+  passes on the expert tile, XMX where it is on (a Q4_K / Q5_K down stays on `moe_rg`; `=3` with `=1`'s mins form
+  too). Off on every kind.
   - The box (a B580 and an A770 LE, Ubuntu 26.04, compute runtime 26.40), Qwen4 35B-A3B UD-IQ2_XXS, precise mode
     (the default), plain runs, A B B A, tok/s:
 
@@ -98,7 +99,8 @@ That property is what every speed change is held to:
   - `--prof`, the B580's pp4096: `moe_down` 584 ms (DP4a) -> 244 ms (XMX, 24.5 TOPS): IQ2_XS 364 -> 149 ms (9.9 ->
     24.2 TOPS), IQ2_S 150 -> 48 ms, IQ3_XXS 71 -> 47 ms (16.8 -> 25.4 TOPS: moe_rg's XMX form before, the tile now);
     `decode_w8` 129 -> 203 ms (the downs decoded too). Net -265 ms of 3.66 s.
-  - UD-IQ4_XS (a Q4_K down, the mins path), README's 8K prompt: `=1` and `=2` the same logits (5bfb137875919767).
+  - UD-IQ4_XS (a Q4_K down, the mins path), README's 8K prompt: `=1` and `=1` + the types without mins (today's
+    `=3`) the same logits (5bfb137875919767).
   - Not bit for bit with `moe_rg` (the scales summed in another order): the KL against the box's f32 references to
     come before the merge.
 - **2026-12-22, a prompt's expert products, the decoding's share: `pp_kit slab`** (`bench/pp_kit_slab.h`; a kit

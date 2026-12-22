@@ -217,17 +217,17 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   //  through decode + GEMM too where it is Q4_K / Q5_K, decoded with its mins (decode_w8 -DW8_MINS, gemm.cl 103) and
   //  the per-16 activation sums moe_quant writes (-DMSUM, msum_): moe_rg's arithmetic, its terms summed per superblock
   //  instead of per 32-block. DP4a tiles only)
-  // (=2, 2026-12-22: also the down types without mins that decode_w8 gives exactly (IQ2_XS, IQ2_S, ...), on the plain
-  //  tile, XMX where it is on, two passes as gate / up: moe_rg has no XMX form for their per-16 scales, so precise
+  // (=2, 2026-12-22: the down types without mins that decode_w8 gives exactly (IQ2_XS, IQ2_S, ...), =3 both, on the
+  //  plain tile, XMX where it is on, two passes as gate / up: moe_rg has no XMX form for their per-16 scales, so precise
   //  mode's down ran on DP4a there (a B580's Qwen4 UD-IQ2_XXS precise 4K: IQ2_XS / IQ2_S down 504 ms at 8-10 TOPS,
   //  fast mode's down on XMX 29 TOPS). Not bit for bit with moe_rg (the scales summed in another order): KL-checked)
   static const int q2dn_env = [] {
     const char* e = getenv("ARC_MOE_Q2_DOWN");
     if (!e) return -1;
     const int v = atoi(e);
-    return v >= 2 ? 2 : v != 0 ? 1 : 0;
+    return v >= 1 && v <= 3 ? v : v != 0 ? 1 : 0;
   }();
-  const int q2dn_mode = q2dn_env >= 0 ? q2dn_env : gd.moe_q2_down ? 1 : 0;
+  const int q2dn_mode = q2dn_env >= 0 ? q2dn_env : gd.moe_q2_down;
   const int q2dn_form = q2gemm ? gemm::moe_q2_down_form(L.ex_type[2], q2dn_mode) : 0;
   const bool q2dn = q2dn_form == 2 || (q2dn_form == 1 && msum_);
   x.q2dn = q2dn;

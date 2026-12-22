@@ -432,8 +432,9 @@ struct GpuDefaults {
   // #125, pp4096 A B B A: +12.6 %; with hc_w8 +18.7 %), the B-series since 2026-12-16 (a B580, #123: +2.8 %)
   bool moe_q2_gemm = false;
   int moe_rg_max = 1280;     // prompt chunks of fewer rows: moe_rg, from here decode + GEMM (expert.h, ARC_MOE_RG_MAX)
-  bool moe_q2_down = false;  // ... and their Q4_K / Q5_K down projection, with its mins (expert.h q2dn, ARC_MOE_Q2_DOWN)
-  //  (mode 1 when on; mode 2, the down types without mins too, by the switch only until a card measures it)
+  // ... and their down projection (expert.h q2dn, ARC_MOE_Q2_DOWN's bits): 1 the Q4_K / Q5_K down with its mins, 2 the
+  // types without mins (IQ2_XS, IQ2_S, ...) on the plain tile, 3 both; 0 every down on moe_rg
+  int moe_q2_down = 0;
 
   // decode_w8_sb (decode.cl) with its superblock loops unrolled (-DW8_UNROLL; ARC_W8SB_UNROLL=0 / 1): on the kinds with
   // 64-byte registers (lanes16), where the rolled loops read the superblock's copy at run-time offsets and it went to

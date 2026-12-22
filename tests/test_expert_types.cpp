@@ -19,14 +19,15 @@ int main() {
       bool is_added = false;
       for (uint32_t a : added) is_added |= t == a;
       check("one pass", gemm::moe_gemm_type(t, q8) == (before(t) || (q8 != 0 && is_added)), t, t, q8);
-      // (the two-pass down, ARC_MOE_Q2_DOWN: 0 none; 1 Q4_K / Q5_K only, as before =2; 2 those and the two-pass gate /
-      //  up rule's types, never an added one)
+      // (the two-pass down, ARC_MOE_Q2_DOWN's bits: 0 none; 1 Q4_K / Q5_K only, as before =2; 2 the two-pass gate / up
+      //  rule's types only, never an added one; 3 both)
       const bool kq = t == GGML_Q4_K || t == GGML_Q5_K;
       const bool plain = before(t) && !w8_requant(t);
       check("down, mode 0", gemm::moe_q2_down_form(t, 0) == 0, t, t, q8);
       check("down, mode 1", gemm::moe_q2_down_form(t, 1) == (kq ? 1 : 0), t, t, q8);
-      check("down, mode 2", gemm::moe_q2_down_form(t, 2) == (kq ? 1 : plain ? 2 : 0), t, t, q8);
-      check("down, mode 2, an added type", !(gemm::moe_q2_down_form(t, 2) == 2 && gemm::moe_q8_type(t, q8)), t, t, q8);
+      check("down, mode 2", gemm::moe_q2_down_form(t, 2) == (plain && !kq ? 2 : 0), t, t, q8);
+      check("down, mode 3", gemm::moe_q2_down_form(t, 3) == (kq ? 1 : plain ? 2 : 0), t, t, q8);
+      check("down, mode 3, an added type", !(gemm::moe_q2_down_form(t, 3) == 2 && gemm::moe_q8_type(t, q8)), t, t, q8);
       for (uint32_t u = 0; u < 64; ++u) {
         // (two passes: the older rule whatever the switch, so a type it adds never gets there, in gate or up)
         const bool two = gemm::moe_q2_gemm_types(t, u);

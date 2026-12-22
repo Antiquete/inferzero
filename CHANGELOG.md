@@ -6,7 +6,8 @@
   types without mins.** In precise mode's long prompt chunks the gate / up products already run through decode +
   GEMM; the down stayed on `moe_rg`, whose XMX form takes only one scale per 32 values, so a down of IQ2_XS or IQ2_S
   (a scale per 16) ran on DP4a. A B580's Qwen4 UD-IQ2_XXS precise 4K prompt spent 504 ms there at 8-10 TOPS. `=2`
-  sends such a down through decode + GEMM too, in two passes as gate / up, on the expert tile (XMX where it is on).
+  sends such a down through decode + GEMM too, in two passes as gate / up, on the expert tile (XMX where it is on); a
+  Q4_K / Q5_K down stays on `moe_rg` (`=1` as before, `=3` both).
   Precise 4K prompt: a B580 +7.6 % (16K +7.3 %), an A770 +11.4 %. Not bit for bit with `moe_rg`: off on every kind
   until its KL check.
 
