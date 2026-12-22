@@ -268,7 +268,7 @@
   // rotation reads big_ itself and swiglu_quant is left out. Bit-identical; ARC_H8_SWI=0 as before.
   // h8_takes: matmul1's prompt path takes the H8 GEMM for w (its first branch past the GEMVs)
   bool h8_takes(const GpuWeight& w, int Mp) const {
-    return cur_T_ > 8 && !q2mm_ && h8_ok(w) && (!p140_ || h8_env() || p140_take(w, Mp)) &&
+    return cur_T_ > 8 && !q2mm_ && h8_ok(w) && (!p140_ || h8_env() || p140_take(w, Mp) || p140_q8_take(w, Mp)) &&
            (!h8p_ || h8p_take(w, Mp)) && (w.wq || h8_igpu_rows_ok(Mp));
   }
   // (2026-11-19) iGPUs with 16-lane XMX (Lunar Lake's Arc 140V, Panther Lake's B390) take the default H8 from chunks

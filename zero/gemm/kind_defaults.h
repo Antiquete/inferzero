@@ -416,6 +416,10 @@ struct GpuDefaults {
   //  A770 (Linux) +0.9 % / +0.7 %. The 140T preset keeps its own (p140_big))
   int prompt_rg = 0;
   bool xw_wg44 = false;
+  // (the XMX + H8 preset's chunks of 512+ tokens with the Q8_0-type weights in H8 too (a GGUF's Q8_0 and Q6_K, which
+  //  decode to Q8_0), not only the W8 types: ARC_140T_Q8, zero/xe2/engine_xe2.h p140_q8_take; as ARC_H8=1 runs them
+  //  from 512 tokens. Alchemist since 2026-12-22; see there)
+  bool p140_q8 = false;
   // (ARC_XHOST=2 never chosen by the load on Alchemist under Windows, zero/engine_stream.h fit_tier_to_complement:
   //  jinjnjn's A770 on Windows 11 lost the GPU at the start of the second --bench-batch 8 process in a row with
   //  ARC_XHOST=2, twice, a full restart between; Linux on the same card 0 hangs (#125, 2026-12-22). =2 by hand still
@@ -568,6 +572,7 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.xdeep_off_ink = k == Kind::XeHPG;
   d.prompt_rg = k == Kind::XeHPG ? 8 : 0;
   d.xw_wg44 = k == Kind::XeHPG;
+  d.p140_q8 = k == Kind::XeHPG;
 #ifdef _WIN32
   d.xhost_auto_off = k == Kind::XeHPG;
 #endif

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Alchemist (the A770): small dense models' prompts 6-10 % faster and closer to f32** (`ARC_140T_Q8`, new, on
+  there by default). In the XMX + H8 preset's chunks of 512+ tokens the Q8_0-type weights (a GGUF's Q8_0 and Q6_K) now
+  run in H8 too, as `ARC_H8=1` runs them, in place of DP4a. Owners' A770s at 4K: the Qwen3.5 9B UD-Q4_K_XL 5,105.7 ->
+  5,489.2 tok/s (+7.5 %, hansong80), the 4B 7,283.7 -> 7,985.1 (+9.6 %, skipzx-lab), 32K 4,947 -> 5,296 (#125). The
+  4B's KL against f32 (480 tokens, the preset emulated on the laptop) 0.01444 (max 6.10) -> 0.00166 (max 0.023): the
+  mix of H8 and DP4a products was the far one. Shorter chunks and the 27B (no such weights) unchanged; `=0` turns it
+  off.
 - **The Arc 140T and Alchemist: the image encoder's products on XMX by default** (`ARC_VIT_XMX=1`, the B-series'
   default since 2026-12-18; the attention stays off there, slower on 8 lanes). A 140T, Qwen4 with its BF16 projector, a
   2,016-token photo: the encoder 5,359.7 -> 3,900.5 ms (-27 %; pengsolaris, #127). An A770, the Qwen3.6 35B, a

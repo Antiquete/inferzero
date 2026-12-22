@@ -4,6 +4,7 @@ switch	kind	steers	lists	fate
 ARC_140T	the wide-tile XMX GEMM and the GPU kind	yes	sweep,kind	catalog + tuner
 ARC_140T_BIG	the wide-tile XMX GEMM and the GPU kind	yes	kind	catalog + tuner
 ARC_140T_MIN	the wide-tile XMX GEMM and the GPU kind	yes	docs	catalog + tuner
+ARC_140T_Q8	the wide-tile XMX GEMM and the GPU kind	yes	kind	the XMX + H8 preset's chunks of 512+ tokens with the Q8_0-type weights (Q8_0, Q6_K) in H8 too, as ARC_H8=1 runs them: on by default on Alchemist since 2026-12-22 (the Qwen3.5 9B / 4B pp4096 +6-10 %, #125; the 4B's KL 0.0144 -> 0.0017), =0 off; =1 elsewhere with the preset
 ARC_140T_RES	the wide-tile XMX GEMM and the GPU kind	yes	user,best,sweep	stays: a user option
 ARC_ARG_CACHE	command submission	no	docs	registry row
 ARC_ASR_Q2	the encoders (vision, audio, speech)	yes	docs	registry row

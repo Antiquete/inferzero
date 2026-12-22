@@ -80,6 +80,32 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Alchemist's XMX + H8 preset with the Q8_0-type weights in H8 too** (`ARC_140T_Q8`, new;
+  `gemm::GpuDefaults::p140_q8`, `zero/xe2/engine_xe2.h` p140_q8_take, `zero/engine_h8.h` h8_takes). Before: in the
+  preset's chunks only the W8 types ran in H8 on XMX; the Q8_0-type weights (a GGUF's Q8_0, and Q6_K, which decodes to
+  Q8_0) and columns not a multiple of 32 ran the plain DP4a GEMM. After: those in H8 too from 512 tokens, as
+  `ARC_H8=1` runs them; shorter chunks as before. Owners' A770 runs of `ARC_H8=1` against the defaults, which at a
+  4K chunk is this change:
+
+  | owner | model, measured | before | after |
+  |---|---|---:|---:|
+  | hansong80 ([c7757953114](https://github.com/rizagp/inferzero/issues/125#issuecomment-7757953114)), Windows | Qwen3.5 9B UD-Q4_K_XL, pp4096 | 5,105.7 tok/s | 5,489.2 |
+  | hansong80 (the same) | Qwen3.5 4B UD-Q4_K_XL, pp4096 | 7,657.1 | +6.1 % |
+  | skipzx-lab ([c7675058880](https://github.com/rizagp/inferzero/issues/125#issuecomment-7675058880)), Linux | the 4B, pp4096 / pp32768 | 7,283.7 / 4,947 | 7,985.1 / 5,296 |
+  | lact-lab ([c7675608818](https://github.com/rizagp/inferzero/issues/125#issuecomment-7675608818)), Windows | the 9B, `--perplexity` 4 x 4,096 tokens: time / PPL | 30.5 s / 10.7895 | 26.4 / 10.7790 |
+
+  KL against f32, the laptop, the Qwen3.5 4B UD-Q4_K_XL, 480 tokens of USAGE.md, the preset emulated
+  (`ARC_140T=1 ARC_XMX_TRY=2 ARC_140T_MIN=32 --budget 0`):
+
+  | form | KL mean (max) | top token without near-ties |
+  |---|---:|---:|
+  | `ARC_140T_Q8=0` (Alchemist's form of before) | 0.01444 (6.10) | 460 / 463 (99.4 %) |
+  | `ARC_140T_Q8=1` (now) | 0.00166 (0.023) | 462 / 463 (99.8 %) |
+  | the laptop's default (every product in H8, on DP4a) | 0.00166 (0.023) | 462 / 463 |
+
+  The far one was the mix: H8's rotated products beside the Q8_0-type weights on DP4a (position 222 at 6.1). Memory:
+  none (the preset's H8 buffers already hold every product's rows). The 27B GSQ-RCO has no Q8_0-type weights in its
+  layers: unchanged. The laptop's Qwen4 logits as before bit for bit (55B3EE8D6F2B fast, 598477DB6B1E precise).
 - **2026-12-22, the image encoders' products on XMX by default on the 140T and Alchemist** (`KindEntry::vit_xmx`,
   `zero/gemm/kind_defaults.h`; the forms are the 2026-12-16 rows below, on 8 lanes there). Owners' runs, the switch
   off (before) and on (after):
