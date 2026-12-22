@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-23: released as 2026.12.23.01
 
 - **Precise mode's expert down projection on XMX for IQ2_XS, IQ2_S and the other types without mins, by default on
   the B-series and Alchemist (`ARC_MOE_Q2_DOWN=2`; `=0`: off).** In precise mode's long prompt chunks the gate / up products already run through decode +
