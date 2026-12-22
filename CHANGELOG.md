@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The server's `/props` names the drafter:** `drafter` is `mtp`, `dflash2`, `dspark` or `none`. `mtp` stays true with any
+  drafter, as before (a DFlash2 drafter showed only `mtp: true`; Chief-Parrott, #122).
 - **`bench/gpu_guard.ps1` takes a bare "-" in Windows PowerShell 5.1.** 5.1's `-File` refuses an argument "-"
   (`serverz --mmproj -`) before the script runs. `-ArgFile F` now reads more of the command's arguments from a
   file, one a line, and `-PrintCommand` prints the command without running it; `tests/test_ps_compat.ps1` checks
