@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`pp_kit slab` on 8-lane XMX (Alchemist, the Arc 140T) also times the opt-in XMX expert tiles,** gemm_x8's
+  (`ARC_MOE_X8=1`, with and without `ARC_MOE_DPASW=1`) and moe_xw8's (`ARC_MOE_XW8=1`), each checked bit for bit
+  against the DP4a tile, the engine's default there. Each shape ends with a verdict line: the fastest decoding tile
+  against the fastest decode + tile of any form.
+
 ## 2026-12-22: released as 2026.12.22.07
 
 - **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the
