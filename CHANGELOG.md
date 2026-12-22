@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Alchemist (the A770): the 27B's prompt GEMMs about 4 % faster by default** (bit for bit). The H8 / XMX prompt
+  GEMMs sweep 8 token rows per weight slice in place of 4 (`ARC_GEMM_RG=8`) and the big XMX tile runs 4 x 4
+  sub-groups for every GEMM in place of 4 x 8 (`ARC_GEMM_XW_SLM_WG=4,4`): lact-lab's A770, the 27B GSQ IQ3_S,
+  pp4096 1,974.2 -> 2,056.3 tok/s (+4.2 %), 8K +4.1 %, 16K +3.8 %, 32K +0.5 %, the logits bit for bit; hansong80's
+  +3.7 % at 4K; skipzx-lab's +0.9 % (#125). The models on DP4a (Qwen4, Qwen3.6, Inkling) are unchanged.
+  `ARC_GEMM_RG=4 ARC_GEMM_XW_SLM_WG=4,8` gives the form of before.
 - **The B-series: a drafted pass's stacked matrices in one launch and the mixers' vector norm by default** (bit for
   bit). `ARC_MT_STACK=1`, Alchemist's default since 2026-12-19: two Pro B70s, Qwen4 `--mtp`, 256 tokens, off / on /
   on / off 172.6 / 177.6 / 177.7 / 173.8 tok/s (+2.6 %, Chief-Parrott) and 167.0 / 168.9 / 169.3 / 167.8 (+1 %,

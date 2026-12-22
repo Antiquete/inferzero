@@ -401,6 +401,15 @@ struct GpuDefaults {
   //  ARC_XDEEP_MIN=1000000: Alchemist since 2026-12-18, an A770 on real text (82 % of the experts streamed): first
   //  prompt +9.5 %, warm +6.0 %, generation +2.4 % (skipzx-lab, #125). Not measured on other kinds)
   bool xdeep_off_ink = false;
+  // (the H8 / XMX prompt GEMMs' token rows swept together per weight slice, ARC_GEMM_RG, 0: 4; and the 8-lane big
+  //  XMX tile's work-groups at 4 x 4 sub-groups for every GEMM, the gate / up too (zero/xe2/engine_xw.h xw_big_make;
+  //  ARC_GEMM_XW_SLM_WG):
+  //  Alchemist 8 and 4 x 4 since 2026-12-22, in place of 4 and 4 x 8. lact-lab's A770 on Windows, the 27B GSQ IQ3_S,
+  //  A B C D D C B A, pp4096 1,974.2 -> 2,056.3 tok/s (+4.2 %), 8K +4.1 %, 16K +3.8 %, 32K +0.5 %, the logits bit for
+  //  bit (#125 c7675608818); hansong80's A770 (Windows) +3.7 % at 4K, +7.0 % at 32K with the same logits; skipzx-lab's
+  //  A770 (Linux) +0.9 % / +0.7 %. The 140T preset keeps its own (p140_big))
+  int prompt_rg = 0;
+  bool xw_wg44 = false;
   // (ARC_XHOST=2 never chosen by the load on Alchemist under Windows, zero/engine_stream.h fit_tier_to_complement:
   //  jinjnjn's A770 on Windows 11 lost the GPU at the start of the second --bench-batch 8 process in a row with
   //  ARC_XHOST=2, twice, a full restart between; Linux on the same card 0 hangs (#125, 2026-12-22). =2 by hand still
@@ -551,6 +560,8 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.moe_lean_q8 = e.moe_lean_q8 && dpas;
   d.h8_dense_ink = (e.h8_dense || k == Kind::XeHPG || k == Kind::XeLPGPlus) && dpas;
   d.xdeep_off_ink = k == Kind::XeHPG;
+  d.prompt_rg = k == Kind::XeHPG ? 8 : 0;
+  d.xw_wg44 = k == Kind::XeHPG;
 #ifdef _WIN32
   d.xhost_auto_off = k == Kind::XeHPG;
 #endif

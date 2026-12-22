@@ -80,6 +80,20 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Alchemist's prompt GEMMs: row groups 8 and the big tile at 4 x 4 by default** (`ARC_GEMM_RG=8`,
+  `ARC_GEMM_XW_SLM_WG=4,4`; `zero/gemm/kind_defaults.h` prompt_rg / xw_wg44, read by `zero/xe2/engine_xw.h`
+  xw_rg, xw_big_make, xw_big_gu_make and the H8 / 16-lane XMX launches). Owners' A770 runs, the 27B, before (the
+  defaults of then) and after (the two switches):
+
+  | owner | measured | before | after |
+  |---|---|---|---|
+  | lact-lab ([c7675608818](https://github.com/rizagp/inferzero/issues/125#issuecomment-7675608818)), Windows | Qwen3.8 27B GSQ IQ3_S `--bench-pp`, A B C D D C B A: 4K / 8K / 16K / 32K | 1,974.2 / 1,952.0 / 1,803.4 / 1,411.1 tok/s | 2,056.3 / 2,033.4 / 1,871.8 / 1,429.8 |
+  | hansong80 ([c7757953114](https://github.com/rizagp/inferzero/issues/125#issuecomment-7757953114)), Windows | the same 27B, pp4096 / pp32768, with `EPI2 BIG SLM_TILE=32x32 SLM_CPS=1 PTR` set too (their defaults) | ~1,951 / ~1,330 | 2,022.6 / 1,422.7 |
+  | skipzx-lab ([c7676009987](https://github.com/rizagp/inferzero/issues/125#issuecomment-7676009987)), Linux | the same 27B, pp4096 / pp32768 | – | +0.9 % / +0.7 % |
+
+  The logits bit for bit (lact-lab's `--dump-logits` of USAGE.md's first 4,096 tokens: the same SHA-256; hansong80's
+  and skipzx-lab's sweeps "same"); no XMX spills on Windows. Only the H8 / XMX GEMMs: the DP4a W8 tile keeps its
+  row groups (`tile_rgroup`), so the MoE models on DP4a do not change; the 140T preset keeps its own. No memory added.
 - **2026-12-22, the B-series' defaults: `ARC_MT_STACK=1` and `ARC_HC_CNORM_VEC=1`** (`zero/gemm/kind_defaults.h`
   mt_stack, hc_cnorm_vec). Owners' runs, before (off) and after (on):
 

@@ -112,7 +112,7 @@ ARC_GEMM_CG	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_DEFS	the prompt GEMMs	yes	docs	stays hidden: test / log / profile
 ARC_GEMM_GRF	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_PLAN	logs, profiles and the KL tools	no	sweep,kind,test	stays hidden: test / log / profile
-ARC_GEMM_RG	the prompt GEMMs	yes	sweep,kind	catalog + tuner
+ARC_GEMM_RG	the prompt GEMMs	yes	sweep,kind	the H8 / XMX prompt GEMMs' row groups: 8 on Alchemist since 2026-12-22 (the 27B pp4096 +4.2 % with ARC_GEMM_XW_SLM_WG=4,4, bit for bit, #125), 4 elsewhere; the 140T preset 2 from 2K tokens, 8 below; the DP4a W8 tile's own default per kind (tile_rgroup)
 ARC_GEMM_SHARED	the prompt GEMMs	yes	test	retire at Phase 4 (the shared layer's gate, design 6.0a point 2)
 ARC_GEMM_SPLIT	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_TM	the prompt GEMMs	yes	sweep,kind	catalog + tuner
@@ -144,7 +144,7 @@ ARC_GEMM_XW_SHAPE	the wide-tile XMX GEMM and the GPU kind	yes	kind	catalog + tun
 ARC_GEMM_XW_SLM	the wide-tile XMX GEMM and the GPU kind	yes	docs	catalog + tuner
 ARC_GEMM_XW_SLM_CPS	the wide-tile XMX GEMM and the GPU kind	yes	sweep,kind	catalog + tuner
 ARC_GEMM_XW_SLM_TILE	the wide-tile XMX GEMM and the GPU kind	yes	sweep,kind	catalog + tuner
-ARC_GEMM_XW_SLM_WG	the wide-tile XMX GEMM and the GPU kind	yes	sweep,kind	catalog + tuner
+ARC_GEMM_XW_SLM_WG	the wide-tile XMX GEMM and the GPU kind	yes	sweep,kind	the 8-lane big XMX tile's column x token sub-groups (X,Y): 4,4 for every GEMM on Alchemist since 2026-12-22 (with ARC_GEMM_RG=8, the 27B pp4096 +4.2 %, bit for bit, #125), 4,8 before; the 140T preset 4,8
 ARC_GEMM_XW_SLM_WG_GU	the wide-tile XMX GEMM and the GPU kind	yes	kind	catalog + tuner
 ARC_GEMM_XW_SLM_WG_ROLES	the wide-tile XMX GEMM and the GPU kind	yes	kind	catalog + tuner
 ARC_GEMM_XW_SPLIT	the wide-tile XMX GEMM and the GPU kind	yes	kind	catalog + tuner
