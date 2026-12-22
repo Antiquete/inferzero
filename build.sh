@@ -11,7 +11,8 @@
 #                              the GEMM layer's check on this card, tools/gemm_check.cpp, which the contributor kit
 #                              runs; task_gen, task_run: the task tests, docs/design-task-tests.md; pp_kit: new
 #                              kernel forms timed without a model, bench/pp_kit.cpp; vision_testz: an image
-#                              encoder on a picture, zero/vision_testz.cpp)
+#                              encoder on a picture, zero/vision_testz.cpp; hc_up1_check: the HC mixers' up kernels
+#                              bit for bit, two sources and the weight forms, bench/hc_up1_check.cpp)
 # (ref_forward is built without -ffast-math, as the Windows build keeps it off /fp:fast: it is the reference)
 # Needs g++ 13 or newer (C++20) and an x86-64 CPU; with AVX2 / FMA / F16C (as the Windows build) or, without them,
 # a build for this CPU alone (-march=native, below). Nothing else at
@@ -24,7 +25,7 @@ declare -A SRC=([runz]=zero/runz.cpp [serverz]=zero/serverz.cpp [mgpu_probe]=zer
                 [gguf_dump]=tools/gguf_dump.cpp [replay_probe]=bench/replay_probe.cpp [gemm_check]=tools/gemm_check.cpp
                 [membw_probe]=bench/membw_probe.cpp [clinfo]=tools/clinfo.cpp [gemv_grid]=bench/gemv_grid.cpp
                 [task_gen]=bench/task_gen.cpp [task_run]=bench/task_run.cpp [order_probe]=bench/order_probe.cpp
-                [pp_kit]=bench/pp_kit.cpp [vision_testz]=zero/vision_testz.cpp)
+                [pp_kit]=bench/pp_kit.cpp [vision_testz]=zero/vision_testz.cpp [hc_up1_check]=bench/hc_up1_check.cpp)
 targets=("$@")
 # (membw_probe: the GPU's plain read rate; clinfo: the GPU, its driver and EUs. bench/gemv_probe.sh reads both, and a
 #  Linux build without them printed "GPU ?, driver ?, 0 EUs" and skipped the read-rate rows; #121, 2026-12-07)

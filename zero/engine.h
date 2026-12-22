@@ -50,6 +50,7 @@ extern char** environ;  // (the ARC_* switches in the warm-up marker: Engine::wa
 // (GpuWeight::type of the HC mixers' -DHC_Q8S rows, not a GGUF type: 16 f32 scales + 256 int8 a superblock, 320
 //  bytes; only hc_down1 / hc_up1 / hc_gemm_f32 read them, hc_rows.h q8s_rows)
 static constexpr uint32_t kHcQ8S = 1000;
+static constexpr uint32_t kHcQ4S = 1001;  // (the HC mixers' Q4_K rows, exact: zero/hc_rows.h Q4S, -DHC_Q4S)
 
 struct GpuWeight {
   uint32_t type = 0;  // GGUF type of the raw rows (BF16/F16/F32 matrices are requantized to Q8_0)
@@ -623,7 +624,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     return known[cl_.device_id] = tf;
   }
   static uint64_t raw_bytes(const GpuWeight& w) {
-    return (uint64_t)w.N * (w.K / 256) * (w.type == kHcQ8S ? 320 : gguf_sb_bytes(w.type));
+    return (uint64_t)w.N * (w.K / 256) * raw_sb_bytes(w.type);
+  }
+  static int raw_sb_bytes(uint32_t t) {  // (bytes a superblock of 256 values, the mixers' own forms included)
+    return t == kHcQ8S ? hcrows::kQ8sBytes : t == kHcQ4S ? hcrows::kQ4sBytes : gguf_sb_bytes(t);
   }
   std::map<std::string, double> prof_ms;
   std::map<std::string, int> prof_n;
@@ -1071,13 +1075,13 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       leave_out_ = opt.no_weights && !opt.dry;  // (the model's own matrices only: engine_load.h upload_padded)
       load_weights();
       leave_out_ = false;
-      if (hc_rows_n_[0] + hc_rows_n_[1] + hc_rows_n_[2] + hc_rows_n_[3] + hc_rows_n_[4] && !opt.dry)
-        LOG_INF("inferzero: HC mixer matrices: %d as Q8_0, %d as Q8 with Q6_K's scales, %d as BF16, %d as f32 "
-                "(the Q8 forms by default; ARC_HC_Q8EXACT=0 would load f32)\n", hc_rows_n_[0], hc_rows_n_[1],
-                hc_rows_n_[2], hc_rows_n_[3]);
-      if (hc_rows_n_[4] && !opt.dry)
+      if (hc_rows_n_[0] + hc_rows_n_[1] + hc_rows_n_[2] + hc_rows_n_[3] + hc_rows_n_[4] + hc_rows_n_[5] && !opt.dry)
+        LOG_INF("inferzero: HC mixer matrices: %d as Q8_0, %d as Q8 with Q6_K's scales, %d as Q4_K's steps, %d as "
+                "BF16, %d as f32 (the exact forms by default; ARC_HC_Q8EXACT=0 would load f32)\n", hc_rows_n_[0],
+                hc_rows_n_[1], hc_rows_n_[4], hc_rows_n_[2], hc_rows_n_[3]);
+      if (hc_rows_n_[5] && !opt.dry)
         LOG_INF("inferzero: %d HC mixer matrices requantized to Q8_0 (the Arc 140T / 130T refuses f32 mixer rows: "
-                "they lost the GPU in hc_gemm_f32, #127)\n", hc_rows_n_[4]);
+                "they lost the GPU in hc_gemm_f32, #127)\n", hc_rows_n_[5]);
       if (ple_file_n_ && !opt.dry)
         LOG_INF("inferzero: %d PLE matrices as the file's own weights, not precise mode's f32 rows (the Arc 140T / "
                 "130T: f32 rows lost the GPU in hc_gemm_f32, #127)\n", ple_file_n_);
