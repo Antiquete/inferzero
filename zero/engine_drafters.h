@@ -176,7 +176,9 @@
   plat::FileMap dfl_fm_;  // (the safetensors file mapped, src/platform.h)
   const uint8_t* dfl_base_ = nullptr;
   const uint16_t *dfl_pred_ = nullptr, *dfl_succ_ = nullptr;
-  const uint8_t *dfl_pred_q_ = nullptr, *dfl_succ_q_ = nullptr;  // (Q8_0 rows of rank values, dfl_cb_row)
+  const uint8_t *dfl_pred_q_ = nullptr, *dfl_succ_q_ = nullptr;  // (GGUF rows of rank values, dfl_cb_row)
+  uint32_t dfl_cb_type_ = 0;  // (their type: Q8_0, or a Q4_K_M file's K-quant, f16 ...; dfl_cb_rb_ bytes a row)
+  size_t dfl_cb_rb_ = 0;
   std::unique_ptr<GgufFile> dfl_gf_;  // (a GGUF drafter, mapped while the engine lives: the codebooks are read from it)
   std::vector<float> dfl_lg_, dfl_hph_;
   uint64_t dfl_steps_ = 0;
@@ -211,7 +213,7 @@
   void dfl_cb_row(bool succ, int tok, float* out) const {
     const int rk = dfl_rank_;
     if (dfl_pred_q_) {
-      dequant_row(GGML_Q8_0, (succ ? dfl_succ_q_ : dfl_pred_q_) + (size_t)tok * (rk / 32 * 34), rk, out);
+      dequant_row(dfl_cb_type_, (succ ? dfl_succ_q_ : dfl_pred_q_) + (size_t)tok * dfl_cb_rb_, rk, out);
       return;
     }
     const uint16_t* b = (succ ? dfl_succ_ : dfl_pred_) + (size_t)tok * rk;
@@ -396,14 +398,25 @@
     dfl_hnorm_ = f32_from(d, "enc.output_norm.weight");
     dfl_norm_ = f32_from(d, "output_norm.weight");
     dfl_hproj_ = dfl_gw(d.get("selector_hidden.weight"));
-    // (the codebooks: a row of rank Q8_0 values per vocabulary entry, read where they lie in the mapping)
+    // (the codebooks: a row of rank values per vocabulary entry, read on the CPU where they lie in the mapping; Q8_0
+    //  in the Q8_0 file, a K-quant in a Q4_K_M one (#261: refused before), any type dequant_row reads in whole blocks)
     const GgufTensor* cbk[2] = {&d.get("selector_predecessor.weight"), &d.get("selector_successor.weight")};
+    const uint32_t ct = cbk[0]->type;
+    const bool ct_ok = ct == GGML_Q8_0 || ct == GGML_Q4_0 || ct == GGML_Q4_K || ct == GGML_Q5_K || ct == GGML_Q6_K ||
+                       ct == GGML_F16 || ct == GGML_BF16 || ct == GGML_F32;
+    int cblk = 1, cbytes = 0;
+    if (ct_ok) ggml_block_info(ct, cblk, cbytes);
+    const size_t crb = ct_ok && dfl_rank_ % cblk == 0 ? (size_t)(dfl_rank_ / cblk) * cbytes : 0;
     for (const GgufTensor* t : cbk)
-      if (t->type != GGML_Q8_0 || t->dims.size() != 2 || t->dims[0] != (uint64_t)dfl_rank_ ||
-          t->dims[1] < (uint64_t)hp.n_vocab || !t->data || t->nbytes < t->dims[1] * (uint64_t)(dfl_rank_ / 32 * 34))
-        throw std::runtime_error("DFlash: " + t->name + " is not Q8_0 rows of the rank over the model's vocabulary");
+      if (!crb || t->type != ct || t->dims.size() != 2 || t->dims[0] != (uint64_t)dfl_rank_ ||
+          t->dims[1] < (uint64_t)hp.n_vocab || !t->data || t->nbytes < t->dims[1] * crb)
+        throw std::runtime_error("DFlash: " + t->name + " is not rows of the rank (" + std::to_string(dfl_rank_) +
+                                 ", Q8_0, Q4_0, Q4_K-Q6_K, f16, bf16 or f32) over the model's vocabulary (" +
+                                 std::to_string(hp.n_vocab) + ")");
     dfl_pred_q_ = cbk[0]->data;
     dfl_succ_q_ = cbk[1]->data;
+    dfl_cb_type_ = ct;
+    dfl_cb_rb_ = crb;
     if (dfl_hproj_.N != dfl_rank_ || dfl_hproj_.K != E) throw std::runtime_error("DFlash: unexpected selector_hidden");
     dfl_l_.resize(nl);
     for (int l = 0; l < nl; ++l) {

@@ -1288,6 +1288,9 @@ class TpEngine {
       so.tp_rank = r;
       so.tp_size = n;
       so.sysman_cap_override = tp_sysman_cap;
+      // (GPU 0 ran without the DFlash2 drafter it could not read: the others too. Their part skips GPU 0's checks, so
+      //  they kept theirs and their first draft step waited on a broadcast GPU 0 never sized; 3x B580, #261)
+      if (r > 0 && shards_[0] && !shards_[0]->dfl_) so.dflash.clear();
       zrt::oom_throws = true;  // (failsafe: a shard short of memory throws, the server loads on one GPU instead)
       zrt::oom_test = r == oom_rank;
       std::unique_ptr<Engine> made;
@@ -1323,6 +1326,10 @@ class TpEngine {
                                  std::to_string(shards_[r]->max_chunk) + ", ctx " + std::to_string(shards_[r]->ctx) +
                                  "): give --budget, --chunk and --ctx");
     for (int r = 1; r < n; ++r) comm_.vocab_start[r] = comm_.vocab_start[r - 1] + shards_[r - 1]->n_logits();
+    for (int r = 1; r < n; ++r)  // (failsafe: a drafter on some shards only; their draft steps would not meet)
+      if (shards_[r]->dfl_ != e0.dfl_)
+        throw std::runtime_error("--gpus: GPU " + std::to_string(r) +
+                                 " could not read the DFlash2 drafter that GPU 0 did: give --no-dflash");
     comm_.mtp_on = e0.mtp_placed() || e0.dsp_on() || e0.dfl_;
     for (int r = 0; r < n; ++r) shards_[r]->mtp_split_on_ = comm_.mtp_on;
     comm_.mtp_row.assign((size_t)e0.hp.n_embd, 0.0f);
