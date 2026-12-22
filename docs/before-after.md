@@ -80,6 +80,27 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, the HC mixers timed alone, every form at 1-8 rows: `pp_kit hc`** (`bench/pp_kit_hc.h`; a
+  kit part, no engine route; `zero/kernels/ops_flashnext.cl` -DHC_BENCH_NODOT, refused outside the kit)
+  - The command, from the package's root: `bin\pp_kit hc --rows 1,2,4,8` (Windows), `bin/pp_kit hc --rows 1,2,4,8`
+    (Linux). `PK_HC_W=q8` / `bf16` for the other weight forms (Q8S, Qwen4's, by default), `PK_HC_FAST=1` for the fast
+    mode's build.
+  - Each table: (a) an empty kernel on the form's grid, (b) a plain read of the same bytes, (c) the form without its
+    dots, (d) the form; µs a call, the median of 12 passes over 80 weight copies (2.79 MB down, 2.62 MB up a call).
+  - The laptop's 125H, Q8S, the engine's form with every kind's default off, µs a call, `hc_down1` / `hc_up1`:
+
+    | rows | (a) empty | (b) read | (c) no dots | (d) the form | (d) GB/s |
+    |---|---|---|---|---|---|
+    | 1 | 1.1 / 1.1 | 41.0 / 39.6 | 7.8 / 3.3 | 47.8 / 44.3 | 58 / 59 |
+    | 2 | 1.1 / 1.1 | 41.0 / 39.6 | 2.9 / 10.1 | 49.7 / 47.4 | 56 / 55 |
+    | 4 | 1.1 / 1.1 | 41.0 / 39.6 | 2.6 / 14.3 | 77.2 / 66.4 | 36 / 40 |
+    | 8 | 1.1 / 1.1 | 41.0 / 39.6 | 3.8 / 26.5 | 281.6 / 163.4 | 10 / 16 |
+
+    So on the iGPU one token's call is ~15 % slower than a plain read of its weights, and the work around the dots is
+    3-8 µs. From 4 rows the verification form's dots, not the reads, set the time: 8 rows cost 4.8x one token.
+    `ARC_HC_UP_RT` is slower from 4 rows (8 rows: `hc_up1` 413.6 µs, spilling 1,952 bytes with =1, 1,792 with =2).
+  - Every form bit for bit with its row count's first; the engine's logits unchanged (Qwen4 35B-A3B UD-IQ4_XS,
+    qwen-prose-3584 + 32: 598477DB6B1E, `--mtp` 04826E244FE5).
 - **2026-12-22, the shared expert's swiglu_quant in the experts' gate / up launch** (`ARC_MOE_GU_SWQ`, opt-in;
   `zero/kernels/decode_moe.cl` -DGU_SWQ, `zero/kernels/ops.cl` swiglu_sb, `zero/gemm/strategies/expert.h`
   swq_plan, `zero/engine_moe.h`). One token: one launch less per MoE layer (`--prof-gen`, 64 tokens: 2,560

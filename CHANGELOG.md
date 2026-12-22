@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **A kit benchmark for the HC mixers, one token and a verification pass** (`pp_kit hc --rows 1,2,4,8`, no model
+  needed, any GPU). For Qwen4 / Flash Next's `hc_down1` and `hc_up1`, it times every form the engine builds (named
+  by its switch: `ARC_HC_DOWN_WAVE`, `ARC_HC_UP1_QUANT`, `ARC_HC_DOWN_AHEAD`, `ARC_HC_UP_RT`) at 1 to 8 rows,
+  next to an empty launch of the same grid, a plain read of the same weight bytes and the form without its dot
+  products, in µs a call and GB/s, and checks each form bit for bit against the first. It shows where a mixer's
+  time goes on each card before the mixers are redesigned. The engine is unchanged (its logits bit for bit).
+
 ## 2026-12-22: released as 2026.12.22.03
 
 - **MoE generation: the shared expert's SiLU and quantization in the experts' gate / up launch**
