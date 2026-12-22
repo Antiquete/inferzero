@@ -561,11 +561,13 @@ struct SwqOut {
   bool on = false;
   size_t oa = 0, os = 0, ob = 0;  // (bytes into aq_, asc_, absum_)
 };
+// (the fused form's build failed once, its block missing from ops.cl included: the plain launch from then on)
+bool swq_broken_ = false;
 SwqOut swq_plan(const gemm::ExpertParams& x, gemm::Route gu, int T, int Mp, int Fs, int fused) {
   static const bool want = getenv("ARC_MOE_GU_SWQ") && atoi(getenv("ARC_MOE_GU_SWQ")) != 0;
   SwqOut s;
-  if (!want || T != 1 || gu != gemm::Route::ExpertSmall || fused || Fs <= 0 || Fs % 256 || hp.gemma || hp.inkling ||
-      hp.ds41 || !h8f_defs_.empty() || x.asct)
+  if (!want || swq_broken_ || T != 1 || gu != gemm::Route::ExpertSmall || fused || Fs <= 0 || Fs % 256 || hp.gemma ||
+      hp.inkling || hp.ds41 || !h8f_defs_.empty() || x.asct)
     return s;
   const int E = hp.n_embd;
   auto up = [](size_t b) { return (b + 255) / 256 * 256; };
@@ -578,10 +580,11 @@ SwqOut swq_plan(const gemm::ExpertParams& x, gemm::Route gu, int T, int Mp, int 
 }
 // ExpertSmall, gate / up: standard expert types per tile (zero/kernels/decode.cl moe_gateup_q) over the tiles in
 // `tiles`, the expert table xtab (the layer's row in host memory, or its copy on the GPU for a split token's misses);
-// with swq (on) also the shared expert's swiglu_quant of gu (Fs columns, Mp rows, T valid), above
-void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int Mp, cl_mem tiles, cl_mem xtab,
+// with swq (on) also the shared expert's swiglu_quant of gu (Fs columns, Mp rows, T valid), above. Returns whether it
+// ran that (a fused build that fails: one line, the tile alone, and the caller launches swiglu_quant)
+bool mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int Mp, cl_mem tiles, cl_mem xtab,
                         const SwqOut* sq = nullptr, cl_mem gu = nullptr, int Fs = 0) {
-  const SwqOut swq = sq ? *sq : SwqOut();
+  SwqOut swq = sq ? *sq : SwqOut();
   const int E = hp.n_embd, F = hp.n_ff_exp, Fp = hp.n_ff_exp_pad, NU = hp.n_expert_used, tm = x.tm;
   const bool ink = hp.inkling;
   const int grows = x.gu_rows;
@@ -594,14 +597,28 @@ void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int 
                             (x.gu_rl > 1 ? " -DGU_RL=" + std::to_string(x.gu_rl) : std::string()) + expert_xdefs(x) + hld +
                             expert_q2f_defs(x) + (x.asct ? " -DASCT" : "") + ds_swi_defs() +
                             expert_nv_defs(x, L.ex_type[0]) +
-                            (x.t1_ahead ? " -DMOE_NSB=" + std::to_string(E / 256) + " -DMOE_VBK" : std::string()) +
-                            (swq.on ? " -DGU_SWQ" : "");
+                            (x.t1_ahead ? " -DMOE_NSB=" + std::to_string(E / 256) + " -DMOE_VBK" : std::string());
   // (the first tile build's options with ARC_GEMM_PLAN=1 only: -DGU_TWO in them)
   static const bool plan_on = getenv("ARC_GEMM_PLAN") && atoi(getenv("ARC_GEMM_PLAN")) != 0;
   static bool gopts_said = false;
   if (plan_on && x.gu2 && tm > 1 && !gopts_said && (gopts_said = true))
     zlog::eprintf("inferzero: ARC_MOE_GU2: moe_gateup_q built with %s\n", gopts.c_str());
-  cl_kernel k = kernel("decode", gopts, "moe_gateup_q");
+  cl_kernel k = nullptr;
+  if (swq.on) {
+    // (a failed compile throws here instead of ending the process, as the XMX probe builds: cl_.soft_fail)
+    const bool soft = cl_.soft_fail;
+    cl_.soft_fail = true;
+    try {
+      k = kernel("decode", gopts + " -DGU_SWQ", "moe_gateup_q");
+      cl_.soft_fail = soft;
+    } catch (const std::exception& e) {
+      cl_.soft_fail = soft;
+      LOG_WRN("inferzero: ARC_MOE_GU_SWQ: the fused gate / up kernel did not build (%s); swiglu_quant runs as a launch "
+              "of its own\n", e.what());
+      swq_broken_ = true, swq.on = false;
+    }
+  }
+  if (!k) k = kernel("decode", gopts, "moe_gateup_q");
   int M = Mp, K = E, FF = F;
   cl_mem sc = asc_;
   if (x.asct) {
@@ -641,6 +658,7 @@ void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int 
   }
   launch_tag(L.ex_type[0], "gate + up");
   run("moe_gateup", k, 2, gws, lws);
+  return swq.on;
 }
 // ExpertSmall, down: decode.cl moe_down_q over the tiles in `tiles`, routing-weighted into my_
 void mm_expert_small_dn(const Layer& L, const gemm::ExpertParams& x, int T, cl_mem tiles, cl_mem xtab) {
