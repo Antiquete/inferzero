@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-22: released as 2026.12.22.07
 
 - **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the
   engine's expert tile alone, both together, and the tile that decodes its own weights, on Qwen4's expert shapes and
