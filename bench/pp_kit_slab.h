@@ -5,8 +5,10 @@
 //   tile        the expert tile alone on the decoded rows (gemm.cl -DMOE_TILES), in the form this GPU's engine runs:
 //               16-lane XMX the lean tile (a + b) and a + b ahead, at 128 and 256 registers; else the DP4a tile (the
 //               engine's default on 8-lane XMX too), and there also the opt-in 8-lane XMX tiles: gemm_x8.cl's
-//               (ARC_MOE_X8=1, with and without the split DPAS of ARC_MOE_DPASW=1) and moe_xw8.cl's wide one
-//               (ARC_MOE_XW8=1), each checked bit for bit against the DP4a tile
+//               (ARC_MOE_X8=1) and moe_xw8.cl's wide one (ARC_MOE_XW8=1), each checked bit for bit against the DP4a
+//               tile. Not gemm_x8's split DPAS (ARC_MOE_DPASW=1): its results are wrong on an A770 (no fused-EU
+//               pairing in that kernel, #45, 2026-11-24; the box's A770 again 2026-12-22, every form DIFFERENT), so its
+//               times mean nothing; the engine's start check keeps DP4a there
 //   decode + tile  both, one after the other: today's prompt path
 //   decoding tile  the tile that decodes its own weights into local memory (gemm.cl -DW8_INLINE, ARC_MOE_W8_INLINE):
 //               a work-group per expert and 16 columns, W8I_WY sub-groups; the same words: decode + tile bit for bit
@@ -83,10 +85,7 @@ static bool slab_part(ClRt& cl, bool emu) {
   } else {
     forms = {{"DP4a tile", "", false}, {"DP4a tile", "", true}};
     if (has_xmx && least < 16)  // (8-lane XMX: the opt-in XMX tiles, whose times the decoding tile must beat too)
-      for (bool g : {false, true}) {
-        forms.push_back({"gemm_x8 tile", "", g, 1});
-        forms.push_back({"gemm_x8 DPASW", " -DX8_DPASW", g, 1});
-      }
+      for (bool g : {false, true}) forms.push_back({"gemm_x8 tile", "", g, 1});
     if (has_xmx && least < 16) forms.push_back({"moe_xw8 tile", " -DXW_PF=1", true, 2});
   }
   const std::string x8_src = read_file("zero/kernels/gemm_x8.cl"), xw8_src = read_file("zero/kernels/moe_xw8.cl");
