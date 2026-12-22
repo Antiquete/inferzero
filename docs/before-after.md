@@ -80,6 +80,15 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Alchemist: `ARC_ZE_UNORDERED` and `ARC_HC_UP1_QUANT` on by default** (#125; `zero/clrt.h`
+  zrt::unordered / unord_for, `gemm::ze_unordered_default`, `GpuDefaults::hc_up1_quant`). Before: both opt-in on
+  Alchemist; `ARC_ZE_UNORDERED` one process-wide switch. After: both Alchemist's defaults; the unordered lists a
+  property of each GPU, from its kind when it opens (`Dev::unord`), the switch still above it. lact-lab's A770
+  (Windows, main f8a4fa11, A B B A, the logits the same across every run, `ARC_ZE_GROUP_CHECK=1` clean, 0 spills):
+  - `ARC_ZE_UNORDERED=1`: Qwen4 IQ2_XXS fast tg +5.3 %, Qwen3.8 27B +5.9 %, Qwen3.5 9B +1.6 %.
+  - `ARC_HC_UP1_QUANT=1`: +1.7 %.
+  - Both: +4.6 % in the precise mode, +3 % with MTP.
+  - Not `ARC_MOE_GU_SWQ` / qin, which also won there (+1.2 / +0.7 %), until the B70's lost device (#122) is explained.
 - **2026-12-22, DFlash2's head drafts from the common tokens; Muse Glimmer's list** (#239; `zero/engine_drafters.h`
   dflash_head, `scripts/draft-vocab/vocab-202048.txt`, `tools/make_draft_vocab.ps1`). Before: DFlash2's drafts read the
   whole output head, and Glimmer's vocabulary had no list, so `ARC_MTP_VOCAB` drafted from all 202,048 rows (759 MB a

@@ -71,9 +71,12 @@ int main() {
           !d(K::XeLPGPlus, 1024).gdn_ahead && !d(K::XeLP, 0).gdn_ahead && !d(K::XeHPC, 0).gdn_ahead);
   bool others = false;
   for (int k = 0; k < (int)K::Count; ++k)
-    if ((K)k != K::Xe2HPG) others = others || d((K)k, 0).vit_xmx || d((K)k, 0).vit_attn_xmx;
-  def("the encoders' XMX forms: both on the B-series, no other kind",
-      d(K::Xe2HPG, 1024).vit_xmx && d(K::Xe2HPG, 2048).vit_xmx && d(K::Xe2HPG, 1280).vit_attn_xmx && !others);
+    if ((K)k != K::Xe2HPG)
+      others = others || d((K)k, 0).vit_attn_xmx ||
+               (d((K)k, 0).vit_xmx && (K)k != K::XeLPGPlus && (K)k != K::XeHPG);
+  def("the encoders' XMX forms: both on the B-series; the products also on the 140T and Alchemist (2026-12-22)",
+      d(K::Xe2HPG, 1024).vit_xmx && d(K::Xe2HPG, 2048).vit_xmx && d(K::Xe2HPG, 1280).vit_attn_xmx &&
+          d(K::XeLPGPlus, 1024).vit_xmx && d(K::XeHPG, 4096).vit_xmx && !others);
   {  // (2026-12-18, release .05: the lean expert tile, H8_DENSE and MOE_GEMM_Q8's 1, the B-series with DPAS only;
      //  the lean tile also on Xe3-LPG since 2026-12-20)
     bool rest = false;
@@ -160,9 +163,16 @@ int main() {
       d(K::XeHPG, 4096).gdn_spec_fuse && d(K::XeLPGPlus, 1024).gdn_spec_fuse && !d(K::XeLPG, 896).gdn_spec_fuse &&
           !d(K::Xe2HPG, 2048).gdn_spec_fuse && !d(K::Xe2LPG, 0).gdn_spec_fuse && !d(K::Xe3LPG, 0).gdn_spec_fuse &&
           !d(K::XeLP, 0).gdn_spec_fuse);
-  def("hc_up1 quantizes its rows on Xe-LPG and the B-series (2026-12-19)",
+  def("hc_up1 quantizes its rows on Xe-LPG and the B-series (2026-12-19), Alchemist (2026-12-22)",
       d(K::XeLPG, 896).hc_up1_quant && d(K::Xe2HPG, 2048).hc_up1_quant && !d(K::XeLPGPlus, 1024).hc_up1_quant &&
-          !d(K::XeHPG, 4096).hc_up1_quant && !d(K::Xe3LPG, 0).hc_up1_quant && !d(K::XeLP, 0).hc_up1_quant);
+          d(K::XeHPG, 4096).hc_up1_quant && !d(K::Xe3LPG, 0).hc_up1_quant && !d(K::XeLP, 0).hc_up1_quant);
+  {
+    bool rest = false;
+    for (int k = 0; k < (int)K::Count; ++k)
+      if ((K)k != K::XeHPG) rest = rest || d((K)k, 0).ze_unordered || gemm::ze_unordered_default((K)k);
+    def("unordered kernel lists by default on Alchemist alone (2026-12-22)",
+        d(K::XeHPG, 4096).ze_unordered && gemm::ze_unordered_default(K::XeHPG) && !rest);
+  }
   def("one token's experts ahead: every type on Xe-LPG, Q4_K alone on the B-series (2026-12-19)",
       d(K::XeLPG, 896).moe_t1_ahead && !d(K::XeLPG, 896).moe_t1_ahead_q4k && !d(K::Xe2HPG, 2048).moe_t1_ahead &&
           d(K::Xe2HPG, 2048).moe_t1_ahead_q4k && !d(K::XeHPG, 4096).moe_t1_ahead_q4k &&
