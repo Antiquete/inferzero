@@ -36,7 +36,10 @@ targets=("$@")
 for t in "${targets[@]}"; do
   # (test_<name>: tests/test_<name>.cpp, 2026-12-23; the box built test_hc by hand)
   if [ -z "${SRC[$t]:-}" ] && [[ "$t" =~ ^test_[a-z0-9_]+$ ]] && [ -f "tests/$t.cpp" ]; then SRC[$t]="tests/$t.cpp"; fi
-  [ -n "${SRC[$t]:-}" ] || { echo "build.sh: unknown program '$t' (one of: ${!SRC[*]}, or test_<name> for tests/test_<name>.cpp)" >&2; exit 2; }
+  [ -n "${SRC[$t]:-}" ] || {
+    echo "build.sh: unknown program '$t' (one of: ${!SRC[*]}, or test_<name> for tests/test_<name>.cpp)" >&2
+    exit 2
+  }
 done
 command -v "$CXX" >/dev/null || { echo "build.sh: $CXX not found (sudo apt install g++)" >&2; exit 1; }
 mkdir -p bin
