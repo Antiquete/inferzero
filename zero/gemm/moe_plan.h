@@ -13,6 +13,13 @@
 //        1, 2 or 4) whose launch fills the GPU's threads in the fullest last wave (wave_rl below), instead of the
 //        kind's. Bit for bit: each row's sum is its own whatever the grouping. Not where ARC_MOE_RL_GU / _DN is set,
 //        nor the NVFP4 down rows (their R stays 1)
+//   slab (0 / 1, QUEUE row 23, ARC_MOE_SLAB's route) a prompt chunk's expert products in the tile that decodes its own
+//        weights (gemm.cl -DW8_INLINE, the decoding tile of ARC_MOE_W8_INLINE), each expert's weights read once and
+//        no decode_w8, where the chunk has slab_min tokens an expert or more on average, at 256 registers. Its first
+//        launch per matrix and layout is checked against decode_w8 + the tile, bit for bit, and a difference keeps
+//        the old path for that form. Not where ARC_MOE_W8_INLINE is set (that switch decides then)
+//   slab_gu, slab_dn (1-32) the decoding tile's sub-groups a work-group for gate / up and for down (ARC_MOE_W8I_WY,
+//        where set, for both); slab_min (0-4096) its tokens an expert at least, on average over the chunk
 // A value the plan cannot take is left out with a note. The older switch is its alias and keeps working:
 // ARC_MOE_DN_QIN=0 / 1 (qin).
 #pragma once
@@ -38,6 +45,8 @@ inline MoeEnv moe_env_read() {
 struct MoePlan {
   bool qin = false;   // step 2a, above
   bool wave = false;  // step 2d, above
+  bool slab = false;  // the prompt's decoding tile, above, with its sub-groups and its floor
+  int slab_gu = 16, slab_dn = 4, slab_min = 96;
 };
 
 // Step 2d's R: of 1, 2 and 4 row groups a sub-group, the one whose launch leaves the least of its last wave idle.
@@ -68,6 +77,8 @@ inline MoePlan plan_moe(Kind kind, const MoeEnv& env, std::string* notes = nullp
   };
   p.qin = k.qin;
   p.wave = k.wave;
+  p.slab = k.slab;
+  p.slab_gu = k.slab_gu, p.slab_dn = k.slab_dn, p.slab_min = k.slab_min;
   if (env.dn_qin >= 0) p.qin = env.dn_qin != 0;
   size_t i = 0;
   const std::string& s = env.plan;
@@ -81,21 +92,33 @@ inline MoePlan plan_moe(Kind kind, const MoeEnv& env, std::string* notes = nullp
     if (t.empty()) continue;
     const size_t eq = t.find('=');
     const std::string key = t.substr(0, eq), val = eq == std::string::npos ? "" : t.substr(eq + 1);
-    if (key != "qin" && key != "wave") {
-      note("key '" + key + "' not known (qin, wave)");
+    const bool flag = key == "qin" || key == "wave" || key == "slab";
+    int* num = key == "slab_gu"    ? &p.slab_gu
+               : key == "slab_dn"  ? &p.slab_dn
+               : key == "slab_min" ? &p.slab_min
+                                   : nullptr;
+    if (!flag && !num) {
+      note("key '" + key + "' not known (qin, wave, slab, slab_gu, slab_dn, slab_min)");
       continue;
     }
     char* end = nullptr;
     const long v = strtol(val.c_str(), &end, 10);
-    if (val.empty() || !end || *end || (v != 0 && v != 1)) note(key + "=" + val + " left out: 0 or 1");
-    else (key == "qin" ? p.qin : p.wave) = v != 0;
+    const long hi = !num ? 1 : num == &p.slab_min ? 4096 : 32, lo = !num || num == &p.slab_min ? 0 : 1;
+    if (val.empty() || !end || *end || v < lo || v > hi)
+      note(key + "=" + val + " left out: " + std::to_string(lo) + (hi == 1 ? " or " : " to ") + std::to_string(hi));
+    else if (num)
+      *num = (int)v;
+    else
+      (key == "qin" ? p.qin : key == "wave" ? p.wave : p.slab) = v != 0;
   }
   return p;
 }
 
 // The plan's line (ARC_GEMM_PLAN=1)
 inline std::string moe_plan_text(const MoePlan& p) {
-  return std::string("qin ") + (p.qin ? "1" : "0") + " wave " + (p.wave ? "1" : "0");
+  return std::string("qin ") + (p.qin ? "1" : "0") + " wave " + (p.wave ? "1" : "0") + " slab " + (p.slab ? "1" : "0") +
+         " slab_gu " + std::to_string(p.slab_gu) + " slab_dn " + std::to_string(p.slab_dn) + " slab_min " +
+         std::to_string(p.slab_min);
 }
 
 }  // namespace gemm

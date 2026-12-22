@@ -251,6 +251,10 @@ struct ExpertParams {
   // that many sub-groups a work-group (ARC_MOE_W8I_WY), where moe_gemm_w8i_ok takes the matrix
   bool w8_inline = false;
   int w8i_wy = 8;
+  // ... the down projection's sub-groups (w8i_wy for gate / up), and whether the slab route asked for it (ARC_MOE_PLAN
+  // slab: 256 registers, its first launch per form checked against decode_w8 + the tile)
+  int w8i_wy_dn = 8;
+  bool slab = false;
   // ... into registers, a superblock at a time for w8i_nt tiles (gemm.cl -DW8I_REG, ARC_MOE_XUNPACK, _NT)
   bool w8i_reg = false;
   bool w8_inline_own = false;  // (the decoding tile asked for by itself, ARC_MOE_W8_INLINE or the kind: not by w8i_reg)

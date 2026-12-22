@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`ARC_MOE_PLAN=slab=1` (opt-in): a prompt's expert products read each weight once.** Where a chunk has 96
+  tokens an expert or more on average, the experts' tile decodes its own weights into local memory, and no
+  `decode_w8` launch runs: 16 sub-groups a work-group for gate / up, 4 for down, 256 registers, from `pp_kit slab`
+  on a B580 (-12 to -21 % against decode + tile from 128 tokens an expert). Each form's first launch is checked
+  against decode + tile, bit for bit, and a form that differs keeps that path. `slab_gu`, `slab_dn` and `slab_min`
+  set its shape. Off on every kind until owners' prompt runs measure it faster.
+
 - **`ARC_MOE_PLAN=wave=1` (opt-in): one token's expert kernels group their rows by the GPU's thread count.** Gate /
   up and down take the 1, 2 or 4 row groups a sub-group whose launch leaves the least of its last wave idle, instead of
   the kind's fixed numbers. Bit for bit; off on every kind until `gpu_sweep -MoeDec` (which now tries it) measures it
