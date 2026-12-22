@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`runz --fast`: Qwen4 and Flash Next's fast mode, as `serverz --fast`.** runz took `--faster-precise` and
+  `--precise-f16` but stopped on `--fast` ("unknown option"), so a fast-mode run needed `ARC_FN_PRECISE=0` (a B60
+  owner's runs on #121). No engine change.
+
 ## 2026-12-22: released as 2026.12.22.07
 
 - **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the
