@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Muse Glimmer's reasoning without the default presence penalty** (`tools/server.cpp` kThinkPenalty,
+  `tools/server_chat.h`; #122). Before: a request without `presence_penalty` got 1.5 in the reasoning on every model
+  but Gemma 4 and DeepSeek-V4.1. After: 0 on Glimmer; Qwen and Inkling 2 1.5, as before. The laptop, Glimmer
+  UD-IQ4_XS, the unsloth Q8_0 DFlash2 drafter, 3 drafts, the same 193-token chat prompt, 256 tokens,
+  `/v1/chat/completions`:
+
+  | Request | Drafts accepted | tok/s | Text |
+  |---|---|---|---|
+  | temperature 0, the penalty 1.5 (before) | 151 of 226 (67 %), 153 of 228 | 6.60 / 6.97 | differs from `runz` |
+  | temperature 0, no penalty (now) | 169 of 208 (81 %) | 8.35 | `runz`'s |
+  | `runz --dflash` (no penalty) | 168 of 216 (78 %) | 8.52 / 8.46 | |
+  | llama.cpp b12973 Vulkan, temperature 0 | 173 of 245 (71 %) | 4.43 | |
+
+  At the default sampling (temperature 1, top_k 64) the draws count for more: 155 of 209 with the penalty, 154 of 223
+  without (one run each). Without the penalty, at the default sampling, up to 6,000 tokens: a counting problem
+  (n and n + 1 with four divisors each, below 10,000) reasoned to the cap without circling (its most repeated 8-word
+  phrase 3 times, the prompt's own words).
 - **2026-12-22, a prompt's expert products, the decoding's share: `pp_kit slab`** (`bench/pp_kit_slab.h`; a kit
   part, no engine route). IQ4_XS rows (random values), decoded (`decode_w8`) and multiplied by the engine's expert
   tile for the GPU (16-lane XMX: the lean tile and a + b ahead; else the DP4a tile), at 128 and 256 registers.
