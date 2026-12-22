@@ -7,6 +7,8 @@
   Qwen3.6), `swiglu_quant` now runs as one more row of work-groups in `moe_gateup`'s launch: one launch less per
   MoE layer, the same code, so the logits stay bit for bit. On the laptop's Xe-LPG, Qwen4 35B-A3B, 128 tokens after
   a 3,584-token prompt, in four turns: 16.27 -> 16.54 tok/s (+1.7 %). No extra memory. The discrete cards to measure.
+  Where the fused kernel does not build (a driver's compiler, a kernel file without its part), one log line and the
+  separate launch, as without the switch; never a stop.
 - **A split MoE model's W8 weights stay just-in-time** (#131): four Pro B50s measured resident W8 (`ARC_W8_RESIDENT=1`)
   within noise of just-in-time (pp4096 +0.2 %, tg +0.5 %) for 0.48 GiB more a GPU, so the load's choice is unchanged.
 - **Qwen4 / Flash Next: `qsa_select` can keep a row's block scores in local memory** (`ARC_QSA_SLM=1`, opt-in, off
