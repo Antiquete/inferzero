@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The hang marker names every kernel queued since the last wait.** `kernel=` names only the last kernel
+  queued, and a fault shows at a later wait, so the kernel that hung could be any one before it (the B70's lost device
+  at layer 15, #122). The marker's new `queued=` and `queued_kernels=` lines give how many were queued on that GPU
+  since its last finished host wait and the newest 64, each with its layer and rows (docs/gpu-failsafe.md). Host
+  bookkeeping only: the logits are the same bit for bit.
 - **Qwen4 with MTP or DFlash2 gives plain decoding's text again, bit for bit.** In the default precise mode one
   token reads its newest 128 keys from an f16 copy of the cache; in a verification pass only the last row did, the
   others read them from int8, and DFlash2's 16-row passes read every key from int8. Every verification row now reads
