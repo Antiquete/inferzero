@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`runz --fast`: Qwen4 and Flash Next's fast mode, as `serverz --fast`.** runz took `--faster-precise` and
+  `--precise-f16` but stopped on `--fast` ("unknown option"), so a fast-mode run needed `ARC_FN_PRECISE=0` (a B60
+  owner's runs on #121). No engine change.
 - **Q4_K mixer rows in an exact form of their own (#125).** Qwen4 files whose HC mixers' up projections are Q4_K
   (unsloth's UD-IQ2_XXS) loaded them as f32 rows. They now keep Q4_K's own 4-bit steps with their scales and mins (192
   bytes per 256 values against f32's 1,024): a token's mixers give the f32 rows' results bit for bit, and a prompt's
