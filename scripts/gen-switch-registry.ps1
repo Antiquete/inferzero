@@ -294,9 +294,9 @@ $overrides["MOE_T1_AHEAD"] = "the default on Xe-LPG since 2026-12-19 (bit for bi
   "matrices alone (a B70's Q4_K gate / up -20 %, its Q5_K down +5 %, #122); =0 off, =1 every type; the A770 to measure"
 $overrides["QSA_SCAN"] = "the default on every kind since 2026-12-19 (bit for bit: qsa_select's bins counted in " +
   "runs and found by a scan; the laptop's qsa_select -55 % at 29K, generation +1.7 %); =0 off"
-$overrides["HC_UP1_QUANT"] = "the default on Xe-LPG and the B-series since 2026-12-19 (bit for bit: hc_up1 writes a " +
-  "token's int8 rows itself, one launch fewer a mixer; the laptop +1.8 % tg, a B70 +1.1 % after 16K, #122), =0 off; " +
-  "=1 elsewhere to try (the A770 to measure)"
+$overrides["HC_UP1_QUANT"] = "the default on Xe-LPG and the B-series since 2026-12-19, on Alchemist since 2026-12-22 " +
+  "(bit for bit: hc_up1 writes a token's int8 rows itself, one launch fewer a mixer; the laptop +1.8 % tg, a B70 " +
+  "+1.1 % after 16K, #122; an A770 +1.7 %, #125), =0 off; =1 elsewhere to try"
 $overrides["MOE_TILE_AHEAD"] = "the default on the B-series for the per-16 layout's gate / up since 2026-12-19 (bit " +
   "for bit: the lean XMX expert tile reads the next step's activation rows before its DPAS; a B70's kit -5 / -4 %, " +
   "the per-32 gate and the down slower, #122); =1 every lean tile, =0 off"
@@ -370,8 +370,9 @@ $overrides["XPREDICT_MIN"] = "stays with ARC_XPREDICT: its engage threshold (mis
 $overrides["XPREDICT_BATCH"] = "stays with ARC_XPREDICT: records a read-ahead batch (2)"
 $overrides["INK_O_CONV"] = "the default on Alchemist since 2026-12-15 (bit for bit, single tokens; an A770 +0.7 %), " +
   "=0 off; =1 elsewhere to try (a Pro B60 flat)"
-$overrides["ZE_UNORDERED"] = "opt-in everywhere (bit for bit; Inkling 2 tg128 +5.0 % on an A770, +3.5 % on a " +
-  "Pro B60; ARC_BATCH off with it): the default once more models have launch groups"
+$overrides["ZE_UNORDERED"] = "the default on Alchemist since 2026-12-22, each GPU by its own kind (bit for bit; an " +
+  "A770: Qwen4 IQ2_XXS fast tg +5.3 %, the 27B +5.9 %, the 9B +1.6 %, #125), =0 off; opt-in elsewhere (Inkling 2 " +
+  "tg128 +3.5 % on a Pro B60)"
 $rows = New-Object System.Collections.ArrayList
 $none = 0
 $guard = @()  # (a switch users set whose fate would drop it)

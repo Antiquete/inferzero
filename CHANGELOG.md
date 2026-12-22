@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Alchemist: unordered kernel lists and hc_up1's own int8 rows by default** (#125). Two switches lact-lab measured on
+  an A770 (Windows, A B B A, the same logits in every run) are now Alchemist's defaults: `ARC_ZE_UNORDERED` (Qwen4
+  IQ2_XXS fast generation +5.3 %, the 27B +5.9 %, the 9B +1.6 %) and `ARC_HC_UP1_QUANT` (+1.7 %); together +4.6 % in
+  the precise mode and +3 % with MTP. `ARC_ZE_UNORDERED` is now read per GPU, from its own kind, so a split over two
+  kinds orders each GPU's lists its own way (not "on only where every GPU wants it": the order belongs to each
+  GPU's own lists, and launch groups run on one GPU); `=0` / `=1` still set every GPU. The kind test now expects the
+  encoders' XMX products on the 140T and Alchemist too (since 2026-12-22).
+
 ## 2026-12-22: released as 2026.12.22.06
 
 - **The hang marker names every kernel queued since the last wait.** `kernel=` names only the last kernel

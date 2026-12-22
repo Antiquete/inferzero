@@ -512,6 +512,9 @@ struct GpuDefaults {
   bool qsa_slm = false;  // qsa_select's scores in local memory, as ARC_QSA_SLM=1 (every kind off until measured)
   // hc_up1 quantizes a token's mixed row itself (ops_flashnext.cl -DHC_UPQ, ARC_HC_UP1_QUANT; set in defaults_for)
   bool hc_up1_quant = false;
+  // the GPU's kernel lists unordered, launch groups side by side (zero/clrt.h zrt::unordered, ARC_ZE_UNORDERED; read
+  // by the runtime from ze_unordered_default when the GPU opens, before any engine; set in defaults_for)
+  bool ze_unordered = false;
   // the XMX expert tile's activation rows a step ahead (gemm.cl -DTILE_AHEAD, ARC_MOE_TILE_AHEAD; set in defaults_for)
   bool moe_tile_ahead = false;
   // a prompt chunk's hc_down on the DP4a tile at 128 registers (ARC_HC_DOWN_GRF=128 / 256; set in defaults_for)
@@ -538,6 +541,10 @@ struct GpuDefaults {
   // a 2-4 row two-pass verification's gemv_mt fused (-DQ2F, ARC_GEMV_MT_Q2F; set in defaults_for)
   bool gemv_mt_q2f = false;
 };
+// (2026-12-22, Alchemist: lact-lab's A770 (Windows, #125), ARC_ZE_UNORDERED=1 against the default, A B B A, the same
+//  logits, ARC_ZE_GROUP_CHECK clean: Qwen4 IQ2_XXS fast tg +5.3 %, the 27B +5.9 %, the 9B +1.6 %. The other kinds as
+//  before until measured)
+inline bool ze_unordered_default(Kind k) { return k == Kind::XeHPG; }
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   const KindEntry& e = kind_entry(k);
   GpuDefaults d;
@@ -707,7 +714,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  A B70 spent 17.6 us a mixer in 3 launches, a near-empty kernel ~3.8 us there (#122). On on Xe-LPG: the laptop's
   //  125H hc_up1 + quant -6.4 %, generation +1.8 %. On on the B-series: a B70's hc_up1 + quant 87.6 -> 73.1 ms,
   //  tg after 16K +1.1 % (WitcherWanderer, #122, .04); the other kinds until measured)
-  d.hc_up1_quant = k == Kind::XeLPG || k == Kind::Xe2HPG;
+  //  Alchemist since 2026-12-22: lact-lab's A770, generation +1.7 % (Windows, #125)
+  d.hc_up1_quant = k == Kind::XeLPG || k == Kind::Xe2HPG || k == Kind::XeHPG;
+  d.ze_unordered = ze_unordered_default(k);
   // (2026-12-19, bit for bit: the lean expert tile reads the next step's activation rows before this step's DPAS. A
   //  B70's gate tile ran at 16.7 % of XMX in the kit, each DPAS pair waiting on rows read ~25 instructions earlier
   //  (ocloc 26.40). Off until the kit's line is measured. On on Xe3-LPG since 2026-12-20, with the lean tile at 128

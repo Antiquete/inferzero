@@ -12,6 +12,7 @@
 #include "io_beat.h"  // (g_kernel_builds: a program build counted as a split model's sign of life, ClRt::build)
 #include "../src/load_progress.h"  // (kernel_compiled: the warm-up's count)
 #include "gemm/kind.h"  // (gemm::kind_of: ARC_GRF=256 ignored on Xe-LP, zrt::grf_xe_lp)
+#include "gemm/kind_defaults.h"  // (gemm::ze_unordered_default: a GPU's kernel lists, zrt::unordered)
 #ifdef _WIN32
 #include <dxgi1_4.h>
 #pragma comment(lib, "dxgi.lib")
@@ -237,6 +238,10 @@ struct Dev {
   bool cl_unordered = false;  // (true only when d.cl was created without the in-order flag, i.e. ARC_BATCH=0)
   // (this GPU's own ARC_BATCH default, from its own kind: tiered placement P0, 2026-11-20; -1 until known)
   int batch_def = -1;
+  // (its kernel lists unordered by its kind's default, gemm::ze_unordered_default: 1 / 0, -1 not read yet; set when
+  //  it opens, before its lists are made. ARC_ZE_UNORDERED wins, zrt::unordered. Each GPU of a split its own kind's:
+  //  the order is a property of each GPU's own lists, and launch groups are single-GPU only, zrt::grouping)
+  int unord = -1;
   int batch_gpu = -1;  // (batch_def as the GPU's kind set it, before a model's choice: Engine::init, #194)
   int batch_said = -1;  // (the model's choice last logged: one line a change, not one per engine init)
   // (a GPU of another Level Zero driver than GPU 0's, a layer split's stage (#57: a B60 and an A770 on two drivers):
@@ -501,18 +506,30 @@ inline int batch_env() {
   static const int n = getenv("ARC_BATCH") ? std::max(0, std::min(4096, atoi(getenv("ARC_BATCH")))) : -1;
   return n;
 }
-// ARC_ZE_UNORDERED=1 (off by default, 2026-12-14, #125): when ARC_BATCH is off, the immediate list (d.cl) is made
+// ARC_ZE_UNORDERED=1 / 0 (2026-12-14, #125; the GPU's kind's default since 2026-12-22, Dev::unord: Alchemist on, the
+// other kinds off): when ARC_BATCH is off, the immediate list (d.cl) is made
 // without the in-order flag and every command gets a barrier in front of it; when ARC_BATCH is on, d.cl stays
 // in-order (avoiding WDDM immediate-list barrier cost) and the recorded lists are unordered with barriers between
 // commands and a trailing barrier in flush(). Only inside a LaunchGroup (below) do launches after the first omit it
-inline bool unordered() {
-  static const bool u = [] {
-    const bool on = getenv("ARC_ZE_UNORDERED") && atoi(getenv("ARC_ZE_UNORDERED")) != 0;
-    if (on)
-      zlog::eprintf("inferzero: ARC_ZE_UNORDERED=1: unordered kernel lists, launch groups side by side\n");
-    return on;
+inline int unordered_env() {
+  static const int e = [] {
+    const int v = getenv("ARC_ZE_UNORDERED") ? (atoi(getenv("ARC_ZE_UNORDERED")) != 0 ? 1 : 0) : -1;
+    if (v == 1) zlog::eprintf("inferzero: ARC_ZE_UNORDERED=1: unordered kernel lists, launch groups side by side\n");
+    return v;
   }();
-  return u;
+  return e;
+}
+inline bool unordered(const Dev& d) { return unordered_env() >= 0 ? unordered_env() == 1 : d.unord == 1; }
+inline Dev& D();
+inline bool unordered() { return unordered(D()); }
+// d's Dev::unord from its kind, once, when it opens (before its lists); one line a process when a default turns it on
+inline void unord_for(Dev& d, gemm::Kind k) {
+  if (d.unord >= 0) return;
+  d.unord = gemm::ze_unordered_default(k) ? 1 : 0;
+  static std::atomic<bool> said{false};
+  if (d.unord == 1 && unordered_env() < 0 && !said.exchange(true))
+    zlog::eprintf("inferzero: %s: unordered kernel lists, launch groups side by side (ARC_ZE_UNORDERED=0: in order)\n",
+                  gemm::kind_name(k));
 }
 inline int batch_max(const Dev& d) {
   return batch_env() >= 0 ? batch_env() : std::max(0, d.batch_def);
@@ -659,7 +676,7 @@ inline void flush(Dev& d) {
   d.rec = nullptr;  // (before anything that could wait: an oom_hook that synchronizes comes back here)
   d.rec_n = 0;
   d.rec_cap = std::min(d.rec_cap * 2, batch_max(d));
-  if (unordered()) {
+  if (unordered(d)) {
     if (&d == &D() && grouping()) grp_first = true;
     ZE_CHECK(zeCommandListAppendBarrier(l, nullptr, 0, nullptr));
   }
@@ -886,7 +903,7 @@ inline ze_command_list_handle_t rec_list(Dev& d) {
     d.rec_pool.resize(kPool);
     for (int i = 0; i < kPool; ++i) {
       BatchFns::ListDesc ld{0xfu /* ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC */, nullptr, ord,
-                            unordered() ? 0u : 8u /* in order */};
+                            unordered(d) ? 0u : 8u /* in order */};
       ZE_CHECK(batch_fns().create(ctx_of(d), d.dev, &ld, &d.rec_pool[i].l));
       ze_event_desc_t ed{ZE_STYPE_EVENT_DESC, nullptr, (uint32_t)i, 0x4 /* signal: host scope */, 0};
       ZE_CHECK(zeEventCreate(pool, &ed, &d.rec_pool[i].done));
@@ -1060,7 +1077,7 @@ inline void sync() {
   }
 }
 inline bool want_cl_unordered(const Dev& d) {
-  return unordered() && !(batch_max(d) > 0 && batch_append_for(d) != nullptr);
+  return unordered(d) && !(batch_max(d) > 0 && batch_append_for(d) != nullptr);
 }
 // keep d.cl's in-order / unordered flag in step with ARC_ZE_UNORDERED and batching (#125 / #194: e.g. Linux xe
 // switching an Alchemist card's batch_def between 0 for MoE and 64 for dense, or a driver without list append).
@@ -2501,7 +2518,7 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
   static const bool batch_ok = !(getenv("ARC_ZE_SYNC_EACH") && atoi(getenv("ARC_ZE_SYNC_EACH")) != 0) && !getenv("ARC_FAKE_OOM");
   if (batch_ok && !sig && zrt::batching(zrt::D())) {
     zrt::Dev& d = zrt::D();
-    const bool u = zrt::unordered();
+    const bool u = zrt::unordered(d);
     const bool par = u && zrt::grouping() && !zrt::grp_first;
     if (u && d.rec && d.rec_n >= d.rec_cap && !par) zrt::flush(d);
     ze_command_list_handle_t rl = zrt::rec_list(d);
@@ -2923,6 +2940,8 @@ struct ClRt {
     zrt::driver = drvh;
     ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, 0, 0, 2 /* in order */, 2 /* asynchronous */, 0};
     ZE_CHECK(zeCommandListCreateImmediate(zrt::ctx, zrt::dev0.dev, &qd, &zrt::dev0.cl));
+    // (its lists' order by its kind; sync_cl_order makes cl so at the first engine)
+    zrt::unord_for(zrt::dev0, zrt::kind_for(zrt::dev0.dev));
     ze_fail_hook = [] { zrt::print_memory(zlog::ERR); };  // (after a fatal error: E lines, kept at -lv 0)
     ze_pci_address(zrt::dev0.dev, zrt::dev0.pci, sizeof zrt::dev0.pci);
     (void)zrt::integrated();  // (GPU 0's kind read now: the marker's integrated= then needs no GPU call)
@@ -3152,6 +3171,8 @@ struct ClRt {
       // (its own ARC_BATCH default, P0; a simulated shard is GPU 0 again: GPU 0's)
       d->batch_def = sim ? std::max(0, zrt::dev0.batch_gpu >= 0 ? zrt::dev0.batch_gpu : zrt::dev0.batch_def)
                          : zrt::batch_default_for(d->dev);
+      if (sim) d->unord = zrt::dev0.unord;  // (its lists' order: GPU 0's again, or its own kind's)
+      else zrt::unord_for(*d, zrt::kind_for(d->dev));
       // (a GPU of another driver: ARC_BATCH's list append only where the loader exports it, as batch_fns otherwise
       //  takes its address from GPU 0's driver, which another driver's lists must not be given. Not on zctx alone:
       //  an isolated 1-GPU context (#219 Part A) is this driver's own, the append of GPU 0's driver is right there)

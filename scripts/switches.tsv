@@ -218,7 +218,7 @@ ARC_HC_LFUSE	a model's own path: Flash Next	yes	kind	the default since 2026-12-0
 ARC_HC_Q8EXACT	a model's own path: Flash Next	yes	kind	registry row
 ARC_HC_RINV	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_UPN (bit for bit; Xe-LPG, a B580 and a B390 faster); =0 off
 ARC_HC_UP_RT	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit): a verification pass's 2-8-row hc_up1 in one token's forms, =1 HC_UPN, =2 also HC_SHAPE; the owners to measure, then the default where it wins
-ARC_HC_UP1_QUANT	a model's own path: Flash Next	yes	docs	the default on Xe-LPG and the B-series since 2026-12-19 (bit for bit: hc_up1 writes a token's int8 rows itself, one launch fewer a mixer; the laptop +1.8 % tg, a B70 +1.1 % after 16K, #122), =0 off; =1 elsewhere to try (the A770 to measure)
+ARC_HC_UP1_QUANT	a model's own path: Flash Next	yes	docs	the default on Xe-LPG and the B-series since 2026-12-19, on Alchemist since 2026-12-22 (bit for bit: hc_up1 writes a token's int8 rows itself, one launch fewer a mixer; the laptop +1.8 % tg, a B70 +1.1 % after 16K, #122; an A770 +1.7 %, #125), =0 off; =1 elsewhere to try
 ARC_HC_UPMIX	a model's own path: Flash Next	yes	kind	the default on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, on Xe3-LPG since 2026-12-16, Lunar Lake since 2026-12-22 (a 130V +9 % fast, #128) (bit for bit; the laptop +6.8 % fast pp4096, with ARC_HC_CNORM a B390 +25 %, a 140T +14.6 %, a B580 +10.8 %, an A770 +4.1 %), =0 off; =1 elsewhere to try, then the default where it wins
 ARC_HC_UPMIX_AHEAD	a model's own path: Flash Next	yes	docs	opt-in everywhere (bit for bit, hc_upmix's stream rows read before its products): the B70 / B60 to measure, then the default where it wins
 ARC_HC_UPN	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_RINV (bit for bit, single tokens; Xe-LPG, a B580 and a B390 faster); =0 off
@@ -509,6 +509,6 @@ ARC_ZE_GROUP_H8_TEST	tests	no	docs	stays hidden: test / log / profile
 ARC_ZE_GUARD	tests	no	docs	stays hidden: test / log / profile
 ARC_ZE_KPROPS	the kernels' build and cache	no	docs	stays: the failsafe
 ARC_ZE_SYNC_EACH	the failsafe	no	docs	stays: the failsafe
-ARC_ZE_UNORDERED	command submission	no	docs	opt-in everywhere (bit for bit; Inkling 2 tg128 +5.0 % on an A770, +3.5 % on a Pro B60; ARC_BATCH off with it): the default once more models have launch groups
+ARC_ZE_UNORDERED	command submission	no	docs	the default on Alchemist since 2026-12-22, each GPU by its own kind (bit for bit; an A770: Qwen4 IQ2_XXS fast tg +5.3 %, the 27B +5.9 %, the 9B +1.6 %, #125), =0 off; opt-in elsewhere (Inkling 2 tg128 +3.5 % on a Pro B60)
 ARC_ZE_WATCH	the failsafe	no	docs	stays: the failsafe
 ARC_ZERO_NO_STREAM	the expert cache and its file	no	none	alias of a user option (--no-stream)
