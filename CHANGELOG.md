@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **A split model with a DFlash2 drafter that GPU 0 cannot read no longer stops at its warm-up** (#261). On three B580s,
+  Qwen4 fast with its auto-found Q4_K_M DFlash2 file loaded, then the first draft step stopped the server with
+  "tp_bcast0: more floats than a part". GPU 0 had refused the drafter (its selector rows were not Q8_0) and run
+  without it, but the other GPUs skip GPU 0's checks, kept theirs and waited on a broadcast GPU 0 never sized. Now the
+  other GPUs drop the drafter when GPU 0 did, and a split whose GPUs disagree on the drafter is refused with one line
+  (the server's failsafe then loads on one GPU). The drafter's selector rows may now be any type read in whole blocks
+  (Q8_0, Q4_0, Q4_K-Q6_K, f16, bf16, f32), so the Q4_K_M file drafts; its message names the rank and vocabulary when
+  they do not fit. The answers are unchanged: drafting only proposes tokens.
+- **`ARC_XHOST=2` is no longer picked by the load on Alchemist under Windows** (#125). jinjnjn's A770 on Windows 11
+  lost the GPU at the start of the second `--bench-batch 8` process in a row with `ARC_XHOST=2`, twice, a full
+  restart between; Linux on the same card ran without a hang. The load's default (`=2` where the RAM tier holds every
+  expert the card's cache lacks) now skips Alchemist under Windows until the cause is found; `ARC_XHOST=2` by hand
+  still runs it. Other kinds and Linux unchanged.
 - **Qwen4's precise mode keeps an int8 KV cache by default** (the user's choice: #233's faster precise mode becomes
   the default). Its K / V rows are int8 with four 64-dim scales each, and with one conversation the last 128 tokens'
   K / V also stay in f16 for the generation attention: about 0.6 GiB less at 64K than the f16 cache, room the

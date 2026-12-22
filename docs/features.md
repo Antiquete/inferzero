@@ -35,8 +35,9 @@ runs on a 32 GB laptop; Gemma 4 26B-A4B, Qwen4 35B-A3B (experimental) and Inklin
   goes to the next one's experts (2026-12-18).
 - **Experts read in place from RAM** (bit for bit): `ARC_XHOST=2` (2026.12.21.03; lact-lab, #237 / #247; the default
   since 2026-12-21 on discrete cards whose RAM tier holds every expert the card's cache lacks: a B70 +34 % with one
-  conversation, #122) reads a RAM-tier expert over PCIe on its first use in a one-token step instead of copying it
-  onto the card, and copies it on its second use. On two A770s: Qwen4 35B-A3B +10 % with 8 conversations, Flash
+  conversation, #122; not on Alchemist under Windows since 2026-12-22, where an A770 lost the GPU, #125) reads a
+  RAM-tier expert over PCIe on its first use in a one-token step instead of copying it onto the card, and copies it on
+  its second use. On two A770s: Qwen4 35B-A3B +10 % with 8 conversations, Flash
   Next over two GPUs +7 % with 4 and +39 % with 8; one conversation from a cold start -3.9 % (Flash Next) to +1.8 %
   (Qwen4). `ARC_XHOST=1` reads every expert the card lacks from RAM, for PCs whose RAM tier holds them all (an A770
   with Inkling 2 Mini 34.4 -> 38.9 tok/s, #182). Discrete cards only.
