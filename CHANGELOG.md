@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The launch budget on Linux: `tests/test_launch_budget.sh`.** The same checks as the PowerShell test, against the
+  same rows (a token's and a 512-row chunk's launches, the activation bytes, the host time at 1.5 times its row), with
+  `timeout` around each run and `ZE_AFFINITY_MASK` picking the GPU. Models are found by path, under
+  `$INFERZERO_MODELS`, or in the Hugging Face cache. `--write` records a card's rows from a run on main.
+
 ## 2026-12-22: released as 2026.12.22.07
 
 - **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the

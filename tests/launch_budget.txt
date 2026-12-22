@@ -5,6 +5,7 @@
 # --bench-pp 512 --n 1 --prof, the launches of the last profiled 512-row prompt pass (the chunk's floor is not set
 # yet: -). Measured 2026-11-30 on the Core Ultra 5 125H (fix/phase0-tables b3d4f80, driver 32.0.101.9175).
 # tests/test_launch_budget.ps1 fails when a count exceeds its row; a fusion that lowers a count lowers its row.
+# On Linux tests/test_launch_budget.sh checks the same rows; its --write records a card's rows from a run.
 # The card: the GPU's OpenCL name and PCI device id as runz prints them, written "NAME 0xID" (one OpenCL name covers
 # Meteor Lake's, Arrow Lake H's and the 140T's iGPUs; re-checked with the id 2026-12-01, the counts unchanged).
 # Columns, tab-separated: model file, card (OpenCL name and PCI id), launches a token, floor a token, launches a 512 chunk, floor a chunk, ways, activation bytes a token, activation bytes a 512 chunk, host us a token
