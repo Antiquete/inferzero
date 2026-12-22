@@ -255,7 +255,8 @@ $overrides["HC_RINV"] = ("the default since 2026-12-07 with HC_UPN (bit for bit;
   "B390 faster); =0 off")
 # (feat/b60-hc: the mixers' shape as constants and the attention combine inside the FFN mixer, opt-in until a B60 measures)
 $overrides["HC_UPMIX"] = "the default on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, on Xe3-LPG " +
-  "since 2026-12-16 (bit for bit; the laptop +6.8 % fast pp4096, with ARC_HC_CNORM a B390 +25 %, " +
+  "since 2026-12-16, Lunar Lake since 2026-12-22 (a 130V +9 % fast, #128) " +
+  "(bit for bit; the laptop +6.8 % fast pp4096, with ARC_HC_CNORM a B390 +25 %, " +
   "a 140T +14.6 %, a B580 +10.8 %, an A770 +4.1 %), =0 off; " +
   "=1 elsewhere to try, then the default where it wins"
 $overrides["HC_CNORM"] = "the default for Qwen4 on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, " +

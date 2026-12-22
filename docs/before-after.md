@@ -80,6 +80,18 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Lunar Lake's defaults: `ARC_MTP_VOCAB=65536` and `ARC_HC_UPMIX=1`** (#128; `zero/gemm/kind_defaults.h`
+  Xe2LPG's entry and mtp_vocab). Owners' runs on Qwen4 UD-IQ4_XS, before (the switch off) and after (on):
+
+  | card, owner | measured | before | after |
+  |---|---|---|---|
+  | 140V, a1ex4 ([c7885325042](https://github.com/rizagp/inferzero/issues/128#issuecomment-7885325042)) | fast `--mtp` 256 tokens: code / chat / tool call | 42.3 / 26.7 / 33.4 tok/s | 48.0 / 30.2 / 40.7 |
+  | 140V, a1ex4 (the same comment) | pp4096 `ARC_HC_UPMIX`, fast / precise | 541.7 / 274.2 | 566.1 / 277.2 |
+  | 130V, officesneak222 ([c7917017934](https://github.com/rizagp/inferzero/issues/128#issuecomment-7917017934)) | pp4096 `ARC_HC_UPMIX`, fast / precise | 570 / 218 | 622 / 221 |
+
+  The same drafts accepted and the same text with `ARC_MTP_VOCAB`; the same logits with `ARC_HC_UPMIX` (both cards'
+  `--dump-logits`, both modes). `ARC_HC_CNORM` not taken: the 130V's fast pp4096 with it 600 against 622 without.
+  No memory added. Xe-LPG and the other kinds unchanged.
 - **2026-12-22, Qwen4's precise mode with the int8 KV cache by default** (the user; `zero/engine_load.h` fn_mode,
   `zero/engine_slots.h` fn_mode_env / kv8_q4, `tools/server.cpp` `--precise-f16`, the launchers). Before: precise
   mode's f16 K / V unless `--faster-precise`. After: the int8 cache of #233 unless `--precise-f16`. The laptop

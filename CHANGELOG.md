@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Lunar Lake (Arc 140V / 130V): the smaller draft vocabulary and the HC mixers' one-launch up projection by
+  default** (#128, bit for bit). `ARC_MTP_VOCAB=65536`, the default on the B-series and Xe-LPG since 2026-12-19: a
+  140V's Qwen4 fast `--mtp`, 256 tokens, code 42.3 -> 48.0 tok/s, chat 26.7 -> 30.2, a tool call 33.4 -> 40.7, the
+  same drafts accepted (a1ex4). `ARC_HC_UPMIX=1`: pp4096 off / on, a 130V fast 570 -> 622 tok/s, precise 218 -> 221
+  (officesneak222), a 140V fast 542 -> 566, precise 274 -> 277 (a1ex4), the same logits in both modes on both cards.
+  `ARC_HC_CNORM` stays off there: with it the 130V was slower than with `ARC_HC_UPMIX` alone. `=0` turns either off.
 - **runz started from another folder finds its own kernels** (#255, C1-BA-B1-F3). `runz` looked for `zero/kernels`
   in the current folder only, so started from `C:\` with the release's `bin\runz.exe` it stopped with "cannot open
   zero/kernels/gemm.cl", and with `ARC_MTP_VOCAB` set it drafted from the whole vocabulary, not finding its list. It
