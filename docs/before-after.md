@@ -102,7 +102,17 @@ That property is what every speed change is held to:
 
   - Generation gains with `=0` too: its rows are 192 bytes a 256 values instead of 1,024 whatever the prompt's path,
     so a token reads fewer bytes (B580 +12.5-14 %, A770 +7-9.6 %).
-  - KL against the f32 reference (the box's CPU, `bench/kl_options.sh`): to come before the merge.
+  - KL against the f32 references (the box's CPU, `bench/kl_options.sh`, 480 tokens of USAGE.md, the B580), main
+    a92db8cb / the branch c48e0409; the same top token of 480:
+
+    | row | against | main KL mean (max) | Q4S KL mean (max) | same top token, main / Q4S |
+    |---|---|---|---|---|
+    | default (precise, sparse) | sparse reference | 0.00819 (0.518) | 0.00745 (0.108) | 463 / 465 |
+    | `ARC_QSA=0` | full reference | 0.00697 (0.409) | 0.00655 (0.359) | 466 / 464 |
+    | fast | sparse reference | 0.01421 (0.271) | 0.01415 (0.365) | 459 / 459 |
+    | fast, `ARC_QSA=0` | full reference | 0.01206 (0.825) | 0.01139 (0.843) | 456 / 458 |
+
+    `ARC_MTP_VOCAB=32768` gives the same text as `--mtp` on both.
 - **2026-12-22, a prompt's expert products, the decoding's share: `pp_kit slab`** (`bench/pp_kit_slab.h`; a kit
   part, no engine route). IQ4_XS rows (random values), decoded (`decode_w8`) and multiplied by the engine's expert
   tile for the GPU (16-lane XMX: the lean tile and a + b ahead; else the DP4a tile), at 128 and 256 registers.
