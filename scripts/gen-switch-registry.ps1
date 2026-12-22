@@ -235,8 +235,9 @@ $overrides["MOE_Q2F_GRF"] = "the default (fit: 128 for the types that spill noth
 $overrides["MOE_RG_GRF"] = "the default (128, the DP4a form) on Lunar Lake since 2026-12-09 (bit for bit; 0 scratch messages at 128, ocloc 26.40 lnl-m; a 140V +13 % precise pp4096), =256 off; =128 elsewhere to try"
 $overrides["MOE_Q2_DOWN"] = "opt-in (KL-checked: 0.0057 / 0.0033 prose / code against moe_rg's 0.0035 / 0.0018; the " +
   "laptop +1.7 % pp4096 inside its drift): the Xe-LPG / 140T owners to measure, then the default where it wins; " +
-  "=2 (2026-12-22) the down types without mins (IQ2_XS, IQ2_S, ...) on the plain tile, XMX where on, =3 both: its KL " +
-  "and the cards' A B B A to come"
+  "=2 (2026-12-22) the down types without mins (IQ2_XS, IQ2_S, ...) on the plain tile, XMX where on, =3 both: " +
+  "the default on the B-series and Alchemist since 2026-12-23 (B580 +7.6 %, A770 +11.4 % precise pp4096; KL 0.0080 / " +
+  "0.0062 prose / code against 0.0070 / 0.0066)"
 # (feat/qsa-fx16: precise QSA's prompt attention in f16 on XMX, kernels/attn_fx16.cl; KL-checked, opt-in until measured)
 $overrides["QSA_FX16"] = "opt-in (16-lane XMX; =2 emulated, the laptop's check; KL-checked): the B60 / B70 to measure, then the default where it wins"
 $overrides["QSA_FX16_WG"] = "stays with ARC_QSA_FX16: its work-group (token groups of 8 x q heads), for the owners' sweep"

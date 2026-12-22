@@ -615,6 +615,12 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  kernels with DP4a for DPAS, ARC_XMX_TRY=2)
   d.moe_q2_gemm =
       k == Kind::XeLPG || k == Kind::XeLPGPlus || k == Kind::XeHPG || k == Kind::Xe2HPG || k == Kind::Xe2LPG;
+  // (the down types without mins on the expert tile, ARC_MOE_Q2_DOWN=2: the B-series and Alchemist since 2026-12-23,
+  //  the box's B580 and A770, Qwen4 UD-IQ2_XXS precise pp4096 A B B A: +7.6 % / +11.4 %. KL on the B580 0.0080 /
+  //  0.0062 against 0.0070 / 0.0066 (prose / code), the same top token 98.0 % pooled against 97.9 %; the A770's
+  //  prose 0.0083 against 0.0086: the sums' order only, the operands are moe_rg's. The B60 / B70 extrapolated from
+  //  the B580. A Q4_K / Q5_K down stays on moe_rg: =1's form is not a default)
+  if (k == Kind::Xe2HPG || k == Kind::XeHPG) d.moe_q2_down = 2;
   d.gemv_mt_grf256_from = k == Kind::Xe2HPG ? 15 : 0;
   d.gemv_mt_v_grf256_from = k == Kind::Xe2HPG ? 20 : 0;
   // (the B-series, 2026-12-10, #121: three B60s agree; metalchef1's A B B A of the combination, Qwen4 UD-IQ4_XS

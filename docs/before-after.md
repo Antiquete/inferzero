@@ -80,13 +80,14 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
-- **2026-12-22, precise mode's expert down projection on XMX for the types without mins, opt-in**
+- **2026-12-23, precise mode's expert down projection on XMX for the types without mins, the B-series' and
+  Alchemist's default**
   (`ARC_MOE_Q2_DOWN=2`; `zero/gemm/strategies/expert.h` plan_experts, `zero/gemm/expert_types.h`
   `moe_q2_down_form`). Before: in precise mode's long chunks the gate / up went through decode + GEMM
   (`ARC_MOE_Q2_GEMM`) but the down stayed on `moe_rg`, whose XMX form takes one scale per 32 values only, so an
   IQ2_XS or IQ2_S down (a scale per 16) ran on DP4a. After, with `=2`: such a down through decode + GEMM too, two
   passes on the expert tile, XMX where it is on (a Q4_K / Q5_K down stays on `moe_rg`; `=3` with `=1`'s mins form
-  too). Off on every kind.
+  too). The default on the B-series and Alchemist (`zero/gemm/kind_defaults.h`), off on the iGPUs.
   - The box (a B580 and an A770 LE, Ubuntu 26.04, compute runtime 26.40), Qwen4 35B-A3B UD-IQ2_XXS, precise mode
     (the default), plain runs, A B B A, tok/s:
 
@@ -101,8 +102,19 @@ That property is what every speed change is held to:
     `decode_w8` 129 -> 203 ms (the downs decoded too). Net -265 ms of 3.66 s.
   - UD-IQ4_XS (a Q4_K down, the mins path), README's 8K prompt: `=1` and `=1` + the types without mins (today's
     `=3`) the same logits (5bfb137875919767).
-  - Not bit for bit with `moe_rg` (the scales summed in another order): the KL against the box's f32 references to
-    come before the merge.
+  - Not bit for bit with `moe_rg`: the same operands (IQ2_XS / IQ2_S decode to the W8 layout with their per-16
+    scales exactly; the activations from the same `moe_quant`), the sums in another order. KL against the box's
+    f32 references, 480 tokens, `ARC_MOE_GEMM_MIN=1` so that the chunk takes the path (with it alone the logits
+    equal the default's to every digit: the gate / up decode exactly):
+
+    | card, text | default: KL mean / max, same top without near-ties | `=2` |
+    |---|---|---|
+    | B580, prose (USAGE.md) | 0.00697 / 0.409, 452 / 461 | 0.00800 / 0.872, 451 / 461 |
+    | B580, code (expert.h) | 0.00657 / 0.226, 449 / 459 | 0.00624 / 0.109, 451 / 459 |
+    | B580, both | 901 / 920 (97.9 %) | 902 / 920 (98.0 %) |
+    | A770, prose | 0.00863 / 0.708, 451 / 461 | 0.00834 / 0.866, 449 / 461 |
+
+    Lower on two of the three, higher on one: the sums' order, not a cost.
 - **2026-12-22, a prompt's expert products, the decoding's share: `pp_kit slab`** (`bench/pp_kit_slab.h`; a kit
   part, no engine route). IQ4_XS rows (random values), decoded (`decode_w8`) and multiplied by the engine's expert
   tile for the GPU (16-lane XMX: the lean tile and a + b ahead; else the DP4a tile), at 128 and 256 registers.
