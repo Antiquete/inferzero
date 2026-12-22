@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`bench/gpu_guard.ps1` takes a bare "-" in Windows PowerShell 5.1.** 5.1's `-File` refuses an argument "-"
+  (`serverz --mmproj -`) before the script runs. `-ArgFile F` now reads more of the command's arguments from a
+  file, one a line, and `-PrintCommand` prints the command without running it; `tests/test_ps_compat.ps1` checks
+  both in 5.1 and 7.
 - **DFlash2 drafts from the common tokens too, and Muse Glimmer has its token list** (#239). DFlash2's drafts read
   the whole output head: 759 MB a pass for Glimmer, whose vocabulary (202,048 tokens) had no list, so Andr010-lang's
   B60 printed "no scripts/draft-vocab/vocab-202048.txt". They now read the rows `ARC_MTP_VOCAB` loads, as the MTP
