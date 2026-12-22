@@ -4,7 +4,7 @@ Work for catduckgnaf (four Arc Pro B50 16 GB, Linux), in this order. Each item n
 measured and when it is done. The project's own queue is [QUEUE.md](QUEUE.md); where the two differ, that one wins.
 Status: ✅ done · 🔄 in progress · ⏳ queued · ⏸️ held
 
-How every item here is handed in:
+How every item here is handed in. What helps most is a finding that moves a number, traced to its cause and measured, as lact-lab's A770 runs did ([#125, comment 7939004054](https://github.com/rizagp/inferzero/issues/125#issuecomment-7939004054)): Q4_K mixer rows falling back to f32, found in a profile, +27 % on the prompt; and three bit-identical switches worth +5-8 %.
 - **One PR per item**, on current main, in our style ([docs/coding-standards.md](docs/coding-standards.md)); how a
   PR is reviewed and merged: [docs/pull-requests.md](docs/pull-requests.md).
 - **Built and run on your cards before the PR:** `build.sh`, the tests the change touches, and the checks of
