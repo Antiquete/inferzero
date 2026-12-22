@@ -218,9 +218,10 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   //  the per-16 activation sums moe_quant writes (-DMSUM, msum_): moe_rg's arithmetic, its terms summed per superblock
   //  instead of per 32-block. DP4a tiles only)
   // (=2, 2026-12-22: the down types without mins that decode_w8 gives exactly (IQ2_XS, IQ2_S, ...), =3 both, on the
-  //  plain tile, XMX where it is on, two passes as gate / up: moe_rg has no XMX form for their per-16 scales, so precise
-  //  mode's down ran on DP4a there (a B580's Qwen4 UD-IQ2_XXS precise 4K: IQ2_XS / IQ2_S down 504 ms at 8-10 TOPS,
-  //  fast mode's down on XMX 29 TOPS). Not bit for bit with moe_rg (the scales summed in another order): KL-checked)
+  //  plain tile, XMX where it is on, two passes as gate / up: moe_rg has no XMX form for their per-16 scales, so
+  //  precise mode's down ran on DP4a there (a B580's Qwen4 UD-IQ2_XXS precise 4K: IQ2_XS / IQ2_S down 504 ms at 8-10
+  //  TOPS, fast mode's down on XMX 29 TOPS). Not bit for bit with moe_rg (the scales summed in another order):
+  //  KL-checked)
   static const int q2dn_env = [] {
     const char* e = getenv("ARC_MOE_Q2_DOWN");
     if (!e) return -1;
