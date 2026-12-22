@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The server's `/props` names the drafter:** `drafter` is `mtp`, `dflash2`, `dspark` or `none`. `mtp` stays true with any
+  drafter, as before (a DFlash2 drafter showed only `mtp: true`; Chief-Parrott, #122).
 - **Alchemist: unordered kernel lists and hc_up1's own int8 rows by default** (#125). Two switches lact-lab measured on
   an A770 (Windows, A B B A, the same logits in every run) are now Alchemist's defaults: `ARC_ZE_UNORDERED` (Qwen4
   IQ2_XXS fast generation +5.3 %, the 27B +5.9 %, the 9B +1.6 %) and `ARC_HC_UP1_QUANT` (+1.7 %); together +4.6 % in
