@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Muse Glimmer in the model list and the launchers** (new: checked on the laptop, not yet on owners' cards). The
+  server lists it as `muse-glimmer-1.5-30b` (shortcut `glimmer`) with a note saying so; it drafts with its DFlash2 GGUF
+  (the `-std` entry without drafting, no `-nodf` / `-df` pair: it has no MTP block). `setup -Models glimmer`,
+  `zero-server pull glimmer` and both launchers download it from unsloth/Muse-Glimmer-1.5-30B-GGUF: the UD-IQ4_XS
+  model, its DFlash2 drafter and its image encoder, 20.7 GB. The launchers offer Drafting Off or DFlash2 for it.
 - **A kit benchmark for the HC mixers, one token and a verification pass** (`pp_kit hc --rows 1,2,4,8`, no model
   needed, any GPU). For Qwen4 / Flash Next's `hc_down1` and `hc_up1`, it times every form the engine builds (named
   by its switch: `ARC_HC_DOWN_WAVE`, `ARC_HC_UP1_QUANT`, `ARC_HC_DOWN_AHEAD`, `ARC_HC_UP_RT`) at 1 to 8 rows,
