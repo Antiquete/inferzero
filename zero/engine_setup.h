@@ -370,9 +370,10 @@
   // ARC_KV_V4R=1 (opt-in, KL-checked): the int8 cache's V rotated per head (a fixed sign per dim, then Walsh-Hadamard)
   // and stored in 4 bits, half its bytes (kernels/ops_attn.cl -DV4R): K / V 520 -> 392 bytes a position and kv head.
   // Only where V is the int8 cache of the Qwen attention with one scale a row and 256-dim heads: Qwen3.5 / 3.6 / 3.8
-  // and Qwen4's fast mode, and its precise mode with ARC_KV8_PRECISE=1; not Qwen3 dense, Gemma 4, DeepSeek-V4.1 or
-  // Inkling 2, whose caches are their own. Every program builds the same choice (the switch read once, the rest from
-  // the model), the shards of a split model included. With it unset every build option and buffer is as before
+  // and Qwen4's fast mode (not its precise mode's int8 cache, four scale blocks a row); not Qwen3 dense, Gemma 4,
+  // DeepSeek-V4.1 or Inkling 2, whose caches are their own. Every program builds the same choice (the switch read
+  // once, the rest from the model), the shards of a split model included. With it unset every build option and buffer
+  // is as before
   bool kv_v4r() const {
     static const bool on = getenv("ARC_KV_V4R") && atoi(getenv("ARC_KV_V4R")) != 0;
     return on && opt.attn_int8 && !hp.gemma && !hp.swa_rings && !hp.qwen3 && !hp.ds41 && !hp.inkling &&

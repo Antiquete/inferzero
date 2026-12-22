@@ -211,7 +211,7 @@ How each number was measured, and every change with its before and after: **[doc
 | Family | Models | Input | Drafts tokens with |
 |---|---|---|---|
 | Qwen3.5 / 3.6 / 3.8 | 0.8B-27B dense, 35B-A3B MoE, Flash Next (512 experts) | text, images (`mmproj`) | MTP block, DFlash2 |
-| Qwen4 (experimental) | 35B-A3B MoE (unsloth's UD-IQ4_XS), on Flash Next's path: precise mode by default, `--faster-precise` (an int8 KV cache) and `--fast` opt-in | text, images (`mmproj-BF16`) | MTP block, DFlash2 on request |
+| Qwen4 (experimental) | 35B-A3B MoE (unsloth's UD-IQ4_XS), on Flash Next's path: precise mode by default (an int8 KV cache since 2026-12-22; `--precise-f16` the f16 one), `--fast` opt-in | text, images (`mmproj-BF16`) | MTP block, DFlash2 on request |
 | DeepSeek-V4.1 | Flash (384 experts: ISTA's GSQ-RCO IQ2_XS, Unsloth's UD-Q8_K_XL), one GPU or several | text | |
 | Gemma 4 | E4B, 12B, 26B-A4B MoE, 31B (Google's QAT Q4_0) | text, images, audio | Gemma 4 assistant drafters |
 | Inkling 2 | Mini (26B looped MoE, 128 experts; every quant type, NVFP4 UD files included) | text, images (`mmproj`, one GPU) | DSpark drafter (both file layouts) |

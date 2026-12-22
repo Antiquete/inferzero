@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Qwen4's precise mode with the int8 KV cache by default** (the user; `zero/engine_load.h` fn_mode,
+  `zero/engine_slots.h` fn_mode_env / kv8_q4, `tools/server.cpp` `--precise-f16`, the launchers). Before: precise
+  mode's f16 K / V unless `--faster-precise`. After: the int8 cache of #233 unless `--precise-f16`. The laptop
+  (Core Ultra 5 125H), Qwen4 UD-IQ4_XS:
+  - KL against the f32 reference, 480 tokens of USAGE.md, mean (max), the same top token excluding near-ties:
+
+    | | `--precise-f16` (before) | the default (after) |
+    |---|---|---|
+    | prompt | 0.00560 (0.130), 97.8 % | 0.00908 (0.608), 97.4 % |
+    | decode | 0.00293 (0.091), 98.1 % | 0.00651 (0.149), 98.5 % |
+
+  - Logits, 3,584 tokens of prose + 32 generated: the default = `ARC_FN_PRECISE=2` = `ARC_KV8_PRECISE=1` =
+    `--faster-precise` (39E0BDDCCAE5); `ARC_FN_PRECISE=1` and `--precise-f16` = the release before's default
+    (598477DB6B1E), with MTP too (04826E244FE5); fast mode unchanged (55B3EE8D6F2B). `--slots-check` bit for bit in
+    both modes (it failed in the default before the window fix: A read B's window).
+  - Plans (`serverz --plan-for`): A770 16 GiB context 114,688 -> 131,072 tokens, expert cache 8.31 -> 9.13 GiB;
+    B60 24 GiB 131,072 -> 225,280 tokens, cache 15.00 -> 15.03 GiB.
 - **2026-12-22, the HC mixers timed alone, every form at 1-8 rows: `pp_kit hc`** (`bench/pp_kit_hc.h`; a
   kit part, no engine route; `zero/kernels/ops_flashnext.cl` -DHC_BENCH_NODOT, refused outside the kit)
   - The command, from the package's root: `bin\pp_kit hc --rows 1,2,4,8` (Windows), `bin/pp_kit hc --rows 1,2,4,8`

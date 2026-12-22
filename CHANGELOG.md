@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **Qwen4's precise mode keeps an int8 KV cache by default** (the user's choice: #233's faster precise mode becomes
+  the default). Its K / V rows are int8 with four 64-dim scales each, and with one conversation the last 128 tokens'
+  K / V also stay in f16 for the generation attention: about 0.6 GiB less at 64K than the f16 cache, room the
+  expert cache and the context take. KL against the f32 reference, 480 tokens of USAGE.md on the laptop: prompt
+  0.00908, token by token 0.00651 (the f16 cache 0.00560 / 0.00293), both under 0.015. `--precise-f16` (serverz, runz,
+  `zero-server start -PreciseF16`, `./zero-launcher.sh --precise-f16`, `ARC_FN_PRECISE=1`) keeps the f16 cache of
+  before, its logits bit for bit as before; `--faster-precise` and `ARC_FN_PRECISE=2` name the new default.
+  `ARC_KV8_PRECISE`, the old switch, still works for one release (=1 as 2, =0 as 1), with one line saying so.
+  `--precise` keeps meaning "precise, not fast" (the launchers' Precise box). Flash Next and the fast mode are
+  unchanged: Flash Next's precise mode never ran the int8 cache, so it keeps f16.
+  - What else changed: the plan of a 16 GB A770 (`--plan-for 16 --kind a770`) gets a 131,072-token context and a
+    9.13 GiB expert cache (114,688 and 8.31 before), a 24 GB B60 225,280 tokens (131,072). Saved conversations keep
+    their own folder per mode (`-kv8` for the default), so one mode never reads another's.
+  - Two fixes on the way: slots added after the load (`runz --slots-check`) no longer share the f16 window between
+    conversations (conversation A read B's recent keys; the server makes its slots at load and was not affected);
+    `ARC_KV8_PRECISE=1` no longer gave the fast mode the int8 cache's four scales, nor another model's saved
+    conversations a `-kv8` folder.
+
 ## 2026-12-22: released as 2026.12.22.04
 
 - **Muse Glimmer in the model list and the launchers** (new: checked on the laptop, not yet on owners' cards). The

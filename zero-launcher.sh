@@ -20,8 +20,8 @@
 # number, in any order, the first the main one; --main-gpu goes first and leaves the list; --gpus N is the count),
 # --think-budget N (8192; -1 no limit), --session-cache-gb N (8; 0 off),
 # --chunk N (default: the server's), --no-auto (not scripts/best-setups.tsv's best measured settings for this PC),
-# --faster-precise (Qwen4 precise mode keeps the int8 KV cache; opt-in, changes the logits; ignored in fast mode or
-# on other models), --no-opt fn_precise (Qwen4 / Flash Next's fast mode, as serverz --fast),
+# --precise-f16 (Qwen4 precise mode with the f16 KV cache, the default before 2026-12-22; --faster-precise: the int8
+# one, its default now), --no-opt fn_precise (Qwen4 / Flash Next's fast mode, as serverz --fast),
 # --no-browser, --no-webui (API only, no web UI: /v1/*, /health, /props; for use from other machines behind a reverse
 # proxy (TLS, a key), see USAGE.md; the browser is not opened), --yes (no questions), --log-dir D (the server's log folder, default ~/.inferzero/logs; also ARC_LOG_DIR), --logs (the log's
 # last lines), --model-dirs / --add-model-dir D / --remove-model-dir D (folders searched for .gguf models),
@@ -1156,6 +1156,7 @@ server_cmd() {  # PATH MTP: fills CMD (the menu's Drafting and Images: SEL_DRAFT
   [ "${SEL_IMG:-1}" = 0 ] && CMD+=(--no-mmproj)
   [ -n "$HOST" ] && CMD+=(--host "$HOST")
   [ "${FASTER_PRECISE:-0}" = 1 ] && ! extra_has --faster-precise && CMD+=(--faster-precise)
+  [ "${PRECISE_F16:-0}" = 1 ] && ! extra_has --precise-f16 && CMD+=(--precise-f16)
   [ "${API_ONLY:-0}" = 1 ] && ! extra_has --no-webui && CMD+=(--no-webui)
   [ "${GPUS:-0}" -gt 1 ] && CMD+=(--gpus "$GPUS")
   opt_effect
@@ -1468,7 +1469,7 @@ main() {
   local mode="" arg_model="" arg_dl="" md_add="" md_rm=""
   PORT=8090; HOST=""; GPUS=0; NO_BROWSER=0; API_ONLY=0; YES=0; MTP=0; INSTALL_SERVICE=0; SERVICE_NAME=inferzero
   THINK=8192; SESS_GB=8; CHUNK=""; CTX=""; NO_AUTO=0  # (as zero-server's defaults on Windows: the launcher spec A2 / A3, 2026-11-22)
-  FASTER_PRECISE=0
+  FASTER_PRECISE=0; PRECISE_F16=0
   REPLACE_SERVICE=0; EXTRA=(); DSPARK=auto; DSPARK_FILE=""; BUDGET=""; GPU_ORDER=""; MAIN_GPU=""; GPU_LIST=""
   local opt_args=() a no_saved=0
   opt_load
@@ -1485,6 +1486,7 @@ main() {
       --model) arg_model=${2:-}; shift;;
       --mtp) MTP=1;;
       --faster-precise) FASTER_PRECISE=1;;
+      --precise-f16) PRECISE_F16=1;;
       --dspark) DSPARK=${2:-}; shift;;
       --no-dspark) DSPARK=off;;
       --port) PORT=${2:-}; shift;;

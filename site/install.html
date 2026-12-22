@@ -81,10 +81,10 @@
       <p>Qwen4 35B-A3B starts in its <b>precise</b> mode, the closest to the full-precision model. The <b>fast</b> mode
         reads prompts about twice as fast and writes a little faster, a little less exact on markdown and code:
         <code>zero-server start -Fast</code> on Windows, <code>./zero-launcher.sh --no-opt fn_precise</code> on Linux,
-        <code>serverz --fast</code>. Qwen3.8 Flash Next has the same two. <b>Faster precise</b> keeps the precise mode
-        but stores the conversation's keys and values in 8 bits, about half the memory, which leaves more room for the
-        experts: <code>zero-server start -FasterPrecise</code>, <code>./zero-launcher.sh --faster-precise</code>,
-        <code>serverz --faster-precise</code> (opt-in, Qwen4 only, since 2026-12-21).</p>
+        <code>serverz --fast</code>. Qwen3.8 Flash Next has the same two. Since 2026-12-22 Qwen4's precise mode
+        stores the conversation's keys and values in 8 bits, about half the memory, which leaves more room for the
+        experts. The 16-bit cache of before: <code>zero-server start -PreciseF16</code>,
+        <code>./zero-launcher.sh --precise-f16</code>, <code>serverz --precise-f16</code> (Qwen4 only).</p>
     </div>
     <div class="card" style="margin-top:16px" id="trouble">
       <h3>If the first start is slow, or the GPU stops</h3>
