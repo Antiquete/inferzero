@@ -85,9 +85,10 @@ That property is what every speed change is held to:
   whole output head, and Glimmer's vocabulary had no list, so `ARC_MTP_VOCAB` drafted from all 202,048 rows (759 MB a
   pass on Andr010-lang's B60). After: the 65,536 rows that `ARC_MTP_VOCAB` loads (the default on the B-series,
   Xe-LPG and Lunar Lake), the list ranked as Qwen's was, over this repository's files and Glimmer's own answers in
-  Indonesian, Chinese and Spanish (9 prompts, greedy, thinking off, `scripts/draft-vocab/corpus/202048`). Verification reads every row. The
-  laptop (Core Ultra 5 125H), Glimmer UD-IQ4_XS with its Q8_0 drafter, `tests/draft_prompt_code.txt`, 64 tokens,
-  `--dflash --mtp-drafts 3 --prof-gen`, full head (`ARC_MTP_VOCAB=0`) / list / list / full head:
+  Indonesian, Chinese and Spanish (9 prompts, greedy, thinking off, `scripts/draft-vocab/corpus/202048`).
+  Verification reads every row. The laptop (Core Ultra 5 125H), Glimmer UD-IQ4_XS with its Q8_0 drafter,
+  `tests/draft_prompt_code.txt`, 64 tokens, `--dflash --mtp-drafts 3 --prof-gen`, full head
+  (`ARC_MTP_VOCAB=0`) / list / list / full head:
   - dfl_head 758.9 -> 246.2 MB a pass, 337.9 / 354.6 -> 109.1 / 122.1 ms an answer; drafting 2,646.9 / 2,668.5 ->
     2,403.0 / 2,407.6 ms (-9 %); 5.88 / 5.79 -> 5.90 / 5.89 tok/s (verification 8,437 of the
     10,851 ms, the list's first run).
