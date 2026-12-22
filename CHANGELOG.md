@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`bench/kl_options` takes rows of your own: `--rows "A=1 B=0;C=1"` (`-Rows` in PowerShell).** Each row's switches
+  run against the same f32 reference after the default, and each run's log with its GEMM and attention plan lines is kept
+  as `row-N.log` beside the references: a bisect of a high KL in one command, the routes of each row to compare.
+
 - **`pp_kit slab` on 8-lane XMX (Alchemist, the Arc 140T) also times the opt-in XMX expert tiles,** gemm_x8's
   (`ARC_MOE_X8=1`, with and without `ARC_MOE_DPASW=1`) and moe_xw8's (`ARC_MOE_XW8=1`), each checked bit for bit
   against the DP4a tile, the engine's default there. Each shape ends with a verdict line: the fastest decoding tile
