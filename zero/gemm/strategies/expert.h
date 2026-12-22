@@ -435,6 +435,16 @@ gemm::Plan plan_experts(const Layer& L, int T) {
       }
     }
   }
+  // (step 2d, the plan's wave: one token's R by the GPU's thread count, gemm::wave_rl, after the register files are
+  //  known (a thread holds half the sub-groups at 256). Not where ARC_MOE_RL_GU / _DN is set, nor NVFP4's down
+  //  rows. Bit for bit: each row's sum is its own whatever the grouping)
+  if (tm == 1 && moe_plan().wave) {
+    const int thr = (int)zrt::hw_threads(), En = hp.n_embd, nt = (int)x.max_tiles;
+    if (!rl_gu_e)
+      x.gu_rl = gemm::wave_rl((F + x.gu_rows - 1) / x.gu_rows, nt, x.gu_grf256 ? thr / 2 : thr, x.gu_rl);
+    if (!rl_dn_e && L.ex_type[2] != GGML_NVFP4)
+      x.dn_rl = gemm::wave_rl((En + x.dn_rows - 1) / x.dn_rows, nt, x.dn_grf256 ? thr / 2 : thr, x.dn_rl);
+  }
   // (moe_rg: ARC_MOE_RG_NY, its tile work-groups (a test), ARC_RG_IMUL)
   static const int rg_ny_env = getenv("ARC_MOE_RG_NY") ? atoi(getenv("ARC_MOE_RG_NY")) : 0;
   static const bool rg_imul = getenv("ARC_RG_IMUL") && atoi(getenv("ARC_RG_IMUL")) != 0;

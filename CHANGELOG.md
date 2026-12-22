@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`ARC_MOE_PLAN=wave=1` (opt-in): one token's expert kernels group their rows by the GPU's thread count.** Gate /
+  up and down take the 1, 2 or 4 row groups a sub-group whose launch leaves the least of its last wave idle, instead of
+  the kind's fixed numbers. Bit for bit; off on every kind until `gpu_sweep -MoeDec` (which now tries it) measures it
+  faster on a card.
 - **`runz --fast`: Qwen4 and Flash Next's fast mode, as `serverz --fast`.** runz took `--faster-precise` and
   `--precise-f16` but stopped on `--fast` ("unknown option"), so a fast-mode run needed `ARC_FN_PRECISE=0` (a B60
   owner's runs on #121). No engine change.

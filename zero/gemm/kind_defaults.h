@@ -154,6 +154,9 @@ inline bool moe_lean_grf128(Kind k, bool gu, bool situ) { return k == Kind::Xe3L
 struct KindMoe {
   // (step 2a: moe_down_q quantizes the slots' h itself, both passes, no moe_quant launch; bit for bit)
   bool qin = false;
+  // (step 2d: one token's GU_RL / DN_RL chosen by the GPU's thread count, gemm::wave_rl; bit for bit. Off on every
+  //  kind until a kind's sweep, gpu_sweep -MoeDec, measures it faster)
+  bool wave = false;
 };
 // (Xe-LPG, the 125H: qin on in both modes since 2026-12-11, gpu_sweep -MoeDec on the laptop's Qwen4 35B-A3B: precise
 //  tg +0.9 % / +1.4 % after 512 / 4K past its drift, the fast mode even; the MoE kernels 2-4 % shorter, 40 launches
