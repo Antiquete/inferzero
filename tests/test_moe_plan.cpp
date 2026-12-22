@@ -1,7 +1,8 @@
 // The one-token MoE layer's plan keys (zero/gemm/moe_plan.h, plan-b60-generation step 2): every GPU kind's default
 // (off everywhere until a kind's sweep measures a key faster), ARC_MOE_PLAN's keys and their values, the older switch
 // it aliases (ARC_MOE_DN_QIN) and which of the two wins, the values the plan cannot take (left out with a note), and
-// step 2d's R by the thread count (gemm::wave_rl) on a B70's, a B60's and the laptop's. No GPU needed.
+// step 2d's R by the thread count (gemm::wave_rl) on a B70's, a B60's and the laptop's, and the prompt's slab keys
+// (slab, slab_gu, slab_dn, slab_min: their defaults, values and ranges). No GPU needed.
 //   .\build.ps1 tests\test_moe_plan.cpp; .\bin\test_moe_plan.exe   (ALL OK)
 #include "../zero/gemm/moe_plan.h"
 #include <cstdio>
@@ -33,7 +34,25 @@ int main() {
     const gemm::MoePlan d = gemm::plan_moe(kind, env_of(nullptr), &notes);
     const bool q0 = kind == gemm::Kind::XeLPG;
     check(d.qin == gemm::kind_entry(kind).moe.qin && d.qin == q0 && notes.empty(), kn + ": qin's default");
-    check(gemm::moe_plan_text(d) == (q0 ? "qin 1 wave 0" : "qin 0 wave 0"), kn + ": the plan's line");
+    const std::string tail = " slab 0 slab_gu 16 slab_dn 4 slab_min 96";
+    check(gemm::moe_plan_text(d) == (q0 ? "qin 1 wave 0" : "qin 0 wave 0") + tail, kn + ": the plan's line");
+    // (the slab keys: off everywhere, the B580's shape by default; each by hand, the numbers in their ranges)
+    check(!d.slab && d.slab_gu == 16 && d.slab_dn == 4 && d.slab_min == 96, kn + ": the slab keys' defaults");
+    notes.clear();
+    const gemm::MoePlan sl = gemm::plan_moe(kind, env_of("slab=1,slab_gu=8,slab_dn=32,slab_min=0"), &notes);
+    check(sl.slab && sl.slab_gu == 8 && sl.slab_dn == 32 && sl.slab_min == 0 && notes.empty() &&
+              gemm::moe_plan_text(sl).find(" slab 1 slab_gu 8 slab_dn 32 slab_min 0") != std::string::npos,
+          kn + ": the slab keys by hand");
+    for (const char* bad : {"slab_gu=0", "slab_gu=33", "slab_dn=-1", "slab_min=4097", "slab=2", "slab_min=x"}) {
+      notes.clear();
+      const gemm::MoePlan p = gemm::plan_moe(kind, env_of(bad), &notes);
+      check(p.slab == d.slab && p.slab_gu == 16 && p.slab_dn == 4 && p.slab_min == 96 &&
+                notes.find("left out") != std::string::npos,
+            kn + ": " + bad + " left out");
+    }
+    notes.clear();
+    check(gemm::plan_moe(kind, env_of("slab_min=4096"), &notes).slab_min == 4096 && notes.empty(),
+          kn + ": slab_min=4096, its top");
     check(!d.wave && !gemm::kind_entry(kind).moe.wave, kn + ": wave's default (off everywhere)");
     for (int v : {0, 1}) {
       notes.clear();
@@ -43,7 +62,8 @@ int main() {
     }
     notes.clear();
     const gemm::MoePlan both = gemm::plan_moe(kind, env_of("qin=1,wave=1"), &notes);
-    check(both.qin && both.wave && notes.empty() && gemm::moe_plan_text(both) == "qin 1 wave 1", kn + ": both keys");
+    check(both.qin && both.wave && notes.empty() && gemm::moe_plan_text(both) == "qin 1 wave 1" + tail,
+          kn + ": both keys");
     notes.clear();
     check(gemm::plan_moe(kind, env_of("wave=2"), &notes).wave == d.wave && notes.find("left out") != std::string::npos,
           kn + ": wave=2 left out");

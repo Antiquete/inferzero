@@ -157,6 +157,12 @@ struct KindMoe {
   // (step 2d: one token's GU_RL / DN_RL chosen by the GPU's thread count, gemm::wave_rl; bit for bit. Off on every
   //  kind until a kind's sweep, gpu_sweep -MoeDec, measures it faster)
   bool wave = false;
+  // (the prompt's decoding expert tile, ARC_MOE_PLAN=slab=1: off on every kind until an owner's A B B A measures it
+  //  faster. Its shape from pp_kit slab on a B580 (2026-12-22, 256 registers, the decoding tile against decode_w8 +
+  //  the tile, the same bits): gate / up -12 / -13 % at 128 tokens an expert and -19 / -21 % at 256 with 16
+  //  sub-groups, down -18 / -21 % at 128 with 4; +22 % (slower) at 64 tokens, hence the floor of 96)
+  bool slab = false;
+  int slab_gu = 16, slab_dn = 4, slab_min = 96;
 };
 // (Xe-LPG, the 125H: qin on in both modes since 2026-12-11, gpu_sweep -MoeDec on the laptop's Qwen4 35B-A3B: precise
 //  tg +0.9 % / +1.4 % after 512 / 4K past its drift, the fast mode even; the MoE kernels 2-4 % shorter, 40 launches
