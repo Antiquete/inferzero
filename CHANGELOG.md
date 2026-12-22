@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The Arc 140T and Alchemist: the image encoder's products on XMX by default** (`ARC_VIT_XMX=1`, the B-series'
+  default since 2026-12-18; the attention stays off there, slower on 8 lanes). A 140T, Qwen4 with its BF16 projector, a
+  2,016-token photo: the encoder 5,359.7 -> 3,900.5 ms (-27 %; pengsolaris, #127). An A770, the Qwen3.6 35B, a
+  1,980-token picture: 1,427.0 -> 1,218.7 ms (-15 %; skipzx-lab, #125). The first 32 tokens the same on both; other
+  logits (the inputs rounded to f16), KL-checked when the form came in. `ARC_VIT_XMX=0` turns it off.
 - **Alchemist (the A770): Inkling 2's prompt attention on XMX by default** (`ARC_ATTN_PLAN=tile=3`, `ink_attn_x8`,
   opt-in since 2026-12-18). skipzx-lab's A770, Inkling 2 Mini UD-IQ4_XS, A B B A after a warm-up: the warm 4K prompt
   1,150.9 -> 1,209.2 tok/s (+5.1 %), 16K 1,000.0 -> 1,071.9 (+7.2 %), the first prompt +2.6 % / +6.1 %, generation

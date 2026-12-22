@@ -260,7 +260,11 @@ struct KindEntry {
   // (the image and audio encoders' f16 products on XMX, vit_x.cl, where DPAS is offered: zero/gemm/strategies/f16.h,
   //  ARC_VIT_XMX; for Qwen's image encoders but Flash Next's (F16In::kind_xmx). The B-series since 2026-12-18:
   //  a Pro B60 with Qwen4, 1,064 image tokens, 727 -> 420 ms, with the attention 260, KL 0.00008 over 262 tokens, #121;
-  //  a B580's products 626 -> 360 ms (#123). The 140T measured the products faster (#127), without a KL)
+  //  a B580's products 626 -> 360 ms (#123). The 140T and Alchemist since 2026-12-22, on 8 lanes: a 140T, Qwen4
+  //  with its BF16 projector, 2,016 image tokens, the encoder 5,359.7 -> 3,900.5 ms (-27 %; pengsolaris, #127); an
+  //  A770, the Qwen3.6 35B, 1,980 image tokens, 1,427.0 -> 1,218.7 ms (-15 %; skipzx-lab, #125); the first 32 tokens
+  //  the same on both. The form's KL: the laptop's emulation, 262 tokens against f32, 0.00319 against 0.00347
+  //  without it)
   bool vit_xmx = false;
   // (their attention on XMX, vit_x.cl vit_attn_x: zero/gemm/strategies/vit_attn.h, ARC_VIT_ATTN_XMX;
   //  VitAttnIn::kind_xmx, as above. The B-series since 2026-12-18: with the products a B60 727 -> 260 ms (#121),
@@ -291,13 +295,13 @@ inline const KindEntry& kind_entry(Kind k) {
       {Kind::XeLPG, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPG, true, 16, false, false, true, 16,
        kMoeXeLPG, true, true},
       {Kind::XeLPGPlus, false, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeLPGPlus, true, 16, false, false, true,
-       16, {}, true, true},
+       16, {}, true, true, 0, true},
       {Kind::Xe2LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXmx16, true, 16, false, false, true, 16, {},
        true},
       {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, true, true, true, 16, {},
        true, true, 0, false, false, true},
       {Kind::XeHPG, true, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeHPG, true, 16, false, false, true, 16, {},
-       true, true},
+       true, true, 0, true},
       {Kind::Xe2HPG, true, true, 1280, 16, 1, 17, 4, 8, 1, 4, 1, true, kAttnXe2HPG, true, 16, true, true, true, 16, {},
        true, true, 2048, true, true, true, true, 1},
       {Kind::XeHPC, true, true, -1, 16, 1, 17, 4, 8, 4, 8, 4, false, kAttnXeHPC},

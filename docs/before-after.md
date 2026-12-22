@@ -80,6 +80,19 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, the image encoders' products on XMX by default on the 140T and Alchemist** (`KindEntry::vit_xmx`,
+  `zero/gemm/kind_defaults.h`; the forms are the 2026-12-16 rows below, on 8 lanes there). Owners' runs, the switch
+  off (before) and on (after):
+
+  | card, owner | model, picture | encoder before | after | first 32 tokens |
+  |---|---|---:|---:|---|
+  | 140T, pengsolaris ([c7771851854](https://github.com/rizagp/inferzero/issues/127#issuecomment-7771851854)) | Qwen4 UD-Q4_K_XL, BF16 projector, a 2,000 x 1,300 photo, 2,016 tokens | 5,359.7 ms (vit_gemm 2,693.2) | 3,900.5 (1,156.8) | the same |
+  | A770, skipzx-lab ([c7772038001](https://github.com/rizagp/inferzero/issues/125#issuecomment-7772038001)) | the Qwen3.6 35B UD-IQ4_XS, F16 projector, `site/hero.png`, 1,980 tokens | 1,427.0 / 1,451.4 | 1,218.7 | the same |
+
+  Accuracy: the form's rounding is the f16 inputs only (2026-12-16); the laptop's emulation, Qwen4 on a page at 266
+  image tokens, its 262-token answer against f32: KL 0.00319 on, 0.00347 off, the same top token 260 / 262 both; a
+  Pro B60's real run 0.00042 (2026-12-18). Both kits' checks passed (the 140T's rows 8.0e-04 / 5.3e-04 apart). The
+  attention on XMX stays off on both (+14 % / +19 % time there). No memory added.
 - **2026-12-22, Inkling 2's prompt attention on 8-lane XMX by default on Alchemist** (`kAttnXeHPG` ink_pp_tile 1 -> 3,
   `zero/gemm/kind_defaults.h`; the form is the 2026-12-18 row below). skipzx-lab's A770
   ([c7852926991](https://github.com/rizagp/inferzero/issues/125#issuecomment-7852926991)), Linux, 150 W, Inkling 2 Mini
