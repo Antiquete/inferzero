@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- **Alchemist (the A770): small dense models' prompts 6-10 % faster and closer to f32** (`ARC_140T_Q8`, new, on
+  there by default). In the XMX + H8 preset's chunks of 512+ tokens the Q8_0-type weights (a GGUF's Q8_0 and Q6_K) now
+  run in H8 too, as `ARC_H8=1` runs them, in place of DP4a. Owners' A770s at 4K: the Qwen3.5 9B UD-Q4_K_XL 5,105.7 ->
+  5,489.2 tok/s (+7.5 %, hansong80), the 4B 7,283.7 -> 7,985.1 (+9.6 %, skipzx-lab), 32K 4,947 -> 5,296 (#125). The
+  4B's KL against f32 (480 tokens, the preset emulated on the laptop) 0.01444 (max 6.10) -> 0.00166 (max 0.023): the
+  mix of H8 and DP4a products was the far one. Shorter chunks and the 27B (no such weights) unchanged; `=0` turns it
+  off.
+- **The Arc 140T and Alchemist: the image encoder's products on XMX by default** (`ARC_VIT_XMX=1`, the B-series'
+  default since 2026-12-18; the attention stays off there, slower on 8 lanes). A 140T, Qwen4 with its BF16 projector, a
+  2,016-token photo: the encoder 5,359.7 -> 3,900.5 ms (-27 %; pengsolaris, #127). An A770, the Qwen3.6 35B, a
+  1,980-token picture: 1,427.0 -> 1,218.7 ms (-15 %; skipzx-lab, #125). The first 32 tokens the same on both; other
+  logits (the inputs rounded to f16), KL-checked when the form came in. `ARC_VIT_XMX=0` turns it off.
+- **Alchemist (the A770): Inkling 2's prompt attention on XMX by default** (`ARC_ATTN_PLAN=tile=3`, `ink_attn_x8`,
+  opt-in since 2026-12-18). skipzx-lab's A770, Inkling 2 Mini UD-IQ4_XS, A B B A after a warm-up: the warm 4K prompt
+  1,150.9 -> 1,209.2 tok/s (+5.1 %), 16K 1,000.0 -> 1,071.9 (+7.2 %), the first prompt +2.6 % / +6.1 %, generation
+  +1.8 % / +2.3 % (#125). Other logits (f16 rounding in the attention): KL against f32 0.00380 / 0.00474 on code /
+  prose, against tile 1's 0.00444 / 0.00450. `ARC_ATTN_PLAN=tile=1` gives the form of before.
+- **Alchemist (the A770): the 27B's prompt GEMMs about 4 % faster by default** (bit for bit). The H8 / XMX prompt
+  GEMMs sweep 8 token rows per weight slice in place of 4 (`ARC_GEMM_RG=8`) and the big XMX tile runs 4 x 4
+  sub-groups for every GEMM in place of 4 x 8 (`ARC_GEMM_XW_SLM_WG=4,4`): lact-lab's A770, the 27B GSQ IQ3_S,
+  pp4096 1,974.2 -> 2,056.3 tok/s (+4.2 %), 8K +4.1 %, 16K +3.8 %, 32K +0.5 %, the logits bit for bit; hansong80's
+  +3.7 % at 4K; skipzx-lab's +0.9 % (#125). The models on DP4a (Qwen4, Qwen3.6, Inkling) are unchanged.
+  `ARC_GEMM_RG=4 ARC_GEMM_XW_SLM_WG=4,8` gives the form of before.
+- **The B-series: a drafted pass's stacked matrices in one launch and the mixers' vector norm by default** (bit for
+  bit). `ARC_MT_STACK=1`, Alchemist's default since 2026-12-19: two Pro B70s, Qwen4 `--mtp`, 256 tokens, off / on /
+  on / off 172.6 / 177.6 / 177.7 / 173.8 tok/s (+2.6 %, Chief-Parrott) and 167.0 / 168.9 / 169.3 / 167.8 (+1 %,
+  WitcherWanderer), the same text and drafts (#122). `ARC_HC_CNORM_VEC=1`, Xe-LPG's since 2026-12-19: a Pro B60,
+  Qwen4 fast, an 8,036-token prompt, `hc_cnorm` 174.9 -> 89.6 ms, time to first token -4.3 % (skipzx-lab, #121).
+  `=0` turns either off.
+- **Lunar Lake (Arc 140V / 130V): the smaller draft vocabulary and the HC mixers' one-launch up projection by
+  default** (#128, bit for bit). `ARC_MTP_VOCAB=65536`, the default on the B-series and Xe-LPG since 2026-12-19: a
+  140V's Qwen4 fast `--mtp`, 256 tokens, code 42.3 -> 48.0 tok/s, chat 26.7 -> 30.2, a tool call 33.4 -> 40.7, the
+  same drafts accepted (a1ex4). `ARC_HC_UPMIX=1`: pp4096 off / on, a 130V fast 570 -> 622 tok/s, precise 218 -> 221
+  (officesneak222), a 140V fast 542 -> 566, precise 274 -> 277 (a1ex4), the same logits in both modes on both cards.
+  `ARC_HC_CNORM` stays off there: with it the 130V was slower than with `ARC_HC_UPMIX` alone. `=0` turns either off.
 - **runz started from another folder finds its own kernels** (#255, C1-BA-B1-F3). `runz` looked for `zero/kernels`
   in the current folder only, so started from `C:\` with the release's `bin\runz.exe` it stopped with "cannot open
   zero/kernels/gemm.cl", and with `ARC_MTP_VOCAB` set it drafted from the whole vocabulary, not finding its list. It

@@ -80,6 +80,96 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, Alchemist's XMX + H8 preset with the Q8_0-type weights in H8 too** (`ARC_140T_Q8`, new;
+  `gemm::GpuDefaults::p140_q8`, `zero/xe2/engine_xe2.h` p140_q8_take, `zero/engine_h8.h` h8_takes). Before: in the
+  preset's chunks only the W8 types ran in H8 on XMX; the Q8_0-type weights (a GGUF's Q8_0, and Q6_K, which decodes to
+  Q8_0) and columns not a multiple of 32 ran the plain DP4a GEMM. After: those in H8 too from 512 tokens, as
+  `ARC_H8=1` runs them; shorter chunks as before. Owners' A770 runs of `ARC_H8=1` against the defaults, which at a
+  4K chunk is this change:
+
+  | owner | model, measured | before | after |
+  |---|---|---:|---:|
+  | hansong80 ([c7757953114](https://github.com/rizagp/inferzero/issues/125#issuecomment-7757953114)), Windows | Qwen3.5 9B UD-Q4_K_XL, pp4096 | 5,105.7 tok/s | 5,489.2 |
+  | hansong80 (the same) | Qwen3.5 4B UD-Q4_K_XL, pp4096 | 7,657.1 | +6.1 % |
+  | skipzx-lab ([c7675058880](https://github.com/rizagp/inferzero/issues/125#issuecomment-7675058880)), Linux | the 4B, pp4096 / pp32768 | 7,283.7 / 4,947 | 7,985.1 / 5,296 |
+  | lact-lab ([c7675608818](https://github.com/rizagp/inferzero/issues/125#issuecomment-7675608818)), Windows | the 9B, `--perplexity` 4 x 4,096 tokens: time / PPL | 30.5 s / 10.7895 | 26.4 / 10.7790 |
+
+  KL against f32, the laptop, the Qwen3.5 4B UD-Q4_K_XL, 480 tokens of USAGE.md, the preset emulated
+  (`ARC_140T=1 ARC_XMX_TRY=2 ARC_140T_MIN=32 --budget 0`):
+
+  | form | KL mean (max) | top token without near-ties |
+  |---|---:|---:|
+  | `ARC_140T_Q8=0` (Alchemist's form of before) | 0.01444 (6.10) | 460 / 463 (99.4 %) |
+  | `ARC_140T_Q8=1` (now) | 0.00166 (0.023) | 462 / 463 (99.8 %) |
+  | the laptop's default (every product in H8, on DP4a) | 0.00166 (0.023) | 462 / 463 |
+
+  The far one was the mix: H8's rotated products beside the Q8_0-type weights on DP4a (position 222 at 6.1). Memory:
+  none (the preset's H8 buffers already hold every product's rows). The 27B GSQ-RCO has no Q8_0-type weights in its
+  layers: unchanged. The laptop's Qwen4 logits as before bit for bit (55B3EE8D6F2B fast, 598477DB6B1E precise).
+- **2026-12-22, the image encoders' products on XMX by default on the 140T and Alchemist** (`KindEntry::vit_xmx`,
+  `zero/gemm/kind_defaults.h`; the forms are the 2026-12-16 rows below, on 8 lanes there). Owners' runs, the switch
+  off (before) and on (after):
+
+  | card, owner | model, picture | encoder before | after | first 32 tokens |
+  |---|---|---:|---:|---|
+  | 140T, pengsolaris ([c7771851854](https://github.com/rizagp/inferzero/issues/127#issuecomment-7771851854)) | Qwen4 UD-Q4_K_XL, BF16 projector, a 2,000 x 1,300 photo, 2,016 tokens | 5,359.7 ms (vit_gemm 2,693.2) | 3,900.5 (1,156.8) | the same |
+  | A770, skipzx-lab ([c7772038001](https://github.com/rizagp/inferzero/issues/125#issuecomment-7772038001)) | the Qwen3.6 35B UD-IQ4_XS, F16 projector, `site/hero.png`, 1,980 tokens | 1,427.0 / 1,451.4 | 1,218.7 | the same |
+
+  Accuracy: the form's rounding is the f16 inputs only (2026-12-16); the laptop's emulation, Qwen4 on a page at 266
+  image tokens, its 262-token answer against f32: KL 0.00319 on, 0.00347 off, the same top token 260 / 262 both; a
+  Pro B60's real run 0.00042 (2026-12-18). Both kits' checks passed (the 140T's rows 8.0e-04 / 5.3e-04 apart). The
+  attention on XMX stays off on both (+14 % / +19 % time there). No memory added.
+- **2026-12-22, Inkling 2's prompt attention on 8-lane XMX by default on Alchemist** (`kAttnXeHPG` ink_pp_tile 1 -> 3,
+  `zero/gemm/kind_defaults.h`; the form is the 2026-12-18 row below). skipzx-lab's A770
+  ([c7852926991](https://github.com/rizagp/inferzero/issues/125#issuecomment-7852926991)), Linux, 150 W, Inkling 2 Mini
+  UD-IQ4_XS with 82 % of its experts on the card, `runz --ctx 32768 --bench-pp N --n 64`, a warm-up each, A B B A:
+
+  | Prompt | measured | before (tile 1) | after (tile 3) |
+  |---|---|---:|---:|
+  | 4K | first prompt / warm / generation, tok/s | 734.0 / 1,150.9 / 36.26 | 753.2 / 1,209.2 / 36.89 |
+  | 16K (`docs/architecture.md` three times) | the same | 868.6 / 1,000.0 / 31.49 | 921.3 / 1,071.9 / 32.22 |
+
+  The start check passed in every run for both layer kinds (max difference 2.0e-04 against `ink_attn_pt`). KL against
+  f32, the laptop with the DPAS emulated as on 8 lanes (2026-12-18): code 0.00380 (max 0.112), top token 99.1 %; prose
+  0.00474 (max 0.087), 98.3 %; tile 1 0.00444 / 0.00450. No memory added. The 140T keeps tile 1 (not timed whole).
+- **2026-12-22, Alchemist's prompt GEMMs: row groups 8 and the big tile at 4 x 4 by default** (`ARC_GEMM_RG=8`,
+  `ARC_GEMM_XW_SLM_WG=4,4`; `zero/gemm/kind_defaults.h` prompt_rg / xw_wg44, read by `zero/xe2/engine_xw.h`
+  xw_rg, xw_big_make, xw_big_gu_make and the H8 / 16-lane XMX launches). Owners' A770 runs, the 27B, before (the
+  defaults of then) and after (the two switches):
+
+  | owner | measured | before | after |
+  |---|---|---|---|
+  | lact-lab ([c7675608818](https://github.com/rizagp/inferzero/issues/125#issuecomment-7675608818)), Windows | Qwen3.8 27B GSQ IQ3_S `--bench-pp`, A B C D D C B A: 4K / 8K / 16K / 32K | 1,974.2 / 1,952.0 / 1,803.4 / 1,411.1 tok/s | 2,056.3 / 2,033.4 / 1,871.8 / 1,429.8 |
+  | hansong80 ([c7757953114](https://github.com/rizagp/inferzero/issues/125#issuecomment-7757953114)), Windows | the same 27B, pp4096 / pp32768, with `EPI2 BIG SLM_TILE=32x32 SLM_CPS=1 PTR` set too (their defaults) | ~1,951 / ~1,330 | 2,022.6 / 1,422.7 |
+  | skipzx-lab ([c7676009987](https://github.com/rizagp/inferzero/issues/125#issuecomment-7676009987)), Linux | the same 27B, pp4096 / pp32768 | – | +0.9 % / +0.7 % |
+
+  The logits bit for bit (lact-lab's `--dump-logits` of USAGE.md's first 4,096 tokens: the same SHA-256; hansong80's
+  and skipzx-lab's sweeps "same"); no XMX spills on Windows. Only the H8 / XMX GEMMs: the DP4a W8 tile keeps its
+  row groups (`tile_rgroup`), so the MoE models on DP4a do not change; the 140T preset keeps its own. No memory added.
+- **2026-12-22, the B-series' defaults: `ARC_MT_STACK=1` and `ARC_HC_CNORM_VEC=1`** (`zero/gemm/kind_defaults.h`
+  mt_stack, hc_cnorm_vec). Owners' runs, before (off) and after (on):
+
+  | card, owner | measured | before | after |
+  |---|---|---|---|
+  | Pro B70, Chief-Parrott ([c7870581994](https://github.com/rizagp/inferzero/issues/122#issuecomment-7870581994)) | Qwen4 `--mtp` 256 tokens, `ARC_MT_STACK`, off on on off | 172.6 / 173.8 tok/s | 177.6 / 177.7 |
+  | Pro B70, WitcherWanderer ([c7876966406](https://github.com/rizagp/inferzero/issues/122#issuecomment-7876966406)) | the same | 167.0 / 167.8 | 168.9 / 169.3 |
+  | Pro B60, skipzx-lab ([c7867819778](https://github.com/rizagp/inferzero/issues/121#issuecomment-7867819778)) | Qwen4 fast, 8,036-token prompt, `ARC_HC_CNORM_VEC`: TTFT / `hc_cnorm` | 2,931.9 ms / 174.9 ms | 2,767.8-2,845.9 / 89.6 |
+
+  The same text, drafts and acceptance with `ARC_MT_STACK` in all four runs on both cards; `ARC_HC_CNORM_VEC` is
+  bit for bit by construction (one lane's 16 values read and written as vectors, the same sums). No memory added.
+  Xe-LPG unchanged (`ARC_HC_CNORM_VEC` already on), the other kinds too.
+- **2026-12-22, Lunar Lake's defaults: `ARC_MTP_VOCAB=65536` and `ARC_HC_UPMIX=1`** (#128; `zero/gemm/kind_defaults.h`
+  Xe2LPG's entry and mtp_vocab). Owners' runs on Qwen4 UD-IQ4_XS, before (the switch off) and after (on):
+
+  | card, owner | measured | before | after |
+  |---|---|---|---|
+  | 140V, a1ex4 ([c7885325042](https://github.com/rizagp/inferzero/issues/128#issuecomment-7885325042)) | fast `--mtp` 256 tokens: code / chat / tool call | 42.3 / 26.7 / 33.4 tok/s | 48.0 / 30.2 / 40.7 |
+  | 140V, a1ex4 (the same comment) | pp4096 `ARC_HC_UPMIX`, fast / precise | 541.7 / 274.2 | 566.1 / 277.2 |
+  | 130V, officesneak222 ([c7917017934](https://github.com/rizagp/inferzero/issues/128#issuecomment-7917017934)) | pp4096 `ARC_HC_UPMIX`, fast / precise | 570 / 218 | 622 / 221 |
+
+  The same drafts accepted and the same text with `ARC_MTP_VOCAB`; the same logits with `ARC_HC_UPMIX` (both cards'
+  `--dump-logits`, both modes). `ARC_HC_CNORM` not taken: the 130V's fast pp4096 with it 600 against 622 without.
+  No memory added. Xe-LPG and the other kinds unchanged.
 - **2026-12-22, Qwen4's precise mode with the int8 KV cache by default** (the user; `zero/engine_load.h` fn_mode,
   `zero/engine_slots.h` fn_mode_env / kv8_q4, `tools/server.cpp` `--precise-f16`, the launchers). Before: precise
   mode's f16 K / V unless `--faster-precise`. After: the int8 cache of #233 unless `--precise-f16`. The laptop

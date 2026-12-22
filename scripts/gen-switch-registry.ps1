@@ -186,7 +186,8 @@ foreach ($k in @("MOE_GU2", "MOE_GU_MC")) { $overrides[$k] = $item7 }  # (fix/mo
 # (fix/moe-gateup-q-spill-r: ARC_MOE_GRF=256 reaches the down projection's prompt tiles too, not gate / up alone)
 $overrides["MOE_GRF"] = "catalog + tuner (since 2026-12-01 also the down projection's prompt tiles, TM 8 / 16)"
 foreach ($k in @("INK_DOWN_TILE")) { $overrides[$k] = $item7 }  # (fix/igpu-moe-down-tile-r)
-$overrides["VIT_XMX"] = "B-series on (Qwen images, 2026-12-18); others to measure (KindEntry::vit_xmx)"
+$overrides["VIT_XMX"] = "B-series on (Qwen images, 2026-12-18), the 140T and Alchemist since 2026-12-22 (the " +
+  "encoder -27 % / -15 %, #127 / #125); others to measure (KindEntry::vit_xmx)"
 $overrides["VIT_ATTN_XMX"] = "B-series on (Qwen images, 2026-12-18); others to measure (KindEntry::vit_attn_xmx)"
 $overrides["VIT_XMX_LANES"] = $hid  # (ARC_VIT_XMX=2's lanes, tests)
 $overrides["INK_SG"] =
@@ -255,7 +256,8 @@ $overrides["HC_RINV"] = ("the default since 2026-12-07 with HC_UPN (bit for bit;
   "B390 faster); =0 off")
 # (feat/b60-hc: the mixers' shape as constants and the attention combine inside the FFN mixer, opt-in until a B60 measures)
 $overrides["HC_UPMIX"] = "the default on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, on Xe3-LPG " +
-  "since 2026-12-16 (bit for bit; the laptop +6.8 % fast pp4096, with ARC_HC_CNORM a B390 +25 %, " +
+  "since 2026-12-16, Lunar Lake since 2026-12-22 (a 130V +9 % fast, #128) " +
+  "(bit for bit; the laptop +6.8 % fast pp4096, with ARC_HC_CNORM a B390 +25 %, " +
   "a 140T +14.6 %, a B580 +10.8 %, an A770 +4.1 %), =0 off; " +
   "=1 elsewhere to try, then the default where it wins"
 $overrides["HC_CNORM"] = "the default for Qwen4 on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, " +
@@ -271,8 +273,8 @@ $overrides["SPILL_REBUILD"] = "the default since 2026-12-09 (bit for bit: a kern
 # (phase2/gv-words: plain IQ3_S's GEMV decode reading words, 16-lane GPUs only, opt-in until a B70 / B60 measures it)
 $overrides["GV_WORDS"] = "opt-in (16-lane GPUs only, bit for bit): the B70 / B60 / B390 to measure (bench\gemv_probe.ps1's words row)"
 # (phase2/gv-sgnmask: the codebook types' sign masks from a local table in gemv_v / gemv_mt_v, opt-in until measured)
-$overrides["HC_CNORM_VEC"] = "on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit), opt-in " +
-  "on the other kinds: the B70 / B60 to measure hc_cnorm, then the default where it wins"
+$overrides["HC_CNORM_VEC"] = "on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit) and the " +
+  "B-series since 2026-12-22 (a Pro B60's hc_cnorm -49 %, TTFT -4.3 %, #121), opt-in on the other kinds"
 $overrides["HC_CNORM_ILP"] = "opt-in everywhere (bit for bit, the norm's sums of all streams in one loop; the laptop " +
   "already at ~95 % of its bandwidth, a little slower): the B70 / B60 to measure hc_cnorm, then the default where " +
   "it wins"
@@ -312,8 +314,18 @@ $overrides["MOE_W8I_WY"] = $hid
 $overrides["OUTCH"] = "opt-in (accuracy only, at a cost; the 27B's KL): the owners' coding task tests decide"
 $overrides["GV_DEEP"] = "opt-in everywhere (bit for bit): the B60 to measure (gemv_probe's gvdeep rows), then the default where it wins"
 $overrides["GEMV_WIDE"] = "opt-in everywhere (bit for bit): the B60 to measure (gemv_probe's wide rows), then the default where it wins"
+$overrides["140T_Q8"] = "the XMX + H8 preset's chunks of 512+ tokens with the Q8_0-type weights (Q8_0, Q6_K) " +
+  "in H8 too, as ARC_H8=1 runs them: on by default on Alchemist since 2026-12-22 (the Qwen3.5 9B / 4B pp4096 " +
+  "+6-10 %, #125; the 4B's KL 0.0144 -> 0.0017), =0 off; =1 elsewhere with the preset"
+$overrides["GEMM_RG"] = "the H8 / XMX prompt GEMMs' row groups: 8 on Alchemist since 2026-12-22 (the 27B pp4096 " +
+  "+4.2 % with ARC_GEMM_XW_SLM_WG=4,4, bit for bit, #125), 4 elsewhere; the 140T preset 2 from 2K tokens, 8 below; " +
+  "the DP4a W8 tile's own default per kind (tile_rgroup)"
+$overrides["GEMM_XW_SLM_WG"] = "the 8-lane big XMX tile's column x token sub-groups (X,Y): 4,4 for every GEMM on " +
+  "Alchemist since 2026-12-22 (with ARC_GEMM_RG=8, the 27B pp4096 +4.2 %, bit for bit, #125), 4,8 before; the 140T " +
+  "preset 4,8"
 $overrides["MT_STACK"] = ("the default on Alchemist since 2026-12-19 (bit for bit: two A770s +2.3-5.5 % with MTP " +
-  "on the 35B MoE models, #228); other kinds to measure before default")
+  "on the 35B MoE models, #228) and the B-series since 2026-12-22 (two B70s +2.6 % / +1 %, #122); other kinds to " +
+  "measure before default")
 # (T035: two-pass verification activation fusion in gemv_mt, -DQ2F; Alchemist default on, #241)
 $overrides["GEMV_MT_Q2F"] = ("the default on Alchemist since 2026-12-20 (bit for bit: two-pass verification " +
   "activations fused in one gemv_mt launch; two A770s +5.5-6.6 % Qwen4 precise MTP, 0 spills, #241); " +
