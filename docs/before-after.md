@@ -80,6 +80,13 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, one token's expert row groups by the thread count: `ARC_MOE_PLAN=wave=1`, opt-in**
+  (plan-b60-generation step 2d; `zero/gemm/moe_plan.h` `wave_rl`, `zero/gemm/strategies/expert.h` plan_experts).
+  Before and after by default: the kind's `GU_RL` / `DN_RL`. With the key: the R of 1 / 2 / 4 whose sub-groups fill
+  the last wave best (the GPU's threads, half at 256 registers). The laptop's Qwen4 UD-IQ4_XS precise: the kind's R is
+  1 and the rule takes 1 too, the same kernels built; logits the same in all four runs (73cb0d6d). On a B60 (1,280
+  threads) the rule takes R 1 for the down kernel, where the kind's R 4 measured +1.6 % (#121): the owners' `-MoeDec`
+  sweep decides. `tests/test_moe_plan.cpp`: 151 cases, ALL OK.
 - **2026-12-22, a prompt's expert products, the decoding's share: `pp_kit slab`** (`bench/pp_kit_slab.h`; a kit
   part, no engine route). IQ4_XS rows (random values), decoded (`decode_w8`) and multiplied by the engine's expert
   tile for the GPU (16-lane XMX: the lean tile and a + b ahead; else the DP4a tile), at 128 and 256 registers.

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`ARC_MOE_PLAN=wave=1` (opt-in): one token's expert kernels group their rows by the GPU's thread count.** Gate /
+  up and down take the 1, 2 or 4 row groups a sub-group whose launch leaves the least of its last wave idle, instead of
+  the kind's fixed numbers. Bit for bit; off on every kind until `gpu_sweep -MoeDec` (which now tries it) measures it
+  faster on a card.
+
 ## 2026-12-22: released as 2026.12.22.07
 
 - **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the
