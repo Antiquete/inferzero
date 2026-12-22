@@ -1141,6 +1141,17 @@ inline float q8ssb_dot_r(float s, uint4 q, __local const float* x) {
 #ifndef HC_KS
 #define HC_KS 8
 #endif
+// -DHC_BENCH_NODOT (bench/pp_kit's hc part only, 2026-12-22): the mixers without their weights' dot products, every
+// superblock loop's trip count 0, so what is left is the launch, the norms, the staging, the gates and the stores. The
+// engine never builds it (no -DPP_KIT)
+#ifdef HC_BENCH_NODOT
+#ifndef PP_KIT
+#error "HC_BENCH_NODOT: bench/pp_kit only"
+#endif
+#define HC_DSB(n) 0
+#else
+#define HC_DSB(n) (n)
+#endif
 #ifndef HC_RT
 #define HC_RT 1  // rows (single tokens: 1; the 2-8 rows of a verification pass, each computed as a single token is)
 #endif
@@ -1205,7 +1216,7 @@ __kernel void hc_down1(__global const float* res, int r0, __global const float* 
     HC_UNROLL
     for (int sb = 0; sb < HC_WNSB; ++sb) {
       wda[sb] = 0.0f, wqa[sb] = (uint4)0;
-      if (na < N) {
+      if (na < N && sb < HC_DSB(HC_WNSB)) {
 #ifdef HC_Q8S
         __global const uchar* p = wd + ((size_t)na * (HC * E / 256) + k0 / 256 + sb) * 320;
         wda[sb] = ((__global const float*)p)[lane];
@@ -1285,7 +1296,7 @@ __kernel void hc_down1(__global const float* res, int r0, __global const float* 
 #ifdef HC_WAHEAD
   if (n == get_group_id(0) * 16 + get_sub_group_id()) {  // (the row read ahead; uniform over the sub-group)
     HC_UNROLL
-    for (int sb = 0; sb < HC_WNSB; ++sb)
+    for (int sb = 0; sb < HC_DSB(HC_WNSB); ++sb)
 #pragma unroll
       for (int r = 0; r < HC_RT; ++r)
 #ifdef HC_Q8S
@@ -1302,7 +1313,7 @@ __kernel void hc_down1(__global const float* res, int r0, __global const float* 
 #else
   HC_UNROLL
 #endif
-  for (int sb = 0; sb < SL / 256; ++sb)
+  for (int sb = 0; sb < HC_DSB(SL / 256); ++sb)
 #pragma unroll
     for (int r = 0; r < HC_RT; ++r)
 #if defined(HC_F32)
@@ -1473,7 +1484,7 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
   for (int c = 0; c < HC_UPN; ++c) {
 #pragma unroll
     for (int r = 0; r < HC_RT; ++r) acc_c[c][r] = 0.0f;
-    for (int sb = 0; sb < nsb; ++sb)
+    for (int sb = 0; sb < HC_DSB(nsb); ++sb)
 #pragma unroll
       for (int r = 0; r < HC_RT; ++r) acc_c[c][r] += HC_UP_DOT(c * E + i, sb, r);
   }
@@ -1494,7 +1505,7 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
 #pragma unroll
     for (int r = 0; r < HC_RT; ++r) acc[r] = 0.0f;
     HC_UNROLL1
-    for (int sb = 0; sb < nsb; ++sb)
+    for (int sb = 0; sb < HC_DSB(nsb); ++sb)
 #pragma unroll
       for (int r = 0; r < HC_RT; ++r) acc[r] += HC_UP_DOT(n, sb, r);
 #pragma unroll
