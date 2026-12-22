@@ -584,6 +584,25 @@ class Server {
   bool q38_ = false, gemma_ = false, ink_ = false;  // (ink_: Inkling 2, src/chat_inkling.h)
   bool ds41_ = false;  // (DeepSeek-V4.1, src/chat_deepseek.h)
   bool glim_ = false;  // (Muse Glimmer, src/chat_glimmer.h)
+  // The reasoning's presence penalty when a request sends none, by model family (one table, 2026-12-22); the answer
+  // and its tool calls keep the request's value (0 by default). -1: the request's value in the reasoning too.
+  // - Qwen's recommendation for thinking, against endless reasoning: the 35B once circled "Let's run." for 7,000
+  //   tokens without closing </think>. Inkling 2 as well: asked for three names from a 30.5K-token document at
+  //   temperature 0.7, its reasoning circled them to 2,500 tokens 3 of 4 times without it on an A770, with it 0 of 4
+  //   there and 1 of 4 on a Pro B60 (#210; llama.cpp's CPU path circles too: the model's, not the engine's).
+  // - Muse Glimmer 0 (the user, 2026-12-22): its drafts are the model's own top tokens, which the penalty turns down.
+  //   DFlash2 on the laptop, greedy, 256 tokens: 151 of 226 drafts accepted (67 %) with 1.5, 169 of 208 (81 %)
+  //   without, 6.6 -> 8.35 tok/s (#122).
+  // - Gemma 4 and DeepSeek-V4.1: none (nothing measured there that asks for it).
+  struct ThinkPenalty { const char* family; float pp; };
+  static constexpr ThinkPenalty kThinkPenalty[] = {
+      {"gemma", -1.0f}, {"deepseek-v4.1", -1.0f}, {"muse-glimmer", 0.0f}, {"other", 1.5f}};
+  const char* family() const { return gemma_ ? "gemma" : ds41_ ? "deepseek-v4.1" : glim_ ? "muse-glimmer" : "other"; }
+  float think_penalty_default() const {
+    for (const ThinkPenalty& t : kThinkPenalty)
+      if (std::string(t.family) == family()) return t.pp;
+    return 1.5f;
+  }
   int user_tok_ = -1;  // (Inkling 2, DeepSeek-V4.1: the token that opens a user message)
   bool rings_ = false;  // (ring caches, no recurrent state: a prefix is reused by rewind(), not snapshots)
 

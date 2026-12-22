@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Muse Glimmer's reasoning has no presence penalty by default.** When a request sent no `presence_penalty`, the
+  server used 1.5 during the reasoning, which Qwen recommends against endless reasoning. On Glimmer it turned down the
+  model's own top tokens, which are what its DFlash2 drafter proposes. On the laptop, greedy, 256 tokens: 67 % of the
+  drafts accepted (151 of 226), now 81 % (169 of 208), 6.6 -> 8.35 tok/s, the same text as `runz` (#122). Qwen and
+  Inkling 2 keep 1.5. The defaults are now one table by model family (`tools/server.cpp`).
 - **The launch budget on Linux: `tests/test_launch_budget.sh`.** The same checks as the PowerShell test, against the
   same rows (a token's and a 512-row chunk's launches, the activation bytes, the host time at 1.5 times its row), with
   `timeout` around each run and `ZE_AFFINITY_MASK` picking the GPU. Models are found by path, under
