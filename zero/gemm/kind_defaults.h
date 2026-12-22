@@ -433,6 +433,7 @@ struct GpuDefaults {
   bool moe_q2_gemm = false;
   int moe_rg_max = 1280;     // prompt chunks of fewer rows: moe_rg, from here decode + GEMM (expert.h, ARC_MOE_RG_MAX)
   bool moe_q2_down = false;  // ... and their Q4_K / Q5_K down projection, with its mins (expert.h q2dn, ARC_MOE_Q2_DOWN)
+  //  (mode 1 when on; mode 2, the down types without mins too, by the switch only until a card measures it)
 
   // decode_w8_sb (decode.cl) with its superblock loops unrolled (-DW8_UNROLL; ARC_W8SB_UNROLL=0 / 1): on the kinds with
   // 64-byte registers (lanes16), where the rolled loops read the superblock's copy at run-time offsets and it went to

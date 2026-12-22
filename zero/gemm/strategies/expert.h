@@ -217,10 +217,21 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   //  through decode + GEMM too where it is Q4_K / Q5_K, decoded with its mins (decode_w8 -DW8_MINS, gemm.cl 103) and
   //  the per-16 activation sums moe_quant writes (-DMSUM, msum_): moe_rg's arithmetic, its terms summed per superblock
   //  instead of per 32-block. DP4a tiles only)
-  static const int q2dn_env = getenv("ARC_MOE_Q2_DOWN") ? (atoi(getenv("ARC_MOE_Q2_DOWN")) != 0 ? 1 : 0) : -1;
-  const bool q2dn = q2gemm && msum_ && (L.ex_type[2] == GGML_Q4_K || L.ex_type[2] == GGML_Q5_K) &&
-                    (q2dn_env >= 0 ? q2dn_env == 1 : gd.moe_q2_down);
+  // (=2, 2026-12-22: also the down types without mins that decode_w8 gives exactly (IQ2_XS, IQ2_S, ...), on the plain
+  //  tile, XMX where it is on, two passes as gate / up: moe_rg has no XMX form for their per-16 scales, so precise
+  //  mode's down ran on DP4a there (a B580's Qwen4 UD-IQ2_XXS precise 4K: IQ2_XS / IQ2_S down 504 ms at 8-10 TOPS,
+  //  fast mode's down on XMX 29 TOPS). Not bit for bit with moe_rg (the scales summed in another order): KL-checked)
+  static const int q2dn_env = [] {
+    const char* e = getenv("ARC_MOE_Q2_DOWN");
+    if (!e) return -1;
+    const int v = atoi(e);
+    return v >= 2 ? 2 : v != 0 ? 1 : 0;
+  }();
+  const int q2dn_mode = q2dn_env >= 0 ? q2dn_env : gd.moe_q2_down ? 1 : 0;
+  const int q2dn_form = q2gemm ? gemm::moe_q2_down_form(L.ex_type[2], q2dn_mode) : 0;
+  const bool q2dn = q2dn_form == 2 || (q2dn_form == 1 && msum_);
   x.q2dn = q2dn;
+  x.q2dn_mins = q2dn && q2dn_form == 1;
   // (ARC_INK_MOE_GEMM=1: this layer's gate / up through decode + GEMM where its types take it; see ink_moe_gemm_on)
   // (integrated GPUs since 2026-12-02: from 1,024 rows by default (more than 1,023), the per-tile kernels below, where
   //  they are faster: the laptop's 125H at chunk 4096, per tile / GEMM: pp512 151 / 112-123, pp1024 141-143 /
@@ -415,7 +426,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
     // (asked for but not on this layer's one-token form: said once a reason, so an owner's log shows it)
     if (mp.qin && tm == 1 && !x.dn_qin)
       moe_plan_skip("qin 1 (not on " + std::string(x.dn != gemm::Route::ExpertSmall ? "this down route"
-                                                    : x.q2dn                       ? "the down with mins"
+                                                    : x.q2dn                       ? "the down through decode + GEMM"
                                                                                    : "padded expert rows") + ")");
     // (its register file and rows, from ocloc 26.40 on mtl-h / arl-h / dg2-g10 / bmg-g21 / bmg-g31, every down type, TM 1,
     //  with and without -DXCACHE, 2026-12-11; the register file and the rows change no result, each row's sum its own:
@@ -1014,8 +1025,9 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
     //  form (gemm.cl QTYPE 9, decode.cl -DW8_NV16), as the per-tile kernels read it, from the expert cache;
     //  ARC_NVFP4_FOLD=1 folded per 32)
     const bool nv16g = xc_ && hp.inkling && L.ex_type[i] == GGML_NVFP4 && !x.nv_fold;
-    // (x.q2dn: a two-pass model's Q4_K / Q5_K down with its mins, layout 103, on DP4a tiles)
-    const bool dmin = x.q2dn && i == 2;
+    // (x.q2dn_mins: a two-pass model's Q4_K / Q5_K down with its mins, layout 103, on DP4a tiles; a q2dn down without
+    //  mins (ARC_MOE_Q2_DOWN=2) takes the plain tile as gate / up do)
+    const bool dmin = x.q2dn_mins && i == 2;
     const int gqt = nv16g ? 9 : dmin ? 100 + w8_variant_mins(L.ex_type[i]) : moe_gemm_qtype(L.ex_type[i]);
     // (the native forms ARC_INK_MOE_GEMM brings, Q8_0 (8) and Q8_16 (9), on DP4a tiles: gemm_x8.cl (8-lane XMX,
     //  ARC_MOE_X8) takes W8 and H8 layouts only and stops with an #error for them, and the XMX start check

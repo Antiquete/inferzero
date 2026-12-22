@@ -222,7 +222,8 @@ struct ExpertParams {
   bool ink_dn = false;       // ... and its down projection
   bool down_tile = false;    // Inkling's prompt down projection per tile (ARC_INK_DOWN_TILE)
   bool q2gemm = false;       // a two-pass model's chunk through decode + GEMM, both passes on one decode (ARC_MOE_Q2_GEMM)
-  bool q2dn = false;         // ... and its down projection, Q4_K / Q5_K with their mins (gemm.cl 103, ARC_MOE_Q2_DOWN)
+  bool q2dn = false;         // ... and its down projection (ARC_MOE_Q2_DOWN): Q4_K / Q5_K with their mins (gemm.cl 103)
+  bool q2dn_mins = false;    //     where q2dn_mins, else (=2) a type without mins on the plain tile
   bool rgx = false;          // the layer's moe_rg on XMX (ARC_MOE_RG_XMX), where decode + GEMM ran
   int gu_rows = 1;           // the per-tile kernels' rows a sub-group: gate / up (ARC_MOE_GR_GU) ...
   int dn_rows = 4;           // ... and down at this chunk's rows (ARC_MOE_GR_DN one token, _DN_S 2-8 rows, 1 prompts)

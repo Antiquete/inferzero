@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`ARC_MOE_Q2_DOWN=2` (opt-in): precise mode's expert down projection on XMX for IQ2_XS, IQ2_S and the other
+  types without mins.** In precise mode's long prompt chunks the gate / up products already run through decode +
+  GEMM; the down stayed on `moe_rg`, whose XMX form takes only one scale per 32 values, so a down of IQ2_XS or IQ2_S
+  (a scale per 16) ran on DP4a. A B580's Qwen4 UD-IQ2_XXS precise 4K prompt spent 504 ms there at 8-10 TOPS. `=2`
+  sends such a down through decode + GEMM too, in two passes as gate / up, on the expert tile (XMX where it is on).
+  Not bit for bit with `moe_rg`: off on every kind until its KL check and the cards' A B B A.
+
 ## 2026-12-22: released as 2026.12.22.07
 
 - **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the
