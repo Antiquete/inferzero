@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **runz started from another folder finds its own kernels** (#255, C1-BA-B1-F3). `runz` looked for `zero/kernels`
+  in the current folder only, so started from `C:\` with the release's `bin\runz.exe` it stopped with "cannot open
+  zero/kernels/gemm.cl", and with `ARC_MTP_VOCAB` set it drafted from the whole vocabulary, not finding its list. It
+  now looks as `serverz` does: next to the program first, the current folder last. Both find their folder through one
+  helper (`finddir::exe_dir`, `src/find_dir.h`). The results are unchanged.
 - **A split model with a DFlash2 drafter that GPU 0 cannot read no longer stops at its warm-up** (#261). On three B580s,
   Qwen4 fast with its auto-found Q4_K_M DFlash2 file loaded, then the first draft step stopped the server with
   "tp_bcast0: more floats than a part". GPU 0 had refused the drafter (its selector rows were not Q8_0) and run
