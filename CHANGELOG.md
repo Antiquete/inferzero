@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A kit benchmark for a prompt's expert products: `pp_kit slab`.** It times the weights' decoding alone, the
+  engine's expert tile alone, both together, and the tile that decodes its own weights, on Qwen4's expert shapes and
+  a 5,120 x 25,600 dense matrix. It prints the decoding's share, the most a form that reads the weights once could
+  save on that GPU. Every form is checked bit for bit against decode + tile. No engine change.
+
 - **A DFlash2 drafter with BF16, F16 or F32 matrices loads.** `--dflash` refused such matrices (AtomicChat's Muse
   Glimmer drafter has 13 of them, #122); they are now requantized to Q8_0 at load, as the main model's float matrices
   are. A drafter only proposes tokens, so the output stays the target's, bit for bit.
