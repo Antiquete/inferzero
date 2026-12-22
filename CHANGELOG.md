@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-22: released as 2026.12.22.04
 
 - **Muse Glimmer in the model list and the launchers** (new: checked on the laptop, not yet on owners' cards). The
   server lists it as `muse-glimmer-1.5-30b` (shortcut `glimmer`) with a note saying so; it drafts with its DFlash2 GGUF
