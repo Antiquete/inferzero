@@ -195,9 +195,11 @@
       // (ARC_HC_UP1_QUANT, one token: hc_up1 quantizes the mixed row itself, -DHC_UPQ, quant_rows' launch saved; the
       //  same int8 rows, scales and sums. Per-32 scales only (one token's), and not with H8's float copy)
       const bool upq = T == 1 && act32 == 1 && h8f_defs_.empty() && E % 32 == 0 && hc_up1_quant();
-      cl_kernel k2 = kernel("ops", rt + hc_weight_defs(up) + upn + (T == 1 || urt == 2 ? shp : std::string()) + cmbd +
-                                       (upq ? " -DHC_UPQ" : ""),
-                            "hc_up1");
+      // (a verification pass's hc_up1 without the shape: its local array sized to KP anyway, -DHC_SKPC; bit for bit)
+      const bool ushp = T == 1 || urt == 2;
+      const std::string skpc = !ushp ? " -DHC_SKPC=" + std::to_string((KP + 255) / 256 * 256) : std::string();
+      const std::string udefs = rt + hc_weight_defs(up) + upn + (ushp ? shp : skpc) + cmbd + (upq ? " -DHC_UPQ" : "");
+      cl_kernel k2 = kernel("ops", udefs, "hc_up1");
       set_args(k2, 0, x_, rr, normw, hc_rinv_, hc_xn_, n, hc_lo_, lr, kp, e, hc, up.raw, hco_);
       if (cmb) set_args(k2, 13, hc_cw_);  // (the streams' combine weights, hc_down1 wrote them)
       if (upq) {

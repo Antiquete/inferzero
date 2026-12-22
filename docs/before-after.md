@@ -80,6 +80,14 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-22, the mixers' local arrays in verification passes sized to the model** (`zero/kernels/ops_flashnext.cl`
+  HC_DXS / HC_UXS, `-DHC_SKPC`; `zero/engine_flashnext.h`). Before: `hc_down1` / `hc_up1` staged their rows in
+  arrays for the largest model (1,024 values a row), 40 / 32 KB a work-group at 8 rows. After: the shape's sizes
+  where the build has them, and the padded low rank in `hc_up1`'s verification builds. Laptop, Qwen4 UD-IQ4_XS:
+  - `pp_kit hc`, 8 rows, the reference form, the same kit against both kernel trees: `hc_down1` 276.6 -> 272.5 us,
+    `hc_up1` 161.5 -> 109.3 us, both 438.1 -> 381.8 us; 1-4 rows unchanged. Output hashes equal in both trees.
+  - `--mtp`, code prompt, 64 tokens, A B B A: 22.38 / 24.29 / 23.61 / 23.95 tok/s (within the laptop's noise);
+    the logits the same in all four runs (1b75d135).
 - **2026-12-22, Alchemist: `ARC_ZE_UNORDERED` and `ARC_HC_UP1_QUANT` on by default** (#125; `zero/clrt.h`
   zrt::unordered / unord_for, `gemm::ze_unordered_default`, `GpuDefaults::hc_up1_quant`). Before: both opt-in on
   Alchemist; `ARC_ZE_UNORDERED` one process-wide switch. After: both Alchemist's defaults; the unordered lists a
