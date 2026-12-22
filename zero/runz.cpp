@@ -497,6 +497,11 @@ static int run_pp(const std::string& model, const EngineOptions& eo, int gpus, c
     el.warm_up_once(prompt[0], false, split_key);
   }
   if (bench_pp > 0) el.forward(prompt.data(), std::min((int)prompt.size(), 64));  // warm-up (kernels, page-in)
+  if (bench_pp > 0) {  // (the PLE table's warm-up done before timing: Engine::ple_warm_wait)
+    double w = 0;
+    for (int s = 0; s < pp.stages(); ++s) w += pp.stage(s).ple_warm_wait();
+    if (w > 0) printf("(waited %.1f s for the PLE table's warm-up before timing)\n", w / 1e3);
+  }
   const int runs = bench_pp > 0 ? 3 : 1;
   std::vector<float> lg;
   for (int r = 0; r < runs; ++r) {
@@ -1057,6 +1062,11 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
     const int t = prompt[0];
     tp.reset();
     tp.forward(&t, 1);
+  }
+  if (bench_pp > 0) {  // (the PLE table's warm-up done before timing: Engine::ple_warm_wait; shard 0 warms the file)
+    double w = 0;
+    for (int r = 0; r < gpus; ++r) w += tp.shard(r).ple_warm_wait();
+    if (w > 0) printf("(waited %.1f s for the PLE table's warm-up before timing)\n", w / 1e3);
   }
   const int runs = bench_pp > 0 ? 3 : 1;
   std::vector<float> lg;
@@ -2679,6 +2689,10 @@ static int run_main(int argc, char** argv) {
     //  the tokens only: "context overflow" on the first run after a build, #125)
     eng.reset();
     if (n_gen > 0) eng.warm_up_once(bt[0], false);
+    // (the PLE table's warm-up done before timing, Engine::ple_warm_wait: overlapping the runs, its SSD reads slowed a
+    //  token's cold rows; a model without a PLE table, or with the warm-up skipped, waits for nothing)
+    if (const double w = eng.ple_warm_wait(); w > 0)
+      printf("(waited %.1f s for the PLE table's warm-up before timing)\n", w / 1e3);
     // (ARC_BENCH_RUNS: prompt runs, default 3; long prompts: 1)
     const int runs = getenv("ARC_BENCH_RUNS") ? std::max(1, atoi(getenv("ARC_BENCH_RUNS"))) : 3;
     for (int r = 0; r < runs; ++r) {

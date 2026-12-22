@@ -636,6 +636,20 @@
     ple_warm_stop_ = true;
     if (ple_warm_.joinable()) ple_warm_.join();
   }
+  // (runz --bench-pp, 2026-12-22: the warm-up waited for, not stopped, before the timed runs. Running, its reads of
+  //  the table from the SSD overlapped them and a token's own cold rows queued behind them: the box's B580, Qwen4
+  //  UD-IQ2_XXS precise tg128, one step 387 ms against a 15 ms median, 54.3 tok/s against 64.2 in the run before.
+  //  Linux's idle I/O class does not hold it back on NVMe, whose scheduler has none. The server keeps it in the
+  //  background. Returns the ms waited, 0 with no warm-up running)
+ public:
+  double ple_warm_wait() {
+    if (!ple_warm_.joinable()) return 0;
+    const auto t0 = hclk::now();
+    ple_warm_.join();
+    return hms(t0);
+  }
+
+ private:
   void ple_read_ahead(const int* tokens, int T) {
     if (!has_ple() || T <= 0) return;
     try {
