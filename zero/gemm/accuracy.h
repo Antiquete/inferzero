@@ -1,0 +1,60 @@
+// How precise a model's int8 activations must be (docs/design-shared-gemm.md, "Accuracy classes"): one int8 rounding is
+// too coarse for some models whatever kernel runs it, so the class is a property of the model, and the planner refuses
+// a route below it. No GPU kind's default, preset or ARC_* switch goes under a model's class: a lower one needs a
+// change here, with its KL run in docs/before-after.md. A plain header without the runtime, so
+// tests/test_accuracy.cpp tries every model, switch and route on any PC.
+#pragma once
+
+namespace gemm {
+
+// the int8 passes a model's dense and expert products need at least
+enum class Accuracy : int {
+  OnePass = 1,  // each activation rounded to int8 once
+  TwoPass = 2,  // the value and its rounding residual, each in int8, the two products added
+};
+
+// the model, as far as its class depends on it
+struct AccuracyModel {
+  bool gemma = false;      // Gemma 4 ...
+  bool gemma_ple = false;  // ... with per-layer embeddings (E2B, E4B)
+  bool qwen3 = false;      // Qwen3 dense, and Qwen3-ASR's text model
+};
+// the switches that ask for a number of passes: -1 not set
+struct AccuracyEnv {
+  int g4_one = -1;   // ARC_G4_ONE: 1 one pass on any Gemma 4
+  int g4_q2mm = -1;  // ARC_G4_Q2MM: 1 two passes on E2B / E4B
+  int q3_q2 = -1;    // ARC_Q3_Q2: 0 one pass on Qwen3 dense
+};
+
+// KL against f32, one pass / two: Gemma 4 12B 0.064 / 0.00001 (480 tokens), 26B-A4B 0.0985 / 0.0042; the 31B 0.0103
+// with one, its top token 514 of 536. E4B, by design at one: 0.00075. Qwen3 dense 0.0093 / < 0.00001 (decode), where
+// speech has a limit of 0.01. The other models: one pass (Flash Next's and Qwen4's precise modes ask for two
+// themselves, q2_init)
+inline Accuracy accuracy_of(const AccuracyModel& m) {
+  return (m.gemma && !m.gemma_ple) || m.qwen3 ? Accuracy::TwoPass : Accuracy::OnePass;
+}
+// H8 (one pass by construction) without being asked for: on the models it was measured on, so no Gemma 4 and no
+// Qwen3 dense, those of the one-pass class included
+inline bool h8_default_ok(const AccuracyModel& m) { return !m.gemma && !m.qwen3; }
+
+// The passes the model's products run with: its class, or two where a switch asks for more. refused: the name of a
+// switch that asked for less than the class, for the log; null: none
+inline Accuracy accuracy_run(const AccuracyModel& m, const AccuracyEnv& e, const char** refused = nullptr) {
+  const Accuracy need = accuracy_of(m);
+  if (refused) {
+    *refused = need != Accuracy::TwoPass ? nullptr
+               : m.gemma && e.g4_one > 0 ? "ARC_G4_ONE=1"
+               : m.qwen3 && e.q3_q2 == 0 ? "ARC_Q3_Q2=0"
+                                         : nullptr;
+  }
+  // (E2B / E4B: ARC_G4_Q2MM=1 raises them to two, ARC_G4_ONE=1 with it keeps their one, as before)
+  return m.gemma_ple && e.g4_q2mm > 0 && e.g4_one <= 0 ? Accuracy::TwoPass : need;
+}
+
+// Whether a planned dense product is precise enough. passes: how many the engine runs it with (the GEMVs and the tile
+// are launched once a pass, or fused with both). h8: an H8 route, one int8 plane of its own whatever the passes
+inline bool accuracy_ok(Accuracy need, bool h8, int passes) {
+  return need == Accuracy::OnePass || (!h8 && passes >= 2);
+}
+
+}  // namespace gemm
