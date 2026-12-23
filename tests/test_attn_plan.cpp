@@ -572,16 +572,19 @@ int main() {
               notes.find("rows left out") != std::string::npos,
           std::string("Inkling's prompt attention, 16 keys a tile, ") + hw.what);
     // (tile=3, 2026-12-17: ink_attn_x where the GPU has 16-lane XMX; the B-series' default since 2026-12-18, tile=2
-    //  and ARC_ATTN_XMX=0 the form before; a default lowered to 2 says nothing)
+    //  and ARC_ATTN_XMX=0 the form before; a default lowered to 2 says nothing. Alchemist's default too since
+    //  2026-12-22, ink_attn_x8 on its 8 lanes: its kind takes tile 3 wherever XMX is said)
     Sw t3, t2, x0;
     t3.plan = "tile=3", t2.plan = "tile=2", x0.xmx = "0";
-    const bool bs = in.kind == gemm::Kind::Xe2HPG;
+    const bool bs = in.kind == gemm::Kind::Xe2HPG || in.kind == gemm::Kind::XeHPG;
     std::string quiet;
     gemm::plan_attention(in, env_of(Sw{}), &quiet);
     gemm::AttnIn x16 = in;
     x16.xmx16 = true;
     const gemm::AttnPlan tx = gemm::plan_attention(x16, env_of(t3)), tn = gemm::plan_attention(in, env_of(t3));
-    check(tx.ink_tile == 3 && tx.ink_rows == 1 && tn.ink_tile == (reg64 ? 2 : 1) &&
+    // (tile=3 by hand without 16 lanes: kept on 8-lane XMX, ink_attn_x8, since 2026-12-18; lowered where there is none)
+    check(tx.ink_tile == 3 && tx.ink_rows == 1 && tn.ink_tile == (in.xmx8 ? 3 : reg64 ? 2 : 1) &&
+              tn.ink_x8 == in.xmx8 &&
               gemm::plan_attention(x16, env_of(Sw{})).ink_tile == (bs ? 3 : tile) &&
               gemm::plan_attention(x16, env_of(t2)).ink_tile == (reg64 ? 2 : 1) &&
               gemm::plan_attention(x16, env_of(x0)).ink_tile == tile && quiet.find("tile=") == std::string::npos,
