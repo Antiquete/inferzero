@@ -119,7 +119,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   // (the HC models' one token in two passes, the precise mode: the kind's own rows, GpuDefaults::moe_hc_gr_gu_2p)
   const bool hc1 = hp.hc && tm == 1;
   x.gu_rows = gr_gu_e ? gr_gu_e : hc1 && q2_ && gd.moe_hc_gr_gu_2p ? gd.moe_hc_gr_gu_2p : gd.moe_gr_gu;
-  const int gr_dn = gr_dn_e ? gr_dn_e : gd.moe_gr_dn;
+  const int gr_dn = gr_dn_e ? gr_dn_e : hc1 && q2_ && gd.moe_hc_gr_dn_2p ? gd.moe_hc_gr_dn_2p : gd.moe_gr_dn;
   x.dn_rows = T == 1 ? gr_dn : T <= 8 ? gr_dn_s : 1;
   // (one token: R groups of those rows a sub-group in turn, so a work-group stages its decode tables once for R times
   //  the rows; bit-identical. Qwen3.6 35B on the 125H, moe_bench, 40 layers: gate / up R 1 / 2 / 4 / 8 151 / 141 / 140
@@ -136,7 +136,9 @@ gemm::Plan plan_experts(const Layer& L, int T) {
            t == GGML_IQ3_XXS || t == GGML_IQ3_S;
   };
   const bool rl_gu_type = gd.moe_hc_rl_gu_any || (codebook(L.ex_type[0]) && codebook(L.ex_type[1]));
-  const int rl_gu_d = hc1 && !q2_ && gd.moe_hc_rl_gu_1p && rl_gu_type ? gd.moe_hc_rl_gu_1p : gd.moe_rl_gu;
+  const int rl_gu_d = hc1 && !q2_ && gd.moe_hc_rl_gu_1p && rl_gu_type ? gd.moe_hc_rl_gu_1p
+                      : hc1 && q2_ && gd.moe_hc_rl_gu_2p              ? gd.moe_hc_rl_gu_2p
+                                                                      : gd.moe_rl_gu;
   const int rl_dn_d = hc1 && gd.moe_hc_rl_dn ? gd.moe_hc_rl_dn : gd.moe_rl_dn;
   x.gu_rl = tm == 1 ? (rl_gu_e ? rl_gu_e : rl_gu_d) : 1;
   // (one token, ARC_MOE_T1_AHEAD=0 / 1, else the kind's GpuDefaults::moe_t1_ahead; bit-identical: gate / up's
@@ -160,6 +162,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   //  with the split, 277 with ARC_XSPLIT=0, tg256 37.1 / 57.2 tok/s; the split's launches of 1-7 experts ran a
   //  quarter of the sub-groups with R 4)
   x.gu_rows_part = gr_gu_e ? gr_gu_e : gd.moe_gr_gu;
+  x.dn_rows_part = T == 1 && !gr_dn_e ? std::min(x.dn_rows, gd.moe_gr_dn) : x.dn_rows;
   x.gu_rl_part = tm == 1 ? (rl_gu_e ? rl_gu_e : gd.moe_rl_gu) : 1;
   x.dn_rl_part = tm == 1 && L.ex_type[2] != GGML_NVFP4 ? (rl_dn_e ? rl_dn_e : gd.moe_rl_dn) : 1;
   // standard experts, chunks of >= gemm_min tokens: decode + int8 GEMM (moe_gemm). Decoding all experts costs ~1 s

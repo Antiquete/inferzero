@@ -55,6 +55,11 @@ int main() {
       d(K::Xe2HPG, 1024).moe_hc_gr_gu_2p == 0 && d(K::Xe2HPG, 1024).moe_hc_rl_dn == 0 &&
           d(K::Xe2HPG, 1280).moe_hc_gr_gu_2p == 4 && d(K::Xe2HPG, 1280).moe_hc_rl_dn == 4 &&
           d(K::Xe2HPG, 2048).moe_hc_gr_gu_2p == 4 && d(K::Xe2HPG, 2048).moe_hc_rl_dn == 4);
+  def("the precise one-token rows of 8 down, 2 groups gate / up: 1,280 threads only",
+      d(K::Xe2HPG, 1280).moe_hc_gr_dn_2p == 8 && d(K::Xe2HPG, 1280).moe_hc_rl_gu_2p == 2 &&
+          !d(K::Xe2HPG, 1024).moe_hc_gr_dn_2p && !d(K::Xe2HPG, 2048).moe_hc_gr_dn_2p &&
+          !d(K::Xe2HPG, 2048).moe_hc_rl_gu_2p && !d(K::Xe2HPG, 0).moe_hc_gr_dn_2p &&
+          !d(K::XeHPG, 1280).moe_hc_gr_dn_2p);
   def("fast gate / up expert form stays 4 at every thread count",
       d(K::Xe2HPG, 0).moe_hc_rl_gu_1p == 4 && d(K::Xe2HPG, 1024).moe_hc_rl_gu_1p == 4 &&
           d(K::Xe2HPG, 1280).moe_hc_rl_gu_1p == 4 && d(K::Xe2HPG, 2048).moe_hc_rl_gu_1p == 4);
@@ -227,6 +232,20 @@ int main() {
       if ((K)k != K::XeHPG) other_tm = other_tm || d((K)k, 0).hc_upmix_tm != 0;
     def("hc_upmix_tm is 8 on Alchemist and 0 on every other kind (2026-12-23)",
         d(K::XeHPG, 4096).hc_upmix_tm == 8 && !other_tm);
+  }
+  {
+    bool other_d2 = false;
+    for (int k = 0; k < (int)K::Count; ++k)
+      if ((K)k != K::XeHPG) other_d2 = other_d2 || d((K)k, 0).hc_down2;
+    def("hc_down2 on Alchemist with DPAS only (2026-12-23)",
+        d(K::XeHPG, 4096).hc_down2 && !gemm::defaults_for(K::XeHPG, false, 4096, false).hc_down2 && !other_d2);
+  }
+  {
+    bool other_ux8 = false;
+    for (int k = 0; k < (int)K::Count; ++k)
+      if ((K)k != K::XeHPG) other_ux8 = other_ux8 || d((K)k, 0).hc_upmix_x8;
+    def("hc_upmix_x8 on Alchemist with DPAS only (2026-12-23)",
+        d(K::XeHPG, 4096).hc_upmix_x8 && !gemm::defaults_for(K::XeHPG, false, 4096, false).hc_upmix_x8 && !other_ux8);
   }
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;

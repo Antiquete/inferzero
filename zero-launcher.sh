@@ -51,7 +51,8 @@ CATALOG=(
 "qwen4|Qwen4 35B-A3B (experimental; MTP, reads images)|unsloth/Qwen4-35B-A3B-GGUF|32.9|51|32|1|UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf mmproj-BF16.gguf||||||moe qsa flashnext mtp vision"
 "inkling|Inkling 2 Mini (mixture of experts; text only; drafter)|unsloth/Inkling-2-Mini-GGUF|16.2|31|32|0|Inkling-2-Mini-UD-IQ4_XS.gguf dspark-Inkling-2-Mini-Q8_0.gguf||||||moe dspark"
 "glimmer|Muse Glimmer 1.5 30B (new; drafter, reads images)|unsloth/Muse-Glimmer-1.5-30B-GGUF|20.7||32|1|"\
-"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"\
+"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf "\
+"mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"\
 "||||||dense dflash vision"
 "flash|Qwen3.8 Flash Next (512 experts on the SSD; reads images)|ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF|84.5|141|32|0|IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf mmproj-Qwen3.8-Flash-Next-f16.gguf|||bartowski/Qwen3.8-Flash-Next-GGUF|mmproj-Qwen3.8-Flash-Next-f16.gguf|IQ3_S|moe qsa flashnext vision df=Qwen3.8-Flash-Next"
 "g12|Gemma 4 12B (reads images; drafter)|google/gemma-4-12B-it-qat-q4_0-gguf|7.4||32|1|gemma-4-12b-it-qat-q4_0.gguf mmproj-gemma-4-12b-it-qat-q4_0.gguf mtp-gemma-4-12B-it.gguf|unsloth/gemma-4-12B-it-qat-GGUF|mtp-gemma-4-12B-it.gguf||||dense mtp vision"
@@ -194,6 +195,18 @@ safe_rel() {  # a repository path that stays inside the snapshot (no .., no abso
   [ "${1:0:1}" != "/" ]
 }
 
+# hf_moved REPO REV FILE: where the repository keeps FILE now, if it is not at its path but exactly one file there has
+# its name (Unsloth moved Muse Glimmer's drafter into a folder, #287); nothing otherwise
+hf_moved() {
+  local tok a=(-sS --fail --max-time 60 -A 'inferzero-launcher') hits
+  tok=$(hf_token)
+  [ -n "$tok" ] && a+=(-H "Authorization: Bearer $tok")
+  hits=$(curl "${a[@]}" "https://huggingface.co/api/models/$1/tree/$2?recursive=true" 2>/dev/null |
+    grep -oE '"path": *"[^"]*"' | sed 's/^"path": *"//; s/"$//' |
+    awk -v n="${3##*/}" '{ l = $0; sub(/.*\//, "", l) } l == n')
+  [ -n "$hits" ] && [ "$(printf '%s\n' "$hits" | wc -l)" -eq 1 ] && safe_rel "$hits" && printf '%s' "$hits"
+}
+
 # hf_get REPO FILE...: downloads into the cache; prints the snapshot folder on the last line
 hf_get() {
   local repo=$1; shift
@@ -210,10 +223,17 @@ hf_get() {
   snap="$(repo_root "$repo")/snapshots/$commit"
   mkdir -p "$snap" "$(repo_root "$repo")/refs" || return 1
   printf '%s' "$commit" > "$(repo_root "$repo")/refs/main"
-  local -A SIZE SHA
+  local -A SIZE SHA AT  # (AT: the file's path in the repository now, hf_moved)
   for f in "$@"; do
     safe_rel "$f" || { err "$f is not a path inside the repository"; return 1; }
     h=$(hf_head "$repo" "$commit" "$f")
+    AT[$f]=$f
+    if [[ "$(printf '%s\n' "$h" | head -1)" == *" 404"* ]]; then
+      AT[$f]=$(hf_moved "$repo" "$commit" "$f")
+      [ -n "${AT[$f]}" ] || { err "$repo has no file $f"; return 1; }
+      err "    $f is at ${AT[$f]} in the repository now"
+      h=$(hf_head "$repo" "$commit" "${AT[$f]}")
+    fi
     size=$(printf '%s\n' "$h" | hdr x-linked-size); [ -n "$size" ] || size=$(printf '%s\n' "$h" | hdr content-length)
     sha=$(printf '%s\n' "$h" | hdr x-linked-etag)
     [ -n "$size" ] || { err "$repo has no file $f"; return 1; }
@@ -259,7 +279,7 @@ hf_get() {
         [ "$have" -gt 0 ] && a+=(-C "$have")
         [[ "${ARC_HF_RATE:-}" =~ ^[0-9]+[KkMmGg]?$ ]] && a+=(--limit-rate "$ARC_HF_RATE")
         [ -n "$tok" ] && a+=(-H "Authorization: Bearer $tok")
-        code=0; curl "${a[@]}" "https://huggingface.co/$repo/resolve/$commit/$f" || code=$?
+        code=0; curl "${a[@]}" "https://huggingface.co/$repo/resolve/$commit/${AT[$f]}" || code=$?
         [ "$code" -eq 0 ] && break
         # (22: --fail's HTTP error, such as a 401 / 404: trying again does not help)
         { [ "$code" -eq 22 ] || [ "$try" -eq 6 ]; } && break

@@ -126,6 +126,7 @@
     //  forms, ExpertParams::gu_rows_part; the whole layer keeps the plan's)
     gemm::ExpertParams ex_part = ex;
     ex_part.gu_rows = ex.gu_rows_part, ex_part.gu_rl = ex.gu_rl_part, ex_part.dn_rl = ex.dn_rl_part;
+    ex_part.dn_rows = std::min(ex.dn_rows, ex.dn_rows_part);
     auto ex_for = [&](int ne) -> const gemm::ExpertParams& { return ne < NU || xs_warm_ ? ex_part : ex; };
     const bool q2f = ex.q2f, q2g = ex.q2g;
     const int tm = ex.tm, n = ex.n;

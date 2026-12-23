@@ -256,6 +256,13 @@
     if (w8) {
       ux_state = &hc_upmix_state_[hc_upmix_key(up, ux, ux.res)];
       kx = ux.tm && *ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
+      if (ux.tm && !kx && (ux.xmx8 || ux.rows2d)) {  // (that form does not build: the one without it)
+        (ux.xmx8 ? hc_upmix_x8_failed_ : hc_upmix_2d_failed_) = true;
+        ux = plan_hc_upmix(up, KP, Mp);
+        ux.res = ux.tm && hc_cnorm_ok(T) && r0 == 0 && hc_upmix_state_[hc_upmix_key(up, ux, true)] >= 0;
+        ux_state = &hc_upmix_state_[hc_upmix_key(up, ux, ux.res)];
+        kx = ux.tm && *ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
+      }
       if (ux.tm && !kx) *ux_state = -1;
     }
     std::optional<zrt::LaunchReal> real_;  // (the first use's check, for real under runz --spill-dry: zero/clrt.h)
@@ -348,15 +355,19 @@
           linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, false);
         }
       };
-      // (ARC_HC_DOWN2: both passes in one launch, where the norm made the residual's rows: gemm/strategies/mixer.h)
-      const int dform = nres && npass == 2 ? hc_down2_form(down, Mp) : 0;
+      // (ARC_HC_DOWN2: both passes in one launch, where the norm made the residual's rows or q2mm_ laid out both;
+      //  under q2mm_ && !q2_off_, npass is 1 because linear() runs both passes internally)
+      const bool q2 = q2mm_ && !q2_off_;
+      const int dform = (nres && npass == 2) || q2 ? hc_down2_form(down, Mp) : 0;
       int* dstate = dform ? &hc_down2_state_[dform] : nullptr;
       cl_kernel kd = dform && *dstate >= 0 ? hc_down2_kernel(dform) : nullptr;
       if (dform && !kd) *dstate = -1;
       if (kd) {
         std::optional<zrt::LaunchReal> dreal;  // (the first use's check, for real under runz --spill-dry)
         if (!*dstate) dreal.emplace();
-        hc_down2(kd, dform, down, Mp, aq_, asc_, hc_gate_, from(hc_gate_, gq), hc_lo_, LD);
+        const cl_mem a1 = q2 ? from(aq_, q2_aq_) : hc_gate_;
+        const cl_mem s1 = q2 ? from(asc_, q2_sc_) : from(hc_gate_, gq);
+        hc_down2(kd, dform, down, Mp, aq_, asc_, a1, s1, hc_lo_, LD);
         if (!*dstate) hc_down2_first_use(dform, Mp, hc_lo_, LD, down_two);
       } else {
         down_two();
