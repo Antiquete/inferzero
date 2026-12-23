@@ -249,8 +249,8 @@ One model can be split over several GPUs (`runz` / `serverz --gpus N`):
 - by layers (`--split layer`): each GPU holds a range of layers, for slow links or cards of different kinds.
 
 A GPU that hangs makes the request fail and `/health` answer 503 with `"status": "error"`; the server itself stays
-up, and new chat requests get a 503 at once, before anything streams (2026.12.20.02, #242). A model that cannot be
-split (Gemma 4) loads on one GPU; Inkling 2 splits both ways.
+up, and new chat requests get a 503 at once, before anything streams (2026.12.20.02, #242). Gemma 4 splits
+by layers only (with the tensor split it loads on one GPU); Inkling 2 splits both ways.
 Images and MTP drafting work on a split model; DFlash2 drafting is off there.
 
 How to measure on such a card, and every switch: [docs/xe2-tuning.md](docs/xe2-tuning.md). The split model and

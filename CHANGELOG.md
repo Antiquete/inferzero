@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`serverz --help all` is right about three things (erdcy, #267).** It names `ARC_BATCH` and says how it differs from
+  `ARC_NO_BATCH`, says that `--plan-ram` is for `--plan-for` on discrete cards, and lists Gemma 4 under
+  `--split layer`.
 - **Eleven fixes from a read through the code.** What a user can notice:
   - A kernel file missing from the folder no longer ends a running server: the request fails with its name in the log.
   - Text in several parts (a tool result, for example) can no longer put a chat template's control tokens together
