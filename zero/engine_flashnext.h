@@ -348,15 +348,19 @@
           linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, false);
         }
       };
-      // (ARC_HC_DOWN2: both passes in one launch, where the norm made the residual's rows: gemm/strategies/mixer.h)
-      const int dform = nres && npass == 2 ? hc_down2_form(down, Mp) : 0;
+      // (ARC_HC_DOWN2: both passes in one launch, where the norm made the residual's rows or q2mm_ laid out both;
+      //  under q2mm_ && !q2_off_, npass is 1 because linear() runs both passes internally)
+      const bool q2 = q2mm_ && !q2_off_;
+      const int dform = (nres && npass == 2) || q2 ? hc_down2_form(down, Mp) : 0;
       int* dstate = dform ? &hc_down2_state_[dform] : nullptr;
       cl_kernel kd = dform && *dstate >= 0 ? hc_down2_kernel(dform) : nullptr;
       if (dform && !kd) *dstate = -1;
       if (kd) {
         std::optional<zrt::LaunchReal> dreal;  // (the first use's check, for real under runz --spill-dry)
         if (!*dstate) dreal.emplace();
-        hc_down2(kd, dform, down, Mp, aq_, asc_, hc_gate_, from(hc_gate_, gq), hc_lo_, LD);
+        const cl_mem a1 = q2 ? from(aq_, q2_aq_) : hc_gate_;
+        const cl_mem s1 = q2 ? from(asc_, q2_sc_) : from(hc_gate_, gq);
+        hc_down2(kd, dform, down, Mp, aq_, asc_, a1, s1, hc_lo_, LD);
         if (!*dstate) hc_down2_first_use(dform, Mp, hc_lo_, LD, down_two);
       } else {
         down_two();

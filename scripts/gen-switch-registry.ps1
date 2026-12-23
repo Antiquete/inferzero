@@ -290,9 +290,8 @@ $overrides["HC_UPMIX_AHEAD"] = "opt-in everywhere (bit for bit, hc_upmix's strea
   "the B70 / B60 to measure, then the default where it wins"
 $overrides["HC_DOWN_AHEAD"] = "opt-in everywhere (bit for bit, one token's and a verification pass's hc_down1 with " +
   "its weights read first; the laptop 13 % slower): the B70 / B60 to measure, then the default where it wins"
-$overrides["HC_DOWN2"] = "opt-in everywhere (bit for bit, hc_down's two int8 passes in one launch; =2 its XMX form " +
-  "emulated, tests): the B70 / B60 to measure, then the default where it wins; the 140T measured it slower (hc_down " +
-  "+32 % time, #127): off there"
+$overrides["HC_DOWN2"] = "the default on Alchemist since 2026-12-23 (#284, 8-lane XMX, bit for bit; =0 off), " +
+  "opt-in elsewhere (=2 16-lane XMX emulated, =3 8-lane XMX emulated, tests; the 140T DP4a was slower, #127)"
 $overrides["GDN_ROWS"] = "opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, " +
   "then the default where it wins"
 $overrides["MOE_T1_AHEAD"] = "the default on Xe-LPG since 2026-12-19 (bit for bit: one token's expert gate / up " +

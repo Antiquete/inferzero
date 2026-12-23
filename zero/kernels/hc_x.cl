@@ -22,7 +22,12 @@
 // -DHX_AHEAD (ARC_HC_UPMIX_AHEAD): each stream's rows of xn (or of the streams and their 1 / rms) read at the top of
 // that stream's iteration, before its products, instead of after them: the same values, bit for bit.
 // K, the up projection's inputs, is one superblock (256).
+#ifdef HD_XMX8
+#define SG 8
+#else
 #define SG 16
+#endif
+#define LS 16
 #ifndef HX_TM
 #define HX_TM 32
 #endif
@@ -31,6 +36,30 @@
 #define HX_JLOOP __attribute__((opencl_unroll_hint(1)))
 #endif
 #define HX_BCAST(x, i) intel_sub_group_shuffle((x), (i))
+
+#ifdef HD_XMX8
+#ifdef X8_EMU
+inline int hx_x8_row(uint a, int8 b, int acc) {
+  acc += dot_4x8packed_ss_int(HX_BCAST(a, 0), (uint)b.s0);
+  acc += dot_4x8packed_ss_int(HX_BCAST(a, 1), (uint)b.s1);
+  acc += dot_4x8packed_ss_int(HX_BCAST(a, 2), (uint)b.s2);
+  acc += dot_4x8packed_ss_int(HX_BCAST(a, 3), (uint)b.s3);
+  acc += dot_4x8packed_ss_int(HX_BCAST(a, 4), (uint)b.s4);
+  acc += dot_4x8packed_ss_int(HX_BCAST(a, 5), (uint)b.s5);
+  acc += dot_4x8packed_ss_int(HX_BCAST(a, 6), (uint)b.s6);
+  acc += dot_4x8packed_ss_int(HX_BCAST(a, 7), (uint)b.s7);
+  return acc;
+}
+inline int8 hx_x8_mad(int8 a, int8 b, int8 c) {
+  return (int8)(hx_x8_row((uint)a.s0, b, c.s0), hx_x8_row((uint)a.s1, b, c.s1),
+                hx_x8_row((uint)a.s2, b, c.s2), hx_x8_row((uint)a.s3, b, c.s3),
+                hx_x8_row((uint)a.s4, b, c.s4), hx_x8_row((uint)a.s5, b, c.s5),
+                hx_x8_row((uint)a.s6, b, c.s6), hx_x8_row((uint)a.s7, b, c.s7));
+}
+#else
+#define hx_x8_mad(a, b, c) intel_sub_group_i8_i8_matrix_mad_k32((a), (b), (c))
+#endif
+#endif
 
 // the int8 sums of 8 rows (component r = row r) x 16 columns (lanes) over one 64-value chunk. lo / hi: the columns'
 // values 0..31 and 32..63. Per 32 values: c[0], c[1]; with HX_Q8S per 16: c[0..3]; with HX_Q4S c[0], c[1] and the
@@ -275,14 +304,109 @@ __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* re
 
 // hc_down2 (ARC_HC_DOWN2, zero/gemm/strategies/mixer.h): a prompt chunk's down projection of both int8 passes in one
 // launch, in place of gemm.cl's two (QTYPE 8, per-256 activation scales, the second accumulating onto the first).
-// Each weight superblock is read once for both passes' rows. Bit for bit those launches': the integer sums are exact,
-// each pass's float sums are made with gemm.cl's expressions in its order (per 32-block fma(dlo, c0, fma(dhi, c1, s)),
-// per superblock fma(a, s, r)), and C = r1 + r0 is the second launch's v += C.
-// Options: -DHD_TM=16 / 32 tokens a sub-group; -DHD_XMX the products on 16-lane DPAS (with -DTILE_EMU emulated), else
-// DP4a. Weights: gemm.cl's W8 form of Q8_0 (16 columns a group, 64 words a superblock a lane, a header of 8 scales).
-// grid (16 x N / 16, M / HD_TM), local (16, 1).
+// 16-lane XMX / DP4a reads each weight superblock once for both passes' rows.
+// -DHD_XMX8 runs pass 0 then pass 1 sequentially (reading weights twice, L2-warm on pass 1) so active A stays in L2
+// and writing pass 0 to C frees pass-0 accumulators (0 B spill at 256 GRF).
+// Bit for bit those launches': the integer sums are exact, each pass's float sums are made with gemm.cl's expressions
+// in its order (per 32-block fma(dlo, c0, fma(dhi, c1, s)), per superblock fma(a, s, r)), and C = r1 + r0 is the
+// second launch's v += C.
+// Options: -DHD_TM=16 / 32 tokens a sub-group; -DHD_XMX 16-lane DPAS (with -DTILE_EMU emulated), -DHD_XMX8 8-lane DPAS
+// (with -DX8_EMU emulated), else DP4a. Weights: gemm.cl's W8 form of Q8_0 (16 columns a group, 64 words a superblock
+// a lane, a header of 8 scales).
+// grid (16 x N / 16, M / HD_TM), local (16, 1); -DHD_XMX8: grid (8 x N / 16, M / HD_TM), local (8, 2).
 #ifdef HD_TM
 #define HD_T8 (HD_TM / 8)
+#ifdef HD_XMX8
+__attribute__((intel_reqd_sub_group_size(8)))
+__kernel void hc_down2(__global const uint* restrict wq, __global const uint* restrict wh,
+                       __global const char* restrict aq0, __global const float* restrict asc0,
+                       __global const char* restrict aq1, __global const float* restrict asc1,
+                       __global float* restrict C, int M, int K, int ldc) {
+  const int g = get_group_id(0), m0 = get_global_id(1) * HD_TM, nsb = K / 256;
+  __global const uint* wqp = wq + (size_t)g * nsb * (64 * LS);
+  __global const uint* whp = wh + (size_t)g * nsb * (8 * LS);
+  // Sequential pass 0 then pass 1 keeps active A inside A770's 16 MB L2 and frees pass-0 accumulators via C
+  // (bit-identical to gemm.cl QTYPE=8 run twice: r1 + r0, 2.03-2.13x vs gemm x2, 0 B spill at 256 GRF).
+  for (int ps = 0; ps < 2; ++ps) {
+    __global const char* aq = ps ? aq1 : aq0;
+    __global const float* asc = ps ? asc1 : asc0;
+    float8 r0[HD_T8], r1[HD_T8];
+#pragma unroll
+    for (int t = 0; t < HD_T8; ++t) r0[t] = r1[t] = (float8)(0.0f);
+    for (int s = 0; s < nsb; ++s) {
+      const uint8 h0 = intel_sub_group_block_read8(whp + s * 8 * LS);
+      const uint8 h1 = intel_sub_group_block_read8(whp + s * 8 * LS + 4 * LS);
+      const float d0[8] = {as_float(h0.s0), as_float(h0.s2), as_float(h0.s4), as_float(h0.s6),
+                           as_float(h1.s0), as_float(h1.s2), as_float(h1.s4), as_float(h1.s6)};
+      const float d1[8] = {as_float(h0.s1), as_float(h0.s3), as_float(h0.s5), as_float(h0.s7),
+                           as_float(h1.s1), as_float(h1.s3), as_float(h1.s5), as_float(h1.s7)};
+      float8 i0[HD_T8], i1[HD_T8];
+#pragma unroll
+      for (int t = 0; t < HD_T8; ++t) i0[t] = i1[t] = (float8)(0.0f);
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        __global const uint* dp = wqp + (s * 4 + j) * (16 * LS);
+        const uint8 q0 = intel_sub_group_block_read8(dp);
+        const uint8 q1 = intel_sub_group_block_read8(dp + 4 * LS);
+        const uint8 q2 = intel_sub_group_block_read8(dp + 8 * LS);
+        const uint8 q3 = intel_sub_group_block_read8(dp + 12 * LS);
+        const int8 lo0 = as_int8((uint8)(q0.s0, q0.s2, q0.s4, q0.s6, q1.s0, q1.s2, q1.s4, q1.s6));
+        const int8 lo1 = as_int8((uint8)(q0.s1, q0.s3, q0.s5, q0.s7, q1.s1, q1.s3, q1.s5, q1.s7));
+        const int8 hi0 = as_int8((uint8)(q2.s0, q2.s2, q2.s4, q2.s6, q3.s0, q3.s2, q3.s4, q3.s6));
+        const int8 hi1 = as_int8((uint8)(q2.s1, q2.s3, q2.s5, q2.s7, q3.s1, q3.s3, q3.s5, q3.s7));
+        const float d0l = d0[2 * j], d0h = d0[2 * j + 1], d1l = d1[2 * j], d1h = d1[2 * j + 1];
+#pragma unroll
+        for (int t = 0; t < HD_T8; ++t) {
+          const int mt = m0 + 8 * t;
+          uint2 a[8];
+#pragma unroll
+          for (int p = 0; p < 8; ++p)
+            a[p] = intel_sub_group_block_read2((__global const uint*)(aq + (size_t)(mt + p) * K + s * 256 + j * 64));
+          const int8 al = (int8)(a[0].s0, a[1].s0, a[2].s0, a[3].s0, a[4].s0, a[5].s0, a[6].s0, a[7].s0);
+          const int8 ah = (int8)(a[0].s1, a[1].s1, a[2].s1, a[3].s1, a[4].s1, a[5].s1, a[6].s1, a[7].s1);
+          i0[t] = fma((float8)(d0l), convert_float8(hx_x8_mad(al, lo0, (int8)(0))),
+                      fma((float8)(d0h), convert_float8(hx_x8_mad(ah, hi0, (int8)(0))), i0[t]));
+          i1[t] = fma((float8)(d1l), convert_float8(hx_x8_mad(al, lo1, (int8)(0))),
+                      fma((float8)(d1h), convert_float8(hx_x8_mad(ah, hi1, (int8)(0))), i1[t]));
+        }
+      }
+#pragma unroll
+      for (int t = 0; t < HD_T8; ++t) {
+        const float8 sc = hx_scales(asc + (size_t)s * M + m0 + 8 * t);
+        r0[t] = fma(sc, i0[t], r0[t]);
+        r1[t] = fma(sc, i1[t], r1[t]);
+      }
+    }
+#pragma unroll
+    for (int t = 0; t < HD_T8; ++t) {
+      __global uint* cp = (__global uint*)(C + (size_t)(m0 + 8 * t) * ldc + g * LS);
+      float8 v0 = r0[t], v1 = r1[t];
+      if (ps) {
+        const uint2 c0 = intel_sub_group_block_read2(cp);
+        const uint2 c1 = intel_sub_group_block_read2(cp + ldc);
+        const uint2 c2 = intel_sub_group_block_read2(cp + 2 * ldc);
+        const uint2 c3 = intel_sub_group_block_read2(cp + 3 * ldc);
+        const uint2 c4 = intel_sub_group_block_read2(cp + 4 * ldc);
+        const uint2 c5 = intel_sub_group_block_read2(cp + 5 * ldc);
+        const uint2 c6 = intel_sub_group_block_read2(cp + 6 * ldc);
+        const uint2 c7 = intel_sub_group_block_read2(cp + 7 * ldc);
+        v0 += (float8)(as_float(c0.s0), as_float(c1.s0), as_float(c2.s0), as_float(c3.s0),
+                       as_float(c4.s0), as_float(c5.s0), as_float(c6.s0), as_float(c7.s0));
+        v1 += (float8)(as_float(c0.s1), as_float(c1.s1), as_float(c2.s1), as_float(c3.s1),
+                       as_float(c4.s1), as_float(c5.s1), as_float(c6.s1), as_float(c7.s1));
+      }
+      intel_sub_group_block_write2(cp,           (uint2)(as_uint(v0.s0), as_uint(v1.s0)));
+      intel_sub_group_block_write2(cp + ldc,     (uint2)(as_uint(v0.s1), as_uint(v1.s1)));
+      intel_sub_group_block_write2(cp + 2 * ldc, (uint2)(as_uint(v0.s2), as_uint(v1.s2)));
+      intel_sub_group_block_write2(cp + 3 * ldc, (uint2)(as_uint(v0.s3), as_uint(v1.s3)));
+      intel_sub_group_block_write2(cp + 4 * ldc, (uint2)(as_uint(v0.s4), as_uint(v1.s4)));
+      intel_sub_group_block_write2(cp + 5 * ldc, (uint2)(as_uint(v0.s5), as_uint(v1.s5)));
+      intel_sub_group_block_write2(cp + 6 * ldc, (uint2)(as_uint(v0.s6), as_uint(v1.s6)));
+      intel_sub_group_block_write2(cp + 7 * ldc, (uint2)(as_uint(v0.s7), as_uint(v1.s7)));
+    }
+  }
+}
+#else
 // the int8 sums of 8 rows (component r = row mt + r, row stride K) x 16 columns over one 64-value chunk: c[0] values
 // 0..31, c[1] 32..63
 inline void hd_sums(__global const char* a, int mt, int K, const uint8 lo, const uint8 hi, float8* c) {
@@ -370,4 +494,5 @@ __kernel void hc_down2(__global const uint* restrict wq, __global const uint* re
     intel_sub_group_block_write(cp + 7 * ldc, as_uint(v.s7));
   }
 }
+#endif
 #endif
