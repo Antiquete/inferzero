@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`mgpu_probe`: GPUs of different kinds, through a dma-buf (Linux).** Each GPU kind has its own Level Zero
+  driver there, and peer access exists only within one. For every pair on different drivers (a B580 and an A770,
+  a card and the iGPU), the probe now shares a 256 MiB buffer as a dma-buf, times reads and writes through it
+  against the same copy through host memory, and says whether the kernel kept the buffer in VRAM (P2PDMA) or moved
+  it to system memory. A test tool only: the engine is unchanged (docs/multi-gpu.md).
 - **Generation with experts in RAM: the copies inside a token go into the batch of launches (lact-lab, #271).** A
   buffer copy in the middle of a token (each MoE layer's routing copy with `ARC_XHOST=1`) went through the immediate
   list and so ended the batch there: about 40 batches a Qwen4 token on Windows instead of one. Such a copy is now
