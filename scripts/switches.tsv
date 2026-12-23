@@ -28,7 +28,7 @@ ARC_AUDIO_EMB	tests	no	userdoc	stays: a documented diagnostic
 ARC_AUDIO_PREP	tests	no	none	stays hidden: test / log / profile
 ARC_AUDIO_REPLY	tests	no	none	stays hidden: test / log / profile
 ARC_AUDIO_WAV	tests	no	none	stays hidden: test / log / profile
-ARC_BATCH	command submission	no	user,sweep,kind,test	stays: a user option
+ARC_BATCH	command submission	no	user,sweep,kind,userdoc,test	stays: a user option
 ARC_BENCH_RUNS	logs, profiles and the KL tools	no	sweep,test	stays hidden: test / log / profile
 ARC_CHECK_ROUTES	tests	no	docs	stays: the failsafe
 ARC_CONV_GRF	DeltaNet	yes	docs	retire
