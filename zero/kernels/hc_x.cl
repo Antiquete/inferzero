@@ -120,14 +120,14 @@ inline float hx_ones(__global const char* a, int m0) {
 #define HX_ROW2(p) as_short2(intel_sub_group_block_read_us2((__global const ushort*)(a + (size_t)(m0 + (p)) * 256)))
 #endif
 #ifdef HX_ONES1  // (os: the rows' sums, made once for all streams: hx_ones)
-inline void hx_sums(__global const char* a, int m0, const uint8 lo, const uint8 hi, float8* c, const float os) {
+#define HX_OSP , const float os
 #else
-inline void hx_sums(__global const char* a, int m0, const uint8 lo, const uint8 hi, float8* c) {
+#define HX_OSP
 #endif
-#if defined(HX_A2D)  // (8 rows' 64 values in one 2D block read; a: the pass's rows + 64 j)
+inline void hx_sums(__global const char* a, int m0, const uint8 lo, const uint8 hi, float8* c, const int xo HX_OSP) {
+#if defined(HX_A2D)  // (8 rows' 64 values in one 2D block read; a - xo: the pass's rows)
   ushort v2[16];
-  intel_sub_group_2d_block_read_16b_8r16x2c((__global void*)((ulong)a & ~(ulong)255), 256, m0 + 8, 256,
-                                            (int2)((int)((ulong)a & 255) / 2, m0), v2);
+  intel_sub_group_2d_block_read_8b_8r32x2c(a - xo, 256, m0 + 8, 256, (int2)(xo, m0), v2);
   const short8 al = (short8)(v2[0], v2[1], v2[2], v2[3], v2[4], v2[5], v2[6], v2[7]);
   const short8 ah = (short8)(v2[8], v2[9], v2[10], v2[11], v2[12], v2[13], v2[14], v2[15]);
 #elif defined(HX_A2)
@@ -234,6 +234,12 @@ inline float8 hx_add(float8 r, const float8* s, const float4 d, const float8 a) 
 }
 #endif
 
+#ifdef HX_XMX
+#define HX_XO , 64 * j
+#else
+#define HX_XO
+#endif
+
 // 8 rows' scales, the same in every lane
 inline float8 hx_scales(__global const float* a) {
   const float v = as_float(intel_sub_group_block_read((__global const uint*)a));
@@ -285,11 +291,11 @@ __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* re
       os0[j][t] = hx_ones(aq0 + 64 * j, m0 + 8 * t);
       os1[j][t] = hx_ones(aq1 + 64 * j, m0 + 8 * t);
     }
-#define HX_SUMS0(s) hx_sums(aq0 + 64 * j, mt, lo, hi, s, os0[j][t])
-#define HX_SUMS1(s) hx_sums(aq1 + 64 * j, mt, lo, hi, s, os1[j][t])
+#define HX_SUMS0(s) hx_sums(aq0 + 64 * j, mt, lo, hi, s, 64 * j, os0[j][t])
+#define HX_SUMS1(s) hx_sums(aq1 + 64 * j, mt, lo, hi, s, 64 * j, os1[j][t])
 #else
-#define HX_SUMS0(s) hx_sums(aq0 + 64 * j, mt, lo, hi, s)
-#define HX_SUMS1(s) hx_sums(aq1 + 64 * j, mt, lo, hi, s)
+#define HX_SUMS0(s) hx_sums(aq0 + 64 * j, mt, lo, hi, s HX_XO)
+#define HX_SUMS1(s) hx_sums(aq1 + 64 * j, mt, lo, hi, s HX_XO)
 #endif
   for (int c = 0; c < HC; ++c) {
 #if defined(HX_Q8S) || defined(HX_Q4S)
