@@ -84,7 +84,8 @@ RoPE skip and the logit softcap are already there from Glimmer: `engine_rings.h`
   expert cache, the RAM tier and `ARC_XCPU` (CPU experts), as for Qwen;
 - **PLE** (E2B / E4B) on the shared f32 strategy (`strategies/f32.h`);
 - **both splits**, by tensors and by layers, on 2, 3 and 4 GPUs (today a split loads Gemma on one GPU), its drafter
-  on both splits;
+  on both splits. Asked for on 2026-12-23 as the next part after the attention move (#276, #277), a PR of its own:
+  today `--gpus 2` is refused for Gemma 4 on every build, so no test of ours covers it;
 - **slots** (batched decoding), snapshots, rewinds, saved conversations and prompt checkpoints over the rings, the
   server's prefix cache, bit for bit (`--slots-check`, `--snap-test`, `--ckpt-check`);
 - **images and audio** on the shared encoder (`zero/encoder.h`) and on XMX where the card has it;
