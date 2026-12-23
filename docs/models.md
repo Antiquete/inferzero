@@ -59,8 +59,8 @@ Speed:
   same text);
 - a 2K prompt at ~48 tok/s.
 
-One int8 pass reached 75.6 tok/s on prompts, but its KL was 0.0103 (max 0.45, top token 514 / 536), too close to the
-limit for a default (its test switch, `ARC_G4_ONE=1`, is refused since 2026-12-22: `zero/gemm/accuracy.h`).
+One int8 pass (`ARC_G4_ONE=1`, a test switch) reaches 75.6 tok/s on prompts, but its KL is 0.0103 (max 0.45, top
+token 514 / 536), too close to the limit for a default.
 
 What limits it is memory, not speed. Its float sliding-window rings take ~1.2 MB per token, so it gets only a small
 context. Engine::plan_tight applies when a dense model's weights fill more than 85 % of an iGPU's share:

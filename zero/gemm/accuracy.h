@@ -1,7 +1,8 @@
 // How precise a model's int8 activations must be (docs/design-shared-gemm.md, "Accuracy classes"): one int8 rounding is
 // too coarse for some models whatever kernel runs it, so the class is a property of the model, and the planner refuses
-// a route below it. No GPU kind's default, preset or ARC_* switch goes under a model's class: a lower one needs a
-// change here, with its KL run in docs/before-after.md. A plain header without the runtime, so
+// a route below it. No GPU kind's default, preset or user switch goes under a model's class: a lower one needs a change
+// here, with its KL run in docs/before-after.md. Two test switches do, ARC_G4_ONE=1 and ARC_Q3_Q2=0, so that a KL
+// bisect can tell one pass from two; the log says so. A plain header without the runtime, so
 // tests/test_accuracy.cpp tries every model, switch and route on any PC.
 #pragma once
 
@@ -21,9 +22,9 @@ struct AccuracyModel {
 };
 // the switches that ask for a number of passes: -1 not set
 struct AccuracyEnv {
-  int g4_one = -1;   // ARC_G4_ONE: 1 one pass on any Gemma 4
+  int g4_one = -1;   // ARC_G4_ONE: 1 one pass on any Gemma 4 (a test switch)
   int g4_q2mm = -1;  // ARC_G4_Q2MM: 1 two passes on E2B / E4B
-  int q3_q2 = -1;    // ARC_Q3_Q2: 0 one pass on Qwen3 dense
+  int q3_q2 = -1;    // ARC_Q3_Q2: 0 one pass on Qwen3 dense (a test switch)
 };
 
 // KL against f32, one pass / two: Gemma 4 12B 0.064 / 0.00001 (480 tokens), 26B-A4B 0.0985 / 0.0042; the 31B 0.0103
@@ -37,18 +38,17 @@ inline Accuracy accuracy_of(const AccuracyModel& m) {
 // Qwen3 dense, those of the one-pass class included
 inline bool h8_default_ok(const AccuracyModel& m) { return !m.gemma && !m.qwen3; }
 
-// The passes the model's products run with: its class, or two where a switch asks for more. refused: the name of a
-// switch that asked for less than the class, for the log; null: none
-inline Accuracy accuracy_run(const AccuracyModel& m, const AccuracyEnv& e, const char** refused = nullptr) {
-  const Accuracy need = accuracy_of(m);
-  if (refused) {
-    *refused = need != Accuracy::TwoPass ? nullptr
-               : m.gemma && e.g4_one > 0 ? "ARC_G4_ONE=1"
-               : m.qwen3 && e.q3_q2 == 0 ? "ARC_Q3_Q2=0"
-                                         : nullptr;
-  }
+// The test switch that puts a two-pass model on one pass, by name; null: none set (every model as its class says)
+inline const char* accuracy_test(const AccuracyModel& m, const AccuracyEnv& e) {
+  if (accuracy_of(m) != Accuracy::TwoPass) return nullptr;
+  return m.gemma && e.g4_one > 0 ? "ARC_G4_ONE=1" : m.qwen3 && e.q3_q2 == 0 ? "ARC_Q3_Q2=0" : nullptr;
+}
+// The passes the model's products run with, and the class its routes are held to: its own, two where a switch asks for
+// more, one under a test switch
+inline Accuracy accuracy_run(const AccuracyModel& m, const AccuracyEnv& e) {
+  if (accuracy_test(m, e)) return Accuracy::OnePass;
   // (E2B / E4B: ARC_G4_Q2MM=1 raises them to two, ARC_G4_ONE=1 with it keeps their one, as before)
-  return m.gemma_ple && e.g4_q2mm > 0 && e.g4_one <= 0 ? Accuracy::TwoPass : need;
+  return m.gemma_ple && e.g4_q2mm > 0 && e.g4_one <= 0 ? Accuracy::TwoPass : accuracy_of(m);
 }
 
 // Whether a planned dense product is precise enough. passes: how many the engine runs it with (the GEMVs and the tile

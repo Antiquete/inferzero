@@ -152,7 +152,8 @@ $overrides = @{
   # (engine settings outside the GEMM layer)
   DFL_GAPMAX = $reg; ECOQOS = $reg; VIT_F32 = $reg; WH_Q2 = $reg; XPF_MIN = $reg; XWARM = $reg; DS_KV32 = $reg
   G4_KF16 = $reg; Q3_KF32 = $reg  # (memory: server_catalog.h's estimate key reads them)
-  G4_ATT8 = $reg; G4_ONE = $reg; G4_Q2MM = $reg; Q3_Q2 = $reg  # (an accuracy mode; engine_sessions.h's estimate reads them)
+  G4_ATT8 = $reg; G4_Q2MM = $reg  # (an accuracy mode; engine_sessions.h's estimate reads them)
+  G4_ONE = $hid; Q3_Q2 = $hid  # (one pass on a two-pass model, for a KL bisect: zero/gemm/accuracy.h)
   FN_AB32 = $reg; FN_HCBF16 = $reg; HC_Q8EXACT = $reg; FN_RT32 = $reg; HC_F32 = $reg; HEAD_Q = $reg; HEAD_Q4 = $reg; ASR_Q2 = $reg
   VIT_Q2 = $reg; W8_MINS = $reg; INK_RESIDENT = $reg; NPU_DOWN = $reg; NPU_MIN = $reg; NPU_QKV = $reg; NPU_SHARE = $reg
   XCPU_THREADS = $reg; XDEEP_MIN = $reg; XSPLIT = $reg; XALL = $reg; ARG_CACHE = $reg; TP_OVERLAP = $reg

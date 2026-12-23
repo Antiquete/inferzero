@@ -1,7 +1,7 @@
-// The accuracy classes (zero/gemm/accuracy.h): no switch gives a two-pass model a one-pass route. Every model of the
-// table against every combination of the switches, with the tile / GEMV routes and H8 at the passes they would run
-// with; then the passes against the rule they replaced (q2_init, main 9751a120, copied below as it was), which differ
-// only where a switch asked for less than the class. No GPU needed.
+// The accuracy classes (zero/gemm/accuracy.h): only the two test switches give a two-pass model one pass. Every model
+// of the table against every combination of the switches, with the tile / GEMV routes and H8 at the passes they would
+// run with; then the passes against the rule they replaced (q2_init, main 9751a120, copied below as it was): the same
+// for every switch. No GPU needed.
 //   ./build.sh test_accuracy && bin/test_accuracy   (ALL OK)
 #include "../zero/gemm/accuracy.h"
 #include <cstdio>
@@ -34,16 +34,17 @@ int main() {
       for (int q2 = -1; q2 <= 1; ++q2)
         for (int q3 = -1; q3 <= 1; ++q3) {
           const AccuracyEnv e{one, q2, q3};
-          const char* no = nullptr;
-          const Accuracy run = accuracy_run(t.m, e, &no);
+          const Accuracy run = accuracy_run(t.m, e);
+          const bool test = accuracy_test(t.m, e) != nullptr;
+          const bool asked = t.need == Accuracy::TwoPass && (t.m.gemma ? one == 1 : q3 == 0);
           check(accuracy_of(t.m) == t.need, "its class", t.name, e);
           check(h8_default_ok(t.m) == t.h8, "H8 by default", t.name, e);
-          check((int)run >= (int)t.need, "runs with fewer passes than its class", t.name, e);
-          // (the switch that asked for less is named, and only then is the answer another than before)
-          const bool changed = (run == Accuracy::TwoPass) != two_before(t.m, e);
-          check((no != nullptr) == changed, "differs from before", t.name, e);
+          check(test == asked, "a test switch missed, or one seen that is not set", t.name, e);
+          check(test ? run == Accuracy::OnePass : (int)run >= (int)t.need, "its passes", t.name, e);
+          check((run == Accuracy::TwoPass) == two_before(t.m, e), "differs from before", t.name, e);
           const bool one_ok = t.need == Accuracy::OnePass;
-          check(accuracy_ok(t.need, false, (int)run), "its own tile or GEMV refused", t.name, e);
+          // (the class matmul1 holds the routes to: one pass under a test switch)
+          check(accuracy_ok(test ? run : t.need, false, (int)run), "its own tile or GEMV refused", t.name, e);
           check(accuracy_ok(t.need, false, 1) == one_ok, "a tile or GEMV run once", t.name, e);
           check(accuracy_ok(t.need, true, 1) == one_ok && accuracy_ok(t.need, true, 2) == one_ok, "H8", t.name, e);
         }

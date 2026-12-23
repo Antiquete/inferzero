@@ -2210,6 +2210,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   bool q2_fuse_ = false, q2_fused_ = false;  // (matmul -> matmul1: run the fused two-pass GEMV; it ran)
   size_t q2_aq_ = 0, q2_sc_ = 0, q2_ab_ = 0;  // bytes
   std::string q2_defs_;
+  gemm::Accuracy acc_need_ = gemm::Accuracy::OnePass;  // (what matmul1 holds every route to: q2_init)
   gemm::AccuracyModel accuracy_model() const { return {hp.gemma, hp.gemma && hp.n_ple > 0, hp.qwen3}; }
   void q2_init() {
     q2_ = hp.gemma;  // (Gemma 4's only mode since 2026-10-22: KL < 0.01 against f32, the one-pass mode removed)
@@ -2222,14 +2223,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     //  ARC_G4_Q2MM=1: two passes there too, as before)
     // (Qwen3 dense, Qwen3-ASR: two passes too. 72-token prompt against f32: one pass KL 0.0064 prompt / 0.0093 decode,
     //  two passes < 0.00001; 2048-token prompt 1376 -> 901 tok/s, generation 24.5 -> 22.2 tok/s)
-    // (the model's accuracy class decides, zero/gemm/accuracy.h: ARC_G4_ONE=1 and ARC_Q3_Q2=0, one pass on a model that
-    //  needs two, are refused with a line since 2026-12-22)
+    // (the model's accuracy class decides, zero/gemm/accuracy.h; ARC_G4_ONE=1 and ARC_Q3_Q2=0, one pass on a model that
+    //  needs two, are test switches for a KL bisect)
     const auto env = [](const char* n) { return getenv(n) ? (atoi(getenv(n)) != 0 ? 1 : 0) : -1; };
     const gemm::AccuracyEnv ae{env("ARC_G4_ONE"), env("ARC_G4_Q2MM"), env("ARC_Q3_Q2")};
-    const char* refused = nullptr;
-    const bool two = gemm::accuracy_run(accuracy_model(), ae, &refused) == gemm::Accuracy::TwoPass;
-    if (refused && !opt.dry && first_for_device("accuracy"))
-      LOG_WRN("inferzero: %s ignored: one int8 pass is too coarse for this model, it runs two\n", refused);
+    const bool two = gemm::accuracy_run(accuracy_model(), ae) == gemm::Accuracy::TwoPass;
+    const char* test = gemm::accuracy_test(accuracy_model(), ae);
+    acc_need_ = test ? gemm::Accuracy::OnePass : gemm::accuracy_of(accuracy_model());
+    if (test && !opt.dry && first_for_device("accuracy"))
+      LOG_WRN("inferzero: %s, a test switch: one int8 pass, too coarse for this model (KL)\n", test);
     q2mm_ = two || (hp.hc && (fn_precise() || (getenv("ARC_FN_Q2") && atoi(getenv("ARC_FN_Q2")) > 0)));
     g4_att8_ = q2_ && hp.gemma && hp.n_ple > 0 && !(getenv("ARC_G4_ATT8") && atoi(getenv("ARC_G4_ATT8")) == 0);
     if (!q2mm_) return;
@@ -2311,7 +2313,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   void matmul1(const char* name, const GpuWeight& w, int Mp, cl_mem C, int ldc, int c_off, int acc, bool act32) {
     gemm::Plan p = plan_dense(w, Mp, acc, act32);
     // (a route below the model's accuracy class never runs; the drafter's and the encoders' own products have none)
-    if (!q2_off_ && !gemm::accuracy_ok(gemm::accuracy_of(accuracy_model()), p.route == gemm::Route::H8, q2mm_ ? 2 : 1))
+    if (!q2_off_ && !gemm::accuracy_ok(acc_need_, p.route == gemm::Route::H8, q2mm_ ? 2 : 1))
       throw std::logic_error(std::string(name) + ": route " + gemm::route_name(p.route) +
                              " is one int8 pass, the model needs two");
     gemm_check_plan(gemm::OpKind::Dense, p, name, &w);  // (the layer on: its catalog entry, ARC_GEMM_PLAN's line)

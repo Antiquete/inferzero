@@ -90,7 +90,7 @@ ARC_FN_Q2	a model's own path: Flash Next	yes	docs	retire
 ARC_FN_RT32	a model's own path: Flash Next	yes	docs	registry row
 ARC_G4_ATT8	a model's own path: Gemma 4	yes	docs	registry row
 ARC_G4_KF16	a model's own path: Gemma 4	yes	docs	registry row
-ARC_G4_ONE	a model's own path: Gemma 4	yes	docs	registry row
+ARC_G4_ONE	a model's own path: Gemma 4	yes	docs	stays hidden: test / log / profile
 ARC_G4_Q2MM	a model's own path: Gemma 4	yes	docs	registry row
 ARC_G4_RG_GU	the experts	yes	docs	catalog + tuner
 ARC_G4_RTILE	the experts	yes	docs	catalog + tuner
@@ -365,7 +365,7 @@ ARC_PROMPT_GRF	the prompt GEMMs	yes	kind	the default (256) on Alchemist and the 
 ARC_PROMPT_LAYERS	the server and its files	no	docs	stays: a user option
 ARC_PROMPT_WARM	memory and the memory plan	no	none	stays hidden: test / log / profile
 ARC_Q3_KF32	a model's own path: Qwen3	yes	docs	registry row
-ARC_Q3_Q2	a model's own path: Qwen3	yes	docs	registry row
+ARC_Q3_Q2	a model's own path: Qwen3	yes	docs	stays hidden: test / log / profile
 ARC_QSA	a model's own path: Flash Next	yes	user,test	stays: a user option
 ARC_QSA_ALWAYS	a model's own path: Flash Next	yes	kind	stays hidden: test / log / profile
 ARC_QSA_DENSE	a model's own path: Flash Next	yes	docs	retire (an alias of ARC_QSA=0)
