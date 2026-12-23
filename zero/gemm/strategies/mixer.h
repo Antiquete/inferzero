@@ -70,8 +70,10 @@ int hc_upmix_key(const GpuWeight& up, const HcUpmixPlan& p, bool res) const {
 
 cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
   const bool q8s = up.type == kHcQ8S, q4s = up.type == kHcQ4S;
-  const std::string grf = p.g256 ? "-cl-intel-256-GRF-per-thread " : "";
-  const std::string defs = grf + "-DHX_TM=" + std::to_string(p.tm) +
+  const char* xg = getenv("ARC_X_HX_GRF");
+  const char* xd = getenv("ARC_X_HX");
+  const std::string grf = (xg ? atoi(xg) == 256 : p.g256) ? "-cl-intel-256-GRF-per-thread " : "";
+  const std::string defs = grf + (xd ? std::string(xd) + " " : std::string()) + "-DHX_TM=" + std::to_string(p.tm) +
                            (p.xmx ? " -DHX_XMX" : "") +
                            (p.xmx8 ? (cl_.xmx ? " -DHX_XMX8" : " -DHX_XMX8 -DX8_EMU") : "") +
                            (q8s ? " -DHX_Q8S" : "") + (q4s ? " -DHX_Q4S" : "") +
@@ -102,7 +104,8 @@ void hc_upmix(cl_kernel k, const GpuWeight& up, const HcUpmixPlan& p, int Mp, cl
   if (p.res) set_args(k, 10, nw, rinv);
   const int rows = Mp / p.tm;
   int wgy = 1;
-  while (wgy < (p.xmx8 ? 8 : 4) && rows % (wgy * 2) == 0) wgy *= 2;
+  static const int xwy = getenv("ARC_X_HX_WY") ? atoi(getenv("ARC_X_HX_WY")) : 0;
+  while (wgy < (xwy ? xwy : p.xmx8 ? 8 : 4) && rows % (wgy * 2) == 0) wgy *= 2;
   size_t gws[2] = {(size_t)E, (size_t)rows}, lws[2] = {(size_t)(p.xmx8 ? 8 : 16), (size_t)wgy};
   const uint64_t act = 2ull * Mp * (256 + 4) + 4ull * Mp * W + 4ull * Mp * E;
   // (the activation-bytes budget counts the planned products: Q8_0 rows' up was one, hc_gemm_q8s never was)
