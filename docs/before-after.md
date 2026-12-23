@@ -80,6 +80,38 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-23, the copies inside a token recorded into the batch, and the RAM tier's redundant sync skipped** (lact-lab,
+  #271; `zero/clrt.h` `clEnqueueCopyBuffer`, `zero/engine_stream.h` `xhost_token_start`). Before: a buffer copy in the
+  middle of a token went through the immediate list, which ended the batch of launches there; with `ARC_XHOST=1`
+  every MoE layer's routing copy did, and a token also waited once more for a RAM-tier sync an earlier full sync had
+  covered. After: the copy is recorded with the kernels (one GPU, both buffers on it, no event, no `ARC_ZE_SYNC_EACH`,
+  `ARC_FAKE_OOM`, `ARC_ZE_WATCH`, guard or `LaunchGroup`), else the immediate list as before; the sync is skipped when
+  the token's last full sync came after it.
+  - lact-lab's A770 under Windows, Qwen4 35B-A3B UD-IQ4_XS, `--prof-gen`: 41 batches a token -> 1, 2 host waits -> 1,
+    32 tokens 557.0 -> 430.5 ms (57.45 -> 74.33 tok/s). His A B runs, tg128: fast with `ARC_XHOST=1` 54.00 -> 68.49
+    (+26.8 %) on a 3,584-token prose prompt and 57.43 -> 74.07 (+29.0 %) on a story; precise 47.47 -> 59.05 (+24.4 %);
+    with `--mtp` on code 80.54 -> 85.48 (+6.1 %); Qwen3.6 35B on code 58.94 -> 76.95 (+30.6 %). Without `ARC_XHOST`
+    43.30 -> 43.08, and `ARC_BATCH=0` 14.57 -> 14.65: no change where no copy ends a batch. A layer split with `--mtp`
+    87.46 -> 92.67 (+6.0 %).
+  - The box (Ubuntu 26.04, compute runtime 26.40), `--bench-pp 512 --n 128`, tg128 tok/s, A = the branch's default,
+    B = the branch with `ARC_XHOST=1`, A B B A, then main with `ARC_XHOST=1` once:
+
+    | GPU, model | A | B | B | A | main, `ARC_XHOST=1` |
+    |---|---|---|---|---|---|
+    | A770, Qwen4 UD-IQ4_XS | 29.35 | 60.91 | 59.57 | 33.28 | 51.91 |
+    | A770, Qwen3.6 UD-IQ4_XS | 37.88 | 77.97 | 78.03 | 38.18 | 66.12 |
+    | B580, Qwen4 UD-IQ4_XS | 69.57 | 76.98 | 76.83 | 76.29 | 76.55 |
+    | B580, Qwen3.6 UD-IQ4_XS | 79.37 | 99.32 | 99.35 | 98.36 | 99.12 |
+    | 245K iGPU, Qwen4 UD-IQ4_XS | 4.77 | 4.55 | 4.47 | 4.68 | 4.45 |
+    | 245K iGPU, Qwen3.6 UD-IQ4_XS | 15.05 | 14.74 | 14.77 | 15.04 | 14.69 |
+
+    This change against main with `ARC_XHOST=1`: the A770 +16-18 %, the B580 and the iGPU unchanged (each first A
+    run on the B580 is its warm-up). The A770's gap between A and B is not this change: setting `ARC_XHOST` at all
+    also turns off the automatic RAM-tier mode, which looks slow on the Linux A770 (i915); it's checked on its own
+    after the box's driver update before any default changes.
+  - Checks: `--dump-logits`, main against the branch, the same hashes in 16 of 16 (Qwen4 precise and fast, Qwen3.6
+    and the 27B; default and `ARC_XHOST=1`; plain and `--mtp`). The launch budget on the B580 and the A770, 5 models
+    each: 0 over, 0 under; the iGPU's Qwen4 row 2,050 as on main.
 - **2026-12-23, precise mode's expert down at 1,152-1,279-token chunks: both passes again** (`zero/gemm/strategies/expert.h`
   `plan_experts`; B-series and Alchemist). Before: since `ARC_MOE_Q2_DOWN=2` became these kinds' default (0b60f432), a
   chunk of 1,152-1,279 tokens planned the down on `moe_rg` and still kept the two-pass GEMM's flags, so the down ran

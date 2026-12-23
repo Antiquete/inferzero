@@ -750,6 +750,20 @@ inline WhyRow& why_row(const char* w) {
 }
 // the immediate list is cut here: the kernels since the last cut end a segment
 inline bool dep_on();
+inline bool guard_on();
+// ARC_ZE_WATCH=ms (diagnostics: which kernel runs long or loses the device; slow, every launch waited for alone).
+// Each launch signals an event of its own and is waited for on that event, not on the shared command list, so the
+// time and an error belong to it and not to another engine's work. A launch over `ms` is printed with its global /
+// local sizes and arguments ("slow kernel"); one still running after 1.5 s is printed while it runs (a TDR is coming:
+// Windows resets the GPU at 2 s); an error prints the last 64 launches (name, sizes, arguments, time) and ends the
+// process as before. The arguments are the values given to Level Zero (a buffer as its device address).
+inline const long watch_ms = getenv("ARC_ZE_WATCH") ? atol(getenv("ARC_ZE_WATCH")) : 0;
+// (ARC_ZE_SYNC_EACH or ARC_FAKE_OOM set: no launch or copy recorded, all through the immediate list as before)
+inline bool batch_switches_ok() {
+  static const bool ok =
+      !(getenv("ARC_ZE_SYNC_EACH") && atoi(getenv("ARC_ZE_SYNC_EACH")) != 0) && !getenv("ARC_FAKE_OOM");
+  return ok;
+}
 inline thread_local dep::Steps dep_steps;  // (this thread's launches, ARC_LAUNCH_STATS=2)
 inline void cut_note(Dev& d) {
   if (!launch_stats_on() || !d.ls_k.exchange(0, std::memory_order_relaxed)) return;
@@ -1913,6 +1927,25 @@ inline cl_int clEnqueueCopyBuffer(cl_command_queue, cl_mem src, cl_mem dst, size
             n, so, n, src->size, doff, n, dst->size);
     return -30;
   }
+  // (ARC_BATCH: record into the active list so mid-step copies such as xhost_record do not cut the batch into
+  //  per-layer segments on Windows WDDM; falls back to imm() if recording fails or debug modes are on)
+  if (zrt::batch_switches_ok() && zrt::watch_ms <= 0 && !ev && !zrt::guard_on() && !zrt::dep_on() && !zrt::grouping()) {
+    zrt::Dev& d = zrt::D();
+    const bool same_dev = (!src->d || src->d == &d) && (!dst->d || dst->d == &d);
+    if (same_dev && zrt::batching(d)) {
+      const bool u = zrt::unordered(d);
+      if (u && d.rec && d.rec_n >= d.rec_cap) zrt::flush(d);
+      ze_command_list_handle_t rl = zrt::rec_list(d);
+      bool ok = true;
+      if (u && d.rec_n > 0) ok = zeCommandListAppendBarrier(rl, nullptr, 0, nullptr) == ZE_RESULT_SUCCESS;
+      if (ok && zeCommandListAppendMemoryCopy(rl, dst->ptr + doff, src->ptr + so, n, nullptr, 0, nullptr) ==
+                    ZE_RESULT_SUCCESS) {
+        ++d.rec_n;
+        if (d.rec_n >= d.rec_cap) zrt::flush(d);
+        return CL_SUCCESS;
+      }
+    }
+  }
   const zrt::WhyDefault why("copy");
   ZE_CHECK(zeCommandListAppendMemoryCopy(zrt::imm(), dst->ptr + doff, src->ptr + so, n, nullptr, 0, nullptr));
   return CL_SUCCESS;
@@ -2208,13 +2241,6 @@ struct LaunchTimer {
   }
 };
 
-// ARC_ZE_WATCH=ms (diagnostics: which kernel runs long or loses the device; slow, every launch waited for alone).
-// Each launch signals an event of its own and is waited for on that event, not on the shared command list, so the
-// time and an error belong to it and not to another engine's work. A launch over `ms` is printed with its global /
-// local sizes and arguments ("slow kernel"); one still running after 1.5 s is printed while it runs (a TDR is coming:
-// Windows resets the GPU at 2 s); an error prints the last 64 launches (name, sizes, arguments, time) and ends the
-// process as before. The arguments are the values given to Level Zero (a buffer as its device address).
-inline const long watch_ms = getenv("ARC_ZE_WATCH") ? atol(getenv("ARC_ZE_WATCH")) : 0;
 struct WatchEntry {
   uint64_t seq = 0;
   std::string name;
@@ -2515,8 +2541,7 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
   if (ev) *ev = (cl_event)sig;
   // (ARC_BATCH: recorded, see zrt::batch_max; a kernel with an event, ARC_ZE_SYNC_EACH or ARC_FAKE_OOM: as before)
   // (the switches once; whether this GPU batches, per GPU: tiered placement P0)
-  static const bool batch_ok = !(getenv("ARC_ZE_SYNC_EACH") && atoi(getenv("ARC_ZE_SYNC_EACH")) != 0) && !getenv("ARC_FAKE_OOM");
-  if (batch_ok && !sig && zrt::batching(zrt::D())) {
+  if (zrt::batch_switches_ok() && !sig && zrt::batching(zrt::D())) {
     zrt::Dev& d = zrt::D();
     const bool u = zrt::unordered(d);
     const bool par = u && zrt::grouping() && !zrt::grp_first;

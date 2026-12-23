@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Generation with experts in RAM: the copies inside a token go into the batch of launches (lact-lab, #271).** A
+  buffer copy in the middle of a token (each MoE layer's routing copy with `ARC_XHOST=1`) went through the immediate
+  list and so ended the batch there: about 40 batches a Qwen4 token on Windows instead of one. Such a copy is now
+  recorded with the kernels, on one GPU and where no diagnostic switch is on, and a sync of the RAM tier that an
+  earlier full sync already covered is skipped. The results are the same bit for bit. Measured with `ARC_XHOST=1`:
+  an A770 under Windows +22-31 % generation (lact-lab), an A770 under Linux +16-18 %; the B580 and the 245K iGPU
+  unchanged.
 - **Precise mode: a prompt chunk of 1,152-1,279 tokens again runs both passes of its expert down projection (the
   B-series and Alchemist).** Since `ARC_MOE_Q2_DOWN=2` became the default (2026.12.23.01), such a chunk (the last
   chunk of a long prompt, or a prompt of that length) kept its gate / up on `moe_rg` but sent its down to the
