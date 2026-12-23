@@ -87,9 +87,9 @@ That property is what every speed change is held to:
     52.71 (the first run) / 55.23 at the defaults, 55.26 / 55.25 with `ARC_XHOST=0`. The builds differ by #271, which
     changed nothing at the defaults on lact-lab's A770 (43.30 -> 43.08), so the gain is most likely the stack's; which
     part of it was not measured. `ARC_XHOST=1` was not run at 512 on the new stack.
-  - At 4K on the new stack (`--bench-pp 4096`, main bc224e7f, with #271): the defaults 47.11, `ARC_XHOST=0` 47.10 / 47.14, `ARC_XHOST=1`
-    47.94 / 47.86 (+1.7 %); fast 60.82 against 62.04 / 61.77 (+1.8 %); Qwen3.6 68.84 against 69.60 / 69.69 (+1.2 %).
-    The default stays; `ARC_XHOST=1` as one needs an A B B A of its own.
+  - At 4K on the new stack (`--bench-pp 4096`, main bc224e7f, with #271): the defaults 47.11, `ARC_XHOST=0` 47.10 /
+    47.14, `ARC_XHOST=1` 47.94 / 47.86 (+1.7 %); fast 60.82 against 62.04 / 61.77 (+1.8 %); Qwen3.6 68.84 against
+    69.60 / 69.69 (+1.2 %). The default stays; `ARC_XHOST=1` as one needs an A B B A of its own.
 - **2026-12-23, the copies inside a token recorded into the batch, and the RAM tier's redundant sync skipped** (lact-lab,
   #271; `zero/clrt.h` `clEnqueueCopyBuffer`, `zero/engine_stream.h` `xhost_token_start`). Before: a buffer copy in the
   middle of a token went through the immediate list, which ended the batch of launches there; with `ARC_XHOST=1`
