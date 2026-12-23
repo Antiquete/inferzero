@@ -81,6 +81,35 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-23, Qwen4's precise modes at 2,048 positions on the two cards, and H8 in precise mode tried, not merged.**
+  KL against an f32 reference at the model's own 2,048 attention keys, UD-IQ4_XS, prose / code; in brackets the same
+  top token without the reference's near-ties:
+
+  | | B580 prose | B580 code | A770 prose | A770 code |
+  |---|---|---|---|---|
+  | `ARC_FN_PRECISE=1` (f16 cache) | 0.0069 (98.1 %) | 0.0119 (97.1 %) | 0.0066 (98.4 %) | 0.0111 (97.0 %) |
+  | `=2` (int8 cache, the default) | 0.0117 (96.7 %) | 0.0144 (97.0 %) | 0.0131 (96.1 %) | **0.0153** (97.0 %) |
+  | `=0` (fast) | 0.0210 (95.0 %) | 0.0283 (95.5 %) | 0.0215 (94.8 %) | 0.0278 (95.2 %) |
+
+  The default is under the 0.015 limit but for code on the A770, 0.0003 over; it had been accepted on 480 positions
+  (0.0091). The int8 cache costs 0.003-0.007 of it.
+
+  `ARC_H8_DENSE=1` in precise mode (the branch `feat/h8-dense-precise`): both int8 planes rotated, one H8 product
+  instead of two passes. A prompt of 4,096 tokens on the A770 with the default int8 cache: UD-IQ2_XXS 1,184 -> 1,504
+  tok/s, UD-IQ4_XS 985 -> 1,126. The KL is over the limit: 0.0157 / 0.0228 with the f16 cache, 0.0173 / 0.0227 with
+  the int8 one. One product at a time (UD-IQ4_XS; the KL with the f16 cache, tok/s with the int8 one):
+
+  | H8 on | KL prose / code | pp4096 (985 without) |
+  |---|---|---|
+  | `attn_qkv` | 0.0144 / 0.0164 | 1,056 |
+  | `attn_gate` | 0.0108 / 0.0140 | 1,020 |
+  | `ssm_out` | 0.0153 / 0.0181 | 1,005 |
+  | `attn_q` | 0.0087 / 0.0115 | 1,001 |
+  | `attn_output` | 0.0125 / 0.0160 | 991 |
+
+  Only `attn_gate` and `attn_q` stay under the limit with the f16 cache on both texts, for 3.5 % and 1.6 %, and the
+  default int8 cache leaves no room for either. Not merged.
+
 - **2026-12-23, Alchemist: Qwen4's two mixer products on 8-lane XMX (lact-lab, #284, #289)** (`zero/kernels/hc_x.cl`
   -DHD_XMX8 / -DHX_XMX8, `zero/gemm/strategies/mixer.h`; `ARC_HC_DOWN2`, `ARC_HC_UPMIX_X8`, both on by default there).
   Before: `hc_down` in two launches and `hc_upmix`, both on DP4a. After: both int8 planes of the down projection in one
