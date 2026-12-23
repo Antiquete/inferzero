@@ -44,7 +44,12 @@ int main(int argc, char** argv) {
   const float eps = 1e-6f;
   ClRt cl;
   if (!cl.init()) return 1;
-  cl_program prog = cl.build(ops_src(), "-cl-std=CL3.0 -cl-mad-enable");
+  // (every build with the engine's options for this GPU: -DNO_SG8 where it has no 8-lane sub-groups (Xe2 / Xe3), as
+  //  zero/engine_setup.h adds it; without it the ops parts' 8-lane kernels stopped the test on a B580, 2026-12-23)
+  auto bld = [&](const std::string& src, const std::string& opts) {
+    return cl.build(src, opts + (cl.sg8 ? "" : " -DNO_SG8"));
+  };
+  cl_program prog = bld(ops_src(), "-cl-std=CL3.0 -cl-mad-enable");
   std::mt19937 rng(3);
   std::normal_distribution<float> nd(0.0f, 1.0f);
   auto rnd = [&](size_t n, float sc) { std::vector<float> v(n); for (auto& x : v) x = nd(rng) * sc; return v; };
@@ -159,10 +164,10 @@ int main(int argc, char** argv) {
     cl_mem bqs = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * (UE / 32) * 4);
     cl_mem bqa = cl.buffer(CL_MEM_READ_WRITE, (size_t)UM * (UE / 16) * 2);
     const std::string std_opts = "-cl-std=CL3.0 -cl-mad-enable ";
-    cl_program pg = cl.build(read_file("zero/kernels/gemm.cl"), std_opts + "-cl-intel-256-GRF-per-thread -DQTYPE=8");
-    cl_program pq = cl.build(ops_src(), std_opts + "-DHCF_ROWS=16");
+    cl_program pg = bld(read_file("zero/kernels/gemm.cl"), std_opts + "-cl-intel-256-GRF-per-thread -DQTYPE=8");
+    cl_program pq = bld(ops_src(), std_opts + "-DHCF_ROWS=16");
     // (a two-pass model's: the residual's rows behind the values', both passes in one sum, -DHX_CHAIN)
-    cl_program pq2 = cl.build(ops_src(), std_opts + "-DHCF_ROWS=16 -DQ2_AQ=" + std::to_string(UM * UK) + " -DQ2_SC=" +
+    cl_program pq2 = bld(ops_src(), std_opts + "-DHCF_ROWS=16 -DQ2_AQ=" + std::to_string(UM * UK) + " -DQ2_SC=" +
                                              std::to_string(UM) + " -DQ2_AB=" + std::to_string(UM * UK / 16));
     auto a01 = a0;
     a01.insert(a01.end(), a1.begin(), a1.end());
@@ -213,7 +218,7 @@ int main(int argc, char** argv) {
           cl_mem mm = cl.buffer(CL_MEM_READ_WRITE, want.size() * 4, want.data());
           cl_mem o[3] = {rows(z.data(), nq * 2), rows(z.data(), ns * 2), rows(z.data(), nb * 2)};
           const std::string o2 = std_opts + d + (mean ? " -DHC_MEAN" : "");
-          cl_kernel km = cl.kernel(cl.build(ops_src(), o2), "hc_gate_mean_quant");
+          cl_kernel km = cl.kernel(bld(ops_src(), o2), "hc_gate_mean_quant");
           a32 = 0;
           set_args(km, 0, bx, bg, e, hc, m, m, mm, o[0], o[1], o[2], a32);
           CL_CHECK(clEnqueueNDRangeKernel(cl.queue, km, 2, nullptr, g, l, 0, nullptr, nullptr));
@@ -233,7 +238,7 @@ int main(int argc, char** argv) {
       for (int form : {8, 16, 32, -16, -32})
       for (int ah = 0; ah < 2; ++ah) {  // (-DHX_AHEAD: the rows read ahead)
         const int tm = std::abs(form);
-        cl_program px = cl.build(hx, std_opts + (tm > 8 ? "-cl-intel-256-GRF-per-thread " : "") + "-DHX_TM=" +
+        cl_program px = bld(hx, std_opts + (tm > 8 ? "-cl-intel-256-GRF-per-thread " : "") + "-DHX_TM=" +
                                          std::to_string(tm) + (q8s ? " -DHX_Q8S" : "") + (q4s ? " -DHX_Q4S" : "") +
                                          (chain ? " -DHX_CHAIN" : "") +
                                          (form < 0 ? " -DHX_XMX -DTILE_EMU" : "") + (ah ? " -DHX_AHEAD" : ""));
@@ -293,7 +298,7 @@ int main(int argc, char** argv) {
       auto outs = [&] {
         return Out{buf_of(r0v), mem(nq * 4), mem(nq * 2), mem(ns * 2), mem(nb * 2), mem(nq), mem(ns), mem(nb)};
       };
-      cl_program ps = cl.build(ops_src(), base + d);
+      cl_program ps = bld(ops_src(), base + d);
       for (int add = 0; add < 2; ++add) {
         const Out a = outs();
         if (add) {
@@ -314,7 +319,7 @@ int main(int argc, char** argv) {
           const Out f = outs();
           const std::string forms = std::string(add ? "-DHN_ADD " : "") + "-DHN_RINV" + (noxn ? " -DHN_NOXN" : "") +
                                     (q2 ? "" : " -DHN_RES");
-          cl_program pf = cl.build(ops_src(), base + forms + d);
+          cl_program pf = bld(ops_src(), base + forms + d);
           cl_kernel k = cl.kernel(pf, "hc_norm_quant");
           set_args(k, 0, f.x, rr, bw, e, hc, mm, mv, ep, f.xn, f.q, f.s, f.b, a32);
           int n = 13;
@@ -352,7 +357,7 @@ int main(int argc, char** argv) {
       std::vector<uint8_t> r[4];
       for (int f = 0; f < 4; ++f) {  // (f & 1: from the streams; f & 2: the rows read ahead)
         const int rs = f & 1;
-        cl_kernel k = cl.kernel(cl.build(hx, d + (rs ? " -DHX_RES" : "") + (f & 2 ? " -DHX_AHEAD" : "")), "hc_upmix");
+        cl_kernel k = cl.kernel(bld(hx, d + (rs ? " -DHX_RES" : "") + (f & 2 ? " -DHX_AHEAD" : "")), "hc_upmix");
         cl_mem out = mem((size_t)CM * CE * 4);
         set_args(k, 0, bwv, bwv, bq, bsc, bq, bsc, rs ? bres : bxn, e, hc, out);
         if (rs) set_args(k, 10, bw, brinv);
