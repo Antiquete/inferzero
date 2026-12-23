@@ -196,7 +196,7 @@
   //  planned just in time, without their W8 copies)
   bool h8p_xmx() const { return cl_.xmx || (cl_.sg8 && h8p_env() == 2); }
   bool h8p_gpu() const {
-    return h8p_env() > 0 && (hp.inkling || (hp.hc && !fn_precise())) && h8p_xmx() &&
+    return h8p_env() > 0 && (hp.inkling || (hp.hc && (!fn_precise() || h8p_set() > 0))) && h8p_xmx() &&
            opt.tp_size <= 1 && !getenv("ARC_H8") && h8_row();
   }
   bool h8p_wanted() const {
@@ -204,7 +204,7 @@
     if (e <= 0) return false;
     const char* no = !hp.hc && !hp.inkling                  ? "for Qwen4 / Flash Next and Inkling 2 only"
                      : !h8p_xmx()                           ? "for GPUs with XMX only"
-                     : q2mm_                                ? "not for the precise mode (two int8 passes)"
+                     : q2mm_ && !(hp.hc && h8p_set() > 0)  ? "not for the precise mode (two int8 passes)"
                      : getenv("ARC_H8") || !h8_row()        ? "not with ARC_H8 or ARC_H8_SB set"
                      : opt.tp_size > 1                      ? "not for a split model"
                      : w8_resident                          ? "not with resident weights (ARC_W8_RESIDENT=1)"

@@ -49,6 +49,7 @@
   }
   mutable int h8q2_ = -1;
   bool h8_q2() const {
+    if (h8p_ && q2mm_) return true;  // (ARC_H8_DENSE in the precise mode: its value and residual planes, h8_act)
     if (h8q2_ < 0) h8q2_ = (opt.h8_q2 >= 0 ? opt.h8_q2 != 0 : h8_q2_var()) && h8_row() ? 1 : 0;
     return h8q2_ == 1;
   }
@@ -82,7 +83,7 @@
     // (never with the NPU: its shares copy a weight (N.gate = L.gate) over the same buffers, so the in-place conversion
     //  ran twice on the shared rows, and the NPU read its own rows as W8 after they had become H8; kernel audit 2026-11-03)
     // (p140_: the Arc 140T preset; h8_auto_: the default on discrete cards for Qwen dense models; zero/xe2/engine_xe2.h)
-    h8_ = (h8_env() || p140_ || h8_auto_ || h8_dp4a_ || h8p_) && !q2mm_ && h8_model_ok() && !npu_wanted();
+    h8_ = (h8_env() || p140_ || h8_auto_ || h8_dp4a_ || h8p_) && (!q2mm_ || h8p_) && h8_model_ok() && !npu_wanted();
     if (h8_ && h8_float()) {
       h8f_off_ = (size_t)max_chunk * aq_max_k();
       h8f_defs_ = " -DH8F=" + std::to_string(h8f_off_);
@@ -270,7 +271,8 @@
   // rotation reads big_ itself and swiglu_quant is left out. Bit-identical; ARC_H8_SWI=0 as before.
   // h8_takes: matmul1's prompt path takes the H8 GEMM for w (its first branch past the GEMVs)
   bool h8_takes(const GpuWeight& w, int Mp) const {
-    return cur_T_ > 8 && !q2mm_ && h8_ok(w) && (!p140_ || h8_env() || p140_take(w, Mp) || p140_q8_take(w, Mp)) &&
+    return cur_T_ > 8 && (!q2mm_ || (h8p_ && !q2_off_)) && h8_ok(w) &&
+           (!p140_ || h8_env() || p140_take(w, Mp) || p140_q8_take(w, Mp)) &&
            (!h8p_ || h8p_take(w, Mp)) && (w.wq || h8_igpu_rows_ok(Mp));
   }
   // (2026-11-19) iGPUs with 16-lane XMX (Lunar Lake's Arc 140V, Panther Lake's B390) take the default H8 from chunks
@@ -484,6 +486,11 @@
     if (h8_act_calls_ == calls_at_start)
       throw std::logic_error(std::string("gemm ") + name + ": H8 GEMM launched without its input prepared (h8_act not called)");
   }
+  // (the precise mode's input: the value and its residual, q2_aq_ bytes and q2_sc_ further on, added before the rotation)
+  std::string h8_q2in_defs() const {
+    if (!q2mm_ || h8_fsrc_) return std::string();
+    return " -DQ2IN_AQ=" + std::to_string(q2_aq_) + " -DQ2IN_SC=" + std::to_string(q2_sc_ / 4);
+  }
   void h8_act(int Mp, int K, bool act32) {
     ++h8_act_calls_;
     if (h8_q2_pass_) return;  // (ARC_H8_Q2's second pass: both planes were made by the first)
@@ -501,7 +508,7 @@
       // (gemm_xw8's packed order where it will read them, ARC_GEMM_XW_PACK: engine_xw.h xw_pack_a)
       cl_kernel k = h8r_kernel(hb, 0, "h8r_act", (h8_fsrc_ ? std::string(" -DH8F=0") : h8f_defs_) +
                                                      (xw_pack_a(Mp, K) ? " -DXW_PACKA_OUT" : "") + xw_wgla_defs(Mp, K) +
-                                                     (h8_q2() ? " -DQ2" : ""));
+                                                     (h8_q2() ? " -DQ2" : "") + h8_q2in_defs());
       set_args(k, 0, src, asc_, a32, h8_aq_, h8_asc_, M, KK);
       if (h8_q2()) set_args(k, 7, h8_aq2_, h8_asc2_);  // (after the 7 above: aqh2, asch2)
       const size_t wg = 16 * (size_t)(K / hb);
@@ -611,6 +618,7 @@
       void flip() { std::swap(e->h8_aq_, e->h8_aq2_); std::swap(e->h8_asc_, e->h8_asc2_); }
     } sw(this);
     h8_matmul1(name, w, Mp, C, ldc, c_off, 1, act32);
+    if (q2mm_) q2_fused_ = true;  // (both planes are in: matmul runs no second pass)
   }
   void h8_matmul1(const char* name, const GpuWeight& w, int Mp, cl_mem C, int ldc, int c_off, int a, bool act32) {
     const uint64_t act0 = h8_act_calls_;  // (h8_input_check below)
