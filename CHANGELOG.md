@@ -24,6 +24,9 @@
 - **Muse Glimmer's drafter downloads again from the launchers (dai-ichiro, #288).** Unsloth moved the file into the
   repository's `dflash` folder, so the old address gave a 404. The server now looks for a drafter in a `dflash`
   folder beside the model too, not only next to it.
+  From now on both launchers follow a file that moved inside its repository: they look for its name there, fetch it
+  from the new place and check it as before, so a move no longer stops the rest of the download (it had kept
+  Glimmer's vision file from downloading as well, #287).
 - **The file tools take a file id copied with a slip.** Muse Glimmer called `read_file` with 15 of an attached PDF's
   16 id digits and got "no file ..." (#239). An id within two characters of exactly one saved file's id is now taken
   as that file, and the log says so.
