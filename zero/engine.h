@@ -779,6 +779,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (opt.side) return;
     zrt::Dev& d = zrt::D();
     if (d.batch_gpu < 0) d.batch_gpu = d.batch_def;
+    // (the default that comes from the driver, said once a GPU, so an owner's log shows why its kernels go in lists)
+    if (zrt::batch_env() < 0 && d.batch_def > 0 && !d.batch_i915_said && zrt::kmd_of(d.dev) == gemm::Kmd::I915) {
+      d.batch_i915_said = true;
+      zlog::eprintf("inferzero: GPU %d runs on Linux's i915 driver: kernels sent in recorded lists of up to %d "
+                    "(ARC_BATCH=0: one by one); the xe driver needs none (docs/install.md)\n", d.index, d.batch_def);
+    }
     if (d.batch_gpu <= 0 || gemm_kind() != gemm::Kind::XeHPG || !zrt::kmd_xe(d.dev)) return;
     const bool moe = hp.moe || hp.n_expert > 0;
     d.batch_def = moe ? 0 : d.batch_gpu;

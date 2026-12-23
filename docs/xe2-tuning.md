@@ -45,7 +45,7 @@ start-time checks, the speed check included; one that failed runs as a GPU witho
 | `ARC_GEMV_WAVE` / `_MT` | on / on (1,280 GPU threads or fewer, the B60's die and the B65: off / on since 2026-11-21) | off | off | off | off |
 | `ARC_GDN_L1PF` | 2 | 0 | 0 | 2 | 0 |
 | `ARC_XALL` (MoE) | on | on (since 2026-12-03) | on (since 2026-12-03) | on | on (since 2026-12-03) |
-| `ARC_BATCH` | off | off | 64 (since 2026-12-09; measured on Linux) | 64 (Windows and Linux) | off; 64 under Linux's i915 driver (since 2026-12-23) |
+| `ARC_BATCH` (64 on every kind under Linux's i915 driver since 2026-12-23) | off | off | 64 (since 2026-12-09; measured on Linux) | 64 (Windows and Linux) | off |
 | `ARC_W8_PARTIAL_GB` | auto (dense models, not split) | auto with a GPU share of 64 GiB+ (no ceiling since 2026-12-03, was 16 GiB), else off | off | off in the preset; auto for other dense models | off |
 | `ARC_HOST_KEEP_GB` | automatic (what the model and context need; no cap since 2026-11-23) | – (iGPUs: their own rule) | – | automatic | – |
 | `ARC_HOST_CPU` | on (since 2026-11-19) | – | – | on | – |

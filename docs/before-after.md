@@ -80,6 +80,13 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-23, every GPU under Linux's i915 driver sends its kernels in recorded lists by default (`ARC_BATCH=64`),
+  not Xe-LPG alone** (the user: "for i915 make setup automatically activate batching"; `gemm::batch_default`). Not
+  measured by us: the box cannot boot i915. The numbers it rests on are the row below (pyjabox's 125H, 10.68 ->
+  20.70 tok/s) and hakangit's A750 (#72, the 4B 46.0 -> 66.6); Xe-LP iGPUs, DG1 and a B-series card on i915 have no
+  run yet. Under xe and on Windows nothing changes (the test's rows; the box's three GPUs on xe keep their
+  defaults). Bit for bit by construction, the same commands in the same order: 0 against 64 on the box, the 245K
+  iGPU f7ab5362d101fdf7 (Qwen4) and d4b89e555e2bc428 (Qwen3.6) both ways.
 - **2026-12-23, the A770's generation with the RAM tier on its automatic setting, on a new driver stack: no code
   change meant** (the box, Linux; Qwen4 35B-A3B UD-IQ4_XS precise, `--bench-pp 512 --n 128`, tg128 tok/s).
   - Before, on kernel 7.0 / i915 / compute runtime 26.40, the build of #271's branch (ffd42847): 29.35 / 33.28 at the

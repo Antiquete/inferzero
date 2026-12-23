@@ -105,8 +105,9 @@ inferzero generates slower there: each kernel it sends costs more CPU time in `i
   `sudo update-grub` and restart. Use a recent kernel (6.12 or newer) and keep the compute runtime current.
 - To go back, remove the two settings, run `sudo update-grub` and restart. If the screen stays dark after the
   switch, pick the previous entry or edit the command line in the GRUB menu at startup.
-- Where staying on `i915` is the only choice, Meteor / Arrow Lake iGPUs send their kernels in recorded lists by default
-  since 2026-12-23 (`ARC_BATCH=64`), which recovered most of the gap on an owner's 125H (10.7 to 20.7 tok/s, #129).
+- Where staying on `i915` is the only choice, every GPU on it sends its kernels in recorded lists by default since
+  2026-12-23 (`ARC_BATCH=64`; the start-up log says so), which recovered most of the gap on an owner's 125H (10.7 to
+  20.7 tok/s, #129). `./zero-launcher.sh --check` shows the kernel driver each Intel GPU runs on.
 
 **The server hangs at startup on a card with no monitor, often one passed through to a VM** (#148, an Arc Pro B50 in a
 Proxmox VM). The log stops after the `options:` line, no port opens, and the process can't be killed:

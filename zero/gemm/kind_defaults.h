@@ -556,12 +556,13 @@ struct GpuDefaults {
 //  logits, ARC_ZE_GROUP_CHECK clean: Qwen4 IQ2_XXS fast tg +5.3 %, the 27B +5.9 %, the 9B +1.6 %. The other kinds as
 //  before until measured)
 inline bool ze_unordered_default(Kind k) { return k == Kind::XeHPG; }
-// A GPU's ARC_BATCH default (zrt::batch_default_kind, zero/clrt.h, where each case's measurements are): 64 on the
-// Arc 140T / 130T, on Alchemist (and a discrete GPU with 8-lane sub-groups not known by its ID), and on Meteor /
-// Arrow Lake's Xe-LPG under Linux with i915; 0 elsewhere
+// A GPU's ARC_BATCH default (zrt::batch_default_kind, zero/clrt.h, where each case's measurements are): 64 on any GPU
+// Linux runs with i915, whatever its kind (the cost is that driver's call for each kernel sent, not the GPU's; the
+// user, 2026-12-23); else 64 on the Arc 140T / 130T and on Alchemist (and a discrete GPU with 8-lane sub-groups not
+// known by its ID), 0 elsewhere
 inline int batch_default(Kind k, bool integrated, bool sg8, Kmd kmd) {
+  if (kmd == Kmd::I915) return 64;
   if (k == Kind::XeLPGPlus) return 64;
-  if (k == Kind::XeLPG && kmd == Kmd::I915) return 64;
   return sg8 && !integrated ? 64 : 0;
 }
 inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
