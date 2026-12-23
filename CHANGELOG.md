@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Muse Glimmer's drafter downloads again from the launchers (dai-ichiro, #288).** Unsloth moved the file into the
+  repository's `dflash` folder, so the old address gave a 404. The server now looks for a drafter in a `dflash`
+  folder beside the model too, not only next to it.
 - **The file tools take a file id copied with a slip.** Muse Glimmer called `read_file` with 15 of an attached PDF's
   16 id digits and got "no file ..." (#239). An id within two characters of exactly one saved file's id is now taken
   as that file, and the log says so.

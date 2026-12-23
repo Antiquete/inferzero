@@ -51,7 +51,8 @@ CATALOG=(
 "qwen4|Qwen4 35B-A3B (experimental; MTP, reads images)|unsloth/Qwen4-35B-A3B-GGUF|32.9|51|32|1|UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf mmproj-BF16.gguf||||||moe qsa flashnext mtp vision"
 "inkling|Inkling 2 Mini (mixture of experts; text only; drafter)|unsloth/Inkling-2-Mini-GGUF|16.2|31|32|0|Inkling-2-Mini-UD-IQ4_XS.gguf dspark-Inkling-2-Mini-Q8_0.gguf||||||moe dspark"
 "glimmer|Muse Glimmer 1.5 30B (new; drafter, reads images)|unsloth/Muse-Glimmer-1.5-30B-GGUF|20.7||32|1|"\
-"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"\
+"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf "\
+"mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"\
 "||||||dense dflash vision"
 "flash|Qwen3.8 Flash Next (512 experts on the SSD; reads images)|ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF|84.5|141|32|0|IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf mmproj-Qwen3.8-Flash-Next-f16.gguf|||bartowski/Qwen3.8-Flash-Next-GGUF|mmproj-Qwen3.8-Flash-Next-f16.gguf|IQ3_S|moe qsa flashnext vision df=Qwen3.8-Flash-Next"
 "g12|Gemma 4 12B (reads images; drafter)|google/gemma-4-12B-it-qat-q4_0-gguf|7.4||32|1|gemma-4-12b-it-qat-q4_0.gguf mmproj-gemma-4-12b-it-qat-q4_0.gguf mtp-gemma-4-12B-it.gguf|unsloth/gemma-4-12B-it-qat-GGUF|mtp-gemma-4-12B-it.gguf||||dense mtp vision"
