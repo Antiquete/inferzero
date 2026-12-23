@@ -535,7 +535,7 @@ inline int batch_max(const Dev& d) {
   return batch_env() >= 0 ? batch_env() : std::max(0, d.batch_def);
 }
 inline int batch_max();
-// a GPU's default: 64 on a discrete GPU with 8-lane sub-groups (Alchemist) under Windows, 0 elsewhere
+// a GPU's default: 64 on a discrete GPU with 8-lane sub-groups (Alchemist), 0 elsewhere but the cases below
 // (Linux too since 2026-11-21: an A750 with the i915 driver, the 4B's generation 46.0 -> 66.6 tok/s, with MTP 68.4 ->
 //  88.5 with GU / DB as well (hakangit, issue #72); an A770 with the xe driver neither gains nor loses (128: -0.5 %
 //  against a 1.7 % drift; skipzx-lab, #45). The same commands in the same order: the same results)
@@ -544,25 +544,31 @@ inline int batch_max();
 //  ms of a 68-71 ms token at 0 and never at 64; pp512 409.0 -> 438 (#127). Measured on Linux only; Windows takes it
 //  as Alchemist does. Not Meteor Lake's Xe-LPG: the laptop's 125H (Windows), the same A B B A, tg64 17.18 -> 16.23
 //  tok/s, its GPU idle under 0.1 ms a token unbatched)
-// whether Linux runs this GPU with the xe kernel driver (/sys/bus/pci/devices/<address>/driver); false on Windows, with
-// i915, or when the address is not known
-inline bool kmd_xe(ze_device_handle_t dev) {
+// (Meteor / Arrow Lake's Xe-LPG under Linux with i915 too since 2026-12-23: pyjabox's 125H (0x7d55, i915, 26.44, in a
+//  VFIO VM), Qwen3.6 35B-A3B Q3_K_XL, generation at ARC_BATCH unset / 0 / 64 / 256 / 1024: 10.68 / 11.09 / 20.70 /
+//  21.46 / 21.48 tok/s, one CPU nearly all inside i915's execbuffer (~600 calls a token) and the GPU idle 34 of 94 ms
+//  unbatched (#129). An owner's run in a VM, which makes those calls dearer; not measured on i915 outside one.
+//  Windows stays unbatched (the 125H above))
+// the kernel driver Linux runs this GPU with (/sys/bus/pci/devices/<address>/driver); Other on Windows, with another
+// driver, or when the address is not known
+inline gemm::Kmd kmd_of(ze_device_handle_t dev) {
 #ifdef _WIN32
   (void)dev;
-  return false;
+  return gemm::Kmd::Other;
 #else
   char a[32];
   ze_pci_address(dev, a, sizeof a);
-  if (!a[0]) return false;
+  if (!a[0]) return gemm::Kmd::Other;
   std::error_code ec;
   const auto t = std::filesystem::read_symlink(std::string("/sys/bus/pci/devices/") + a + "/driver", ec);
-  return !ec && t.filename() == "xe";
+  if (ec) return gemm::Kmd::Other;
+  return t.filename() == "xe" ? gemm::Kmd::Xe : t.filename() == "i915" ? gemm::Kmd::I915 : gemm::Kmd::Other;
 #endif
 }
-inline int batch_default_kind(uint32_t id, bool integrated, bool sg8) {
-  const gemm::Kind k = gemm::kind_of(id, integrated, false, sg8);
-  if (k == gemm::Kind::XeLPGPlus) return 64;
-  return sg8 && !integrated ? 64 : 0;  // (Alchemist, and a discrete GPU with 8-lane sub-groups not known by its ID)
+inline bool kmd_xe(ze_device_handle_t dev) { return kmd_of(dev) == gemm::Kmd::Xe; }
+// (the rule itself: gemm::batch_default, zero/gemm/kind_defaults.h)
+inline int batch_default_kind(uint32_t id, bool integrated, bool sg8, gemm::Kmd kmd) {
+  return gemm::batch_default(gemm::kind_of(id, integrated, false, sg8), integrated, sg8, kmd);
 }
 // A GPU's kind from its handle, for choices a split model makes over all its GPUs (TpEngine::choose_sums). Its ID
 // decides Ponte Vecchio (kind_of's own range); a discrete ID not known falls back on the sub-group sizes, as there.
@@ -591,7 +597,7 @@ inline int batch_default_for(ze_device_handle_t dev) {
   bool sg8 = false;
   for (uint32_t i = 0; i < cp.numSubGroupSizes && i < ZE_SUBGROUPSIZE_COUNT; ++i) sg8 = sg8 || cp.subGroupSizes[i] == 8;
   if (getenv("ARC_NO_SG8") && atoi(getenv("ARC_NO_SG8")) != 0) sg8 = false;
-  return batch_default_kind(p.deviceId, (p.flags & 1u) != 0, sg8);  // (flags bit 0: integrated)
+  return batch_default_kind(p.deviceId, (p.flags & 1u) != 0, sg8, kmd_of(dev));  // (flags bit 0: integrated)
 }
 struct BatchFns {
   struct ListDesc { ze_structure_type_t stype; const void* pNext; uint32_t ordinal, flags; };
@@ -2757,7 +2763,8 @@ struct ClRt {
       //  .21.05's Linux default reached only a split model's other GPUs: one A750 stayed unbatched, hakangit, #72)
       // (only from GPU 0's own engine: a layer split's stage on another kind reads its own sg8 here)
       if (zrt::dev0.batch_def < 0 && zrt::D().dev == zrt::dev0.dev) {
-        zrt::dev0.batch_def = have0 ? zrt::batch_default_kind(p0.deviceId, (p0.flags & 1u) != 0, sg8) : 0;
+        zrt::dev0.batch_def =
+            have0 ? zrt::batch_default_kind(p0.deviceId, (p0.flags & 1u) != 0, sg8, zrt::kmd_of(zrt::dev0.dev)) : 0;
         zrt::sync_cl_order(zrt::dev0);
       }
     }

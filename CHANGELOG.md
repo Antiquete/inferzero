@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Meteor / Arrow Lake iGPUs without XMX under Linux's i915 driver send a token's kernels in recorded lists by
+  default (`ARC_BATCH=64`).** An owner's 125H in a VM generated at 10.7 tok/s unbatched and 20.7 at 64 (Qwen3.6 35B,
+  pyjabox, #129): the CPU spent the token inside i915's submit call while the GPU sat idle a third of it. The results
+  are the same bit for bit. Under the xe driver the default stays off (the box's 245K iGPU: no change, the GPU never
+  idle), and on Windows too. `ARC_BATCH=0` turns it off.
 - **Muse Glimmer's thinking in the server and the web UI (#239).** `/props` now reports Glimmer's thinking
   switch and its four strengths (low, medium, high, xhigh), so the web UI shows the Thinking row for it; before, the
   row stayed hidden. The web UI names the top strength "Extra high" when the model also has "high" (Glimmer, Qwen4),
