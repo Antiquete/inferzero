@@ -31,19 +31,12 @@
                                   : group_w(L.gate_sh) && group_w(L.up_sh) && (L.router_bf16 || group_w(L.router)));
     std::optional<zrt::LaunchGroup> lg_rt;
     // (ARC_MOE_ROUTE_EPI: one token's routing in the router's launch, gemm/strategies/gemv.h MRouteEpi: softmax models
-    //  with a shared expert on one GPU, the routing below otherwise. Disarmed on every way out of this function)
+    //  with a shared expert here, Inkling's router in ink_layer; the routing below otherwise. Disarmed on every exit)
     struct MRouteArm {
       MRouteEpi& m;
       ~MRouteArm() { m = {}; }
     } mr_arm{mroute_};
-    if (pre && T == 1 && moe_route_epi_on() && !g4 && !ink && !hp.ds41 && !tp_on() && !gc_rl_ && Fs > 0 &&
-        !plan_experts(L, T).ex.q2g) {
-      if (!mr_cnt_) {
-        const int z = 0;
-        mr_cnt_ = buf(sizeof z, &z);
-      }
-      mroute_ = {true, false, " -DNE=" + std::to_string(hp.n_expert) + " -DNU=" + std::to_string(NU)};
-    }
+    if (pre && T == 1 && moe_route_epi_on() && !g4 && !ink && !hp.ds41 && !gc_rl_ && Fs > 0) mroute_arm(L);
     auto rt_open = [&] {
       if (rt_grp && !lg_rt) lg_rt.emplace(std::initializer_list<cl_mem>{hco_, aq_, asc_, absum_, tabs_});
     };

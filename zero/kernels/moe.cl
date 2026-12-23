@@ -20,6 +20,10 @@ inline uint dec2(uint w, int j) { return (((w >> (2 * j)) & 0x03030303u) + 0x7E7
 #ifndef SG
 #define SG 16
 #endif
+#ifdef MROUTE  // (as MR_NE / MR_NU: kernels of those files have parameters named NE and NU; undefined again below)
+#define NE MR_NE
+#define NU MR_NU
+#endif
 #ifdef ROUTE_DS  // (DeepSeek-V4.1: sqrt(softplus(g)), see moe_route)
 inline float ds_sp(float g) { return sqrt(g > 20.0f ? g + log1p(exp(-g)) : log1p(exp(g))); }
 #endif
@@ -134,8 +138,8 @@ inline void moe_route1_sg(MR_LOGITS logits, __global float* sgate, __global int*
 #ifdef MROUTE
 // -DMROUTE (ARC_MOE_ROUTE_EPI, one generated token, 2026-12-24): moe_route1 in the epilogue of the launch that writes
 // the router's logits, one launch fewer a MoE layer. Each sub-group with logits among the first mr_rows rows (the NE
-// experts and the shared expert's gate) counts in once its rows are stored, a device-scope release before; the one
-// that arrives last takes an acquire, sets the count back to 0 and routes. No sub-group waits for another. On the
+// experts and, with a shared expert, its gate) counts in once its rows are stored, a device-scope release before; the
+// one that arrives last takes an acquire, sets the count back to 0 and routes. No sub-group waits for another. On the
 // memory model's side, the notes at ops_attn.cl's FA_FCOMB hold here too: lane 0 counts for its hardware thread.
 // lg: the logits (row n at lg[n]), r0: the sub-group's first row, rows: its rows
 #define MR_ARG , int mr_rows, __global int* mr_cnt, __global float* mr_sgate, __global int* mr_tiles, \
@@ -152,6 +156,8 @@ inline void moe_route1_sg(MR_LOGITS logits, __global float* sgate, __global int*
       moe_route1_sg(lg, mr_sgate, mr_tiles, mr_stok, mr_swt, mr_inv ESCALE_PASS ROUTE_PASS);                    \
     }                                                                                                           \
   }
+#undef NE
+#undef NU
 #endif
 // ---- mroute end
 

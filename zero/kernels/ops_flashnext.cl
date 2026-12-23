@@ -178,12 +178,10 @@ __kernel void hc_norm_quant(__global float* res, int r0, __global const float* w
 #ifndef TT
 #define TT 4
 #endif
-// (-DMROUTE, one token: the routing after the logits, moe.cl's mroute block in front)
+// (-DMROUTE, one row and one token a sub-group: the routing after the logits, moe.cl's mroute block in front)
 #ifndef MROUTE
 #define MR_ARG
 #define MR_EPI(lg, r0, rows)
-#elif RT != 1 || TT != 1
-#error "gemv_bf16: MROUTE for one row and one token a sub-group"
 #endif
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void gemv_bf16(__global const float* x, int K, __global const GW_T* w, int N, int T, __global float* out,

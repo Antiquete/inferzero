@@ -436,19 +436,32 @@ struct InkConvEpi {
 };
 InkConvEpi ink_epi_;
 // One token's expert routing in the epilogue of the launch that writes the router's logits (ARC_MOE_ROUTE_EPI,
-// 2026-12-24; moe.cl's mroute block, -DMROUTE): layer_moe arms it around its router call with the options moe_route1 is
-// built with; the stacked router's GEMV (plan_gemv, mm_gemv) or the f32 router (mm_f32) takes it where its plain form
+// 2026-12-24; moe.cl's mroute block, -DMROUTE): layer_moe (Inkling: ink_layer) arms it around the router call with the
+// options moe_route1 is built with; the stacked router's GEMV (plan_gemv, mm_gemv) or the f32 router (mm_f32, ink_mm)
+// takes it where its plain form
 // runs and sets ran, and layer_moe then skips its moe_route launch. mr_cnt_: the count of finished sub-groups, back at
 // 0 after every launch
 struct MRouteEpi {
   bool armed = false, ran = false;
-  std::string defs;  // (-DNE, -DNU: moe_route1's)
+  std::string defs;  // (-DMR_NE, -DMR_NU and the model's routing options: moe_route1's)
+  int il = 0;        // (Inkling: the layer whose bias and scales the routing reads)
 };
 MRouteEpi mroute_;
 cl_mem mr_cnt_ = nullptr;
-// the epilogue's arguments, after the kernel's own `first` ones
-void mroute_args(cl_kernel k, int first) {
-  set_args(k, first, hp.n_expert + 1, mr_cnt_, sgate_, mtiles_, stok_, swt_, minv_);
+// (one token on one GPU whose experts take moe_route1's one-slot tiles)
+void mroute_arm(const Layer& L, const std::string& more = "") {
+  if (!moe_route_epi_on() || tp_on() || plan_experts(L, 1).ex.q2g) return;
+  if (!mr_cnt_) {
+    const int z = 0;
+    mr_cnt_ = buf(sizeof z, &z);
+  }
+  mroute_ = {true, false,
+             " -DMR_NE=" + std::to_string(hp.n_expert) + " -DMR_NU=" + std::to_string(hp.n_expert_used) + more};
+}
+// the epilogue's arguments, after the kernel's own `first` ones (Inkling's logits have no gate row)
+void mroute_args(cl_kernel k, int first, int il = 0) {
+  set_args(k, first, hp.n_expert + (hp.inkling ? 0 : 1), mr_cnt_, sgate_, mtiles_, stok_, swt_, minv_);
+  if (hp.inkling) set_args(k, first + 7, ink_esc_dn(il), ink_ebias(il));
   mroute_.ran = true;
   mroute_.armed = false;
 }
