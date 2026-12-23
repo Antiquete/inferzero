@@ -121,6 +121,27 @@ That property is what every speed change is held to:
   products a cycle as int8, so one f16 pass can at best equal two int8 passes, and its rows are twice the bytes. Not
   measured: the A770 (its experts run without XMX by default, so the f16 pass never ran) and the accuracy (the KL
   runs used another number of sparse-attention keys than their reference, so they say nothing).
+
+- **2026-12-23, the B-series: the mixers' up projection reads its activation rows in 2D blocks (`ARC_HC_UPMIX_2D`)**
+  (`zero/kernels/hc_x.cl` `hc_upmix -DHX_2D`, `zero/gemm/strategies/mixer.h`): #284's approach on 16-lane XMX. Eight
+  rows' 64 values in one 2D block read (sixteen 32-byte reads before), each row's scale read once and not in every
+  step, with Q4S rows the activations' sums made once for all streams, 8 sub-groups along y; 8 tokens a sub-group in
+  one pass and 16 in two, 128 registers (32 tokens at 256 before). A B580 (driver 26.44, xe), Qwen4, pp4096 A B B A,
+  best of two runs each:
+
+  | | `hc_upmix`, ms | pp4096 before | after | |
+  |---|---|---|---|---|
+  | UD-IQ2_XXS, fast | 127.7 -> 70.5 | 3,182 / 3,184 | 3,334 / 3,332 | +4.7 % |
+  | UD-IQ2_XXS, `ARC_FN_PRECISE=2` (the default) | 101.7 -> 70.1 | 1,626 / 1,626 | 1,646 / 1,648 | +1.3 % |
+  | UD-IQ2_XXS, `=1` | - | 1,567 / 1,567 | 1,586 / 1,587 | +1.2 % |
+  | UD-IQ4_XS, fast | 114.3 -> 67.0 | 2,915 / 2,915 | 3,022 / 3,016 | +3.6 % |
+  | UD-IQ4_XS, `ARC_FN_PRECISE=2` | 97.2 -> 67.8 | 1,492 / 1,493 | 1,509 / 1,508 | +1.1 % |
+  | UD-IQ4_XS, `=1` | - | 1,443 / 1,442 | 1,459 / 1,459 | +1.1 % |
+
+  Logits of a real prompt equal in all six cases; `test_hc` 96 of 96 there, 21 of them this form. Tried and not
+  kept: the rows read ahead (`ARC_HC_UPMIX_AHEAD=1`: within 1 ms or slower, spills at 16 tokens), one 64-byte read
+  a row (3-12 ms slower than the 2D read at 32 tokens), and `ARC_HC_DOWN2=1`, slower on 16 lanes in every case
+  (`hc_down` 43-44 -> 72-73 ms). Lunar Lake and Panther Lake can build it and stay off until measured.
 - **2026-12-23, every GPU under Linux's i915 driver sends its kernels in recorded lists by default (`ARC_BATCH=64`),
   not Xe-LPG alone** (the user: "for i915 make setup automatically activate batching"; `gemm::batch_default`). Not
   measured by us: the box cannot boot i915. The numbers it rests on are the row below (pyjabox's 125H, 10.68 ->

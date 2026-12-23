@@ -256,8 +256,8 @@
     if (w8) {
       ux_state = &hc_upmix_state_[hc_upmix_key(up, ux, ux.res)];
       kx = ux.tm && *ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
-      if (ux.tm && !kx && ux.xmx8) {
-        hc_upmix_x8_failed_ = true;
+      if (ux.tm && !kx && (ux.xmx8 || ux.rows2d)) {  // (that form does not build: the one without it)
+        (ux.xmx8 ? hc_upmix_x8_failed_ : hc_upmix_2d_failed_) = true;
         ux = plan_hc_upmix(up, KP, Mp);
         ux.res = ux.tm && hc_cnorm_ok(T) && r0 == 0 && hc_upmix_state_[hc_upmix_key(up, ux, true)] >= 0;
         ux_state = &hc_upmix_state_[hc_upmix_key(up, ux, ux.res)];

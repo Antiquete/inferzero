@@ -12,6 +12,12 @@
 - **The file tools take a file id copied with a slip.** Muse Glimmer called `read_file` with 15 of an attached PDF's
   16 id digits and got "no file ..." (#239). An id within two characters of exactly one saved file's id is now taken
   as that file, and the log says so.
+- **Qwen4 prompts are 3.6-4.7 % faster in the fast mode and about 1 % faster in the precise modes on the B-series
+  (measured on a B580).** The mixers' up projection (`hc_upmix`) reads eight activation rows in one 2D block read
+  instead of sixteen small reads, reads each row's scale once, and runs 8 tokens a sub-group (16 in the precise
+  modes) at 128 registers without spills. It is #284's approach (lact-lab, 8-lane XMX) on 16 lanes. The results are
+  the same bit for bit. `ARC_HC_UPMIX_2D=0` turns it off; `=1` tries it on Lunar Lake and Panther Lake, where nobody
+  has measured it yet.
 - **Qwen4's precise mode no longer prints "prompt attention on XMX does not build here ... (SB = 1)" at the start
   on the B-series and the XMX iGPUs.** That mode's int8 cache has four scales a row and the XMX form of the prompt
   attention takes one, so the attention runs on `attn_q8` by design; the line was the start-time check building a
