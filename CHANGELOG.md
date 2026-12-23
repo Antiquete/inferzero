@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Muse Glimmer's thinking in the server and the web UI (#239).** `/props` now reports Glimmer's thinking
+  switch and its four strengths (low, medium, high, xhigh), so the web UI shows the Thinking row for it; before, the
+  row stayed hidden. The web UI names the top strength "Extra high" when the model also has "high" (Glimmer, Qwen4),
+  where both read "High" before.
 - **Precise mode: a prompt chunk of 1,152-1,279 tokens again runs both passes of its expert down projection (the
   B-series and Alchemist).** Since `ARC_MOE_Q2_DOWN=2` became the default (2026.12.23.01), such a chunk (the last
   chunk of a long prompt, or a prompt of that length) kept its gate / up on `moe_rg` but sent its down to the
