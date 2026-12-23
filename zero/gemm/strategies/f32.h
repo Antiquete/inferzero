@@ -104,15 +104,17 @@ void hc_gemm_f32(cl_mem in, int ld_in, int K, int lo_in, cl_mem w, int wtype, in
 }
 // The prompt chunk's f32 products on XMX (kernels/f32_x.cl): each f32 value as two BF16 halves through DPAS, f32 sums.
 // Not bit for bit: a sum differs from gemv_bf16's by about its own rounding. ARC_F32_XMX=1 on (16 or 8 lanes, the
-// GPU's); =2 / =3 emulated at 16 / 8 lanes, on any GPU (tests). ARC_F32_XMX_TM: tokens a sub-group, 8 / 16 / 32 / 64
-static int f32x_mode() {
-  static const int v = getenv("ARC_F32_XMX") ? atoi(getenv("ARC_F32_XMX")) : 0;
-  return v;
+// GPU's), unset the kind's default (GpuDefaults::f32_xmx); =2 / =3 emulated at 16 / 8 lanes, on any GPU (tests).
+// ARC_F32_XMX_TM: tokens a sub-group, 8 / 16 / 32 / 64; unset 16 at 16 lanes, 8 at 8 (the fastest on a B580, an A770)
+int f32x_mode() const {
+  static const int env = getenv("ARC_F32_XMX") ? atoi(getenv("ARC_F32_XMX")) : -1;
+  if (env >= 0) return env;
+  return gemm_defaults().f32_xmx && cl_.xmx ? 1 : 0;
 }
 int f32x_lanes() const { return f32x_mode() == 3 || (f32x_mode() == 1 && cl_.sg8) ? 8 : 16; }
 int f32x_tm() const {
   static const int v = getenv("ARC_F32_XMX_TM") ? atoi(getenv("ARC_F32_XMX_TM")) : 0;
-  return v == 8 || v == 16 || v == 32 || v == 64 ? v : f32x_lanes() == 8 ? 16 : 32;
+  return v == 8 || v == 16 || v == 32 || v == 64 ? v : f32x_lanes() == 8 ? 8 : 16;
 }
 void mm_f32_x(const char* name, const gemm::F32In& a, const gemm::F32Params& f) {
   const bool emu = f32x_mode() >= 2;
