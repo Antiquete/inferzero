@@ -813,8 +813,7 @@
         //  d-dorok's B580 where 0.34 ran fastest: generation 9.69 -> 15.18 tok/s, issue #37, 2026-11-23)
         const double mk = (double)aq_max_k(), nhd = (double)hp.n_head * hp.head_dim;
         const double ldq = nhd * 2 + 2.0 * hp.n_head_kv * hp.head_dim;
-        const double big_w = std::max({(double)hp.conv_dim(), 2.0 * hp.n_ff, ldq, hp.mamba2 ? (double)mamba_p() : 0.0,
-                                       hp.one_mixer ? (double)hp.n_ff_shexp : 0.0});
+        const double big_w = std::max({(double)hp.conv_dim(), 2.0 * hp.n_ff, ldq});
         const double row = hp.hce() * 4.0 + mk * (q2mm_ ? 2 : 1) + mk * 4 + mk + mk / 32 * 4 + mk / 16 * 2 + big_w * 4 +
                            hp.ssm_d_inner * 4.0 + hp.conv_dim() * 4.0 + std::max((double)hp.ssm_d_inner, nhd) * 4 + nhd * 4 +
                            nhd + hp.n_head * (hp.head_dim / 64) * 4.0 + (double)hp.gdn_nab() * 4;

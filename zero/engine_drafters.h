@@ -266,12 +266,32 @@
     const auto v = dfl_f32(dfl_t(n));
     return buf(v.size() * 4, v.data());
   }
-  // a bf16 matrix [N][K] (columns k0 .. k0 + K of rows of Kfull) as a Q4_0 weight
-  GpuWeight dfl_w(const std::string& n, int k0 = 0, int Kc = 0) {
+  // rows over the residual, padded with zeros where the model's width is (Hparams::n_embd_file); norm: an RMS norm's
+  // weights, scaled for the padded mean (norm_scale; dfl_eps_e its eps)
+  cl_mem dfl_vec_e(const std::string& n, bool norm) {
+    if (!hp.n_embd_file) return dfl_vec(n);
+    const auto v = dfl_f32(dfl_t(n));
+    const size_t Ef = hp.n_embd_file, E = hp.n_embd;
+    if (v.size() % Ef) throw std::runtime_error("DFlash: " + n + " is not rows of the model's width");
+    std::vector<float> p(v.size() / Ef * E, 0.0f);
+    for (size_t i = 0; i < v.size(); ++i) p[i / Ef * E + i % Ef] = v[i] * (norm ? norm_scale() : 1.0f);
+    return buf(p.size() * 4, p.data());
+  }
+  float dfl_eps_e() const { return dfl_eps_ * norm_scale() * norm_scale(); }
+  // a bf16 matrix [N][K] (columns k0 .. k0 + K of rows of Kfull) as a Q4_0 weight. A width that is the file's residual
+  // is padded with zeros to the model's; groups: the rows are that many runs, one row a channel group (the conv's
+  // kernels), each run padded
+  GpuWeight dfl_w(const std::string& n, int k0 = 0, int Kc = 0, int groups = 0) {
     const StTensor& t = dfl_t(n);
     if (t.shape.size() != 2 || t.shape[0] > INT_MAX || t.shape[1] > INT_MAX || k0 < 0 || (Kc ? (int64_t)k0 + Kc : 0) > t.shape[1])
       throw std::runtime_error("DFlash: " + n + " is not a matrix of the expected width");
-    const int N = (int)t.shape[0], Kf = (int)t.shape[1], K = Kc ? Kc : Kf;
+    const int Nf = (int)t.shape[0], Kf = (int)t.shape[1], Kn = Kc ? Kc : Kf, Ef = hp.n_embd_file;
+    const int K = Ef && Kn == Ef ? hp.n_embd : Kn;
+    const int run = groups ? Nf / groups : Nf;  // (rows a run, and with their padding)
+    const int runp = !Ef ? run : groups ? hp.n_embd / dfl_G_ : run == Ef ? hp.n_embd : run;
+    if (groups && (Nf % groups || run != (Ef ? Ef : hp.n_embd) / dfl_G_))
+      throw std::runtime_error("DFlash: unexpected layer shape");
+    const int N = groups ? groups * runp : runp;
     // Q4_0: the drafter's weights are read for every draft block; at half the bytes of Q8_0 its layers take ~45 %
     // less time (27B code: 539 -> 296 ms per answer, 16.9 -> 17.2 tok/s; 35B 160 -> 105 ms), the drafts are taken
     // as often (27B code 84.5 vs 85.4 %, 35B equal) and the drafter needs 0.84 GiB less (27B; Q8_0 before 17 Oct)
@@ -279,8 +299,10 @@
       std::vector<float> v((size_t)N * K);
       const uint16_t* b = (const uint16_t*)t.data;
 #pragma omp parallel for
-      for (int r = 0; r < N; ++r)
-        for (int c = 0; c < K; ++c) v[(size_t)r * K + c] = bf16_to_f32(b[(size_t)r * Kf + k0 + c]);
+      for (int r = 0; r < Nf; ++r) {
+        float* o = &v[(size_t)(r / run * runp + r % run) * K];
+        for (int c = 0; c < Kn; ++c) o[c] = bf16_to_f32(b[(size_t)r * Kf + k0 + c]);
+      }
       return quantize_rows_q4_0(v.data(), N, K);
     });
     return make_weight(GGML_Q4_0, q.data(), q.size(), N, K);
@@ -474,7 +496,7 @@
     if (!cf) throw std::runtime_error("cannot open " + cfgp);
     const Json cfg = Json::parse(std::string(std::istreambuf_iterator<char>(cf), {}));
     const Json& dc = cfg["dflash_config"];
-    const int E = hp.n_embd;
+    const int E = hp.n_embd_file ? hp.n_embd_file : hp.n_embd;  // (the file's width; dfl_w and dfl_vec_e pad)
     if (cfg["hidden_size"].as_int() != E || cfg["head_dim"].as_int() != 128 || !dc.is_object())
       throw std::runtime_error("DFlash: drafter does not match this model");
     dfl_B_ = (int)dc["block_size"].as_int(8);
@@ -495,14 +517,14 @@
     dfl_open(path);
     const int nl = (int)cfg["num_hidden_layers"].as_int();
     if (opt.tp_rank > 0) {  // (a tensor split's other shards: the drafts' final norm, then the head over their rows)
-      dfl_norm_ = dfl_vec("norm.weight");
+      dfl_norm_ = dfl_vec_e("norm.weight", true);
       return nl;
     }
     for (size_t i = 0; i < dfl_tl_.size(); ++i)
       dfl_fc_.push_back(dfl_fc_here(i) ? dfl_w("fc.weight", (int)i * E, E) : GpuWeight{});
     if (!pp_last()) return nl;  // (a layer split's earlier stage: its features only)
-    dfl_hnorm_ = dfl_vec("hidden_norm.weight");
-    dfl_norm_ = dfl_vec("norm.weight");
+    dfl_hnorm_ = dfl_vec_e("hidden_norm.weight", true);
+    dfl_norm_ = dfl_vec_e("norm.weight", true);
     dfl_hproj_ = dfl_w("candidate_selector.hidden_projection.weight");
     // (the codebooks are read at token * rank: a row per vocabulary entry, rank columns)
     for (const char* cb : {"candidate_selector.predecessor_codebook", "candidate_selector.successor_codebook"}) {
@@ -523,14 +545,14 @@
       D.gate = dfl_w(p + "mlp.gate_proj.weight");
       D.up = dfl_w(p + "mlp.up_proj.weight");
       D.down = dfl_w(p + "mlp.down_proj.weight");
-      D.akp = dfl_w(p + "attention_conv.kernel_projection.weight");
-      D.mkp = dfl_w(p + "mlp_conv.kernel_projection.weight");
-      D.in_norm = dfl_vec(p + "input_layernorm.weight");
-      D.post_norm = dfl_vec(p + "post_attention_layernorm.weight");
+      D.akp = dfl_w(p + "attention_conv.kernel_projection.weight", 0, 0, 2 * dfl_K_);
+      D.mkp = dfl_w(p + "mlp_conv.kernel_projection.weight", 0, 0, 2 * dfl_K_);
+      D.in_norm = dfl_vec_e(p + "input_layernorm.weight", true);
+      D.post_norm = dfl_vec_e(p + "post_attention_layernorm.weight", true);
       D.qn = dfl_vec(p + "self_attn.q_norm.weight");
       D.kn = dfl_vec(p + "self_attn.k_norm.weight");
-      D.abase = dfl_vec(p + "attention_conv.base_kernel");
-      D.mbase = dfl_vec(p + "mlp_conv.base_kernel");
+      D.abase = dfl_vec_e(p + "attention_conv.base_kernel", false);
+      D.mbase = dfl_vec_e(p + "mlp_conv.base_kernel", false);
       dfl_layer_rings(D);
     }
     return nl;
@@ -621,7 +643,7 @@
       cur_T_ = T;
       const int a32 = act32_for(false);
       {
-        float eps = dfl_eps_;
+        float eps = dfl_eps_e();
         int rr = r0 + c0, EE = E, MM = Mp, TT = T, wh = 0, aa = a32;
         set_args(k_rmsnorm_, 0, src, rr, dfl_hnorm_, EE, MM, TT, eps, aq_, asc_, absum_, big_, wh, aa);
         size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
@@ -665,7 +687,7 @@
     run("dfl", k, 2, gws, nullptr);
   }
   void dfl_norm(cl_mem x, int r0, cl_mem w, int rows, cl_mem hout) {
-    float eps = dfl_eps_;
+    float eps = dfl_eps_e();
     int rr = r0, E = hp.n_embd, M = 16, TT = rows, wh = hout ? 1 : 0, a32 = 1;
     set_args(k_rmsnorm_, 0, x, rr, w, E, M, TT, eps, aq_, asc_, absum_, hout ? hout : big_, wh, a32);
     size_t gws[2] = {256, (size_t)rows}, lws[2] = {256, 1};
@@ -768,7 +790,9 @@
       const size_t rb = tok_embd_->nbytes / hp.n_vocab;
       for (int r = 0; r < B; ++r) {
         const int t = r == 0 ? tok : dfl_mask_;
-        dequant_row(tok_embd_->type, tok_embd_->data + (size_t)t * rb, E, &x_host_[(size_t)r * E]);
+        const int Ef = hp.n_embd_file ? hp.n_embd_file : E;  // (the file's width, the rest zeros)
+        dequant_row(tok_embd_->type, tok_embd_->data + (size_t)t * rb, Ef, &x_host_[(size_t)r * E]);
+        std::fill_n(&x_host_[(size_t)r * E + Ef], E - Ef, 0.0f);
       }
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dfl_x_, CL_TRUE, 0, (size_t)B * E * 4, x_host_.data(), 0, nullptr, nullptr));
     }

@@ -261,4 +261,5 @@
       layer_attn(L, T, Mp);
     }
     if (dbg_rows) dbg_row(T - 1);
+    if (dfl_) dfl_capture(L.il, T, Mp);
   }
