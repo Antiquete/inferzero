@@ -7,6 +7,9 @@
   pyjabox, #129): the CPU spent the token inside i915's submit call while the GPU sat idle a third of it. The results
   are the same bit for bit. Under the xe driver the default stays off (the box's 245K iGPU: no change, the GPU never
   idle), and on Windows too. `ARC_BATCH=0` turns it off.
+- **An A770 run without XMX no longer prints "tile=2 taken as 1: no block prefetch on this GPU" for Inkling 2.** The
+  line is for a tile set by hand; Alchemist's default tile (3 since 2026-12-22) comes down to 1 without XMX in
+  silence. The plan itself is unchanged. `tests/test_attn_plan` follows that default (2 of its 19,507 cases failed).
 - **Muse Glimmer's thinking in the server and the web UI (#239).** `/props` now reports Glimmer's thinking
   switch and its four strengths (low, medium, high, xhigh), so the web UI shows the Thinking row for it; before, the
   row stayed hidden. The web UI names the top strength "Extra high" when the model also has "high" (Glimmer, Qwen4),
