@@ -81,6 +81,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-23: Qwen4's precise one-token experts on a B580, more rows a sub-group: +1.3-1.6 % of generation.**
+  At 1,280 GPU threads the precise mode's gate / up kernel takes its 4 rows in 2 groups a sub-group and the down kernel 8
+  rows a sub-group (`moe_hc_rl_gu_2p`, `moe_hc_gr_dn_2p`; until now 1 group and 4 rows). The box's B580 (Linux, xe,
+  compute runtime 26.44), a 256-token generation after a text prompt, two rounds, the settings by their switches; expert
+  cache misses a run: 0, but 392 for UD-IQ2_XXS precise and 3,840 for UD-IQ4_XS fast:
+
+  | tok/s | before | `ARC_MOE_GR_DN=8` | `ARC_MOE_RL_GU=2` | both (the default now) | |
+  |---|---|---|---|---|---|
+  | UD-IQ4_XS precise | 69.59 | 70.00 | 70.08 | 70.49 | +1.3 % |
+  | UD-IQ2_XXS precise | 73.58 | 74.29 | 74.07 | 74.74 | +1.6 % |
+  | UD-IQ4_XS fast | 72.85 | 72.63 | 72.59 | 72.42 | -0.6 %, not taken |
+  | UD-IQ2_XXS fast | 93.93 | 93.93 | 93.31 | 93.29 | -0.7 %, not taken |
+
+  Left out of the averages: the first run of each file and mode, whose cache was still filling, and one `ARC_MOE_RL_GU=2`
+  run at 63.0. The logits of the 256 tokens are equal in all 64 runs. `ARC_MOE_GR_GU=8` instead of `ARC_MOE_RL_GU=2` is as
+  fast in the precise mode and 14-17 % slower in the fast one. Every weight type's kernels at these rows compile without a
+  register spill (ocloc 26.40, bmg-g21, 256 registers). A launch over part of a token's experts (some not in the cache)
+  keeps the old rows. Not measured: a B60, which has the same thread count and takes the default too. A B70 (2,048
+  threads) and the smaller cards are unchanged.
+
 - **2026-12-23, tried, not merged: a prompt's MoE experts in one f16 pass on XMX instead of two int8 passes**
   (`ARC_MOE_PLAN=f16=1` on the branch `feat/moe-bf16`; idea: each weight read once). Qwen4 on the B580, xe driver, tok/s of
   the prompt, int8 -> f16:

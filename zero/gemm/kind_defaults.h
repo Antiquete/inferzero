@@ -345,6 +345,7 @@ struct GpuDefaults {
   // projection's row groups (both modes), gate / up's rows a sub-group in two passes (the precise mode) and its row
   // groups in one (the fast mode). Set for the B-series in defaults_for; ARC_MOE_* still win
   int moe_hc_rl_dn = 0, moe_hc_gr_gu_2p = 0, moe_hc_rl_gu_1p = 0;
+  int moe_hc_rl_gu_2p = 0, moe_hc_gr_dn_2p = 0;  // two passes: gate / up's row groups, the down's rows a sub-group
   bool moe_hc_rl_gu_any = false;  // moe_hc_rl_gu_1p for every expert type, not only the codebook ones (by threads)
   int gemv_v_rows = 0;      // dense models, one token: gemv_v's rows a sub-group, as ARC_GVROWS (0: by type)
   int gemv_mt_rows = 0;     // 2-8 rows: gemv_mt's (not gemv_mt_v's) rows a sub-group at least (0: by the rule)
@@ -662,6 +663,11 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
     const int precise_rows = threads <= 0 || threads >= 1280 ? 4 : 0;
     d.moe_hc_rl_dn = precise_rows, d.moe_hc_gr_gu_2p = precise_rows, d.moe_hc_rl_gu_1p = 4;
     d.moe_hc_rl_gu_any = threads > 0 && threads <= 1280;
+    // (the precise mode at 1,280 threads, since 2026-12-23: gate / up in 2 groups of its 4 rows, the down 8 rows a
+    //  sub-group. The box's B580, Qwen4, 256 tokens: UD-IQ4_XS 69.6 -> 70.5 tok/s, UD-IQ2_XXS 73.6 -> 74.7, bit for
+    //  bit; the fast mode lost 0.6-0.7 % and keeps its forms. A B60 has the thread count, not measured. A B70 (2,048)
+    //  keeps its own: half as many sub-groups fill less of it)
+    if (threads == 1280) d.moe_hc_rl_gu_2p = 2, d.moe_hc_gr_dn_2p = 8;
   }
   // (Alchemist, 2026-12-12, the 27B GSQ IQ3_S tg128, A B B A, #125: 22.80 -> 23.06 tok/s (lact-lab, Windows), 22.52 ->
   //  22.80 (skipzx-lab, Linux), kernels batched as by default. Dense models only: hansong80's

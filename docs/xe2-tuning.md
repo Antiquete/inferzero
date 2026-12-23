@@ -55,6 +55,8 @@ start-time checks, the speed check included; one that failed runs as a GPU witho
 Qwen4 and Flash Next's one-token experts: the two-pass gate / up and the down launch take 4 rows a work-group only from
 1,280 hardware threads up (`moe_hc_gr_gu_2p`, `moe_hc_rl_dn`). A Pro B50 (1,024) lost 3.3 % of precise generation with
 them (#124); a B570 (1,152) is on the same side, not measured. The fast mode's `moe_hc_rl_gu_1p` is 4 on every card.
+At exactly 1,280 threads (B580, B60) the precise mode also takes gate / up in 2 groups of its rows and the down launch 8
+rows a sub-group (`moe_hc_rl_gu_2p`, `moe_hc_gr_dn_2p`, since 2026-12-23): +1.3-1.6 % on a B580; not measured on a B60.
 
 ## Data Center GPU Max (Xe-HPC) defaults (2026-11-21)
 
