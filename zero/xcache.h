@@ -568,7 +568,8 @@ struct XCache {
     memset(xaddr, 0, (size_t)(NL + 1) * NE * 8);
     for (int l = 0; l < NL; ++l) xtab.push_back(zrt::wrap(xaddr + (size_t)l * NE, (size_t)NE * 8));
     for (int h = 0; h < 2; ++h) {
-      stage[h] = (char*)zrt::host_alloc(stage_rec * S);
+      // (no record: a layer split's stage without a MoE layer, where a size of 0 is refused)
+      stage[h] = (char*)zrt::host_alloc(std::max<size_t>(stage_rec, 64) * S);
       stage_e[h].clear();
     }
   }
@@ -633,6 +634,7 @@ struct XCache {
       P.next.assign(P.n, -1);
       cache_bytes += (uint64_t)P.n * P.rec;
     }
+    if (pools.empty()) return;  // (a layer split's stage without a MoE layer: no experts, no slots)
     // every table entry points at a slot of the largest record size until ensure() sets it: an expert id the
     // kernels read without the host having seen it (out of range after NaN logits) reads valid memory, as the
     // OpenCL buffers of the former OpenCL engine did, instead of faulting

@@ -166,6 +166,7 @@
     GpuWeight gate, up, down;
     // MoE FFN: router (+ shared-expert gate row), shared expert, routed experts (gate/up/down codes and scales)
     GpuWeight router, gate_sh, up_sh, down_sh;
+    cl_mem ebias = nullptr;  // (a sigmoid router: added to an expert's weight for the choice)
     // single tokens: router rows (padded to rgu_rows()) + shared-expert gate + up rows, one Q8_0 GEMV (they read
     // the same input; three small GEMVs each paid a launch's fixed cost)
     GpuWeight rgu;
@@ -1055,6 +1056,7 @@
   cl_mem rl_ = nullptr, mids_ = nullptr, mwts_ = nullptr, sgate_ = nullptr, mcount_ = nullptr, moffs_ = nullptr,
          mcursor_ = nullptr, mtiles_ = nullptr, stok_ = nullptr, swt_ = nullptr, minv_ = nullptr, mh_ = nullptr,
          mhq_ = nullptr, mhsc_ = nullptr, my_ = nullptr, msh_ = nullptr, mtstart_ = nullptr;
+  cl_mem lat_ = nullptr;  // (the experts' input and then their sum, in their latent space: Hparams::n_embd_exp)
   cl_mem mtiles2_ = nullptr, mtstart2_ = nullptr;  // (moe_rg's XMX form's tiles of 32 / 64 slots, ARC_MOE_RG_TM)
   int slots_ = 0;  // slot capacity (max_chunk * n_expert_used): row stride of mhsc_
   // prompt chunks of standard-type experts: a group of moe_group_ experts at a time decoded into W8 (moe_wq_ /
