@@ -5,6 +5,9 @@
 - **`ref_forward` reads NemoChonk (Mistral 5 Nano).** The f32 CPU reference the engine's KL checks will compare with;
   the engine itself does not run the model yet. On small random models with F32 weights (`tools/make_tiny_nemochonk`)
   it gives llama.cpp's log-probs to 0.00004, the sparse attention included.
+- **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
+  only). A record is then the up rows and the down rows; other models' files keep their layout, so none is written
+  again. The engine does not run the model yet.
 - **Every GPU that Linux runs on the i915 kernel driver sends a token's kernels in recorded lists by default
   (`ARC_BATCH=64`), whatever its kind.** Until now: Alchemist, the Arc 140T, and since earlier today Meteor / Arrow
   Lake iGPUs. The cost that batching removes is i915's call for each kernel sent, the same on every GPU. Measured on

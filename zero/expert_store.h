@@ -245,11 +245,20 @@ struct ExpertStore {
   static constexpr uint64_t kAlign = 4096;
 
   // matrix i (0 gate, 1 up, 2 down) of a layer's experts: its tensor and the rows of one expert it takes (Gemma 4
-  // keeps gate and up in one tensor, ffn_gate_up_exps: per expert the gate rows, then the up rows)
+  // keeps gate and up in one tensor, ffn_gate_up_exps: per expert the gate rows, then the up rows; NemoChonk's experts
+  // have no gate: a gate of zero rows, typed as the up matrix, so a record is its up and down rows)
   struct Src {
     const GgufTensor* t;
     uint64_t row0, rows, per;  // first row and rows of the matrix within an expert's `per` rows of the tensor
   };
+  static bool no_gate(const GgufFile& f, const std::string& p) {
+    return !f.find(p + "ffn_gate_exps.weight") && !f.find(p + "ffn_gate_up_exps.weight") &&
+           f.find(p + "ffn_up_exps.weight");
+  }
+  // (block p has routed experts: the engine's, a split's and a package's list of the expert file's layers)
+  static bool has_experts(const GgufFile& f, const std::string& p) {
+    return f.find(p + "ffn_gate_exps.weight") || f.find(p + "ffn_gate_up_exps.weight") || no_gate(f, p);
+  }
   static Src src(const GgufFile& f, const std::string& p, int i) {
     static const char* names[3] = {"gate", "up", "down"};
     if (i < 2 && !f.find(p + "ffn_gate_exps.weight") && f.find(p + "ffn_gate_up_exps.weight")) {
@@ -258,9 +267,10 @@ struct ExpertStore {
       const uint64_t r = t.dims[1] / 2;
       return {&t, i ? r : 0, r, t.dims[1]};
     }
-    const GgufTensor& t = f.get(p + "ffn_" + names[i] + "_exps.weight");
+    const bool none = i == 0 && no_gate(f, p);
+    const GgufTensor& t = f.get(p + "ffn_" + names[none ? 1 : i] + "_exps.weight");
     if (t.dims.size() < 2) throw std::runtime_error("unexpected tensor shape: " + p + "ffn_" + names[i] + "_exps.weight");
-    return {&t, 0, t.dims[1], t.dims[1]};
+    return {&t, 0, none ? 0 : t.dims[1], t.dims[1]};
   }
 
   ~ExpertStore() {

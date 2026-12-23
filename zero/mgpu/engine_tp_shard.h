@@ -229,7 +229,7 @@
     double w = 0;
     for (const GgufTensor& t : f_.tensors)
       if (t.name.compare(0, mp.size(), mp) == 0 && t.name.find("_exps.") == std::string::npos) w += (double)stored_bytes(t);
-    if (mtp_pin_ && (f_.find(mp + "ffn_gate_exps.weight") || f_.find(mp + "ffn_gate_up_exps.weight")))
+    if (mtp_pin_ && ExpertStore::has_experts(f_, mp))
       w += (double)pin_bytes(hp.n_layer);
     const double pk = hp.hc && hp.n_layer < (int)hp.qsa_ratio.size() && hp.qsa_ratio[hp.n_layer] > 0
                           ? (double)qsa_blocks(ctx) * hp.qsa_dim * 4.0 + 64.0
