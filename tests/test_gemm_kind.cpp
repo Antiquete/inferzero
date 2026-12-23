@@ -78,15 +78,18 @@ int main() {
       d(K::Xe2HPG, 1024).vit_xmx && d(K::Xe2HPG, 2048).vit_xmx && d(K::Xe2HPG, 1280).vit_attn_xmx &&
           d(K::XeLPGPlus, 1024).vit_xmx && d(K::XeHPG, 4096).vit_xmx && !others);
   {  // (2026-12-18, release .05: the lean expert tile, H8_DENSE and MOE_GEMM_Q8's 1, the B-series with DPAS only;
-     //  the lean tile also on Xe3-LPG since 2026-12-20)
+     //  the lean tile also on Xe3-LPG since 2026-12-20; H8_DENSE also on Alchemist with DPAS since 2026-12-23)
     bool rest = false;
     for (int k = 0; k < (int)K::Count; ++k)
       if ((K)k != K::Xe2HPG)
-        rest = rest || ((K)k != K::Xe3LPG && d((K)k, 0).moe_lean) || d((K)k, 0).h8_dense || d((K)k, 0).moe_gemm_q8 != 0;
+        rest = rest || ((K)k != K::Xe3LPG && d((K)k, 0).moe_lean) ||
+               ((K)k != K::XeHPG && d((K)k, 0).h8_dense) || d((K)k, 0).moe_gemm_q8 != 0;
     const gemm::GpuDefaults nod = gemm::defaults_for(K::Xe2HPG, false, 2048, false);
-    def("the lean expert tile, H8_DENSE and MOE_GEMM_Q8=1 by default: the B-series with DPAS, no other kind",
-        d(K::Xe2HPG, 1024).moe_lean && d(K::Xe2HPG, 2048).h8_dense && d(K::Xe2HPG, 1280).moe_gemm_q8 == 1 && !rest &&
-            !nod.moe_lean && !nod.h8_dense && nod.moe_gemm_q8 == 0);
+    const gemm::GpuDefaults nod_alch = gemm::defaults_for(K::XeHPG, false, 4096, false);
+    def("the lean expert tile and MOE_GEMM_Q8=1 on the B-series; H8_DENSE on the B-series and Alchemist with DPAS",
+        d(K::Xe2HPG, 1024).moe_lean && d(K::Xe2HPG, 2048).h8_dense && d(K::XeHPG, 4096).h8_dense &&
+            d(K::Xe2HPG, 1280).moe_gemm_q8 == 1 && !rest &&
+            !nod.moe_lean && !nod.h8_dense && !nod_alch.h8_dense && nod.moe_gemm_q8 == 0);
   }
   {  // (2026-12-18, release .06: the lean tile's Q8_0 form off everywhere; H8_DENSE for Inkling alone also on
      //  Alchemist, and the 140T since 2026-12-19; Inkling's deep expert prefetch off on Alchemist only; all with DPAS)
@@ -101,7 +104,7 @@ int main() {
         "prefetch off on Alchemist",
         !q8 && !ink && !xd && d(K::Xe2HPG, 2048).h8_dense_ink && d(K::XeHPG, 4096).h8_dense_ink &&
             d(K::XeLPGPlus, 1024).h8_dense_ink && !gemm::defaults_for(K::XeLPGPlus, false, 1024, false).h8_dense_ink &&
-            !d(K::XeHPG, 4096).h8_dense && d(K::XeHPG, 4096).xdeep_off_ink && !nod.h8_dense_ink);
+            d(K::XeHPG, 4096).h8_dense && !nod.h8_dense && d(K::XeHPG, 4096).xdeep_off_ink && !nod.h8_dense_ink);
   }
   {  // (switch, --compare's choice, the kind's default, an encoder it holds for, DPAS offered)
     const auto m = gemm::encoder_xmx_mode;

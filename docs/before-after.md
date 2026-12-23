@@ -80,25 +80,32 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
-- **2026-12-23, Alchemist's Qwen4 mixer defaults: `ARC_HC_CNORM_VEC=1` and `ARC_HC_UPMIX=8`** (#125;
-  `zero/gemm/kind_defaults.h`, `zero/gemm/strategies/mixer.h`). Before: Alchemist (`Kind::XeHPG`) kept the scalar
-  `hc_norm_quant` loop and 16-token / 256-GRF DP4a `hc_upmix`. After: vectorized `hc_norm_quant` (`-DHN_VEC`) and
-  8-token / 128-GRF `hc_upmix` (`hc_upmix_tm = 8`) are the default on Alchemist only; all other GPU kinds are
-  unchanged (`ARC_HC_CNORM_VEC=0` / `ARC_HC_UPMIX=16` restore the old behavior).
-  - Checks: `--dump-logits` SHA-256 identical (old defaults `VEC=0, UPMIX=16` vs new defaults unset) on Qwen4
-    `UD-IQ4_XS` (`qwen-prose-3584.ids.txt --n 16`, Fast `9DEC9988...BB84B` and Precise `FD7EE4E4...C8DFC`, VRAM
-    unchanged at `14.38 GiB`) and Qwen3.5 9B (`4CAB892B...ED73`). `--spill-scan --spill-dry`: Fast 139 / Precise
-    129 forms, 0 spills (`hc_upmix -DHX_TM=8` and `hc_norm_quant -DHN_VEC` all 0 spill / 0 private).
-  - A770 16 GB (`0x56a0`, Windows 11, driver `32.0.101.9261`, `gpu_keepalive.py` OFF, base `b1d228fc`), Qwen4 35B-A3B
-    `UD-IQ4_XS`, A/B/B/A (`--bench-pp <N> --n 0`, mean of warm runs 1 and 2 per invocation); tok/s:
-
-    | Setup | Mode | Case | Old (`VEC=0, UPMIX=16`) | New (unset) | Delta |
-    |---|---|---|---|---|---|
-    | 1x A770 | Fast | `pp1024` | 1,346.5 / 1,365.1 (1,355.8) | 1,400.4 / 1,408.1 (1,404.2) | +3.57 % |
-    | 1x A770 | Fast | `pp4096` | 1,954.0 / 1,955.8 (1,954.9) | 2,012.7 / 2,012.1 (2,012.4) | +2.94 % |
-    | 1x A770 | Precise (`=2`) | `pp4096` | 1,141.4 / 1,141.6 (1,141.5) | 1,166.6 / 1,166.8 (1,166.7) | +2.21 % |
-    | 2x A770 | Fast (`c4096`) | `pp4096` | 2,227.1 / 2,229.0 (2,228.1) | 2,349.8 / 2,348.8 (2,349.3) | +5.44 % |
-    | 2x A770 | Precise (`c4096`) | `pp4096` | 1,237.6 / 1,235.8 (1,236.7) | 1,274.7 / 1,282.8 (1,278.7) | +3.40 % |
+- **2026-12-23, Alchemist: Qwen4's fast mode runs its larger dense prompt products in H8 on XMX by default** (lact-lab,
+  #282, #125; `zero/gemm/kind_defaults.h` `defaults_for`). Before: on Alchemist `ARC_H8_DENSE` was the default for
+  Inkling 2 only, and Qwen4's fast mode kept `gemm_qkv`, `gemm_z`, `gemm_ssm_out`, `gemm_q` and `gemm_o` on DP4a.
+  After: in chunks of 512 tokens or more they run in H8 on the 8-lane wide tile (`gemm_xw8`), as on the B-series
+  since 2026-12-18. Precise mode, split models, single tokens and every other GPU kind are unchanged;
+  `ARC_H8_DENSE=0` gives the old path bit for bit. H8 has its own rounding, so the logits move.
+  - KL against the f32 reference (`tools/ref_forward`, `ARC_QSA=0`, Qwen4 UD-IQ4_XS fast, lact-lab's A770), off ->
+    on, with the same top token where the reference has no near-tie: prose (`qwen-prose-3584`), 480 positions
+    0.01844 -> 0.02156, 95.7 -> 95.1 %; code (`zero/kernels/decode.cl`), 480 positions 0.03303 -> 0.04442, 93.1 ->
+    93.8 %. Both inside fast mode's limit (~0.05 on code).
+  - His A770 under Windows (driver 32.0.101.9261, base bc224e7f), Qwen4 UD-IQ4_XS fast, off on on off, tok/s:
+    pp512 1,014.3 -> 1,012.9 (unchanged), pp1024 1,373.1 -> 1,414.3 (+3.0 %), pp4096 1,952.8 -> 2,099.8 (+7.5 %);
+    two A770s, `--split layer`, pp4096 2,221.9 -> 2,422.8 (+9.0 %).
+  - Unchanged, bit for bit (`--dump-logits`): fast with `ARC_H8_DENSE=0`, precise mode, Qwen3.5 9B. No new spills.
+- **2026-12-23, Alchemist: Qwen4's prompt mixers take the vector norm and the 8-token `hc_upmix` by default**
+  (lact-lab, #280, #125; `zero/gemm/kind_defaults.h` `hc_cnorm_vec` and the new `hc_upmix_tm`,
+  `zero/gemm/strategies/mixer.h` `plan_hc_upmix`). Before: on Alchemist `hc_norm_quant` ran its scalar loop and
+  `hc_upmix` took 16 tokens a sub-group with 256 registers. After: the vector form (`-DHN_VEC`, as
+  `ARC_HC_CNORM_VEC=1`) and 8 tokens a sub-group with 128 registers (as `ARC_HC_UPMIX=8`). Every other GPU kind is
+  unchanged; `ARC_HC_CNORM_VEC=0` and `ARC_HC_UPMIX=16` give the old forms.
+  - Bit for bit (`--dump-logits`, old settings against the new defaults, his A770): Qwen4 UD-IQ4_XS fast and precise
+    over a 3,584-token prompt, and Qwen3.5 9B. No spills in either form; VRAM unchanged.
+  - His A770 under Windows (driver 32.0.101.9261, base b1d228fc), Qwen4 UD-IQ4_XS, old new new old, tok/s: fast
+    pp1024 1,355.8 -> 1,404.2 (+3.6 %), pp4096 1,954.9 -> 2,012.4 (+2.9 %); precise pp4096 1,141.5 -> 1,166.7
+    (+2.2 %); two A770s, `--split layer`, pp4096 fast 2,228.1 -> 2,349.3 (+5.4 %), precise 1,236.7 -> 1,278.7
+    (+3.4 %). In his profile `hc_cnorm` went 82.5 -> 43.3 ms and `hc_upmix` 147.5 -> 121.6 ms.
 - **2026-12-23, the copies inside a token recorded into the batch, and the RAM tier's redundant sync skipped** (lact-lab,
   #271; `zero/clrt.h` `clEnqueueCopyBuffer`, `zero/engine_stream.h` `xhost_token_start`). Before: a buffer copy in the
   middle of a token went through the immediate list, which ended the batch of launches there; with `ARC_XHOST=1`
