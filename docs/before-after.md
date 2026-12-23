@@ -106,6 +106,11 @@ That property is what every speed change is held to:
     34 of 94 ms a token unbatched (#129). The box cannot run i915 as it is booted, so this default was not measured
     by us, and not outside a VM. erdcy's Meteor Lake laptop (0x7d55, Qwen4 UD-Q4_K_XL: 4.04 tok/s on Linux against
     17.66 on Windows, #267) has the same shape and is asked for the same runs: not confirmed yet.
+  - The same 125H, a second run (#129): the logits of 129 rows equal bit for bit at `ARC_BATCH` 0 / 64 / 256 / unset;
+    `--bench-pp 4096 --n 128` in the order unset, 64, 256, 256, 64, unset: the prompt 701 -> 764 tok/s at 64 (+9 %) and
+    763 at 256, generation 10.95 / 20.82 / 21.37 / 21.35 / 20.78 / 11.27. 256 is 2.7 % faster than 64 there; 64 stays
+    the default, one machine having compared them.
+  - On Windows, a 185H (erdcy, #267, Qwen4 UD-Q4_K_XL fast): 18.61 unset, 18.62 at 64. No gain, so none by default.
   - xe, the box's 245K iGPU (0x7d67, kernel 7.3.8, 26.44), `--bench-pp 512 --n 64`, tg64 at unset / 64 / 256 / 256 /
     64 / unset: Qwen4 35B-A3B UD-IQ4_XS 16.32 / 16.65 / 16.05 / 16.14 / 16.14 / 16.43, Qwen3.6 35B-A3B UD-IQ4_XS 20.87
     (the first run) / 22.00 / 22.03 / 22.03 / 22.04 / 22.38. The GPU idle a token (`--prof-gen`): Qwen4 none at 0
