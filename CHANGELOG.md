@@ -40,6 +40,11 @@
   (gate / up in 2 groups of 4, down 8), so fewer threads each load the same decode tables: UD-IQ4_XS 69.6 -> 70.5
   tok/s, UD-IQ2_XXS 73.6 -> 74.7, the same results bit for bit. On by default at 1,280 GPU threads, so on a B60 too,
   where it is not measured yet. The fast mode was slower with it and is unchanged.
+- **The shared expert code takes experts without a gate matrix.** Up and down alone, their activation a squared ReLU
+  (with or without a soft clamp), in the expert file, the packages, the streamed kernels and the expert GEMM; also
+  experts in a narrower space of their own, and layers without experts between the ones with them. For NemoChonk and
+  Nemotron-H, whose own code follows. The models that run today build the same kernels. `tests/test_expert_nogate`
+  checks the expert file and a package, on small files it writes itself.
 - **Muse Glimmer's drafter downloads again from the launchers (dai-ichiro, #288).** Unsloth moved the file into the
   repository's `dflash` folder, so the old address gave a 404. The server now looks for a drafter in a `dflash`
   folder beside the model too, not only next to it.

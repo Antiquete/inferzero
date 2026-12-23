@@ -16,7 +16,6 @@
     if (hp.hc_lin) hco_ = buf(M * hp.n_embd * 4);
     if ((hp.hc_lin || hp.one_mixer) && hp.moe) {
       hcm_ = buf(M * hp.n_embd * 4);
-      lat_ = buf(M * hp.n_embd_exp * 4);
     }
     if (hp.hc) {
       hc_xn_ = buf(M * hp.hce() * 4);
@@ -176,6 +175,7 @@
       // (the shared expert's output; Inkling 2 has none and sums its experts into ink_mo_ (engine_moe.h): 64 bytes,
       //  not ~9 KB a chunk token, 2026-12-02)
       msh_ = buf(hp.inkling || hp.n_embd_exp > 0 ? 64 : M * hp.n_embd * 4);  // (and latent experts': into lat_)
+      if (hp.n_embd_exp > 0) lat_ = buf(M * hp.n_embd_exp * 4);
       if (hp.gemma) {  // (Gemma 4 experts: msh_ stays zero; the dense FFN's normed output; the experts' sum)
         fill(msh_, M * hp.n_embd * 4);
         gmlp_ = buf(M * hp.n_embd * 4);

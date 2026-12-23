@@ -245,8 +245,8 @@ struct ExpertStore {
   static constexpr uint64_t kAlign = 4096;
 
   // matrix i (0 gate, 1 up, 2 down) of a layer's experts: its tensor and the rows of one expert it takes (Gemma 4
-  // keeps gate and up in one tensor, ffn_gate_up_exps: per expert the gate rows, then the up rows; NemoChonk's experts
-  // have no gate: a gate of zero rows, typed as the up matrix, so a record is its up and down rows)
+  // keeps gate and up in one tensor, ffn_gate_up_exps: per expert the gate rows, then the up rows; some
+  // models' experts have no gate: a gate of zero rows, typed as the up matrix, so a record is its up and down rows)
   struct Src {
     const GgufTensor* t;
     uint64_t row0, rows, per;  // first row and rows of the matrix within an expert's `per` rows of the tensor
@@ -395,7 +395,8 @@ struct ExpertStore {
   //  the expert file. Empty for every other model: their files keep their names)
   std::string fp_extra;
   static bool is_float_type(uint32_t t) { return t == GGML_BF16 || t == GGML_F16 || t == GGML_F32; }
-  // the down matrix's rows an expert in a record, zeros past the file's (0: the file's; Nemotron-H's padded width)
+  // the down matrix's rows an expert in a record, zeros past the file's (0: the file's): a model kept at a padded
+  // width
   uint32_t down_rows = 0;
   static uint64_t rec_rows(uint64_t rows, int i, uint32_t down) { return i == 2 && down > rows ? down : rows; }
   uint32_t rec_type(uint32_t t) const { return float_to_q8 && is_float_type(t) ? (uint32_t)GGML_Q8_0 : t; }
@@ -1140,7 +1141,7 @@ struct ExpertStore {
       for (int e0 = 0; e0 < n_expert; e0 += G) {
         XBuildStopGuard::check("the expert file " + path, out.keep);
         const int ne = std::min(G, n_expert - e0);
-        memset(buf, 0, (size_t)ne * L.rec);
+        memset(buf, 0, (size_t)ne * L.rec);  // (also the rows down_rows adds)
         // where matrix i's rows are read from: the mapping from row 0, or this batch's copy from row lo_row[i]
         const uint8_t* base[3] = {t[0]->data, t[1]->data, t[2]->data};
         uint64_t lo_row[3] = {0, 0, 0};
@@ -1163,7 +1164,6 @@ struct ExpertStore {
             const uint32_t ty = L.type[i];
             const size_t sbb = gguf_sb_bytes(ty), bp = raw_padded_sb_bytes(ty);
             const size_t row_b = (size_t)padded_k((int)t[i]->dims[0]) / 256 * bp;
-            if (const size_t have = m[i].rows * row_b; have < L.part[i]) memset(dst + have, 0, L.part[i] - have);
             if (t[i]->type != ty) {  // (float_to_q8: a float source written as Q8_0 rows, row by row)
               const int K = (int)t[i]->dims[0], rows = (int)m[i].rows;
               const size_t row1 = (size_t)(e0 + j) * m[i].per + m[i].row0 - lo_row[i];

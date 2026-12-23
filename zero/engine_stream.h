@@ -1352,7 +1352,6 @@
     size_t gws[2] = {(size_t)NN, (size_t)nsb}, lws[2] = {lx, 1};
     run("decode_w8", k, 2, gws, lws);
   }
-
   // layer L's standard experts (hp.moe_std): their types, and their rows on the GPU unless they are streamed
   void load_experts(Layer& L, const std::string& p) {
     const char* names[3] = {"gate", "up", "down"};

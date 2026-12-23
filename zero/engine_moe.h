@@ -14,7 +14,7 @@
     // (Inkling 2, I1.7 step 4: ink_layer has quantized the MoE input into aq_ / asc_ and computed the f32 router into
     //  ink_rl_ (stride NE); no shared expert; the combine goes into ink_mo_. engine_inkling.h)
     const bool ink = hp.inkling;
-    // (experts in a latent space, layer_moe_latent, zero/engine_streams.h: as Inkling 2's, their input quantized and
+    // (experts in a latent space, Hparams::n_embd_exp: as Inkling 2's, their input quantized and
     //  the router's f32 logits made by the caller, in rl_ (stride NE); the shared expert the caller's too; the sum of
     //  the experts into lat_)
     const bool lat = hp.n_embd_exp > 0;
@@ -87,7 +87,7 @@
     cl_mem rl = ink ? ink_rl_ : rl_, gu = !pre && moe_set_ ? moe_set_->big : big_;
     const int ldl = ink || lat ? hp.n_expert : NR;  // (the router rows' stride: f32 logits, no gate column)
     if (g4 || ink || lat || !pre) {
-      // (done above; Inkling: ink_layer; latent experts: layer_moe_latent; ARC_MOE_SEG's third step: in its first)
+      // (done above; Inkling: ink_layer; latent experts: their caller; ARC_MOE_SEG's third step: in its first)
     } else if (tp_sh_split_ && Fs == 0) {
       if (!L.router_bf16) linear("gemm_router", L.router, Mp, rl_, NR, 0, 0, true);
     } else if (T == 1 && L.rgu.raw) {

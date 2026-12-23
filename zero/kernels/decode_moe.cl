@@ -147,7 +147,7 @@ inline float moe_term(uint8 a8, const uint* w, float d, float dmin, int sc0, int
 #undef GU_MC
 #define GU_MC TM
 #endif
-// (-DMOE_NOGATE: experts without a gate matrix (NemoChonk): h the up projection as it is, its activation moe.cl
+// (-DMOE_NOGATE: experts without a gate matrix: h the up projection as it is, its activation moe.cl
 //  moe_quant's; GU0 the first of the two matrices read)
 #ifdef MOE_NOGATE
 #define GU0 1

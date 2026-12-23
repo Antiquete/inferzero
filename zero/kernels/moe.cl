@@ -21,11 +21,11 @@ inline float ds_sp(float g) { return sqrt(g > 20.0f ? g + log1p(exp(-g)) : log1p
 inline float sig_p(float g) { return 1.0f / (1.0f + exp(-g)); }
 #endif
 
-// (-DMOE_RELU2: experts without a gate matrix (NemoChonk), h the up projection alone and their activation, ops.cl's
+// (-DMOE_RELU2: experts without a gate matrix, h the up projection alone and their activation, ops.cl's
 //  relu2, taken where moe_quant reads it)
 #ifdef MOE_RELU2
 inline float MOE_ACT(float x) {
-#if MOE_RELU2 == 2  // (Nemotron-H: without the clamp)
+#if MOE_RELU2 == 2  // (without the clamp)
   const float r = fmax(x, 0.0f);
 #else
   const float r = fmax(16.0f * tanh(x * 0.0625f), 0.0f);
