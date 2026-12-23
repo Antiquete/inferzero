@@ -471,8 +471,10 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
       note("rows left out: tile takes one row a sub-group");
       p.ink_rows = 1;
     }
+    // (said for a tile set by hand only: Alchemist's default of 3 without XMX comes down to 1 in silence, as a
+    //  default lowered to 2 does; it printed this line on an A770 run without XMX, tests/test_attn_plan, 2026-12-23)
     if (p.ink_tile == 2 && !reg64) {
-      note("tile=2 taken as 1: no block prefetch on this GPU");
+      if (tile.set) note("tile=2 taken as 1: no block prefetch on this GPU");
       p.ink_tile = 1;
     }
     // (more than 3 queries on 32-byte registers spill even at 256: one key at a time spills less. The 125H, pp4096, 3
