@@ -41,6 +41,15 @@
   a long prompt, a chunk's last mixer step is now done inside its next layer's first kernel, one launch fewer a layer
   and chunk, with no more memory and the same results bit for bit. It also runs on the Arc 140T, the B390 and Xe-LPG
   iGPUs, where nobody has timed it yet. `ARC_HC_LFUSE=1` turns it off for prompts.
+- **Gemma 4 runs over several GPUs with `--split layer`, every size, with its drafter (catduckgnaf, #285).** The
+  answers are the same bit for bit as on one GPU. It makes room for a model that is too large for one card: the 31B on
+  Arc Pro B50s (16 GB) goes from 1.1 tok/s on one card, part of it in RAM, to 9.9 on two, and 22.6 with its drafter.
+  The tensor split still refuses Gemma 4, and now names `--split layer`.
+- **A picture after a short text no longer gets a wrong answer on a layer split (catduckgnaf, #285).** With 1 to
+  8 tokens before the image, the next GPU's first layer read an old input.
+- **Two chats drafting at once on a tensor split no longer hang (catduckgnaf, #290).** With `--slots 8 --mtp`, two
+  requests at the same time waited for each other forever. The memory of a slot is also counted right there, so
+  `--ctx auto` no longer plans with too small a number.
 - **Gemma 4 no longer reads a whole prompt again after going back to an early point of a conversation (catduckgnaf,
   #286).** Going back to a position inside the first sliding window was refused although everything was still in memory.
 - **Qwen4 prompts are 2.6-5.6 % faster on Alchemist (measured on an A770; lact-lab, #284, #289).** Both products of the

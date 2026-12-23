@@ -123,6 +123,7 @@ zero/       the engine: engine.h (the forward passes, dispatch) with its parts, 
             expert GEMM on XMX; engine_ink_x.h Inkling's prompt attention on XMX),
             mgpu/ (one model over several GPUs: engine_tp.h TpEngine and the sums,
             engine_tp_shard.h what a shard holds, tp_rules.h the split rules by block kind,
+            pp_cut.h where a layer split may not cut a model,
             engine_tp_draft.h a split model's MTP draft step,
            tp_mirror.h the server's mirrored calls), cpu/ (the CPU's shares:
             engine_hostcpu.h one token's GEMV of a matrix kept in RAM, engine_xcpu.h the expert cache's misses,

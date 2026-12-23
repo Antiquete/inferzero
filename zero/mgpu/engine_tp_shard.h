@@ -56,7 +56,8 @@
     if (!tp_part_) tp_part_ = buf((size_t)max_chunk * hp.n_embd * 4);
     if (!tp_h_) tp_h_ = buf((size_t)max_chunk * hp.n_embd * 2);
   }
-  bool mtp_placed() const { return mtp_block_; }  // (the MTP layer is loaded here: on a split, GPU 0 only)
+  // (the MTP layer or Gemma 4's drafter is loaded here: on a split, GPU 0 only)
+  bool mtp_placed() const { return mtp_block_ || gemma_mtp_; }
   int n_logits() const { return lm_head_.N; }  // this engine's logits per row (its vocabulary rows when split)
   const std::vector<float>& logits_host() const { return logits_host_; }
   const std::vector<float>& batch_logits_host() const { return batch_logits_host_; }  // (rows of n_logits())
@@ -287,7 +288,8 @@
         hp.gemma || hp.qwen3)
       throw std::runtime_error("multi-GPU (--gpus) runs Qwen3.5 / 3.6 / 3.8 models (dense, the 35B-A3B MoE, Flash "
                                "Next), DeepSeek-V4.1, Inkling 2 (its experts streamed), Muse Glimmer, NemoChonk "
-                               "and Nemotron-H MoE only for now (this is " + hp.arch + ")");
+                               "and Nemotron-H MoE only for now (this is " + hp.arch + ")" +
+                               (hp.gemma ? "; Gemma 4 splits by layers: --split layer" : ""));
     if (r < 0 || r >= N) throw std::runtime_error("tensor parallel: bad rank");
     tpg_ = {hp.ssm_nk, hp.ssm_nv, hp.n_head, hp.n_head_kv, hp.n_ff, hp.n_ff_shexp, hp.n_vocab};
     auto need = [&](bool ok, const char* what) {
