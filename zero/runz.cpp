@@ -1955,7 +1955,35 @@ static int run_main(int argc, char** argv) {
            "restore %.1f ms)\n", a, mid, rew ? "worked (test not valid)" : "refused", ok ? "ok" : "FAILED", tail,
            same ? "bit-identical" : "DIFFER", below ? "ACCEPTED (stale slots)" : "refused", snap_ms, before,
            host / 1048576.0, mid, mid_ms, rest_ms);
-    return same && !below && before == 0 && host > 0 ? 0 : 1;
+    // batched passes (--slots) raise the bound the rings can go back to as single ones do: slot 0 past the rings'
+    // reach, then K batched steps with slot 1. A rewind lower than the K rows they took must be refused; one to the
+    // lowest position left gives the logits of the same rewind before those steps, bit for bit
+    const int K = 32, p = eng.ring_cap() + 500;
+    eng.add_slots(2);
+    if (!eng.batch_ok()) {
+      printf("ring rewind after batched steps: no batched decoding for this model, skipped\n");
+      return same && !below && before == 0 && host > 0 ? 0 : 1;
+    }
+    eng.bind(1);
+    eng.reset();
+    feed(0, 16);
+    eng.bind(0);
+    eng.reset();
+    feed(0, p);
+    const int f0 = eng.rewind_floor(), f = f0 + K;
+    const std::vector<float> ref = eng.rewind(f) ? feed(f, f + tail) : std::vector<float>();
+    eng.reset();
+    feed(0, p);
+    for (int k = 0; k < K; ++k) eng.forward_batch({0, 1}, {toks[k], toks[k + 1]});
+    const int f1 = eng.rewind_floor();
+    const bool stale = eng.rewind(f - 1);
+    const std::vector<float> after = eng.rewind(f) ? feed(f, f + tail) : std::vector<float>();
+    const bool same_b = !ref.empty() && ref.size() == after.size() &&
+                        memcmp(ref.data(), after.data(), ref.size() * 4) == 0;
+    printf("ring rewind after %d batched steps at %d: the lowest position %d -> %d (%s), one below it %s; %d tokens' "
+           "logits from it %s\n", K, p, f0, f1, f1 == f ? "right" : "WRONG",
+           stale ? "ACCEPTED (stale slots)" : "refused", tail, same_b ? "bit-identical" : "DIFFER");
+    return same && !below && before == 0 && host > 0 && f1 == f && !stale && same_b ? 0 : 1;
   }
   if (snap_test) return run_snap_test(eng, toks, false);  // (--snap-test: run_snap_test, above)
   if (bench_batch > 1) {  // batched decoding (forward_batch) over 1..N slots holding the prompt, against one slot alone
