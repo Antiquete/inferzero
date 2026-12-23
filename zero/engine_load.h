@@ -66,13 +66,18 @@
     {
       const char* g = getenv("ARC_CONV_GRF");
       const bool big = g != nullptr && std::string(g) == "256";
+      // (the DeltaNet's shape where it is not Qwen's, ops.cl GDN_STEPS: one place for all its kernels)
+      if (hp.gdn_steps > 1)
+        gdn_defs_ = " -DGDN_STEPS=" + std::to_string(hp.gdn_steps) + " -DGDN_VD=" + std::to_string(hp.gdn_vd()) +
+                    (hp.gdn_decay_min < 0.0f ? " -DGDN_DMIN=" + flt_def(hp.gdn_decay_min) : std::string());
       const std::string co = (big ? std::string("-cl-intel-256-GRF-per-thread ") : std::string()) + "-DCT=" +
-                             std::to_string(conv_ct_);
+                             std::to_string(conv_ct_) + gdn_defs_;
       k_gdn_conv_ = kernel("ops", co, "gdn_conv");
       k_gdn_conv1_ = kernel("ops", co + " -DCONV_UPD", "gdn_conv");
     }
     k_conv_upd_ = p("conv_state_update");
-    const std::string gn = hp.hc ? "-DGATE_SIGMOID" : h8f_defs_;
+    const std::string gn = hp.hc ? "-DGATE_SIGMOID"
+                                 : h8f_defs_ + gdn_defs_ + (hp.gdn_gate_first ? " -DGNORM_GATE_FIRST" : "");
     k_gnorm_ = kernel("ops", gn, "gated_norm_quant");
     // (a prompt chunk's own, over 8 rows, chunk_grf: the same two kernels where it asks for no other register file)
     k_conv_upd_c_ = kernel("ops", chunk_grf(9), "conv_state_update");
@@ -111,7 +116,7 @@
     const std::string prep_defs = sized ? " -DPREP_HD=" + std::to_string(hp.head_dim) +
                                               (hp.rope_norm ? " -DROPE_NORM" : "") + (ring ? " -DPREP_RING" : "") +
                                               gate_sep
-                                        : "";
+                                        : hp.attn_plain ? " -DPREP_PLAIN" : "";
     k_attn_prep_ = kernel("ops", sb_opt(256) + kv8_ring_opt() + v4r_opt() + prep_defs, "attn_prep");
     // (ARC_ROPE_TAB=1 / 0, else the kind's, gemm::GpuDefaults::rope_tab: the rotary angles from one table a pass,
     //  qrope_table, in place of every layer's own cos / sin / pow; bit-identical. Not for a batched pass's rows or an
@@ -126,9 +131,10 @@
       qrope_tab_ = buf((size_t)max_chunk * hp.n_rot * 4);  // (n_rot 64: 256 bytes a row, 2 MB at a chunk of 8,192)
     }
     // (the sized prep's heads: the gate read at their size, -DGATE_HD)
-    k_attn_gate_ = kernel("ops", h8f_defs_ + v4r_opt() + (sized ? " -DGATE_HD=" + std::to_string(hp.head_dim) : "") +
+    k_attn_gate_ = kernel("ops", h8f_defs_ + v4r_opt() + (hp.attn_plain ? " -DNO_GATE" : "") +
+                                     (sized ? " -DGATE_HD=" + std::to_string(hp.head_dim) : "") +
                                      gate_sep, "attn_gate_quant");
-    k_gdn_gates_ = p("gdn_gates");
+    k_gdn_gates_ = kernel("ops", gdn_defs_, "gdn_gates");
     const std::string big = "-cl-intel-256-GRF-per-thread -DGQ=" + std::to_string(gq());
     k_attn_ = kernel("ops", "-cl-intel-256-GRF-per-thread -DGQ=" + std::to_string(fa_gq()) + fa_vb_def() + fa_u1_def() + attn_fa_defs(), "attn_fa");
     // (ARC_GDN_PF=2..8, opt-in: gdn_recur keeps that many tokens' operands in flight, bit-identical; kernels/ops.cl)
@@ -138,7 +144,9 @@
     const int gdn_l1 = xe2_gdn_l1pf();
     // (ARC_GDN_FUSE2=1, opt-in: token t's second pass and t + 1's first in one sweep, bit-identical; not with ARC_GDN_PF)
     static const bool gdn_f2 = getenv("ARC_GDN_FUSE2") && atoi(getenv("ARC_GDN_FUSE2")) != 0;
-    const std::string gpf = (gdn_pf > 1 ? " -DGDN_PF=" + std::to_string(gdn_pf) : std::string()) +
+    // (those three are forms of the one-update loop)
+    const std::string gpf = hp.gdn_steps > 1 ? gdn_defs_ :
+                            (gdn_pf > 1 ? " -DGDN_PF=" + std::to_string(gdn_pf) : std::string()) +
                             (gdn_l1 > 1 ? " -DGDN_L1PF=" + std::to_string(gdn_l1) : std::string()) +
                             (gdn_f2 && gdn_pf <= 1 ? " -DGDN_FUSE2" : "");
     gdn_recur_defs_ = big + gpf;  // (ARC_GDN_NORM_EPI's form adds to these, engine_qwen.h)
@@ -626,18 +634,30 @@
     return out;
   }
   void load_gdn_in(Layer& L, const std::string& p) {
-    if (hp.hc && fn_ab32() && !tp_on()) {
+    if (hp.streams() && fn_ab32() && !tp_on()) {
       const GgufTensor &alpha = T(p + "ssm_alpha.weight"), &beta = T(p + "ssm_beta.weight");
-      const int E = hp.n_embd, N = hp.ssm_nv;
-      if (alpha.nelements() != (uint64_t)N * E || beta.nelements() != (uint64_t)N * E)
+      const int E = hp.n_embd, N = hp.ssm_nv, R = hp.gdn_steps;  // (a beta an update)
+      if (alpha.nelements() != (uint64_t)N * E || beta.nelements() != (uint64_t)R * N * E)
         throw std::runtime_error("unexpected DeltaNet gate projection shape");
       const size_t nv = (size_t)N * E;
-      std::vector<float> values(opt.dry ? 0 : 2 * nv);
+      std::vector<float> values(opt.dry ? 0 : (1 + R) * nv);
       if (!opt.dry) {
         dequant_row(alpha.type, alpha.data, N * E, values.data());
-        dequant_row(beta.type, beta.data, N * E, values.data() + nv);
+        dequant_row(beta.type, beta.data, R * N * E, values.data() + nv);
       }
-      L.ab_f32 = buf(2 * nv * sizeof(float), values.data());
+      L.ab_f32 = buf((1 + R) * nv * sizeof(float), values.data());
+    }
+    if (!f_.find(p + "attn_qkv.weight")) {  // (q, k and v matrices of their own, NemoChonk: layer_gdn's rows)
+      const int E = hp.n_embd, cq = hp.ssm_nk * hp.ssm_d_state, R = hp.gdn_steps;
+      const struct { GpuWeight& w; const char* name; int N; } in[] = {
+          {L.wq, "attn_q.weight", cq}, {L.wk, "attn_k.weight", R * cq}, {L.wv, "attn_v.weight", R * hp.ssm_d_inner},
+          {L.z, "attn_gate.weight", hp.ssm_d_inner}};
+      for (const auto& i : in) {
+        i.w = load_w(p + i.name);
+        expect(i.w, i.N, E, p + i.name);
+      }
+      if (!L.ab_f32) L.ab = load_q8_concat(p + "ssm_alpha.weight", p + "ssm_beta.weight");
+      return;
     }
     GgufTensor q8q, q8z;
     HostRows kq, kz;
@@ -869,7 +889,7 @@
   //  token-by-token path gives 0.17 and H8 0.023)
   bool w8_mins_on() const {
     static const int env = getenv("ARC_W8_MINS") ? atoi(getenv("ARC_W8_MINS")) : -1;
-    return env == 1 || (hp.hc && fn_precise() && env != 0);
+    return env == 1 || (hp.streams() && fn_precise() && env != 0);
   }
   // ARC_FN_KV16=1 (a test, 2026-11-21, the user for manoreken2's stray words, #4): only precise mode's attention part,
   // the K / V cache in f16 and the scores in f32, the default mode otherwise (one pass, the default experts and H8):
@@ -1152,6 +1172,7 @@
       Layer& L = layers_[il - lb];
       L.il = il;
       L.att = attn_layer(il);  // (its window, ring and RoPE: layer_attn's)
+      L.ffn = il < (int)hp.ffn_kind.size() ? hp.ffn_kind[il] : 0;
       const std::string p = "blk." + std::to_string(il) + ".";
       if (hp.hc) {
         for (int b = 0; b < 2; ++b) {
@@ -1172,6 +1193,8 @@
           if (L.ple_key.N != hp.hce() || L.ple_key.K != hp.n_embd || L.ple_value.N != hp.n_embd)
             throw std::runtime_error("unexpected PLE block shape");
         }
+      } else if (hp.hc_lin) {
+        load_streams(L, p);  // (zero/engine_streams.h)
       } else {
         L.attn_norm = load_vec(p + "attn_norm.weight", hp.n_embd);
         // (the FFN's input norm: Qwen3.5's post_attention_norm; ffn_norm where post_attention_norm is a norm of the
@@ -1185,21 +1208,22 @@
       }
       if (hp.recurrent(il)) {
         load_gdn_in(L, p);
-        L.ssm_out = load_w(p + "ssm_out.weight");
-        expect(L.ssm_out, hp.n_embd, -1, p + "ssm_out.weight");
+        const std::string so = p + (L.wq.N ? "attn_output.weight" : "ssm_out.weight");
+        L.ssm_out = load_w(so);
+        expect(L.ssm_out, hp.n_embd, -1, so);
         L.dt_bias = load_f32(p + "ssm_dt.bias");
-        L.ssm_a = load_f32(p + "ssm_a");
+        L.ssm_a = load_f32(p + (L.wq.N ? "ssm_a.weight" : "ssm_a"));
         L.conv_w = load_f32(p + "ssm_conv1d.weight");
         L.ssm_norm = load_f32(p + "ssm_norm.weight");
         L.conv_state = buf(conv_bytes());
-        L.S = buf((size_t)hp.ssm_nv * hp.ssm_d_state * hp.ssm_d_state * 4);
+        L.S = buf(state_bytes());
         if ((opt.mtp || copy_on()) && !hp.gemma) {
           const size_t g0 = gpu_bytes, rows = 1 + kMaxDrafts;
-          L.S_next = buf((size_t)hp.ssm_nv * hp.ssm_d_state * hp.ssm_d_state * 4);
+          L.S_next = buf(state_bytes());
           L.conv_pre = buf(conv_bytes());
           L.xin = buf(rows * hp.conv_dim() * 4);
           L.qkvin = buf(rows * hp.conv_dim() * 4);
-          L.abin = buf(rows * 2 * hp.ssm_nv * 4);
+          L.abin = buf(rows * hp.gdn_nab() * 4);
           const size_t rb = gpu_bytes - g0;
           mem_mtp_ += rb;  // (the state of a verification pass, for rejected drafts)
           mem_mtp_rb_ += rb;
@@ -1211,8 +1235,16 @@
       //  neither the layer's attention weights nor its KV cache; ctx_bytes counts none, and the expert cache and
       //  --ctx auto get the room. hp.n_head_kv stays 1 there, so no kernel changes. The KV walkers (kv_layers,
       //  zero_context, the slots' roles) skip the layers without buffers, as every shard still takes part. #202)
-      if (hp.moe) {
-        load_moe(L, p);
+      if (hp.moe_layer(il)) {
+        if (hp.n_embd_exp > 0) load_moe_latent(L, p);  // (zero/engine_streams.h)
+        else load_moe(L, p);
+      } else if (hp.ffn_relu2) {  // (no gate matrix; or no FFN at all)
+        if (L.ffn) {
+          L.up = load_w(p + "ffn_up.weight");
+          L.down = load_w(p + "ffn_down.weight");
+          expect(L.up, hp.n_ff, hp.n_embd, p + "ffn_up.weight");
+          expect(L.down, hp.n_embd, hp.n_ff, p + "ffn_down.weight");
+        }
       } else if ((hp.qwen3 || (float_type(f_.get(p + "ffn_gate.weight").type) && !getenv("ARC_NO_GU_FLT"))) &&
                  f_.get(p + "ffn_gate.weight").type == f_.get(p + "ffn_up.weight").type) {
         L.gate = load_w_stack({p + "ffn_gate.weight", p + "ffn_up.weight"});  // (rows [gate | up], L.up empty: layer_ffn)
@@ -1225,7 +1257,7 @@
         expect(L.gate, hp.n_ff, hp.n_embd, p + "ffn_gate.weight");
         expect(L.up, hp.n_ff, hp.n_embd, p + "ffn_up.weight");
       }
-      if (!hp.moe) expect(L.down, hp.n_embd, hp.n_ff, p + "ffn_down.weight");
+      if (!hp.moe && !hp.ffn_relu2) expect(L.down, hp.n_embd, hp.n_ff, p + "ffn_down.weight");
       clFinish(cl_.queue);
     }
     // MTP (nextn) block: eh_proj + one gated-attention layer + FFN, sharing the output head

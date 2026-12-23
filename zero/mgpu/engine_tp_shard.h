@@ -721,7 +721,7 @@
   // to a scratch buffer and are packed back, the kernels stay as they are.
   void gdn_ab(const Layer& L, int Mp, int act32, cl_mem out = nullptr) {
     if (!out) out = gb_;
-    const int nab = 2 * hp.ssm_nv;
+    const int nab = hp.gdn_nab();
     if (L.ab.N == nab) return linear("gemm_ab", L.ab, Mp, out, nab, 0, 0, act32);
     if (!tp_ab_) tp_ab_ = buf((size_t)max_chunk * L.ab.N * 4);
     linear("gemm_ab", L.ab, Mp, tp_ab_, L.ab.N, 0, 0, act32);

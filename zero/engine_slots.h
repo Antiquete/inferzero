@@ -964,7 +964,7 @@
         n += state_bytes() + conv_bytes();
         if (spec)
           n += state_bytes() + conv_bytes() + 2 * (size_t)(1 + kMaxDrafts) * hp.conv_dim() * 4 +
-               (size_t)(1 + kMaxDrafts) * 2 * hp.ssm_nv * 4;
+               (size_t)(1 + kMaxDrafts) * hp.gdn_nab() * 4;
       }
     n += qsa_tail_bytes();
     if (hp.hc && !has_ple() && spec && stage_qsa_count() > 0) n += qsa_bak_bytes();

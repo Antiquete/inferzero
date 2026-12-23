@@ -12,6 +12,11 @@
     aq_ = buf(M * maxK * (q2mm_ ? 2 : 1) + h8f_off_ * 4);  // (h8f_off_: ARC_H8_FLOAT's float copy, zero/engine_h8.h)
     x16_reserve(M, maxK);  // (the f16 XMX GEMM's activations, when it is on: zero/xe2/engine_xe2.h)
     h8_reserve(M, maxK);   // (the H8 GEMM's rotated activations and staged scales, ARC_H8=1: zero/engine_h8.h)
+    if (hp.hc_lin) hco_ = buf(M * hp.n_embd * 4);
+    if (hp.hc_lin && hp.moe) {
+      hcm_ = buf(M * hp.n_embd * 4);
+      lat_ = buf(M * hp.n_embd_exp * 4);
+    }
     if (hp.hc) {
       hc_xn_ = buf(M * hp.hce() * 4);
       hc_gate_ = buf(M * hp.hce() * 4);
@@ -37,6 +42,7 @@
     if (stage_qsa_count() > 0) {
       qsa_ixo_ = buf(M * (size_t)(1 + hp.qsa_heads) * hp.qsa_dim * 4);
       qsa_qx_ = buf(M * (size_t)hp.qsa_heads * hp.qsa_dim * 4);
+      if (hp.qsa_ln) qsa_hw_ = buf(M * (size_t)hp.qsa_heads * 4);
       qsa_sc_ = buf((size_t)256 * qsa_blocks(ctx) * 4 + 64);
       qsa_mask_ = buf(M * (size_t)qsa_mask_words(ctx) * 4 + 64);
       if (attn_plan().qsl) qsa_tl_ = buf((size_t)8 * qsa_tls(ctx) * 4);
@@ -75,7 +81,7 @@
       return m;
     };
     if (share) {
-      const size_t S = M * hp.n_expert_used, hb = S * hp.n_ff_exp_pad * 4, yb = S * hp.n_embd * 4;
+      const size_t S = M * hp.n_expert_used, hb = S * hp.n_ff_exp_pad * 4, yb = S * hp.exp_embd() * 4;
       cl_mem a = buf(std::max(z_bytes, hb));
       z_ = sub(a, 0, z_bytes);
       mh_ = sub(a, 0, hb);
@@ -89,7 +95,7 @@
       z_ = buf(z_bytes);
     }
     if (has_qz_) {
-      const size_t C = hp.conv_dim(), Di = hp.ssm_d_inner, nab = 2 * hp.ssm_nv;
+      const size_t C = hp.conv_dim(), Di = hp.ssm_d_inner, nab = hp.gdn_nab();
       qz_out_ = buf((C + Di + nab + 64) * 4);
       if (!opt.dry) {
         cl_int err;
@@ -107,11 +113,11 @@
       o_ = buf(M * std::max(hp.ssm_d_inner, nhd) * 4);
       qrope_ = buf(M * nhd * 4);
     }
-    gb_ = buf(std::max<size_t>(M * 2 * hp.ssm_nv * 4, 64));
+    gb_ = buf(std::max<size_t>(M * hp.gdn_nab() * 4, 64));
     qi_ = buf(M * nhd);
     if (frows_) qf_ = buf(M * nh_a * hp.head_dim * 4);  // (the f32 queries of attn_fa_g)
     qsc_ = buf(M * nh_a * (hp.head_dim / 64) * 4);  // q scales per 64-dim block
-    if (hp.hc && !opt.attn_int8) fa_part_ = buf((size_t)8 * nh_a * 64 * (hp.head_dim + 2) * 4);
+    if (hp.streams() && !opt.attn_int8) fa_part_ = buf((size_t)8 * nh_a * 64 * (hp.head_dim + 2) * 4);
     if (hp.swa_rings) {  // (RoPE tables per layer type: sliding / global)
       rope_tab_[0] = buf(M * (hp.hd_swa / 2) * 8);
       rope_tab_[1] = buf(M * (hp.hd_full / 2) * 8);
@@ -150,14 +156,14 @@
       minv_ = buf(S * 4);
       if (!share) {
         mh_ = buf(S * F * 4);
-        my_ = buf(S * hp.n_embd * 4);
+        my_ = buf(S * hp.exp_embd() * 4);
       }
       mhq_ = buf(S * F * (q2_ ? 2 : 1));
       mhsc_ = buf(S * (F / 32) * 4 * (q2_ ? 2 : 1));
       if (q2_) {  // (two-pass mode: the down input's residual at these offsets; the up projection apart from the gate)
         q2m_hq_ = S * F;
         q2m_sc_ = S * (F / 32) * 4;
-        mh2_ = buf(S * F * 4);
+        mh2_ = buf(hp.expert_gate() ? S * F * 4 : 64);
         // (the per-16 sums of ARC_MOE_Q2_DOWN, S x F / 8 bytes: 4 MiB at 4,096-token chunks of 8 experts and F 512;
         //  only where that path can run, the switch or the kind's default on: no VRAM for it otherwise)
         const char* q2dn_e = getenv("ARC_MOE_Q2_DOWN");
@@ -168,7 +174,7 @@
       }
       // (the shared expert's output; Inkling 2 has none and sums its experts into ink_mo_ (engine_moe.h): 64 bytes,
       //  not ~9 KB a chunk token, 2026-12-02)
-      msh_ = buf(hp.inkling ? 64 : M * hp.n_embd * 4);
+      msh_ = buf(hp.inkling || hp.n_embd_exp > 0 ? 64 : M * hp.n_embd * 4);  // (and latent experts': into lat_)
       if (hp.gemma) {  // (Gemma 4 experts: msh_ stays zero; the dense FFN's normed output; the experts' sum)
         fill(msh_, M * hp.n_embd * 4);
         gmlp_ = buf(M * hp.n_embd * 4);
@@ -263,7 +269,10 @@
     return lm_prompts() && !hp.inkling && (!hp.ds41 || ds_lm_on());
   }
   // tokens per layer-major prompt segment (Flash Next: 8192, its residual rows are 4 streams wide)
-  int lm_seg_for(int c) const { return std::max(max_chunk, std::min(c, hp.ds41 ? ds_lm_seg() : hp.hc ? 8192 : small_plan_ ? small_seg_ : 16384) / max_chunk * max_chunk); }  // (small_plan_: plan_tight)
+  int lm_seg_for(int c) const {  // (small_plan_: plan_tight)
+    const int top = hp.ds41 ? ds_lm_seg() : hp.streams() ? 8192 : small_plan_ ? small_seg_ : 16384;
+    return std::max(max_chunk, std::min(c, top) / max_chunk * max_chunk);
+  }
   // Prompts longer than a chunk go layer by layer (forward_layer_major) with just-in-time or streamed weights, and,
   // since 2026-11-14, on a dense split model with resident weights when ARC_TP_OVERLAP=1 (or ARC_TP_LM=1, layer by
   // layer without the overlap, to measure the two apart): the overlap hides the sums behind the next chunk only in

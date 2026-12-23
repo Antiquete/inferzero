@@ -206,6 +206,19 @@
     cl_mem ix_kn = nullptr, ix_qn = nullptr, pk = nullptr, qtail = nullptr;
     cl_mem ix_kp = nullptr;  // (the QSA 27B: indexer.k_norm.pre_weight, each raw key RMS-normed before pooling)
     cl_mem ixsv = nullptr;  // (a verification pass: its indexer rows, for verify_done)
+    // (the indexer with LayerNorms, Hparams::qsa_ln: its query matrix on input rows normed by themselves (ix_qn and
+    //  the bias ix_qb over n_embd), the keys' bias, the f32 rows that weigh its heads)
+    GpuWeight ixq;
+    cl_mem ix_qb = nullptr, ix_kb = nullptr, ix_w = nullptr;
+    // Streams with small matrices (Hparams::hc_lin): the reads before the attention / DeltaNet part, the FFN and the
+    // experts (their norm moe_norm), the mixes and writes after the first two
+    std::array<float, 3> hcl_read[3] = {};
+    std::array<float, 12> hcl_write[2] = {};  // (mix [3][3], then write [3])
+    cl_mem moe_norm = nullptr;
+    int ffn = 0;  // (Hparams::ffn_kind)
+    // Experts in a latent space (Hparams::n_embd_exp): into and out of it, the norm of their sum, the router's bias
+    GpuWeight lat_dn, lat_up;
+    cl_mem routed_norm = nullptr, ebias = nullptr;
   };
 
   struct Snap {
@@ -302,7 +315,7 @@
     throw Cancelled();
   }
   int swa_lo_ = 0;  // sliding-window layers hold no K/V below this position (a loaded conversation, trimmed)
-  size_t state_bytes() const { return (size_t)hp.ssm_nv * hp.ssm_d_state * hp.ssm_d_state * 4; }
+  size_t state_bytes() const { return (size_t)hp.ssm_d_inner * hp.ssm_d_state * 4; }
   // (DeltaNet conv history of 3 rows; Flash Next: every recurrent layer's state also has room for the PLE block's,
   // used at its layer: ple_hist() rows of the conv input and the last two token ids, so snapshots, saved
   // conversations and cancellation carry it like the other recurrent state)
@@ -546,6 +559,7 @@
   cl_kernel k_gdn_recur_n_ = nullptr;
   cl_mem gnorm_cnt_ = nullptr;
   std::string gdn_recur_defs_;
+  std::string gdn_defs_;  // (the DeltaNet's shape where it is not Qwen's: Hparams::gdn_steps, gdn_vd, gdn_decay_min)
   static bool gdn_norm_epi_on() {
     static const bool on = getenv("ARC_GDN_NORM_EPI") && atoi(getenv("ARC_GDN_NORM_EPI")) != 0;
     return on;
@@ -713,7 +727,7 @@
     //  layers that reuse another's KV (kv_src, from n_layer_kv on) none. 6 bytes a value counted Gemma 4 31B ~2.8x;
     //  the first form of this fix (2 hd + 8, a ring of window + 2,048) 4-5 % and a chunk's length short, the
     //  Researcher's review of 71d3fa0. The old rule (exact false) keeps 6 bytes a value and window + 2,048)
-    const bool q2_est = hp.gemma || (hp.hc && fn_precise());  // (q2_init's q2_, which runs after this)
+    const bool q2_est = hp.gemma || (hp.streams() && fn_precise());  // (q2_init's q2_, which runs after this)
     const bool frows_est = (q2_est && hp.gemma) || hp.qwen3;
     const bool att8_est = q2_est && hp.gemma && hp.n_ple > 0 && !(getenv("ARC_G4_ATT8") && atoi(getenv("ARC_G4_ATT8")) == 0);
     // (the tight chunk; 1024 below where 4096 would cost weights in RAM, which kv_est then reads)
@@ -801,11 +815,11 @@
         const double big_w = std::max({(double)hp.conv_dim(), 2.0 * hp.n_ff, ldq});
         const double row = hp.hce() * 4.0 + mk * (q2mm_ ? 2 : 1) + mk * 4 + mk + mk / 32 * 4 + mk / 16 * 2 + big_w * 4 +
                            hp.ssm_d_inner * 4.0 + hp.conv_dim() * 4.0 + std::max((double)hp.ssm_d_inner, nhd) * 4 + nhd * 4 +
-                           nhd + hp.n_head * (hp.head_dim / 64) * 4.0 + 2.0 * hp.ssm_nv * 4;
+                           nhd + hp.n_head * (hp.head_dim / 64) * 4.0 + (double)hp.gdn_nab() * 4;
         act = std::min(act, ch * row * 1.1);
       }
       // (the layer-major residual: a segment of up to 16K tokens (8K with hc) and a chunk, engine_alloc.h)
-      const double seg = std::max(ch, std::floor(std::min((double)ctx, hp.hc ? 8192.0 : seg_cap) / ch) * ch);
+      const double seg = std::max(ch, std::floor(std::min((double)ctx, hp.streams() ? 8192.0 : seg_cap) / ch) * ch);
       const double resid = (seg + ch) * hp.hce() * 4.0;
       // (the recurrent states: the caller's snapshots per slot (serverz 3, opt.state_snaps), and the MTP
       //  verification's second copy)
@@ -973,6 +987,7 @@
   //  pair back only when false: design-step-waits.md step 2, ARC_PLE_CHECK=1 reads and compares it anyway)
   bool ple_known_ = false;
   // QSA: indexer rows of the pass, normed / rotated queries, block scores of up to 256 rows, the selection masks
+  cl_mem qsa_hw_ = nullptr;  // (the indexer heads' weights a row, Hparams::qsa_ln)
   cl_mem qsa_ixo_ = nullptr, qsa_qx_ = nullptr, qsa_sc_ = nullptr, qsa_mask_ = nullptr, qsa_tail_buf_ = nullptr;
   cl_mem qsa_tl_ = nullptr;  // (QSA_LIST: up to 8 rows of qsa_tls(ctx) ints, the seen tiles a row; the plan's qsl)
   int qsa_n_ = 0;
@@ -1047,7 +1062,7 @@
   // (mtp_x_): Flash Next's hc streams side by side (the residual before the head mixer), else n_embd after the norm
   size_t mtp_hw() const {
     const bool block = mtp_block_ || (tp_on() && opt.mtp && opt.mtp_block);  // (a split: GPU 0 alone holds the block)
-    return hp.hc && block ? (size_t)hp.hce() : (size_t)hp.n_embd;
+    return hp.streams() && block ? (size_t)hp.hce() : (size_t)hp.n_embd;
   }
   // MoE: router logits, routing, slots (token, expert pairs grouped by expert), expert activations and outputs
   std::string moe_src_;

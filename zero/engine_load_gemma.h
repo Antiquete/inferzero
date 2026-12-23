@@ -237,6 +237,7 @@
       out_hc_down_ = load_hc_down("output_hc_down.weight", "");
       out_hc_up_ = load_hc_up("output_hc_up.weight");
     } else {
+      if (hp.hc_lin) out_hcl_ = load_stream_read("hc_head_read.weight");
       // (Hparams::logit_scale, Muse Glimmer's: in the norm's weights, so the head's input and its logits are scaled)
       out_norm_ = load_f32("output_norm.weight", hp.logit_scale);
     }

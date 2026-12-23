@@ -231,6 +231,9 @@
     return on;
   }
   bool xtier_complement(const XCache& x, uint64_t ram) const { return xtier_complement_env() && ram < xtier_share(x); }
+  // (float experts, BF16 / F16 / F32, written as Q8_0 records: ExpertStore::float_to_q8. Inkling 2 and NemoChonk;
+  //  a package of theirs alike, zero/gguf_pack.h)
+  bool float_experts_q8() const { return hp.inkling || hp.n_embd_exp > 0; }
   void open_experts() {
     xc_ = std::make_unique<XCache>();
     const std::vector<std::string> pre = expert_prefixes();
@@ -242,12 +245,12 @@
         for (const char* n : {"ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight", "ffn_gate_up_exps.weight"}) {
           const GgufTensor* t = f_.find(p + n);
           // (Inkling 2: its BF16 experts written as Q8_0 records, ExpertStore::float_to_q8, docs/inkling2.md I1.7)
-          if (t && !is_w8_type(t->type) && !(hp.inkling && ExpertStore::is_float_type(t->type)))
+          if (t && !is_w8_type(t->type) && !(float_experts_q8() && ExpertStore::is_float_type(t->type)))
             throw std::runtime_error("unsupported expert tensor " + t->name + " (" + ggml_type_name(t->type) +
                                      "): the experts run in a quantized type only (Q8_0 is close to the unquantized model)");
         }
       }
-    xc_->st.float_to_q8 = hp.inkling;
+    xc_->st.float_to_q8 = float_experts_q8();
     // (Qwen4 with --mtp-model: its own block's layer left out above, so an expert file of its own, ExpertStore::fp_extra)
     if (mtp_own_) xc_->st.fp_extra = "the MTP head of " + std::filesystem::path(mtp_file_->path).filename().string();
     xc_->st.open_or_build(f_, path_, pre, hp.n_expert);
@@ -599,7 +602,7 @@
   // and the floor a dry load counts, expert_floor_bytes)
   void plan_cache_layout(XCache& x) {
     x.st.n_expert = hp.n_expert;
-    x.st.float_to_q8 = hp.inkling;
+    x.st.float_to_q8 = float_experts_q8();
     x.st.layout(f_, expert_prefixes());
     const std::vector<char> keep = expert_keep();
     x.plan(hp.n_layer + 1, hp.n_expert, xstage_records(), keep.empty() ? nullptr : &keep);
@@ -1346,6 +1349,33 @@
     run("decode_w8", k, 2, gws, lws);
   }
 
+  // layer L's standard experts (hp.moe_std): their types, and their rows on the GPU unless they are streamed
+  void load_experts(Layer& L, const std::string& p) {
+    const char* names[3] = {"gate", "up", "down"};
+    const int E = hp.exp_embd();
+    const uint64_t per_expert = (uint64_t)hp.n_ff_exp * E;  // weights of one expert matrix
+    for (int i = hp.expert_gate() ? 0 : 1; i < 3; ++i) {
+      const GgufTensor& t = f_.get(p + "ffn_" + names[i] + "_exps.weight");
+      const uint32_t type = float_experts_q8() && stream_ && ExpertStore::is_float_type(t.type) ? (uint32_t)GGML_Q8_0
+                                                                                                : t.type;
+      const uint64_t K = t.dims.empty() ? 0 : t.dims[0];  // (the shape tested below before anything else of it)
+      if (t.dims.size() != 3 || t.dims[2] != (uint64_t)hp.n_expert || t.nelements() != per_expert * hp.n_expert ||
+          K != (i == 2 ? (uint64_t)hp.n_ff_exp : (uint64_t)E) ||
+          // (every 32-value block type: rows padded with zero blocks as for Gemma 4 26B's (pad_small_block_rows, the
+          //  expert file and pin_mtp_experts alike). Flash Next's MTP head files have Q4_0 or Q8_0 experts; Q8_0 was
+          //  refused here, "unexpected expert tensor blk.48.ffn_down_exps.weight" (gee456, issue #31, 2026-11-17))
+          (K % 256 && !is_per32_type(type)))
+        throw std::runtime_error("unexpected expert tensor " + t.name);
+      if (!is_w8_type(type))
+        throw std::runtime_error("unsupported expert tensor " + t.name + " (" + ggml_type_name(t.type) + ")");
+      if (K % 256 && !stream_) throw std::runtime_error("this model runs with expert streaming only");
+      if (!stream_) L.ex_q[i] = upload_padded(t.type, t.data, t.nbytes);
+      else stream_bytes_ += t.dims[1] * t.dims[2] * (padded_k((int)K) / 256) * raw_padded_sb_bytes(type);
+      L.ex_type[i] = type;
+    }
+    if (!hp.expert_gate()) L.ex_type[0] = L.ex_type[1];  // (no gate matrix: the plan's type rules read up's)
+    if (L.ex_type[0] != L.ex_type[1]) throw std::runtime_error("MoE: gate and up experts of different types");
+  }
   void load_moe(Layer& L, const std::string& p) {
     const int E = hp.n_embd, NR = hp.router_rows();
     const size_t nv = (size_t)NR * E;
@@ -1444,29 +1474,9 @@
       L.down_sh = load_w_pad(p + "ffn_down_shexp.weight", E);
       if (L.gate_sh.N != Fs || L.down_sh.K != Fs) throw std::runtime_error("unexpected shared expert shape");
     }
+    if (hp.moe_std) return load_experts(L, p);
     const char* names[3] = {"gate", "up", "down"};
     const uint64_t per_expert = (uint64_t)hp.n_ff_exp * E;  // weights of one expert matrix
-    if (hp.moe_std) {
-      for (int i = 0; i < 3; ++i) {
-        const GgufTensor& t = f_.get(p + "ffn_" + names[i] + "_exps.weight");
-        const uint64_t K = t.dims.empty() ? 0 : t.dims[0];  // (the shape tested below before anything else of it)
-        if (t.dims.size() != 3 || t.dims[2] != (uint64_t)hp.n_expert || t.nelements() != per_expert * hp.n_expert ||
-            K != (i == 2 ? (uint64_t)hp.n_ff_exp : (uint64_t)E) ||
-            // (every 32-value block type: rows padded with zero blocks as for Gemma 4 26B's (pad_small_block_rows, the
-            //  expert file and pin_mtp_experts alike). Flash Next's MTP head files have Q4_0 or Q8_0 experts; Q8_0 was
-            //  refused here, "unexpected expert tensor blk.48.ffn_down_exps.weight" (gee456, issue #31, 2026-11-17))
-            (K % 256 && !is_per32_type(t.type)))
-          throw std::runtime_error("unexpected expert tensor " + t.name);
-        if (!is_w8_type(t.type))
-          throw std::runtime_error("unsupported expert tensor " + t.name + " (" + ggml_type_name(t.type) + ")");
-        if (K % 256 && !stream_) throw std::runtime_error("this model runs with expert streaming only");
-        if (!stream_) L.ex_q[i] = upload_padded(t.type, t.data, t.nbytes);
-        else stream_bytes_ += t.dims[1] * t.dims[2] * (padded_k((int)K) / 256) * raw_padded_sb_bytes(t.type);
-        L.ex_type[i] = t.type;
-      }
-      if (L.ex_type[0] != L.ex_type[1]) throw std::runtime_error("MoE: gate and up experts of different types");
-      return;
-    }
     for (int i = 0; i < 3; ++i) {
       const GgufTensor& q = f_.get(p + "ffn_" + names[i] + "_exps.weight");
       const GgufTensor& s = f_.get(p + "ffn_" + names[i] + "_exps.scale");
@@ -1643,8 +1653,10 @@
           expect(L.wk, -1, hp.n_embd, p + "attn_k.weight");
           expect(L.wv, -1, hp.n_embd, p + "attn_v.weight");
         }
-        L.q_norm = load_f32(p + "attn_q_norm.weight");
-        L.k_norm = load_f32(p + "attn_k_norm.weight");
+        if (!hp.attn_plain) {
+          L.q_norm = load_f32(p + "attn_q_norm.weight");
+          L.k_norm = load_f32(p + "attn_k_norm.weight");
+        }
         if (hp.qwen3) {  // (float attention: f32 K / f16 V rows [kv head][ctx][hd], no int8 copy; see q2_init)
           const size_t kvb = (size_t)hp.n_head_kv * ctx * hp.head_dim;
           L.nkv = hp.n_head_kv;
@@ -1687,18 +1699,29 @@
         }
       }
     }
-    if ((hp.hc || hp.qsa_own) && L.il < (int)hp.qsa_ratio.size() && hp.qsa_ratio[L.il] > 0) {
+    if ((hp.hc || hp.qsa_own || hp.qsa_ln) && L.il < (int)hp.qsa_ratio.size() && hp.qsa_ratio[L.il] > 0) {
       L.qr = hp.qsa_ratio[L.il];
-      L.ix = load_q8_concat(p + "indexer.k_proj.weight", p + "indexer.q_proj.weight");
+      if (hp.qsa_ln) {  // (NemoChonk's: the query matrix on input rows of its own, zero/engine_qwen.h qsa_ix_rows)
+        L.ix = load_w(p + "indexer.attn_k.weight");
+        L.ixq = load_w(p + "indexer.attn_q_b.weight");
+        expect(L.ix, hp.qsa_dim, hp.n_embd, p + "indexer.attn_k.weight");
+        expect(L.ixq, hp.qsa_heads * hp.qsa_dim, hp.n_embd, p + "indexer.attn_q_b.weight");
+        L.ix_kb = load_vec(p + "indexer.k_norm.bias", hp.qsa_dim);
+        L.ix_qb = load_vec(p + "indexer.q_norm.bias", hp.n_embd);
+        L.ix_w = load_vec(p + "indexer.proj.weight", hp.qsa_heads * hp.n_embd);
+      } else {
+        L.ix = load_q8_concat(p + "indexer.k_proj.weight", p + "indexer.q_proj.weight");
+      }
       L.ix_kn = load_f32(p + "indexer.k_norm.weight");
       L.ix_qn = load_f32(p + "indexer.q_norm.weight");
       if (hp.qsa_own) {
         if (!f_.find(p + "indexer.k_norm.pre_weight")) throw std::runtime_error("QSA indexer: no indexer.k_norm.pre_weight");
         L.ix_kp = load_f32(p + "indexer.k_norm.pre_weight");
       }
-      if (L.ix.N != (1 + hp.qsa_heads) * hp.qsa_dim) throw std::runtime_error("unexpected QSA indexer shape");
+      const int ldx = (1 + hp.qsa_heads) * hp.qsa_dim;
+      if (!hp.qsa_ln && L.ix.N != ldx) throw std::runtime_error("unexpected QSA indexer shape");
       L.pk = buf((size_t)qsa_blocks(ctx) * hp.qsa_dim * 4 + 64);
-      L.ixsv = buf((size_t)(1 + kMaxDrafts) * L.ix.N * 4);
+      L.ixsv = buf((size_t)(1 + kMaxDrafts) * ldx * 4);
       L.qsa_i = qsa_n_++;
       // (its tail page: the QR - 1 raw keys, then 16 bytes, the incomplete block's first member's rotary positions less
       //  its cache position: ops_flashnext.cl QSA_TAIL_POS, fix/qsa-mrope; both inside the 4 KB page qsa_tail_off gives)
