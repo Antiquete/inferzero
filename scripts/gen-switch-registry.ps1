@@ -262,7 +262,7 @@ $overrides["HC_RINV"] = ("the default since 2026-12-07 with HC_UPN (bit for bit;
 $overrides["HC_UPMIX"] = "the default on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, on Xe3-LPG " +
   "since 2026-12-16, Lunar Lake since 2026-12-22 (a 130V +9 % fast, #128) " +
   "(bit for bit; the laptop +6.8 % fast pp4096, with ARC_HC_CNORM a B390 +25 %, " +
-  "a 140T +14.6 %, a B580 +10.8 %, an A770 +4.1 %), =0 off; " +
+  "a 140T +14.6 %, a B580 +10.8 %, an A770 +4.1 %; 8 tokens on Alchemist since 2026-12-23, #125), =0 off; " +
   "=1 elsewhere to try, then the default where it wins"
 $overrides["HC_CNORM"] = "the default for Qwen4 on Xe-LPG, the 140T, Alchemist and the B-series since 2026-12-15, " +
   "on Xe3-LPG since 2026-12-16, where hc_upmix reads the streams (bit for bit; the laptop +12 % fast " +
@@ -277,8 +277,9 @@ $overrides["SPILL_REBUILD"] = "the default since 2026-12-09 (bit for bit: a kern
 # (phase2/gv-words: plain IQ3_S's GEMV decode reading words, 16-lane GPUs only, opt-in until a B70 / B60 measures it)
 $overrides["GV_WORDS"] = "opt-in (16-lane GPUs only, bit for bit): the B70 / B60 / B390 to measure (bench\gemv_probe.ps1's words row)"
 # (phase2/gv-sgnmask: the codebook types' sign masks from a local table in gemv_v / gemv_mt_v, opt-in until measured)
-$overrides["HC_CNORM_VEC"] = "on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit) and the " +
-  "B-series since 2026-12-22 (a Pro B60's hc_cnorm -49 %, TTFT -4.3 %, #121), opt-in on the other kinds"
+$overrides["HC_CNORM_VEC"] = "on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit), the " +
+  "B-series since 2026-12-22 (a Pro B60's hc_cnorm -49 %, TTFT -4.3 %, #121) and Alchemist since 2026-12-23 " +
+  "(#125), opt-in on the other kinds"
 $overrides["HC_CNORM_ILP"] = "opt-in everywhere (bit for bit, the norm's sums of all streams in one loop; the laptop " +
   "already at ~95 % of its bandwidth, a little slower): the B70 / B60 to measure hc_cnorm, then the default where " +
   "it wins"
