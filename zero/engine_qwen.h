@@ -983,9 +983,10 @@
     size_t gws[2] = {256, (size_t)T}, lws[2] = {256, 1};
     run("post_norm_add", k_post_norm_, 2, gws, lws);
   }
-  // the next layer's attention norm (the last layer: none)
+  // the next layer's attention norm (the last layer: none; a layer split's cut: the next stage's first, pp_enter)
   cl_mem next_attn_norm(const Layer& L) const {
-    return L.il + 1 < (int)layers_.size() ? layers_[L.il + 1].attn_norm : nullptr;
+    const size_t i = (size_t)(L.il + 1 - pp_lo());
+    return i < layers_.size() ? layers_[i].attn_norm : pp_next_norm_;
   }
   // The FFN's product into the residual stream, with what a model has between the two
   void ffn_out(Layer& L, int T, int Mp) {

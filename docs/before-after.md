@@ -81,6 +81,65 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, Gemma 4 on the layer split** (`--gpus N --split layer`; `zero/mgpu/pp_cut.h`, `Engine::pp_enter`;
+  catduckgnaf, #285). Each GPU loads its layers. E2B / E4B's last layers and the drafter read the K / V of two layers
+  before them, so those stay together on the last GPU. Up to 8 rows, a layer's last norm and the next one's input norm
+  are one launch whose bits differ from the two apart, so both sides of a cut run it. Bit for bit one GPU's logits:
+  12B, E4B, 26B and 31B on 2 to 4 cards, with the drafter as well. catduckgnaf's Arc Pro B50s (PCIe 3.0, driver
+  26.44.40734.8, Linux), tok/s, one run each:
+
+  | | one card | two | three | four |
+  |---|---|---|---|---|
+  | 12B, prompt 4K | 401-406 | 410-414 | | |
+  | 12B, generation | 21.6 | 20.8 | | |
+  | 31B, prompt 4K | | 154-155 | 152-153 | 153-154 |
+  | 31B, generation | 1.1 (2.75 GiB in RAM) | 9.7-9.9 | 9.6 | 8.6 |
+  | 31B, generation with the drafter | | 22.6 | | |
+
+- **2026-12-24, Qwen4 prompts: a chunk's FFN combine inside its next layer's mixer norm** (`ARC_HC_LFUSE=2`, the
+  default; `HcChunks`, `zero/engine_flashnext.h`). One token did this since 2026-12-09, but a long prompt runs layer by
+  layer, so another chunk's work lay between the two. Each chunk now has rows of its own for the step, in buffers that
+  idle during the loop: no more memory. `hc_combine` and `hc_norm` become one launch, `hc_cnorm`, per chunk and layer. Bit for bit:
+  the same logits with and without it on both cards, fast and default mode, 6,020 and 16,949 tokens. It runs wherever
+  `hc_cnorm` does: the B-series, Alchemist, the 140T, the B390 and Xe-LPG; not Lunar Lake, where `hc_cnorm` is off.
+  UD-IQ2_XXS, tok/s, A B B A, two passes each:
+
+  | | before | after | after | before | |
+  |---|---|---|---|---|---|
+  | B580 fast, 4K | 3,326 / 3,326 | 3,397 / 3,396 | 3,398 / 3,395 | 3,331 / 3,329 | **+2.1 %** |
+  | B580 fast, 16K | 3,082 / 3,080 | 3,135 / 3,141 | 3,135 / 3,135 | 3,080 / 3,080 | **+1.8 %** |
+  | B580 default, 4K | 1,646 / 1,646 | 1,662 / 1,662 | 1,663 / 1,663 | 1,648 / 1,648 | **+0.9 %** |
+  | B580 default, 16K | 1,512 / 1,512 | 1,526 / 1,526 | 1,527 / 1,525 | 1,512 / 1,511 | **+0.9 %** |
+  | A770 fast, 4K | 2,389 / 2,394 | 2,408 / 2,406 | 2,406 / 2,404 | 2,389 / 2,386 | **+0.7 %** |
+  | A770 fast, 16K | 2,247 / 2,246 | 2,258 / 2,253 | 2,254 / 2,256 | 2,241 / 2,241 | **+0.5 %** |
+  | A770 default, 4K | 1,225 / 1,224 | 1,227 / 1,227 | 1,227 / 1,225 | 1,221 / 1,221 | +0.3 % |
+  | A770 default, 16K | 1,151 / 1,149 | 1,152 / 1,151 | 1,152 / 1,150 | 1,148 / 1,147 | +0.3 % |
+
+- **2026-12-24, one token's MoE layer: the experts' routing in the router's own launch, by default on Alchemist**
+  (`ARC_MOE_ROUTE_EPI`, `-DMROUTE` of `gemv`, `gemv_v`, `gemv_bf16` and Inkling 2's `ink_mm_f32_sg`). `moe_route1` was
+  a launch of its own: 74 of an A770 token profile's 2,057 ms, most of it the launch. The last sub-group of the router
+  to finish now does it; none waits for another. With it the down projection quantizes its own input
+  (`ARC_MOE_PLAN=qin=1`, already there as an option). Bit for bit: the same output on both cards for Qwen3.6 and for
+  Qwen4 in the fast and default modes. tok/s over 256 tokens, two runs each, UD-IQ4_XS, the same text in every run:
+
+  | | A770 Qwen4 | A770 Qwen3.6 | B580 Qwen4 |
+  |---|---|---|---|
+  | before | 55.71 / 55.61 | 68.61 / 68.55 | 68.85 / 68.85 |
+  | a stacked router's unread rows not computed | 55.95 / 55.99 | 68.71 / 68.63 | 69.16 / 69.44 |
+  | + the routing in the router's launch | 57.95 / 57.93 | 72.69 / 72.65 | 69.51 / 69.39 |
+  | + `qin` | **59.51 / 59.32** (+6.8 %) | **74.50 / 74.50** (+8.6 %) | 69.80 / 69.81 (+1.4 %) |
+
+  On by default on Alchemist. Not on the B-series: half of its gain comes from the first row, which every card gets, and
+  a B70 lost its GPU once in the server with `qin` and `ARC_MOE_GU_SWQ` on (#122), not explained yet.
+  Tried on top of the routing, not taken: `ARC_MOE_GU_SWQ=1` (58.46 / 58.48 on the A770's Qwen4, but Qwen3.6 slower,
+  71.30 / 71.33), `ARC_GDN_NORM_EPI=1` (56.59 / 56.45) and `ARC_GDN_CONV_EPI=1` (57.83 / 57.79; Qwen3.6 67.05).
+
+- **2026-12-24, tried on the A770, not taken: the prompt's MoE experts on 8-lane XMX.** Bit for bit, but slower than
+  DP4a in every form. Qwen4 UD-IQ2_XXS pp4096, gate / up and down in ms: DP4a 312 / 210 in the fast mode and 634 / 437
+  in the precise ones; the best XMX form 393 / 193 and 763 / 427; four rows a work-group 800 / 463. Of one token's
+  expert options, `GR_DN=8`, `RL_DN=2` and `ARC_HC_DOWN_AHEAD=1` gained nothing either (UD-IQ4_XS default mode 48.4
+  before, 47.8 / 48.5 / 48.1 with them).
+
 - **2026-12-23, Qwen4's precise modes at 2,048 positions on the two cards, and H8 in precise mode tried, not merged.**
   KL against an f32 reference at the model's own 2,048 attention keys, UD-IQ4_XS, prose / code; in brackets the same
   top token without the reference's near-ties:

@@ -195,6 +195,18 @@ safe_rel() {  # a repository path that stays inside the snapshot (no .., no abso
   [ "${1:0:1}" != "/" ]
 }
 
+# hf_moved REPO REV FILE: where the repository keeps FILE now, if it is not at its path but exactly one file there has
+# its name (Unsloth moved Muse Glimmer's drafter into a folder, #287); nothing otherwise
+hf_moved() {
+  local tok a=(-sS --fail --max-time 60 -A 'inferzero-launcher') hits
+  tok=$(hf_token)
+  [ -n "$tok" ] && a+=(-H "Authorization: Bearer $tok")
+  hits=$(curl "${a[@]}" "https://huggingface.co/api/models/$1/tree/$2?recursive=true" 2>/dev/null |
+    grep -oE '"path": *"[^"]*"' | sed 's/^"path": *"//; s/"$//' |
+    awk -v n="${3##*/}" '{ l = $0; sub(/.*\//, "", l) } l == n')
+  [ -n "$hits" ] && [ "$(printf '%s\n' "$hits" | wc -l)" -eq 1 ] && safe_rel "$hits" && printf '%s' "$hits"
+}
+
 # hf_get REPO FILE...: downloads into the cache; prints the snapshot folder on the last line
 hf_get() {
   local repo=$1; shift
@@ -211,10 +223,17 @@ hf_get() {
   snap="$(repo_root "$repo")/snapshots/$commit"
   mkdir -p "$snap" "$(repo_root "$repo")/refs" || return 1
   printf '%s' "$commit" > "$(repo_root "$repo")/refs/main"
-  local -A SIZE SHA
+  local -A SIZE SHA AT  # (AT: the file's path in the repository now, hf_moved)
   for f in "$@"; do
     safe_rel "$f" || { err "$f is not a path inside the repository"; return 1; }
     h=$(hf_head "$repo" "$commit" "$f")
+    AT[$f]=$f
+    if [[ "$(printf '%s\n' "$h" | head -1)" == *" 404"* ]]; then
+      AT[$f]=$(hf_moved "$repo" "$commit" "$f")
+      [ -n "${AT[$f]}" ] || { err "$repo has no file $f"; return 1; }
+      err "    $f is at ${AT[$f]} in the repository now"
+      h=$(hf_head "$repo" "$commit" "${AT[$f]}")
+    fi
     size=$(printf '%s\n' "$h" | hdr x-linked-size); [ -n "$size" ] || size=$(printf '%s\n' "$h" | hdr content-length)
     sha=$(printf '%s\n' "$h" | hdr x-linked-etag)
     [ -n "$size" ] || { err "$repo has no file $f"; return 1; }
@@ -260,7 +279,7 @@ hf_get() {
         [ "$have" -gt 0 ] && a+=(-C "$have")
         [[ "${ARC_HF_RATE:-}" =~ ^[0-9]+[KkMmGg]?$ ]] && a+=(--limit-rate "$ARC_HF_RATE")
         [ -n "$tok" ] && a+=(-H "Authorization: Bearer $tok")
-        code=0; curl "${a[@]}" "https://huggingface.co/$repo/resolve/$commit/$f" || code=$?
+        code=0; curl "${a[@]}" "https://huggingface.co/$repo/resolve/$commit/${AT[$f]}" || code=$?
         [ "$code" -eq 0 ] && break
         # (22: --fail's HTTP error, such as a 401 / 404: trying again does not help)
         { [ "$code" -eq 22 ] || [ "$try" -eq 6 ]; } && break
