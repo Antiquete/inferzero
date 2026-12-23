@@ -1298,6 +1298,24 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     std::copy(pp_in_ + (size_t)t0 * W, pp_in_ + (size_t)(t0 + T) * W, x_host_.begin());
     CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dst, CL_TRUE, 0, (size_t)Mp * W * 4, x_host_.data(), 0, nullptr, nullptr));
   }
+  // A later stage's rows into x_, from row t0 of the call, and what its first layer finds ready on one GPU.
+  // E2B / E4B: every layer's per-layer inputs are made from the tokens' embeddings, so they are embedded here too,
+  // before the rows take their place. Gemma 4, up to 8 rows: a layer's last norm and the next one's input norm are one
+  // launch (post_norm_add), whose bits differ from the two apart; the stage before ran it with this stage's norm
+  // (pp_next_norm_) for its rows, and the same launch here with a zero term makes this layer's input: one GPU's bits
+  void pp_enter(const int* tokens, int t0, int T, int Mp) {
+    if (hp.n_ple) embed(tokens, T, Mp);
+    pp_load(t0, T, Mp, x_);
+    pp_first_norm(T, Mp);
+  }
+  void pp_first_norm(int T, int Mp) {
+    if (!hp.gemma || T > 8) return;
+    zero_k(big_, (size_t)T * hp.n_embd * 4);
+    const cl_mem w = layers_.front().attn_norm;
+    add_norm_quant(w, T, Mp, 1.0f, w, true, act32_for(false));
+    attn_in_ready_ = true;
+  }
+  cl_mem pp_next_norm_ = nullptr;  // (Gemma 4: the attention norm of the next stage's first layer)
   void pp_save(int t0, int T, cl_mem src) {
     if (hp.inkling) return ink_pp_io(pp_seg_hi_, t0, T, false);  // (the hand-off after this segment)
     const size_t W = hp.hce();
@@ -1367,7 +1385,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       ring_guard(T);  // (Gemma: a snapshot's rings' window copied before this chunk overwrites it)
       if (pp_emb()) embed(tokens + c0, T, Mp);
       else {
-        pp_load(c0, T, Mp, x_);  // (a layer split's later stage: the stage before's rows)
+        pp_enter(tokens + c0, c0, T, Mp);  // (a layer split's later stage: the stage before's rows)
         if (has_ple()) ple_embed_tokens(tokens + c0, T);
       }
       if (T >= 128) ple_read_ahead(tokens + c0 + T, std::min(step, n - c0 - T + more));
@@ -1476,6 +1494,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       x_ = x_views_[c];
       if (!ple_views_.empty()) ple_emb_ = ple_views_[c];
       cur_T_ = chunk_T(c);
+      // (a last chunk of up to 8 rows leaves its next layer's input ready (post_norm_add), but chunk 0 runs next)
+      attn_in_ready_ = false;
       pos = pos0 + c * max_chunk;
       if (hp.ds41) ds_use_chunk(c);
       if (rp_seg) {
@@ -1593,7 +1613,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     struct SegPos { Engine& e; int p0; ~SegPos() { if (!e.pp_seg_final_) e.pos = p0; } } seg_pos{*this, pos};
     const int Mp = n >= 128 ? std::min((n + 127) / 128 * 128, max_chunk) : (n + 15) / 16 * 16;
     cur_T_ = n;
-    if (!pp_emb()) {  // (a layer split's later stage: the stage before's rows, the PLE layer's ids when it is here)
+    const bool own = pp_emb();  // (else a layer split's later stage: the stage before's rows)
+    // (as embed: on a layer split, a text chunk of up to 8 rows before the image left the next stage's input marked
+    //  ready here (post_norm_add), and the image's first layer read it)
+    attn_in_ready_ = ffn_in_ready_ = false;
+    if (!own && !hp.n_ple) {  // (the PLE layer's ids when it is here)
       pp_load(0, n, Mp, x_);
       if (has_ple()) ple_embed(std::vector<int>(n, hp.ple_img >= 0 ? hp.ple_img : (int)hp.ple_eos).data(), n);
     } else if (hp.hc) {
@@ -1601,7 +1625,6 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       // rows of <|image_pad|> (ple.image_token_id) for its id; a row of n_embd laid out as one stream put four image
       // rows into one row's streams, and the PLE block read the last text chunk's rows
       const int W = hp.hce(), E = hp.n_embd;
-      attn_in_ready_ = ffn_in_ready_ = false;  // (as embed)
       std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * W, 0.0f);
       for (int t = 0; t < n; ++t)
         for (int c = 0; c < hp.hc_n; ++c)
@@ -1632,7 +1655,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, ple_tok_, CL_TRUE, 0, (size_t)n * np * 4, ple_host_.data(), 0, nullptr,
                                     nullptr));
       ple_inputs(n, Mp);
+      if (!own) pp_load(0, n, Mp, x_);  // (its per-layer inputs made from the rows' embeddings first, as pp_enter)
     }
+    if (!own) pp_first_norm(n, Mp);
     if (non_causal) { nc_lo_ = pos; nc_hi_ = pos + n - 1; }
     ring_guard(n);
     {
