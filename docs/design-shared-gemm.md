@@ -593,6 +593,43 @@ before), so the token becomes one launch, plus the head and the sampling where t
 6. **Built and run on the box first, never on the laptop,** until it has run there for hours on every card the box
    has without one abort. Opt-in per kind; a kind's default only from owners' runs, like any switch.
 
+**Checked against the code (the Developer, 2026-12-23).**
+- **Launches a token today:** 816 on the B580 and the A770, 774 on the iGPUs (Qwen4 UD-IQ4_XS, `tests/launch_budget.txt`,
+  one generated token). What they cost is the token's time outside its kernels, to measure per card before the route
+  is built (`--prof-gen`'s kernel time against the token's time).
+- **Residency (rule 1):** Level Zero gives it only through a cooperative launch:
+  `zeKernelSuggestMaxCooperativeGroupCount` for the grid and `zeCommandListAppendLaunchCooperativeKernel`, on a command
+  queue group with `ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COOPERATIVE_KERNELS`. The engine uses neither: `clrt.h`
+  takes the first compute group for its immediate and recorded lists. A count from the EUs and threads alone is no
+  guarantee, since another context can hold EUs (the desktop on an iGPU, another process, Windows' preemption). So
+  rule 1 means: the cooperative launch where the card's group has the flag, the driver's count as the grid, and the
+  route off where the flag or the count is missing. Whether the cooperative group is the one our lists use, or needs
+  a list of its own (and a wait between the lists), is to check per kind.
+- **Host steps inside a token end the kernel.** A Qwen4 token isn't GPU-only today:
+  - **The experts:** unless every expert is in the GPU's cache (`ExpertCache::all_in_ok`), the host reads each MoE
+    layer's expert ids and `ensure()` places the misses before that layer's expert kernels. A B580 holds not all of
+    Qwen4 UD-IQ4_XS's experts, so the token would split at every MoE layer (40 kernels, not one). The route needs
+    `all_in_ok` (or the experts read from the RAM tier by the GPU itself, `ARC_XHOST=2`'s form, without the host's
+    ids), else it's off for that model on that card.
+  - **The PLE rows** the host reads for the token: uploaded before the launch, as today.
+  - **The sampling and the drafter:** outside the kernel, as the head already is.
+- **The 3.12 JIT doesn't exist yet:** `zero/kernels/gemm/` holds only the shared tile functions (`tile.h.cl`); every
+  step is a `__kernel` of its own. The route needs, for each stage:
+  - its body as a function over a range of work-group indices, not `get_group_id`, so one grid serves every stage
+    (each stage loops over its own groups);
+  - **one work-group size and one sub-group size** for the whole kernel. Today's steps use several (256, 16 x 4, 512),
+    and on Alchemist 8-lane XMX tiles (`gemm_x8`) sit beside 16-lane kernels; a stage at another size can't join;
+  - local memory declared once at kernel scope (OpenCL C allows it nowhere else), the largest stage's, which lowers
+    residency for all;
+  - one copy per set of build constants: a UD file mixes weight types across layers (`-DQTYPE` and the like differ), so
+    the generator writes a renamed instance of a stage for each set it needs. That sets the kernel's size and its
+    compile time, and a very large kernel is where IGC has failed before (#270's internal error was on one mixer).
+- **Two more rules:**
+  - **Barriers count by token, not from zero:** the grid's counter carries a token number, so a late work-group of
+    one token can't pass the next token's barrier.
+  - **No split-K across work-groups with atomics in a stage:** a stage's sums keep their order whatever the grid
+    (the bit-for-bit rule); today's decode steps qualify (`hc_down1`'s 8 K slices are summed in a fixed order).
+
 **What it costs, to measure, not assume.**
 - **Registers:** one kernel holds every stage, so it runs at the register mode of its largest stage, which can lower
   the threads a GEMV keeps in flight and so its bandwidth. The fastest form wins: if a token is slower as one kernel,
