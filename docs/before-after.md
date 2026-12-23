@@ -80,6 +80,15 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-23, the A770's generation with the RAM tier on its automatic setting, on a new driver stack: no code
+  change** (the box, Linux; main bc224e7f; Qwen4 35B-A3B UD-IQ4_XS precise, `--bench-pp 512 --n 128`, tg128 tok/s).
+  - Before, on kernel 7.0 / i915 / compute runtime 26.40: 29.35 / 33.28 at the defaults, 60.91 / 59.57 with
+    `ARC_XHOST=1`. After, on kernel 7.3.8 / xe / 26.44: 52.71 (the first, cold run) / 55.23 at the defaults, 55.26 /
+    55.25 with `ARC_XHOST=0`. So the automatic setting no longer loses to the setting made by hand; which part of the
+    stack made it slow was not measured one by one.
+  - At 4K on the new stack (`--bench-pp 4096`): the defaults 47.11, `ARC_XHOST=0` 47.10 / 47.14, `ARC_XHOST=1`
+    47.94 / 47.86 (+1.7 %); fast 60.82 against 62.04 / 61.77 (+1.8 %); Qwen3.6 68.84 against 69.60 / 69.69 (+1.2 %).
+    The default stays; `ARC_XHOST=1` as one needs an A B B A of its own.
 - **2026-12-23, the copies inside a token recorded into the batch, and the RAM tier's redundant sync skipped** (lact-lab,
   #271; `zero/clrt.h` `clEnqueueCopyBuffer`, `zero/engine_stream.h` `xhost_token_start`). Before: a buffer copy in the
   middle of a token went through the immediate list, which ended the batch of launches there; with `ARC_XHOST=1`
