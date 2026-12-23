@@ -638,6 +638,19 @@ before), so the token becomes one launch, plus the head and the sampling where t
   elementwise steps already ride in prologues and epilogues (way 8), so these are the true global dependencies only.
 - **Compile time:** one large kernel per model and kind, cached like the others (`%USERPROFILE%\.inferzero\kernels`).
 
+**Old forms go once the new one wins (the user, 2026-12-23: "If new path is already better, we can demolish the old
+path").** A form that no card, model and mode picks any more is removed, with its kernel, its switch and its
+route-table row, in a cleanup branch of its own, so the code gets smaller as the route spreads. What stays is only
+what something still runs:
+- the per-step stages themselves, since the megakernel is built from them;
+- the launches of ways 1-12 wherever the route is off: prompt chunks, a card without a cooperative queue group,
+  a model whose experts don't all fit (until the GPU reads the RAM tier itself), multi-GPU, and the fallback after an
+  abort;
+- older forms that one kind still picks as its fastest.
+
+A form is removed only after the owners' runs on the newest release show no kind picks it: the same rule as a
+default (docs/xe2-tuning.md: owners' winners become the kind's default), measured, never assumed.
+
 **First target:** Qwen4 35B-A3B decode without a drafter, on the box's B580 and A770, then its 245K iGPU. Checks: the
 logits bit for bit with `ARC_MEGA=0`, plain A B B A generation speed, the launches a token in `ARC_GEMM_PLAN`, and
 no abort over long runs. Then drafting's verification (T <= 8), then the other models through the same plan (Qwen3.6,
