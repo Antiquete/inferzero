@@ -29,6 +29,19 @@
   switch and its four strengths (low, medium, high, xhigh), so the web UI shows the Thinking row for it; before, the
   row stayed hidden. The web UI names the top strength "Extra high" when the model also has "high" (Glimmer, Qwen4),
   where both read "High" before.
+- **Alchemist (the A770): Qwen4's prompt is faster, from two defaults lact-lab measured (#280, #282, #125).** In fast
+  mode the larger dense prompt products run in H8 on XMX, as on the B-series (`ARC_H8_DENSE`): +7.5 % at 4K on one
+  A770, +9.0 % on two with `--split layer`. H8 has its own rounding: KL against f32 0.0184 -> 0.0216 on prose and
+  0.0330 -> 0.0444 on code, inside fast mode's limit. In both modes the prompt mixers take the vector norm and the
+  8-token `hc_upmix` (`ARC_HC_CNORM_VEC`, `ARC_HC_UPMIX=8`), bit for bit: +2.9 % fast and +2.2 % precise at 4K.
+  `ARC_H8_DENSE=0`, `ARC_HC_CNORM_VEC=0` and `ARC_HC_UPMIX=16` give the old paths.
+- **A model's accuracy class decides its int8 passes (catduckgnaf, #275).** `zero/gemm/accuracy.h` states that
+  Gemma 4 12B / 26B / 31B and Qwen3 dense need two int8 passes, and the planner refuses a one-pass or H8 route for
+  them, whatever a GPU kind's default, a preset or `ARC_H8` says. `ARC_G4_ONE=1` and `ARC_Q3_Q2=0` stay as test
+  switches for a KL bisect, with a warning in the log. No result changes at the defaults.
+- **`tools/make_tiny_gemma4` (catduckgnaf, #274)** writes a small Gemma 4 with random weights and the real files'
+  layout (`--kind dense`, `moe` or `ple`), so each weight type's path is checked against the f32 reference without
+  the real model. `--mats-type` / `--tensor-type` are shared with `make_tiny_glimmer` (`tools/tiny_gguf.h`).
 - **`mgpu_probe`: GPUs of different kinds, through a dma-buf (Linux).** Each GPU kind has its own Level Zero
   driver there, and peer access exists only within one. For every pair on different drivers (a B580 and an A770,
   a card and the iGPU), the probe now shares a 256 MiB buffer as a dma-buf, times reads and writes through it

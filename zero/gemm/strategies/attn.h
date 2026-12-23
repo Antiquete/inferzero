@@ -3,8 +3,9 @@
 // zero/gemm/attn_plan.h) is built once an engine from its GPU kind's entry and the switches (ARC_ATTN_PLAN, and the
 // older ones it aliases); the Qwen models' route functions read it: layer_attn / qsa_attention / qsa_float_attention
 // (engine_qwen.h), attn_decode_rows (engine.h), the XMX forms' set-up (zero/xe2/engine_xe2.h attnx_* / attnfx_*).
-// Today's values everywhere, so the same kernels, options and launches as before. Gemma 4's attention
-// (engine_gemma.h) and Inkling's (ink_attn) do not read it; attn_hs / attn_tpw keep Gemma's own rule.
+// Today's values everywhere, so the same kernels, options and launches as before. Gemma 4's and Qwen3
+// dense's float attention (attn_float.h) and Inkling's (ink_attn) do not read it; attn_hs / attn_tpw keep Gemma's
+// own rule.
 
 // (built again when the q heads per kv head change: load_hparams' shape check reads it before a split's tp_setup, and
 //  ARC_TP_ATT_QSPLIT=1 gives a shard fewer q heads per kv head than the model's: Qwen4 over 3, 4 of its 8. Planned for
