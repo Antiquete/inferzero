@@ -271,7 +271,8 @@ $overrides["HC_CNORM"] = "the default for Qwen4 on Xe-LPG, the 140T, Alchemist a
   "=1 elsewhere to try, then the default where it wins"
 $overrides["HC_FLAT"] = "opt-in everywhere (bit for bit): the B60 to measure (hc_down1 / hc_up1 per launch), then the default where it wins"
 $overrides["HC_CFUSE"] = "the default since 2026-12-08 (bit for bit, single tokens; a B60 +1.3 %, Xe-LPG +5 %); =0 off"
-$overrides["HC_LFUSE"] = "the default since 2026-12-09 (bit for bit, single tokens: the FFN combine inside the next layer's mixer, one launch fewer a layer); =0 off; the owners' --prof-gen A B B A decide per kind"
+$overrides["HC_LFUSE"] = "the default since 2026-12-09, and for a layer-major prompt's chunks since 2026-12-24 " +
+  "(bit for bit: the FFN combine inside the next layer's mixer, one launch fewer a layer); =1 one token only, =0 off"
 $overrides["HC_DOWN_WAVE"] = ("the default on the B-series above 1,280 threads since 2026-12-13 (bit for bit, " +
   "single tokens; a B70 +1.1 %), =0 off; =1 elsewhere to try")
 $overrides["SPILL_REBUILD"] = "the default since 2026-12-09 (bit for bit: a kernel built at 128 registers that the driver says spills is built again at 256 and that build used, one log line; a kernel that still spills, or was built at 256, then takes its narrower form where zrt::narrow_form lists one, gemm QTYPE 101 -DTP=8 first; not on Xe-LP for the 256 step, under --spill-scan, or where ARC_GRF decides); =0 off; =2 a test: every kernel taken as spilling and both steps used where they build, the logits equal to =0's"
@@ -288,11 +289,15 @@ $overrides["HC_CNORM_SLM"] = "opt-in everywhere (bit for bit, with HC_CNORM_VEC;
   "B70 / B60 to measure hc_cnorm, then the default where it wins"
 $overrides["HC_UPMIX_AHEAD"] = "opt-in everywhere (bit for bit, hc_upmix's stream rows read before its products): " +
   "the B70 / B60 to measure, then the default where it wins"
+$overrides["HC_UPMIX_2D"] = "the default on the B-series since 2026-12-23 (bit for bit, hc_upmix's activation rows " +
+  "in 2D block reads on 16-lane XMX, 128 registers: 8 tokens fast, 16 precise; =0 off), opt-in on Lunar / Panther Lake"
+$overrides["HC_UPMIX_X8"] = "the default on Alchemist since 2026-12-23 (#284, bit for bit, hc_upmix on 8-lane int8 " +
+  "DPAS, 128 registers: 8 tokens fast Q8S/Q4S, 16 precise/Q8_0; =0 off, =2 emulates on 8-lane GPUs without XMX), " +
+  "opt-in elsewhere"
 $overrides["HC_DOWN_AHEAD"] = "opt-in everywhere (bit for bit, one token's and a verification pass's hc_down1 with " +
   "its weights read first; the laptop 13 % slower): the B70 / B60 to measure, then the default where it wins"
-$overrides["HC_DOWN2"] = "opt-in everywhere (bit for bit, hc_down's two int8 passes in one launch; =2 its XMX form " +
-  "emulated, tests): the B70 / B60 to measure, then the default where it wins; the 140T measured it slower (hc_down " +
-  "+32 % time, #127): off there"
+$overrides["HC_DOWN2"] = "the default on Alchemist since 2026-12-23 (#284, 8-lane XMX, bit for bit; =0 off), " +
+  "opt-in elsewhere (=2 16-lane XMX emulated, =3 8-lane XMX emulated, tests; the 140T DP4a was slower, #127)"
 $overrides["GDN_ROWS"] = "opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, " +
   "then the default where it wins"
 $overrides["MOE_T1_AHEAD"] = "the default on Xe-LPG since 2026-12-19 (bit for bit: one token's expert gate / up " +
@@ -354,6 +359,8 @@ $overrides["QWEN_PS"] = "alias of ARC_ATTN_PLAN's ps keys (a one-line note); ret
 $overrides["ATTN_FX_WG"] = "alias of ARC_ATTN_PLAN's nt= / nh= (a one-line note); retire after a release"
 $overrides["ATTN_FA_GQ"] = "alias of ARC_ATTN_PLAN's gq= (a one-line note); retire after a release"
 $overrides["MOE_DN_QIN"] = "alias of ARC_MOE_PLAN's qin= (a one-line note); retire after a release"
+$overrides["MOE_ROUTE_EPI"] = "the experts' routing in the router's own launch (bit for bit): " +
+  "the default on Alchemist since 2026-12-24; =1 on, =0 off"
 # (Phase 1's gate: the model files' products through the shared layer, bit for bit either way; deleted at Phase 4)
 $overrides["GEMM_SHARED"] = "retire at Phase 4 (the shared layer's gate, design 6.0a point 2)"
 foreach ($k in @("INK_ATTN_PP", "INK_ATTN_PP_TT")) { $overrides[$k] = $item7 }  # (fix/ink-attn-pp-r)

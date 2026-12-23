@@ -7,12 +7,49 @@
   experts in a narrower space of their own, and layers without experts between the ones with them. For NemoChonk and
   Nemotron-H, whose own code follows. The models that run today build the same kernels. `tests/test_expert_nogate`
   checks the expert file and a package, on small files it writes itself.
+- **MoE models write 7-9 % faster on Alchemist (measured on an A770).** The router's launch now also picks each
+  token's experts, and the experts' down projection prepares its own input, so a layer needs two kernel launches fewer.
+  Qwen4 UD-IQ4_XS went from 55.7 to 59.4 tok/s, Qwen3.6 UD-IQ4_XS from 68.6 to 74.5, with the same results bit for
+  bit. `ARC_MOE_ROUTE_EPI=0` and `ARC_MOE_PLAN=qin=0` turn them off; `=1` tries them on other GPUs, Inkling 2
+  included.
+- **Qwen4 prompts are 0.9-2.1 % faster on the B-series (measured on a B580) and 0.3-0.7 % on Alchemist (an A770).** In
+  a long prompt, a chunk's last mixer step is now done inside its next layer's first kernel, one launch fewer a layer
+  and chunk, with no more memory and the same results bit for bit. It also runs on the Arc 140T, the B390 and Xe-LPG
+  iGPUs, where nobody has timed it yet. `ARC_HC_LFUSE=1` turns it off for prompts.
+- **Gemma 4 runs over several GPUs with `--split layer`, every size, with its drafter (catduckgnaf, #285).** The
+  answers are the same bit for bit as on one GPU. It makes room for a model that is too large for one card: the 31B on
+  Arc Pro B50s (16 GB) goes from 1.1 tok/s on one card, part of it in RAM, to 9.9 on two, and 22.6 with its drafter.
+  The tensor split still refuses Gemma 4, and now names `--split layer`.
+- **A picture after a short text no longer gets a wrong answer on a layer split (catduckgnaf, #285).** With 1 to
+  8 tokens before the image, the next GPU's first layer read an old input.
+- **Two chats drafting at once on a tensor split no longer hang (catduckgnaf, #290).** With `--slots 8 --mtp`, two
+  requests at the same time waited for each other forever. The memory of a slot is also counted right there, so
+  `--ctx auto` no longer plans with too small a number.
+- **Gemma 4 no longer reads a whole prompt again after going back to an early point of a conversation (catduckgnaf,
+  #286).** Going back to a position inside the first sliding window was refused although everything was still in memory.
+- **Qwen4 prompts are 2.6-5.6 % faster on Alchemist (measured on an A770; lact-lab, #284, #289).** Both products of the
+  hyper-connection mixers now run on the A-series' own XMX units, not on DP4a: the down projection takes the precise
+  modes' two passes in one launch, the up projection reads whole rows. The results are the same bit for bit.
+  `ARC_HC_DOWN2=0` and `ARC_HC_UPMIX_X8=0` turn them off.
+- **Qwen4's precise mode writes 1.3-1.6 % faster on a B580.** A token's expert kernels take more rows a sub-group
+  (gate / up in 2 groups of 4, down 8), so fewer threads each load the same decode tables: UD-IQ4_XS 69.6 -> 70.5
+  tok/s, UD-IQ2_XXS 73.6 -> 74.7, the same results bit for bit. On by default at 1,280 GPU threads, so on a B60 too,
+  where it is not measured yet. The fast mode was slower with it and is unchanged.
 - **Muse Glimmer's drafter downloads again from the launchers (dai-ichiro, #288).** Unsloth moved the file into the
   repository's `dflash` folder, so the old address gave a 404. The server now looks for a drafter in a `dflash`
   folder beside the model too, not only next to it.
+  From now on both launchers follow a file that moved inside its repository: they look for its name there, fetch it
+  from the new place and check it as before, so a move no longer stops the rest of the download (it had kept
+  Glimmer's vision file from downloading as well, #287).
 - **The file tools take a file id copied with a slip.** Muse Glimmer called `read_file` with 15 of an attached PDF's
   16 id digits and got "no file ..." (#239). An id within two characters of exactly one saved file's id is now taken
   as that file, and the log says so.
+- **Qwen4 prompts are 3.6-4.7 % faster in the fast mode and about 1 % faster in the precise modes on the B-series
+  (measured on a B580).** The mixers' up projection (`hc_upmix`) reads eight activation rows in one 2D block read
+  instead of sixteen small reads, reads each row's scale once, and runs 8 tokens a sub-group (16 in the precise
+  modes) at 128 registers without spills. It is #284's approach (lact-lab, 8-lane XMX) on 16 lanes. The results are
+  the same bit for bit. `ARC_HC_UPMIX_2D=0` turns it off; `=1` tries it on Lunar Lake and Panther Lake, where nobody
+  has measured it yet.
 - **Qwen4's precise mode no longer prints "prompt attention on XMX does not build here ... (SB = 1)" at the start
   on the B-series and the XMX iGPUs.** That mode's int8 cache has four scales a row and the XMX form of the prompt
   attention takes one, so the attention runs on `attn_q8` by design; the line was the start-time check building a

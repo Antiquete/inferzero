@@ -34,6 +34,14 @@
                         (rt_stack ? L.router_bf16 && group_w(L.rgu)
                                   : group_w(L.gate_sh) && group_w(L.up_sh) && (L.router_bf16 || group_w(L.router)));
     std::optional<zrt::LaunchGroup> lg_rt;
+    // (ARC_MOE_ROUTE_EPI: one token's routing in the router's launch, gemm/strategies/gemv.h MRouteEpi: softmax models
+    //  with a shared expert here, Inkling's router in ink_layer; the routing below otherwise. Disarmed on every exit.
+    //  Not for latent experts: their caller ran the router before this, so no launch here is the router's)
+    struct MRouteArm {
+      MRouteEpi& m;
+      ~MRouteArm() { m = {}; }
+    } mr_arm{mroute_};
+    if (pre && T == 1 && moe_route_epi_on() && !g4 && !ink && !lat && !hp.ds41 && !gc_rl_ && Fs > 0) mroute_arm(L);
     auto rt_open = [&] {
       if (rt_grp && !lg_rt) lg_rt.emplace(std::initializer_list<cl_mem>{hco_, aq_, asc_, absum_, tabs_});
     };
@@ -75,6 +83,7 @@
       a.in = hco_, a.ld_in = E, a.K = E, a.w = L.router_bf16, a.wtype = L.router_w32 ? (int)GGML_F32 : (int)GGML_BF16;
       a.N = NR, a.C = rl_, a.ldc = NR, a.T = T, a.Mp = Mp, a.tiles_from = INT_MAX;
       linear_f32("gemm_router", a);
+      mroute_.armed = false;  // (taken or not: the shared expert's launches below are not the router's)
     } else if (!hp.hc && !hp.ds41) {  // (DeepSeek-V4.1: ds_collapse wrote the input, f32 in hco_ and int8 in aq_)
       rmsnorm_quant(x_, 0, L.post_norm, E, Mp, T, 1);
     }
@@ -90,8 +99,15 @@
       // (done above; Inkling: ink_layer; latent experts: their caller; ARC_MOE_SEG's third step: in its first)
     } else if (tp_sh_split_ && Fs == 0) {
       if (!L.router_bf16) linear("gemm_router", L.router, Mp, rl_, NR, 0, 0, true);
+      mroute_.armed = false;
+    } else if (T == 1 && L.rgu.raw && L.router_bf16 && L.gu_sh.raw) {
+      // (the router ran in f32 above: the stack's gate / up rows alone. Until 2026-12-24 this launch computed the int8
+      //  router's rows too, a quarter of them, and nothing read them)
+      linear("gemm_router_sh", L.gu_sh, Mp, rgu_gu_, 0, 0, 0, true);
+      gu = rgu_gu_;
     } else if (T == 1 && L.rgu.raw) {
       linear("gemm_router_sh", L.rgu, Mp, rgu_out_, 0, 0, 0, true);
+      mroute_.armed = false;
       rl = L.router_bf16 ? rl_ : rgu_out_;
       gu = rgu_gu_;
     } else if (!fused && !L.router_bf16 && plan_mt_stack(L.rgu, Mp)) {
@@ -105,10 +121,12 @@
       linear("gemm_gu_sh", L.gu_sh, Mp, big_, 2 * Fs, 0, 0, true);
     } else if (fused) {
       if (!L.router_bf16) linear("gemm_router", L.router, Mp, rl_, NR, 0, 0, true);
+      mroute_.armed = false;
       linear("gemm_gate_sh", L.gate_sh, Mp, big_, Fs, 0, 0, true);
       linear("gemm_up_sh", L.up_sh, Mp, big_, Fs, 0, 2, true);
     } else {
       if (!L.router_bf16) linear("gemm_router", L.router, Mp, rl_, NR, 0, 0, true);
+      mroute_.armed = false;
       linear("gemm_gate_sh", L.gate_sh, Mp, big_, 2 * Fs, 0, 0, true);
       linear("gemm_up_sh", L.up_sh, Mp, big_, 2 * Fs, Fs, 0, true);
     }
@@ -126,6 +144,7 @@
     //  forms, ExpertParams::gu_rows_part; the whole layer keeps the plan's)
     gemm::ExpertParams ex_part = ex;
     ex_part.gu_rows = ex.gu_rows_part, ex_part.gu_rl = ex.gu_rl_part, ex_part.dn_rl = ex.dn_rl_part;
+    ex_part.dn_rows = std::min(ex.dn_rows, ex.dn_rows_part);
     auto ex_for = [&](int ne) -> const gemm::ExpertParams& { return ne < NU || xs_warm_ ? ex_part : ex; };
     const bool q2f = ex.q2f, q2g = ex.q2g;
     const int tm = ex.tm, n = ex.n;
@@ -135,7 +154,7 @@
                              (hp.ds41 ? " -DROUTE_DS -DRSCALE=" + flt_def(ds_.wscale) : std::string()) +
                              (ink ? ink_route_defs() : std::string()) +
                              (lat ? " -DROUTE_SIG -DRSCALE=" + flt_def(hp.expert_scale) : std::string());
-    if (!pre) {
+    if (!pre || mroute_.ran) {  // (routed: an earlier step, or in the router's launch)
     } else if (T == 1 && !q2g) {  // one token: its NU experts are the tiles
       cl_kernel k = kernel("moe", defs, "moe_route1");
       set_args(k, 0, rl, sgate_, mtiles_, stok_, swt_, minv_);

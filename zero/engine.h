@@ -69,6 +69,7 @@ struct GpuWeight {
   mutable cl_kernel g1k[2] = {nullptr, nullptr}, guk = nullptr;
   mutable cl_kernel g1ki = nullptr;  // (g1k[0] with Inkling's conv in its epilogue, -DINK_CONV: the attention output)
   mutable cl_kernel g1kc = nullptr;  // (g1k[0] with the DeltaNet conv in its epilogue, -DGDN_CONV: the stacked qkvz)
+  mutable cl_kernel g1kr = nullptr;  // (g1k[0] with the experts' routing in its epilogue, -DMROUTE: the stacked router)
   mutable cl_kernel g3k = nullptr;   // (gemv_g3's kernel, on the first of its three weights: g1k[0] with -DG3)
   mutable int g1rows = 0, gurows = 0;
   mutable int g1srows = 0, g1split = 1;  // (g1k[0]'s rows per sub-group and ARC_GEMV_SPLITK's sub-groups per row group)
@@ -1308,6 +1309,24 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     std::copy(pp_in_ + (size_t)t0 * W, pp_in_ + (size_t)(t0 + T) * W, x_host_.begin());
     CL_CHECK(clEnqueueWriteBuffer(cl_.queue, dst, CL_TRUE, 0, (size_t)Mp * W * 4, x_host_.data(), 0, nullptr, nullptr));
   }
+  // A later stage's rows into x_, from row t0 of the call, and what its first layer finds ready on one GPU.
+  // E2B / E4B: every layer's per-layer inputs are made from the tokens' embeddings, so they are embedded here too,
+  // before the rows take their place. Gemma 4, up to 8 rows: a layer's last norm and the next one's input norm are one
+  // launch (post_norm_add), whose bits differ from the two apart; the stage before ran it with this stage's norm
+  // (pp_next_norm_) for its rows, and the same launch here with a zero term makes this layer's input: one GPU's bits
+  void pp_enter(const int* tokens, int t0, int T, int Mp) {
+    if (hp.n_ple) embed(tokens, T, Mp);
+    pp_load(t0, T, Mp, x_);
+    pp_first_norm(T, Mp);
+  }
+  void pp_first_norm(int T, int Mp) {
+    if (!hp.gemma || T > 8) return;
+    zero_k(big_, (size_t)T * hp.n_embd * 4);
+    const cl_mem w = layers_.front().attn_norm;
+    add_norm_quant(w, T, Mp, 1.0f, w, true, act32_for(false));
+    attn_in_ready_ = true;
+  }
+  cl_mem pp_next_norm_ = nullptr;  // (Gemma 4: the attention norm of the next stage's first layer)
   void pp_save(int t0, int T, cl_mem src) {
     if (hp.inkling) return ink_pp_io(pp_seg_hi_, t0, T, false);  // (the hand-off after this segment)
     const size_t W = hp.hce();
@@ -1377,7 +1396,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       ring_guard(T);  // (Gemma: a snapshot's rings' window copied before this chunk overwrites it)
       if (pp_emb()) embed(tokens + c0, T, Mp);
       else {
-        pp_load(c0, T, Mp, x_);  // (a layer split's later stage: the stage before's rows)
+        pp_enter(tokens + c0, c0, T, Mp);  // (a layer split's later stage: the stage before's rows)
         if (has_ple()) ple_embed_tokens(tokens + c0, T);
       }
       if (T >= 128) ple_read_ahead(tokens + c0 + T, std::min(step, n - c0 - T + more));
@@ -1478,21 +1497,23 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     // (a split model with ARC_TP_OVERLAP: its sums on a thread of their own; nothing otherwise, zero/mgpu/engine_tp.h)
     TpoPass tpo_pass{*this, nch};
-    // (ARC_HC_LFUSE: no combine left to the next layer here, where the other chunks' rows run between)
-    struct NoLfuse { bool& s; int& p; ~NoLfuse() { s = true; p = -1; } } no_lfuse{hc_lfuse_seq_, hc_pend_ld_};
-    hc_lfuse_seq_ = nch <= 1;
+    // (ARC_HC_LFUSE: a combine left to the next layer where a chunk has rows of its own for it, engine_flashnext.h)
+    HcChunks hc_chunks(*this, x_saved, nch, !moe_seg_env());
     CkptGather ck(*this, pos0, n);  // (the prompt checkpoints inside this segment, zero/engine_prompt.h)
     // (chunk c's rows, positions and views in place for its part of a layer; its Mp)
     auto enter = [&](int c) {
       x_ = x_views_[c];
       if (!ple_views_.empty()) ple_emb_ = ple_views_[c];
       cur_T_ = chunk_T(c);
+      // (a last chunk of up to 8 rows leaves its next layer's input ready (post_norm_add), but chunk 0 runs next)
+      attn_in_ready_ = false;
       pos = pos0 + c * max_chunk;
       if (hp.ds41) ds_use_chunk(c);
       if (rp_seg) {
         rpos_ = from(rp_seg, (size_t)c * max_chunk * 3 * 4);
         use_rpos_ = 1;
       }
+      hc_chunks.enter(c);
       tpo_chunk(c);
       return chunk_Mp(c);
     };
@@ -1524,6 +1545,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       }
     }
     tpo_end();
+    hc_chunks.end();
     pos = pos0 + n;
     if (!pp_last()) {  // (a layer split's earlier stage: every chunk's rows to the next stage, no head)
       for (int c = 0; c < nch; ++c) pp_save(pp_base_ + c * max_chunk, chunk_T(c), x_views_[c]);
@@ -1602,7 +1624,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     struct SegPos { Engine& e; int p0; ~SegPos() { if (!e.pp_seg_final_) e.pos = p0; } } seg_pos{*this, pos};
     const int Mp = n >= 128 ? std::min((n + 127) / 128 * 128, max_chunk) : (n + 15) / 16 * 16;
     cur_T_ = n;
-    if (!pp_emb()) {  // (a layer split's later stage: the stage before's rows, the PLE layer's ids when it is here)
+    const bool own = pp_emb();  // (else a layer split's later stage: the stage before's rows)
+    // (as embed: on a layer split, a text chunk of up to 8 rows before the image left the next stage's input marked
+    //  ready here (post_norm_add), and the image's first layer read it)
+    attn_in_ready_ = ffn_in_ready_ = false;
+    if (!own && !hp.n_ple) {  // (the PLE layer's ids when it is here)
       pp_load(0, n, Mp, x_);
       if (has_ple()) ple_embed(std::vector<int>(n, hp.ple_img >= 0 ? hp.ple_img : (int)hp.ple_eos).data(), n);
     } else if (hp.hc) {
@@ -1610,7 +1636,6 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       // rows of <|image_pad|> (ple.image_token_id) for its id; a row of n_embd laid out as one stream put four image
       // rows into one row's streams, and the PLE block read the last text chunk's rows
       const int W = hp.hce(), E = hp.n_embd;
-      attn_in_ready_ = ffn_in_ready_ = false;  // (as embed)
       std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * W, 0.0f);
       for (int t = 0; t < n; ++t)
         for (int c = 0; c < hp.hc_n; ++c)
@@ -1641,7 +1666,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, ple_tok_, CL_TRUE, 0, (size_t)n * np * 4, ple_host_.data(), 0, nullptr,
                                     nullptr));
       ple_inputs(n, Mp);
+      if (!own) pp_load(0, n, Mp, x_);  // (its per-layer inputs made from the rows' embeddings first, as pp_enter)
     }
+    if (!own) pp_first_norm(n, Mp);
     if (non_causal) { nc_lo_ = pos; nc_hi_ = pos + n - 1; }
     ring_guard(n);
     {
@@ -1870,7 +1897,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     TP_MIRROR(rewind(P), TpMirror::kNone, 0);
     if (att_rings()) return att_rewind(P);  // (the shared attention's rings, engine_rings.h)
     if (!hp.swa_rings || P < 0 || P > pos) return false;
-    if (written_hi_ - 1 - swa_cap_ >= P - hp.n_swa) return false;  // those slots were overwritten since
+    if (swa_window_gone(P)) return false;  // those slots were overwritten since
     if (swa_lo_ > 0 && P - hp.n_swa < swa_lo_) return false;  // a loaded conversation keeps K/V from there
     pos = P;
     return true;
@@ -1941,9 +1968,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (!hp.swa_rings) return;
     for (Snap& s : snaps_) {
       if (s.pos < 0 || !s.ring_want || s.ring_ok) continue;
-      if (pos + T - 1 - swa_cap_ < s.pos - hp.n_swa) continue;  // (not reached yet)
+      if (pos + T - swa_cap_ <= swa_window_lo(s.pos)) continue;  // (not reached yet)
       s.ring_want = false;
-      if (written_hi_ - 1 - swa_cap_ >= s.pos - hp.n_swa || (swa_lo_ > 0 && s.pos - hp.n_swa < swa_lo_)) continue;  // (gone)
+      if (swa_window_gone(s.pos) || (swa_lo_ > 0 && s.pos - hp.n_swa < swa_lo_)) continue;  // (gone)
       const auto segs = ring_segs(s.pos);
       s.ring.resize(segs.size());
       for (size_t i = 0; i < segs.size(); ++i) {
@@ -2577,7 +2604,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       //  does the attention combine inside the FFN mixer: one launch fewer a layer, bit for bit. Only where the next
       //  run_layer is the next layer on the same row: not the last layer (the head, a layer split's stage end and the
       //  MTP head read the streams), not before the PLE layer (its block reads them first), not with the debug rows
-      //  or DFlash2's capture, not in the chunked prompt loop (forward_chunks: another chunk's layer comes between))
+      //  or DFlash2's capture; in the layer-major prompt loop where the chunk has rows of its own, HcChunks)
       if (hc_lfuse_ok(L, T) && !dbg_rows && !dfl_) {
         hc_pend_ld_ = L.hc_down[1].N;
         hc_pend_il_ = L.il;
