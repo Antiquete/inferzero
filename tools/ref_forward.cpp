@@ -1585,6 +1585,7 @@ static int emb_first = 0, emb_rows = 0;  // (the rows REF_EMB set)
 #include "ref_inkling2.h"  // (Inkling 2: inkling2_layers)
 #include "ref_glimmer.h"   // (Muse Glimmer: glimmer_layers)
 #include "ref_nemochonk.h"  // (NemoChonk: nemochonk_layers)
+#include "ref_nemotron.h"   // (Nemotron-H MoE: nemotron_layers)
 
 // The output head on n rows of xs: the logits, soft-capped, V per row. Inkling 2's head has more rows than its
 // vocabulary (vocab_size, padded); llama.cpp drops the padding, and so does this. Other models: V = its rows, as is.
@@ -1683,7 +1684,10 @@ int main(int argc, char** argv) {
   if (glim) glimmer_layers(toks, x);  // (x: the output norm's result)
   const bool chonk = A == "nemochonk";
   if (chonk) nemochonk_layers(toks, x);  // (x: the output norm's result)
-  for (int il = 0; il < nl && A != "gemma4" && A != "qwen4exp" && A != "deepseek41" && !ink && !glim && !chonk; ++il) {
+  const bool nemo = A == "nemotron_h_moe";
+  if (nemo) nemotron_layers(toks, x);  // (x: the output norm's result)
+  const bool own = ink || glim || chonk || nemo;  // (its layers and output norm ran above)
+  for (int il = 0; il < nl && A != "gemma4" && A != "qwen4exp" && A != "deepseek41" && !own; ++il) {
     const std::string p = "blk." + std::to_string(il) + ".";
     auto an = vecf(p + "attn_norm.weight");
     h = x;
@@ -1902,7 +1906,7 @@ int main(int argc, char** argv) {
   }
   // (qwen4exp: no output norm, the final hyper-connection mixer is one)
   const std::vector<float> on =
-      f.find("output_norm.weight") && !ink && !glim && !chonk ? vecf("output_norm.weight") : std::vector<float>();
+      f.find("output_norm.weight") && !own ? vecf("output_norm.weight") : std::vector<float>();
   auto out_norm = [&](float* v) { if (!on.empty()) rmsnorm(v, E, on.data(), eps); };
   if (getenv("REF_PPL")) {
     // perplexity-style scoring of this chunk: negative log-likelihood of tokens T/2+1 .. T-1

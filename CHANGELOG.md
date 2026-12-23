@@ -16,6 +16,9 @@
   for bit; `--ctx auto` gives 131,072 tokens on an A770, and two slots give each chat's answer as alone.
 - **A layer split whose stage holds no expert layer loads.** That GPU's empty expert cache stopped the load, or
   crashed it (found with NemoChonk's small test model over 4 GPUs).
+- **`ref_forward` reads Nemotron-H MoE (Nemotron 3 Nano, Nemotron-Labs Cascade 3; #245).** The f32 CPU reference for the
+  engine's KL checks. On two small random f32 models (`tools/make_tiny_nemotron`) its log-probabilities are within 0.001
+  of llama.cpp's at seven prompt lengths from 1 to 150 tokens. The engine does not run the model yet.
 - **`ref_forward` reads NemoChonk (Mistral 5 Nano).** The f32 CPU reference the engine's KL checks compare with. On small random models with F32 weights (`tools/make_tiny_nemochonk`)
   it gives llama.cpp's log-probs to 0.00004, the sparse attention included.
 - **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
