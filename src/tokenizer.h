@@ -94,7 +94,9 @@ class Tokenizer {
     gpt4o_ = pre == "inkling2";
     // (Qwen4, llama.cpp's pre "qwen4": Qwen3.5's split (pretokenize, the default) with ignore_merges, as Inkling's)
     // (NemoChonk, llama.cpp's pre "tekken-num3": pretokenize_gpt4o's tekken form, ignore_merges, a BOS)
-    tekken_ = pre == "tekken-num3";
+    // (Nemotron-H, llama.cpp's pre "tekken": the same words, a number split digit by digit)
+    digits1_ = pre == "tekken" || pre == "pixtral";
+    tekken_ = pre == "tekken-num3" || digits1_;
     ignore_merges_ = gpt4o_ || tekken_ || pre == "qwen4";
     // (Muse Glimmer has the same split with a BOS, tokenizer.ggml.add_bos_token true: llama.cpp takes the file's key;
     //  Inkling 2's files say false)
@@ -112,12 +114,12 @@ class Tokenizer {
     init(merges);
   }
   // GPT-4o's pre-tokenizer split of text (Inkling 2; tekken: NemoChonk's), the words as text: for tests
-  static std::vector<std::string> split_gpt4o(const std::string& text, bool tekken = false) {
+  static std::vector<std::string> split_gpt4o(const std::string& text, bool tekken = false, bool digits1 = false) {
     std::vector<uint32_t> cps;
     std::vector<size_t> offs;
     uni::utf8_decode(text, cps, offs);
     std::vector<std::pair<size_t, size_t>> words;
-    pretokenize_gpt4o(cps, words, tekken);
+    pretokenize_gpt4o(cps, words, tekken, digits1);
     std::vector<std::string> out;
     for (auto& [a, b] : words) out.push_back(text.substr(offs[a], offs[b] - offs[a]));
     return out;
@@ -243,6 +245,7 @@ class Tokenizer {
 
  private:
   bool spm_ = false, gpt2_ = false, ds3_ = false, gpt4o_ = false, ignore_merges_ = false;
+  bool digits1_ = false;  // (tekken_ too: numbers digit by digit)
   bool tekken_ = false;
 
   // GPT-4o's pre-tokenizer (Inkling 2), as llama.cpp runs it (LLAMA_VOCAB_PRE_TYPE_GPT4O: no custom splitter, std::regex
@@ -255,9 +258,10 @@ class Tokenizer {
   // is "upper" (U, A's first run) and "lower" (Lo, its second) at once. ECMAScript alternation: the first alternative
   // that matches, its quantifiers greedy with backtracking (A's U* gives back characters until Lo+ can start).
   // tekken: Mistral's split with numbers in threes (llama.cpp's tekken-num3): the same words, but case is Unicode's,
-  // no contraction joins a word, and a number's groups of three digits are counted from its end
+  // no contraction joins a word, and a number's groups of three digits are counted from its end (digits1: each digit
+  // a word, llama.cpp's tekken)
   static void pretokenize_gpt4o(const std::vector<uint32_t>& c, std::vector<std::pair<size_t, size_t>>& words,
-                                bool tekken = false) {
+                                bool tekken = false, bool digits1 = false) {
     const size_t n = c.size();
     enum : uint8_t { kOther, kWs, kN, kL, kM, kP, kS };
     std::vector<uint8_t> k(n);
@@ -322,8 +326,8 @@ class Tokenizer {
       }
       if (!m && k[i] == kN) {  // C
         m = i;
-        size_t most = 3;
-        if (tekken) {  // \p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))
+        size_t most = digits1 ? 1 : 3;
+        if (tekken && !digits1) {  // \p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))
           size_t e = i;
           while (e < n && k[e] == kN) ++e;
           most = (e - i) % 3 ? (e - i) % 3 : 3;
@@ -695,7 +699,7 @@ class Tokenizer {
     std::vector<std::pair<size_t, size_t>> words;
     if (gpt2_) pretokenize_gpt2(cps, words);
     else if (ds3_) pretokenize_ds3(cps, words);
-    else if (gpt4o_ || tekken_) pretokenize_gpt4o(cps, words, tekken_);
+    else if (gpt4o_ || tekken_) pretokenize_gpt4o(cps, words, tekken_, digits1_);
     else pretokenize(cps, words);
     for (auto& [a, b] : words) bpe_word(text.substr(offs[a], offs[b] - offs[a]), out);
   }

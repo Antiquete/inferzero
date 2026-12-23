@@ -314,9 +314,11 @@ class Server {
     q4_ = e.hp.qwen4;
     glim_ = e.hp.arch == "muse-glimmer";
     chonk_ = e.hp.arch == "nemochonk";
+    nemo_ = e.hp.arch == "nemotron_h_moe";
     q38_ = !q4_ && !glim_ && !chonk_ &&
            g.get_str("tokenizer.chat_template").find("reasoning_effort") != std::string::npos;
-    can_preserve_ = q4_ || (!q38_ && g.get_str("tokenizer.chat_template").find("preserve_thinking") != std::string::npos);
+    can_preserve_ = q4_ || nemo_ ||
+                    (!q38_ && g.get_str("tokenizer.chat_template").find("preserve_thinking") != std::string::npos);
     defaults_.temperature = (float)g.get_float("general.sampling.temp", 1.0);
     defaults_.top_p = (float)g.get_float("general.sampling.top_p", 0.95);
     // (NemoChonk's file names a temperature, top_p and min_p and no top_k: none then, -1)
@@ -419,9 +421,10 @@ class Server {
     // (an OCR model: its own task prompt, tools/server_ocr.h; after the saved files became image parts: the web UI
     //  sends its images as files)
     if (ocr_) body = ocr_request(body);
-    const std::string bos = (glim_ || chonk_) && tok_.bos >= 0 ? tok_.piece(tok_.bos) : std::string();
+    const bool nemo_bos = nemo_ && eng_.gguf().get_int("tokenizer.ggml.add_bos_token", 0) != 0;
+    const std::string bos = (glim_ || chonk_ || nemo_bos) && tok_.bos >= 0 ? tok_.piece(tok_.bos) : std::string();
     return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .ds41 = ds41_, .glimmer = glim_,
-                                          .chonk = chonk_, .bos = bos,
+                                          .chonk = chonk_, .nemotron = nemo_, .bos = bos,
                                           .qwen38 = q38_, .qwen4 = q4_,
                                           .can_preserve = can_preserve_, .default_preserve = default_preserve_});
   }
@@ -614,13 +617,15 @@ class Server {
   // - Muse Glimmer 0 (the user, 2026-12-22): its drafts are the model's own top tokens, which the penalty turns down.
   //   DFlash2 on the laptop, greedy, 256 tokens: 151 of 226 drafts accepted (67 %) with 1.5, 169 of 208 (81 %)
   //   without, 6.6 -> 8.35 tok/s (#122).
-  // - Gemma 4, DeepSeek-V4.1 and NemoChonk: none (nothing measured there that asks for it).
+  // - Gemma 4, DeepSeek-V4.1, NemoChonk and Nemotron-H: none (nothing measured there that asks for it).
   struct ThinkPenalty { const char* family; float pp; };
   static constexpr ThinkPenalty kThinkPenalty[] = {
       {"gemma", -1.0f}, {"deepseek-v4.1", -1.0f}, {"muse-glimmer", 0.0f}, {"nemochonk", -1.0f},
+      {"nemotron-h", -1.0f},
       {"other", 1.5f}};
   const char* family() const {
-    return gemma_ ? "gemma" : ds41_ ? "deepseek-v4.1" : glim_ ? "muse-glimmer" : chonk_ ? "nemochonk" : "other";
+    return gemma_ ? "gemma" : ds41_ ? "deepseek-v4.1" : glim_ ? "muse-glimmer" : chonk_ ? "nemochonk"
+           : nemo_ ? "nemotron-h" : "other";
   }
   float think_penalty_default() const {
     for (const ThinkPenalty& t : kThinkPenalty)
@@ -1017,6 +1022,7 @@ class Server {
   int default_think_budget_ = -1;  // -1 = unlimited
   bool can_preserve_ = false;      // the template has Qwen3.6's preserve_thinking option
   bool default_preserve_ = false;  // --preserve-thinking (requests can override it: chat_template_kwargs)
+  bool nemo_ = false;              // Nemotron-H (src/chat_nemotron.h): the same default
   bool q4_ = false;                // Qwen4's template (src/chat.h render_qwen4): preserve_thinking on by default
  private:
 

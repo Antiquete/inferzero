@@ -21,6 +21,9 @@
   2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and IQ2_XXS models
   are within KL 0.00001 of the f32 reference in precise mode. Not ready to use: the published files, splits over several
   GPUs and the server are still to come.
+- **The server writes Nemotron-H's chat format** (thinking, tools, its text split, llama.cpp's `tekken`). Checked with
+  the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
+  scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) are accepted but not run yet.
 - **`ref_forward` reads Nemotron-H MoE (Nemotron 3 Nano, Nemotron-Labs Cascade 3; #245).** The f32 CPU reference for the
   engine's KL checks. On two small random f32 models (`tools/make_tiny_nemotron`) its log-probabilities are within 0.001
   of llama.cpp's at seven prompt lengths from 1 to 150 tokens. The engine does not run the model yet.

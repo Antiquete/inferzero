@@ -276,6 +276,7 @@
     const bool glim = hp.arch == "muse-glimmer";
     // (latent experts, NemoChonk, 2026-12-23: the routed experts split, their sum in the latent space added over the
     //  GPUs; everything else whole on every shard, tp_dense_whole_: about a tenth of its weights)
+    // (Nemotron-H MoE the same: its experts work at the model's own width, their sum goes into the residual)
     const bool lat = hp.n_embd_exp > 0 && moe;
     tp_dense_whole_ = lat;
     if (hp.inkling && !ink)
@@ -285,8 +286,8 @@
         (hp.hc && !fn) ||
         hp.gemma || hp.qwen3)
       throw std::runtime_error("multi-GPU (--gpus) runs Qwen3.5 / 3.6 / 3.8 models (dense, the 35B-A3B MoE, Flash "
-                               "Next), DeepSeek-V4.1, Inkling 2 (its experts streamed), Muse Glimmer and NemoChonk "
-                               "only for now (this is " + hp.arch + ")");
+                               "Next), DeepSeek-V4.1, Inkling 2 (its experts streamed), Muse Glimmer, NemoChonk "
+                               "and Nemotron-H MoE only for now (this is " + hp.arch + ")");
     if (r < 0 || r >= N) throw std::runtime_error("tensor parallel: bad rank");
     tpg_ = {hp.ssm_nk, hp.ssm_nv, hp.n_head, hp.n_head_kv, hp.n_ff, hp.n_ff_shexp, hp.n_vocab};
     auto need = [&](bool ok, const char* what) {

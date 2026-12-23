@@ -962,7 +962,9 @@
     for (const Layer& L : layers_)
       if (hp.recurrent(L.il)) {
         n += state_bytes() + conv_bytes();
-        if (spec)
+        if (spec && hp.mamba2)
+          n += state_bytes() + conv_bytes() + (size_t)(1 + kMaxDrafts) * (hp.conv_dim() + mamba_p()) * 4;
+        else if (spec)
           n += state_bytes() + conv_bytes() + 2 * (size_t)(1 + kMaxDrafts) * hp.conv_dim() * 4 +
                (size_t)(1 + kMaxDrafts) * hp.gdn_nab() * 4;
       }

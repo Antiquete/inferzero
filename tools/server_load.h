@@ -710,7 +710,7 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   }
   L->projector = mmproj;
   srv.default_think_budget_ = so.think_budget;
-  srv.default_preserve_ = so.preserve_thinking || srv.q4_;  // (Qwen4's template keeps the reasoning by default)
+  srv.default_preserve_ = so.preserve_thinking || srv.q4_ || srv.nemo_;  // (their templates keep the reasoning)
   if (srv.q4_)  // (offered as experimental since 2026-12-04: tools/server_catalog.h)
     LOG_WRN("Qwen4-35B-A3B is experimental: it runs on today's Flash Next path (speed untuned; a faster version comes with the shared GEMM layer). Please report problems on GitHub\n");
   if (so.preserve_thinking && !srv.can_preserve_)

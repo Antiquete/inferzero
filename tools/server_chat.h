@@ -668,7 +668,7 @@
     const std::vector<int> close_think = tok_.encode(gemma_ ? "<channel|>" : ink_ ? "<|end_message|><|message_model|><|content_text|>"
                                                      : glim_ ? "<|eom|><|start|>assistant to=user<|message|>"
                                                      : chonk_ ? nemochonk::kThinkEnd
-                                                     : q4_ || ds41_ ? "</think>" : "\n</think>\n\n", true);
+                                                     : q4_ || ds41_ || nemo_ ? "</think>" : "\n</think>\n\n", true);
     bool in_think = co.enable_thinking;
     int think_n = 0;
     std::vector<int> forced;  // tokens to emit instead of sampling (budget-forced end of reasoning)

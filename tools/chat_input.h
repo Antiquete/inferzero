@@ -3,6 +3,7 @@
 #include "../src/chat_deepseek.h"
 #include "../src/chat_glimmer.h"
 #include "../src/chat_nemochonk.h"
+#include "../src/chat_nemotron.h"
 #include "../src/chat_inkling.h"
 #include "../src/chat_jinja.h"
 #include "../src/tokenizer.h"
@@ -91,7 +92,8 @@ namespace chatinput {
     bool inkling = false, ds41 = false;
     bool glimmer = false;  // (Muse Glimmer, src/chat_glimmer.h)
     bool chonk = false;    // (NemoChonk, src/chat_nemochonk.h)
-    std::string bos;       // (Muse Glimmer, NemoChonk: the BOS token's text, which their templates write first)
+    bool nemotron = false;  // (Nemotron-H, src/chat_nemotron.h)
+    std::string bos;       // (Muse Glimmer, NemoChonk, Nemotron-H: the BOS token's text, first in their prompts)
     bool qwen38 = false, qwen4 = false;
     bool can_preserve = false, default_preserve = false;
   };
@@ -146,6 +148,8 @@ namespace chatinput {
     // while the turn's tool rounds go on and drops it once the user writes again, so the next turn's prompt differed
     // right before the tool results: a 20K-token result processed again for a one-line question (E4B: 38 s). Without
     // it every turn renders the same; a tool round only goes back over the reasoning just generated (rewind)
+    if (model.nemotron && kw["truncate_history_thinking"].is_bool())  // (its template's own name for it)
+      co.preserve_thinking = !kw["truncate_history_thinking"].as_bool();
     const Json gmsgs = model.gemma ? gemma_history(messages) : Json();
     const Json& rmsgs = model.gemma ? gmsgs : messages;  // (the messages the template renders)
     const bool raw_prompt = body["__raw_prompt"].is_string();  // (api_compat: the prompt text as it is)
@@ -177,6 +181,10 @@ namespace chatinput {
         return glimmer::render(msgs, rendered_tools, body["response_format"], go);
       }
       if (model.gemma) return model.gemma->render(gemma_msgs, rendered_tools, true, co.enable_thinking);
+      if (model.nemotron)
+        return nemotron::render(msgs, rendered_tools,
+                                {.thinking = co.enable_thinking, .keep_reasoning = co.preserve_thinking,
+                                 .bos = model.bos});
       if (model.qwen4) return chat::render_qwen4(msgs, rendered_tools, co);
       return chat::render(msgs, rendered_tools, co, model.qwen38);
     };

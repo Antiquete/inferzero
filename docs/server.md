@@ -209,6 +209,12 @@
   - a JSON schema (`response_format`) also goes into the prompt's settings, as the template does;
   - tool calls are held to the tools' schemas, and `tool_choice` `required` or a named function is forced;
   - an image in a user message needs its encoder, which is not there yet.
+- Nemotron-H's chat format (`src/chat_nemotron.h`, its GGUF template written out in C++; the model itself is not ready
+  to use yet):
+  - thinking on or off, as Qwen's; tool calls have Qwen's form and are held to the tools' schemas the same way;
+  - earlier turns keep their reasoning, the template's default; `chat_template_kwargs.preserve_thinking` false (or its
+    own name for it, `truncate_history_thinking` true) drops it before the last user message;
+  - the prompt starts with the start token when the file asks for it (`add_bos_token`), as in llama.cpp.
 - Prefix reuse: consecutive requests that share a prefix (agent loops) only process the new tokens.
   `"cache_prompt": false` in a request (llama.cpp's option, e.g. for benchmarks) evaluates the whole prompt: no
   cached prefix, saved conversation or prefix file is used for it.

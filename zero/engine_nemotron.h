@@ -156,6 +156,35 @@
     L.ssm_norm = load_vec(p + "ssm_norm.weight", Di);
     L.conv_state = buf(conv_bytes());
     L.S = buf(state_bytes());
+    if (opt.mtp || copy_on()) {  // (what a verification pass keeps for verify_done)
+      const size_t g0 = gpu_bytes, rows = 1 + kMaxDrafts;
+      L.S_next = buf(state_bytes());
+      L.conv_pre = buf(conv_bytes());
+      L.xin = buf(rows * C * 4);
+      L.qkvin = buf(rows * mamba_p() * 4);
+      mem_mtp_ += gpu_bytes - g0;
+    }
+  }
+  // the conv's history after T rows of `in` (ssm_in's)
+  void mamba_hist(cl_mem in, cl_mem conv_state, int T) {
+    const int C = hp.conv_dim();
+    set_args(k_mb_hist_, 0, in, mamba_p(), hp.ssm_d_inner, conv_state, C, T);
+    size_t g = ((size_t)C + 255) / 256 * 256, l = 256;
+    run("mamba_conv_hist", k_mb_hist_, 1, &g, &l);
+  }
+  // the state S after T rows of `in` and the conv's rows cv, into Sout; the heads' outputs into y
+  void mamba_recur(Layer& L, cl_mem in, cl_mem cv, int T, cl_mem y, cl_mem Sout) {
+    const int Di = hp.ssm_d_inner, C = hp.conv_dim(), dto = Di + C;
+    set_args(k_mb_recur_, 0, in, mamba_p(), dto, cv, C, Di, hp.ssm_nv, L.dt_bias, L.ssm_a, L.ssm_d, L.S, T, y, Sout);
+    size_t g = (size_t)Di, l = 64;
+    run("mamba_recur", k_mb_recur_, 1, &g, &l);
+  }
+  // verify_done: the states after the first `rows` tokens of the verification pass, from the states before it (the
+  // same kernels on the same rows: the values the pass computed there); the caller swaps S and S_next
+  void mamba_replay(Layer& L, int rows) {
+    mamba_recur(L, L.qkvin, L.xin, rows, o_, L.S_next);
+    CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_pre, L.conv_state, 0, 0, conv_bytes(), 0, nullptr, nullptr));
+    mamba_hist(L.qkvin, L.conv_state, rows);
   }
   void layer_mamba2(Layer& L, int T, int Mp) {
     const int Di = hp.ssm_d_inner, C = hp.conv_dim(), H = hp.ssm_nv, G = hp.ssm_nk, P = mamba_p();
@@ -176,13 +205,13 @@
       size_t gws[2] = {(size_t)C / 128 * 16, (size_t)Tq}, lws[2] = {64, 1};
       while (gws[0] % lws[0]) lws[0] /= 2;
       run("mamba_conv", k_mb_conv_, 2, gws, lws);
-      set_args(k_mb_hist_, 0, in, P, Di, L.conv_state, C, Tq);
-      size_t g1 = ((size_t)C + 255) / 256 * 256, l1 = 256;
-      run("mamba_conv_hist", k_mb_hist_, 1, &g1, &l1);
-      const int dto = Di + C;
-      set_args(k_mb_recur_, 0, in, P, dto, cv, C, Di, H, L.dt_bias, L.ssm_a, L.ssm_d, L.S, Tq, y, L.S);
-      size_t g2 = (size_t)Di, l2 = 64;
-      run("mamba_recur", k_mb_recur_, 1, &g2, &l2);
+      if (spec_) {  // (a verification pass: what mamba_replay needs)
+        CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_state, L.conv_pre, 0, 0, conv_bytes(), 0, nullptr, nullptr));
+        CL_CHECK(clEnqueueCopyBuffer(cl_.queue, in, L.qkvin, 0, 0, (size_t)Tq * P * 4, 0, nullptr, nullptr));
+        CL_CHECK(clEnqueueCopyBuffer(cl_.queue, cv, L.xin, 0, 0, (size_t)Tq * C * 4, 0, nullptr, nullptr));
+      }
+      mamba_hist(in, L.conv_state, Tq);
+      mamba_recur(L, in, cv, Tq, y, spec_ ? L.S_next : L.S);
     };
     if (batch_.empty()) seq(0, T);
     else

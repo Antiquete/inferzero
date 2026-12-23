@@ -1442,7 +1442,9 @@
     if (!gemma_mtp_)
       for (auto& L : layers_) {
         if (!hp.recurrent(L.il)) continue;
-        if (accepted < nd) {
+        if (hp.mamba2) {
+          if (accepted < nd) mamba_replay(L, accepted + 1);
+        } else if (accepted < nd) {
           // the states after token `accepted`: the same recurrence over the pass's first accepted + 1 tokens, from the
           // states before it (same kernel, same inputs: the values the pass computed there)
           const int C = hp.conv_dim(), nk = hp.ssm_nk, nv = hp.ssm_nv, rows = accepted + 1;
