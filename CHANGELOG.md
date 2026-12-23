@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Muse Glimmer's thinking in the server and the web UI (#239).** `/props` now reports Glimmer's thinking
+  switch and its four strengths (low, medium, high, xhigh), so the web UI shows the Thinking row for it; before, the
+  row stayed hidden. The web UI names the top strength "Extra high" when the model also has "high" (Glimmer, Qwen4),
+  where both read "High" before.
+
 ## 2026-12-23: released as 2026.12.23.02
 
 - **Generation with experts in RAM: the copies inside a token go into the batch of launches (lact-lab, #271).** A
