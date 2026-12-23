@@ -1141,7 +1141,7 @@ struct ExpertStore {
       for (int e0 = 0; e0 < n_expert; e0 += G) {
         XBuildStopGuard::check("the expert file " + path, out.keep);
         const int ne = std::min(G, n_expert - e0);
-        memset(buf, 0, (size_t)ne * L.rec);
+        memset(buf, 0, (size_t)ne * L.rec);  // (also the rows down_rows adds)
         // where matrix i's rows are read from: the mapping from row 0, or this batch's copy from row lo_row[i]
         const uint8_t* base[3] = {t[0]->data, t[1]->data, t[2]->data};
         uint64_t lo_row[3] = {0, 0, 0};
@@ -1164,7 +1164,6 @@ struct ExpertStore {
             const uint32_t ty = L.type[i];
             const size_t sbb = gguf_sb_bytes(ty), bp = raw_padded_sb_bytes(ty);
             const size_t row_b = (size_t)padded_k((int)t[i]->dims[0]) / 256 * bp;
-            if (const size_t have = m[i].rows * row_b; have < L.part[i]) memset(dst + have, 0, L.part[i] - have);
             if (t[i]->type != ty) {  // (float_to_q8: a float source written as Q8_0 rows, row by row)
               const int K = (int)t[i]->dims[0], rows = (int)m[i].rows;
               const size_t row1 = (size_t)(e0 + j) * m[i].per + m[i].row0 - lo_row[i];
