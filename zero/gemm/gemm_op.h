@@ -113,6 +113,7 @@ struct GemvParams {
   int pf = 0;           // the reads ahead: 0 none, 1 -DGEMV_DB, 2 -DGEMV_PF, 3 -DGEMV_DEEP (gemv_pf_kind)
   bool head = false;    // the output head: its softcap and argmax in the epilogue (-DSOFTCAP, -DHEAD_AMAX), no split-K
   bool ink_conv = false;  // Inkling 2's attention output: ink_conv1 and its add in the epilogue (-DINK_CONV)
+  bool mroute = false;    // the stacked router: the token's experts chosen in the epilogue (-DMROUTE, moe.cl)
   bool gdn_conv = false;  // a DeltaNet layer's stacked qkvz: gdn_conv and its state update in the epilogue (-DGDN_CONV)
 };
 // 2-8 rows' GEMV (gemv_mt / gemv_mt_v)

@@ -88,14 +88,58 @@
   }
   bool hc_ctake_ok(int T) const { return hc_cfuse_ok(T) || hc_cnorm_ok(T); }
   // ARC_HC_LFUSE (2026-12-09, default on, =0 off): a layer's FFN combine left to the next layer's attention mixer
-  // (run_layer): hc_pend_ld_ its row stride (-1: none), hc_pend_il_ its layer. hc_lfuse_seq_ is false in the chunked
-  // prompt loop, where other chunks' layers run between a layer and the next one of the same rows
+  // (run_layer): hc_pend_ld_ its row stride (-1: none), hc_pend_il_ its layer. hc_lfuse_seq_ is false for a chunk of
+  // the layer-major prompt loop that has no rows of its own (HcChunks): other chunks' layers run between a layer and
+  // the next one of the same rows
   int hc_pend_ld_ = -1, hc_pend_il_ = -1;
   bool hc_lfuse_seq_ = true;
+  // The layer-major prompt loop's chunks each with a block output (hco_) and mixer output (hc_lo_) of their own, so
+  // that ARC_HC_LFUSE holds there too (2026-12-24): a chunk's FFN combine waits for its next layer while the other
+  // chunks' layers run, and is done inside that mixer's norm (hc_cnorm) instead of hc_combine + hc_norm.
+  // Bit for bit. No memory of its own: the rows lie in the residual buffers that idle during the loop, the engine's own
+  // x_ and the segment's views past its last chunk, three chunks' in each. The last chunk keeps the engine's buffers
+  // where every other one has rows of its own; a chunk without any combines at once, as before. ARC_HC_LFUSE=0: off,
+  // ARC_HC_LFUSE=1: only outside this loop
+  struct HcChunks {
+    struct Rows { cl_mem out, lo; int ld = -1, il = -1; };
+    Engine& e;
+    const cl_mem out0, lo0;
+    std::vector<Rows> rows;
+    size_t cur = 0;
+    // (free_x: the engine's own x_; nch: the segment's chunks)
+    HcChunks(Engine& en, cl_mem free_x, int nch, bool on) : e(en), out0(en.hco_), lo0(en.hc_lo_) {
+      e.hc_lfuse_seq_ = nch <= 1;
+      if (!on || nch <= 1 || hc_lfuse_env() < 2 || !e.hp.hc || e.tp_on() || !e.hc_cnorm_ok(e.max_chunk)) return;
+      const size_t a = 4096, M = e.max_chunk, ob = (M * e.hp.n_embd * 4 + a - 1) / a * a,
+                   lb = (e.hc_lo_->size + a - 1) / a * a;
+      std::vector<cl_mem> room{free_x};
+      for (size_t v = nch; v < e.x_views_.size(); ++v) room.push_back(e.x_views_[v]);
+      for (cl_mem r : room)
+        for (size_t o = 0; o + ob + lb <= r->size && (int)rows.size() < nch - 1; o += ob + lb)
+          rows.push_back({e.from(r, o), e.from(r, o + ob)});
+      const bool all = (int)rows.size() == nch - 1;
+      rows.resize(nch, {nullptr, nullptr});
+      if (all) rows.back() = {out0, lo0};
+    }
+    // (chunk c's rows in place for its part of a layer)
+    void enter(size_t c) {
+      if (rows.empty()) return;
+      rows[cur].ld = e.hc_pend_ld_, rows[cur].il = e.hc_pend_il_;
+      const Rows& r = rows[cur = c];
+      e.hc_pend_ld_ = r.ld, e.hc_pend_il_ = r.il;
+      e.hc_lfuse_seq_ = r.out != nullptr;
+      e.hco_ = r.out ? r.out : out0, e.hc_lo_ = r.lo ? r.lo : lo0;
+    }
+    void end() { e.hco_ = out0, e.hc_lo_ = lo0, e.hc_lfuse_seq_ = true, e.hc_pend_ld_ = -1, rows.clear(); }
+    ~HcChunks() { end(); }
+  };
+  static int hc_lfuse_env() {
+    static const int v = getenv("ARC_HC_LFUSE") ? atoi(getenv("ARC_HC_LFUSE")) : 2;
+    return v;
+  }
   bool hc_lfuse_ok(const Layer& L, int T) const {
-    static const bool on = !getenv("ARC_HC_LFUSE") || atoi(getenv("ARC_HC_LFUSE")) != 0;
-    return on && hc_lfuse_seq_ && hc_ctake_ok(T) && &L != &layers_.back() && L.il + 1 != hp.ple_layer &&
-           (&L + 1)->il == L.il + 1;
+    return hc_lfuse_env() != 0 && hc_lfuse_seq_ && hc_ctake_ok(T) && &L != &layers_.back() &&
+           L.il + 1 != hp.ple_layer && (&L + 1)->il == L.il + 1;
   }
   std::string hc_shape_defs(int N) const {
     if (!hc_flat_on()) return std::string();

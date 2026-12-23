@@ -63,10 +63,15 @@ void mm_f32(const char* name, const gemm::F32In& a, const gemm::F32Params& f) {
   if (f.form == 1) return hc_gemm_f32(a.in, a.ld_in, a.K, a.lo_in, a.w, a.wtype, a.N, a.C, a.ldc, a.Mp, f.rows, f.nb);
   if (a.ld_in != a.K || a.lo_in)
     throw std::logic_error(std::string("gemv_bf16 ") + name + ": an input stride other than K, or silu inputs");
+  // (the experts' routing in the epilogue, gemv.h MRouteEpi)
+  const bool mr = mroute_.armed && f.rt == 1 && f.tt == 1 && a.T == 1;
   cl_kernel k = kernel("ops", "-DRT=" + std::to_string(f.rt) + " -DTT=" + std::to_string(f.tt) +
-                                  (a.wtype == GGML_F32 ? " -DW_F32" : ""), "gemv_bf16");
+                                  (a.wtype == GGML_F32 ? " -DW_F32" : "") +
+                                  (mr ? " -DMROUTE" + mroute_.defs : std::string()),
+                       "gemv_bf16");
   int K = a.K, N = a.N, nt = a.T, ld = a.ldc;
   set_args(k, 0, a.in, K, a.w, N, nt, a.C, ld);
+  if (mr) mroute_args(k, 7);
   size_t gws[2] = {(size_t)16 * ((N + f.rt - 1) / f.rt), (size_t)(a.T + f.tt - 1) / f.tt}, lws[2] = {16, 1};
   run(name, k, 2, gws, lws);
 }

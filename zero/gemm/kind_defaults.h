@@ -163,11 +163,18 @@ struct KindMoe {
   //  sub-groups, down -18 / -21 % at 128 with 4; +22 % (slower) at 64 tokens, hence the floor of 96)
   bool slab = false;
   int slab_gu = 16, slab_dn = 4, slab_min = 96;
+  // (one token's expert routing in the router's launch, ARC_MOE_ROUTE_EPI, zero/gemm/strategies/gemv.h MRouteEpi; bit
+  //  for bit)
+  bool route = false;
 };
 // (Xe-LPG, the 125H: qin on in both modes since 2026-12-11, gpu_sweep -MoeDec on the laptop's Qwen4 35B-A3B: precise
 //  tg +0.9 % / +1.4 % after 512 / 4K past its drift, the fast mode even; the MoE kernels 2-4 % shorter, 40 launches
 //  fewer a token; bit for bit. Not the 140T (Xe-LPG+): its owner's -MoeDec first)
 inline constexpr KindMoe kMoeXeLPG{true};
+// (Alchemist: both on since 2026-12-24, an A770 LE under Linux's xe driver, 256 tokens, there and back, the same text:
+//  the Qwen3.6 35B UD-IQ4_XS 68.7 -> 72.7 tok/s with the routing, 74.5 with qin too; Qwen4 UD-IQ4_XS precise 56.0 ->
+//  57.9 -> 59.4)
+inline constexpr KindMoe kMoeXeHPG{.qin = true, .route = true};
 
 // (New fields go last: kind_entry's rows below are positional, and a field put in the middle shifts every value
 //  after it in the rows that set it. A default for one or two kinds can go in defaults_for instead, by Kind)
@@ -243,7 +250,8 @@ struct KindEntry {
   // its value, the tile 1 and hc_w8 off, caught by the laptop's first-use check)
   int moe_rg_tm = 16;
   // the one-token MoE layer's plan keys (zero/gemm/moe_plan.h, plan-b60-generation step 2): off on every kind (but
-  // Xe-LPG's qin, kMoeXeLPG) until the kind's sweep (bench/gpu_sweep -MoeDec) measures one faster. Last, as moe_rg_tm's note asks
+  // Xe-LPG, kMoeXeLPG, and Alchemist, kMoeXeHPG) until the kind's sweep (bench/gpu_sweep
+  // -MoeDec) measures one faster. Last, as moe_rg_tm's note asks
   KindMoe moe{};
   // the HC mixers' up projection and gated mean in one launch (ARC_HC_UPMIX, zero/gemm/strategies/mixer.h; bit for
   // bit): on Xe-LPG since 2026-12-15 (the laptop's 125H, Qwen4 UD-IQ4_XS fast pp4096 A B B A 436.8 / 464.7 / 470.3 /
@@ -310,8 +318,8 @@ inline const KindEntry& kind_entry(Kind k) {
        true},
       {Kind::Xe3LPG, false, true, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXe3LPG, true, 16, true, true, true, 16, {},
        true, true, 0, false, false, true},
-      {Kind::XeHPG, true, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeHPG, true, 16, false, false, true, 16, {},
-       true, true, 0, true},
+      {Kind::XeHPG, true, false, 0, 16, 1, 17, 4, 8, 1, 4, 1, false, kAttnXeHPG, true, 16, false, false, true, 16,
+       kMoeXeHPG, true, true, 0, true},
       {Kind::Xe2HPG, true, true, 1280, 16, 1, 17, 4, 8, 1, 4, 1, true, kAttnXe2HPG, true, 16, true, true, true, 16, {},
        true, true, 2048, true, true, true, true, 1},
       {Kind::XeHPC, true, true, -1, 16, 1, 17, 4, 8, 4, 8, 4, false, kAttnXeHPC},

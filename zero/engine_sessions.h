@@ -169,7 +169,7 @@
     // single tokens: router rows (padded to rgu_rows()) + shared-expert gate + up rows, one Q8_0 GEMV (they read
     // the same input; three small GEMVs each paid a launch's fixed cost)
     GpuWeight rgu;
-    GpuWeight gu_sh;  // (ARC_MT_STACK=1: rgu's rows [NRP, NRP + 2 Fs), the shared expert's gate | up stacked)
+    GpuWeight gu_sh;  // (with an f32 router: rgu's rows [NRP, NRP + 2 Fs), the shared expert's gate | up stacked)
     cl_mem ex_q[3] = {}, ex_s[3] = {};
     uint32_t ex_type[3] = {};  // (standard expert tensors: their GGUF types; ex_q = the GPU raw form)
     std::vector<cl_mem> ex_sub[3];  // views of ex_q per group of moe_group_ experts (prompt GEMM path, made on use)
@@ -546,6 +546,12 @@
   cl_kernel k_gdn_recur_n_ = nullptr;
   cl_mem gnorm_cnt_ = nullptr;
   std::string gdn_recur_defs_;
+  // (ARC_MOE_ROUTE_EPI=1 / 0, else the kind's, gemm::KindMoe::route: one token's expert routing in the router's launch,
+  //  gemm/strategies/gemv.h MRouteEpi)
+  bool moe_route_epi_on() const {
+    static const int env = getenv("ARC_MOE_ROUTE_EPI") ? (atoi(getenv("ARC_MOE_ROUTE_EPI")) != 0 ? 1 : 0) : -1;
+    return env >= 0 ? env == 1 : gemm::kind_entry(gemm_kind()).moe.route;
+  }
   static bool gdn_norm_epi_on() {
     static const bool on = getenv("ARC_GDN_NORM_EPI") && atoi(getenv("ARC_GDN_NORM_EPI")) != 0;
     return on;
@@ -996,8 +1002,10 @@
   cl_mem qz_out_ = nullptr, qz_z_ = nullptr, qz_ab_ = nullptr;  // stacked DeltaNet input projections' output, its views
   bool has_qz_ = false;
   size_t mem_mtp_ = 0, mem_mtp_rb_ = 0, mem_bufs_ = 0, mem_load_ = 0;  // GPU bytes: MTP, rollback, buffers, load
-  // router rows padded to 128 (512 bytes: the shared-expert part of rgu_out_ starts at a sub-buffer alignment)
-  int rgu_rows() const { return (hp.router_rows() + 127) / 128 * 128; }
+  // router rows padded to 32: the shared expert's rows start 512-byte aligned in the stacked weights (32 rows of
+  // 272-byte Q8_0 superblocks, load_moe's check) and 128-byte aligned in rgu_out_. (128 until 2026-12-24: 96 rows of
+  // zeros more in each layer's one-token GEMV)
+  int rgu_rows() const { return (hp.router_rows() + 31) / 32 * 32; }
   size_t stage_need_q_[kRoles] = {}, stage_need_h_[kRoles] = {};
   size_t stage_have_q_[kRoles] = {}, stage_have_h_[kRoles] = {};  // (bytes allocated: ensure_stage)
   // just-in-time W8 staging large enough for every matrix made since alloc_buffers (the vision encoder's, made later)
