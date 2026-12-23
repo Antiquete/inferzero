@@ -319,7 +319,8 @@ class Server {
     can_preserve_ = q4_ || (!q38_ && g.get_str("tokenizer.chat_template").find("preserve_thinking") != std::string::npos);
     defaults_.temperature = (float)g.get_float("general.sampling.temp", 1.0);
     defaults_.top_p = (float)g.get_float("general.sampling.top_p", 0.95);
-    defaults_.top_k = (int)g.get_int("general.sampling.top_k", 20);
+    // (NemoChonk's file names a temperature, top_p and min_p and no top_k: none then, -1)
+    defaults_.top_k = (int)g.get_int("general.sampling.top_k", e.hp.arch == "nemochonk" ? -1 : 20);
     defaults_.min_p = (float)g.get_float("general.sampling.min_p", 0.0);
     ocr_ = ocr_model(g, model_id_);  // (tools/server_ocr.h)
     if (ocr_) zlog::eprintf("OCR mode: requests with an image get this model's own task prompts (tools/server_ocr.h)\n");
@@ -547,7 +548,7 @@ class Server {
         Json smp = Json::object();
         smp.set("temperature", (double)defaults_.temperature);
         smp.set("top_p", (double)defaults_.top_p);
-        smp.set("top_k", (double)defaults_.top_k);
+        smp.set("top_k", (double)std::max(defaults_.top_k, 0));
         smp.set("min_p", (double)defaults_.min_p);
         r.set("sampling", smp);
         r.set("think_budget", default_think_budget_);
