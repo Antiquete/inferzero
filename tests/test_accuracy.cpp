@@ -38,15 +38,17 @@ int main() {
           const bool test = accuracy_test(t.m, e) != nullptr;
           const bool asked = t.need == Accuracy::TwoPass && (t.m.gemma ? one == 1 : q3 == 0);
           check(accuracy_of(t.m) == t.need, "its class", t.name, e);
-          check(h8_default_ok(t.m) == t.h8, "H8 by default", t.name, e);
+          check(h8_model_ok(t.m) == t.h8, "H8", t.name, e);
           check(test == asked, "a test switch missed, or one seen that is not set", t.name, e);
           check(test ? run == Accuracy::OnePass : (int)run >= (int)t.need, "its passes", t.name, e);
           check((run == Accuracy::TwoPass) == two_before(t.m, e), "differs from before", t.name, e);
           const bool one_ok = t.need == Accuracy::OnePass;
           // (the class matmul1 holds the routes to: one pass under a test switch)
-          check(accuracy_ok(test ? run : t.need, false, (int)run), "its own tile or GEMV refused", t.name, e);
-          check(accuracy_ok(t.need, false, 1) == one_ok, "a tile or GEMV run once", t.name, e);
-          check(accuracy_ok(t.need, true, 1) == one_ok && accuracy_ok(t.need, true, 2) == one_ok, "H8", t.name, e);
+          check(accuracy_ok(t.m, test ? run : t.need, false, (int)run), "its own tile or GEMV refused", t.name, e);
+          check(accuracy_ok(t.m, t.need, false, 1) == one_ok, "a tile or GEMV run once", t.name, e);
+          // (H8: never on Gemma 4 or Qwen3 dense, a test switch set or not)
+          for (int passes = 1; passes <= 2; ++passes)
+            check(accuracy_ok(t.m, test ? run : t.need, true, passes) == t.h8, "an H8 route", t.name, e);
         }
   printf("test_accuracy: %d cases, %d failed\n%s\n", cases, fails, fails ? "FAILED" : "ALL OK");
   return fails != 0;

@@ -34,9 +34,10 @@ struct AccuracyEnv {
 inline Accuracy accuracy_of(const AccuracyModel& m) {
   return (m.gemma && !m.gemma_ple) || m.qwen3 ? Accuracy::TwoPass : Accuracy::OnePass;
 }
-// H8 (one pass by construction) without being asked for: on the models it was measured on, so no Gemma 4 and no
-// Qwen3 dense, those of the one-pass class included
-inline bool h8_default_ok(const AccuracyModel& m) { return !m.gemma && !m.qwen3; }
+// Whether H8 (one pass by construction) may run at all: no Gemma 4 and no Qwen3 dense, whatever ARC_H8 or a test switch
+// says (with ARC_G4_ONE=1 the 12B's KL went from 0.063 to 0.091 with it, 480 tokens; a bisect's one pass is the
+// tile's), E2B / E4B included
+inline bool h8_model_ok(const AccuracyModel& m) { return !m.gemma && !m.qwen3; }
 
 // The test switch that puts a two-pass model on one pass, by name; null: none set (every model as its class says)
 inline const char* accuracy_test(const AccuracyModel& m, const AccuracyEnv& e) {
@@ -53,8 +54,8 @@ inline Accuracy accuracy_run(const AccuracyModel& m, const AccuracyEnv& e) {
 
 // Whether a planned dense product is precise enough. passes: how many the engine runs it with (the GEMVs and the tile
 // are launched once a pass, or fused with both). h8: an H8 route, one int8 plane of its own whatever the passes
-inline bool accuracy_ok(Accuracy need, bool h8, int passes) {
-  return need == Accuracy::OnePass || (!h8 && passes >= 2);
+inline bool accuracy_ok(const AccuracyModel& m, Accuracy need, bool h8, int passes) {
+  return (!h8 || h8_model_ok(m)) && (need == Accuracy::OnePass || (!h8 && passes >= 2));
 }
 
 }  // namespace gemm
