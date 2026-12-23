@@ -97,7 +97,8 @@ That property is what every speed change is held to:
     call to the driver dearer), 2026.12.23.01, Qwen3.6 35B-A3B Q3_K_XL, generation at `ARC_BATCH` unset / 0 / 64 /
     256 / 1024: 10.68 / 11.09 / 20.70 / 21.46 / 21.48 tok/s; one CPU nearly all inside i915's execbuffer, the GPU idle
     34 of 94 ms a token unbatched (#129). The box cannot run i915 as it is booted, so this default was not measured
-    by us, and not outside a VM.
+    by us, and not outside a VM. erdcy's Meteor Lake laptop (0x7d55, Qwen4 UD-Q4_K_XL: 4.04 tok/s on Linux against
+    17.66 on Windows, #267) has the same shape and is asked for the same runs: not confirmed yet.
   - xe, the box's 245K iGPU (0x7d67, kernel 7.3.8, 26.44), `--bench-pp 512 --n 64`, tg64 at unset / 64 / 256 / 256 /
     64 / unset: Qwen4 35B-A3B UD-IQ4_XS 16.32 / 16.65 / 16.05 / 16.14 / 16.14 / 16.43, Qwen3.6 35B-A3B UD-IQ4_XS 20.87
     (the first run) / 22.00 / 22.03 / 22.03 / 22.04 / 22.38. The GPU idle a token (`--prof-gen`): Qwen4 none at 0
