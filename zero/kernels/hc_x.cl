@@ -21,6 +21,9 @@
 // else summed alone and then added.
 // -DHX_AHEAD (ARC_HC_UPMIX_AHEAD): each stream's rows of xn (or of the streams and their 1 / rms) read at the top of
 // that stream's iteration, before its products, instead of after them: the same values, bit for bit.
+// -DHX_2D (ARC_HC_UPMIX_2D, 16-lane XMX): 8 rows' 64 values in one 2D block read instead of 16 reads of 32 bytes, each
+// row's scale read once instead of in every step, and with HX_Q4S the activations' sums made once for all streams
+// (hx_ones): the same values in the same order, bit for bit.
 // K, the up projection's inputs, is one superblock (256).
 #if defined(HX_XMX8) || defined(HD_XMX8)
 #define SG 8
@@ -30,6 +33,12 @@
 #define LS 16
 #ifndef HX_TM
 #define HX_TM 32
+#endif
+#if defined(HX_2D) && !defined(HX_XMX)
+#error "hc_upmix: HX_2D with HX_XMX only"
+#endif
+#if defined(HX_2D) && defined(HX_Q4S)
+#define HX_ONES1
 #endif
 #define HX_T8 (HX_TM / 8)  // 8-row tiles
 #ifndef HX_JLOOP
@@ -116,25 +125,17 @@ inline float hx_ones(__global const char* a, int m0) {
   as_short(intel_sub_group_block_read_us((__global const ushort*)(a + (size_t)(m0 + (p)) * 256 + (o))))
 #define HX_ROWS(o) (short8)(HX_ROW(0, o), HX_ROW(1, o), HX_ROW(2, o), HX_ROW(3, o), \
                             HX_ROW(4, o), HX_ROW(5, o), HX_ROW(6, o), HX_ROW(7, o))
-#if defined(HX_A2)  // (a row's 64 values in one block read, both halves)
-#define HX_ROW2(p) as_short2(intel_sub_group_block_read_us2((__global const ushort*)(a + (size_t)(m0 + (p)) * 256)))
-#endif
 #ifdef HX_ONES1  // (os: the rows' sums, made once for all streams: hx_ones)
 #define HX_OSP , const float os
 #else
 #define HX_OSP
 #endif
 inline void hx_sums(__global const char* a, int m0, const uint8 lo, const uint8 hi, float8* c, const int xo HX_OSP) {
-#if defined(HX_A2D)  // (8 rows' 64 values in one 2D block read; a - xo: the pass's rows)
+#ifdef HX_2D  // (8 rows' 64 values in one 2D block read; a - xo: the pass's rows)
   ushort v2[16];
   intel_sub_group_2d_block_read_8b_8r32x2c(a - xo, 256, m0 + 8, 256, (int2)(xo, m0), v2);
   const short8 al = (short8)(v2[0], v2[1], v2[2], v2[3], v2[4], v2[5], v2[6], v2[7]);
   const short8 ah = (short8)(v2[8], v2[9], v2[10], v2[11], v2[12], v2[13], v2[14], v2[15]);
-#elif defined(HX_A2)
-  const short2 w0 = HX_ROW2(0), w1 = HX_ROW2(1), w2 = HX_ROW2(2), w3 = HX_ROW2(3), w4 = HX_ROW2(4), w5 = HX_ROW2(5),
-               w6 = HX_ROW2(6), w7 = HX_ROW2(7);
-  const short8 al = (short8)(w0.x, w1.x, w2.x, w3.x, w4.x, w5.x, w6.x, w7.x);
-  const short8 ah = (short8)(w0.y, w1.y, w2.y, w3.y, w4.y, w5.y, w6.y, w7.y);
 #else
   const short8 al = HX_ROWS(0), ah = HX_ROWS(32);
 #endif
@@ -269,7 +270,7 @@ __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* re
   float8 acc[HX_T8];
 #pragma unroll
   for (int t = 0; t < HX_T8; ++t) acc[t] = (float8)(0.0f);
-#ifdef HX_SC1  // (each row's scales read once, not in every step; a register a tile and pass)
+#ifdef HX_2D  // (each row's scales read once, not in every step; a register a tile and pass)
   float sc0[HX_T8], sc1[HX_T8];
 #pragma unroll
   for (int t = 0; t < HX_T8; ++t) {
