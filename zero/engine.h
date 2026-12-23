@@ -1612,6 +1612,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     const int Mp = n >= 128 ? std::min((n + 127) / 128 * 128, max_chunk) : (n + 15) / 16 * 16;
     cur_T_ = n;
     const bool own = pp_emb();  // (else a layer split's later stage: the stage before's rows)
+    // (as embed: on a layer split, a text chunk of up to 8 rows before the image left the next stage's input marked
+    //  ready here (post_norm_add), and the image's first layer read it)
+    attn_in_ready_ = ffn_in_ready_ = false;
     if (!own && !hp.n_ple) {  // (the PLE layer's ids when it is here)
       pp_load(0, n, Mp, x_);
       if (has_ple()) ple_embed(std::vector<int>(n, hp.ple_img >= 0 ? hp.ple_img : (int)hp.ple_eos).data(), n);
@@ -1620,7 +1623,6 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       // rows of <|image_pad|> (ple.image_token_id) for its id; a row of n_embd laid out as one stream put four image
       // rows into one row's streams, and the PLE block read the last text chunk's rows
       const int W = hp.hce(), E = hp.n_embd;
-      attn_in_ready_ = ffn_in_ready_ = false;  // (as embed)
       std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * W, 0.0f);
       for (int t = 0; t < n; ++t)
         for (int c = 0; c < hp.hc_n; ++c)
