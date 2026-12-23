@@ -116,6 +116,8 @@
       for (const Layer& L : layers_)
         if (!hp.recurrent(L.il) && !tp_att_idle_) ++nl, rows += (size_t)att_cap(L.att, c);
       n += rows * hp.n_head_kv * kv_pos_bytes() + nl * v4w_bytes();  // (+ ARC_KV_V4R_WIN's window)
+      // (a tensor split's MTP block, on GPU 0, keeps the whole model's kv-heads; the layers hold this shard's)
+      if (mtp_block_ && mtp_g_nkv_ > hp.n_head_kv) n += (size_t)c * (mtp_g_nkv_ - hp.n_head_kv) * kv_pos_bytes();
       n += (size_t)stage_qsa_count() * qsa_blocks(c) * hp.qsa_dim * 4;  // QSA pooled keys
     }
     return n;
@@ -789,8 +791,11 @@
     const int B = (int)slots.size();
     int R = 0;
     for (const auto& r : rows) R += (int)r.size();
-    if (!batch_verify_ok() || B < 1 || B != (int)rows.size() || R > batch_verify_rows() ||
-        (dfl_ && R > dfl_vrows_rows_))
+    // (a tensor split: every shard's pass at once, as verify(); the other shards hold no MTP block, so only shard 0
+    //  asks batch_verify_ok)
+    TP_MIRROR_ROWS(verify_batch(slots, rows), TpMirror::kBatch, R);
+    if ((opt.tp_rank > 0 ? !batch_ok() : !batch_verify_ok()) || B < 1 || B != (int)rows.size() ||
+        R > batch_verify_rows() || (dfl_ && R > dfl_vrows_rows_))
       throw std::runtime_error("verify_batch: not for this model or too many rows");
     std::vector<int> n(B);
     for (int b = 0; b < B; ++b) {
@@ -838,7 +843,7 @@
       if (mtp_block_ && hp.hc) {  // (Flash Next's MTP head reads the rows' residual streams, QUEUE F34)
         const size_t W4 = mtp_hw() * 4;
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, x_, hver_, (size_t)q.row * W4, 0, (size_t)q.n * W4, 0, nullptr, nullptr));
-      } else {
+      } else if (hver_) {  // (a tensor split's other shards hold no MTP block: none kept)
         float eps = hp.eps;
         int E = hp.n_embd, M = Mp, nn = q.n, r0 = q.row, wh = 1, a32 = 1;
         set_args(k_rmsnorm_, 0, x_, r0, out_norm_, E, M, nn, eps, aq_, asc_, absum_, hver_, wh, a32);
