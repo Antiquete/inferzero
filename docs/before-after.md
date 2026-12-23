@@ -80,6 +80,24 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+
+- **2026-12-23, tried, not merged: a prompt's MoE experts in one f16 pass on XMX instead of two int8 passes**
+  (`ARC_MOE_PLAN=f16=1` on the branch `feat/moe-bf16`; idea: each weight read once). Qwen4 on the B580, xe driver, tok/s of
+  the prompt, int8 -> f16:
+
+  | File, mode, prompt | int8 | f16 | |
+  |---|---:|---:|---:|
+  | UD-IQ2_XXS, fast, 4,096 | 3,175 | 2,115 | -33 % |
+  | UD-IQ2_XXS, fast, 16,384 | 2,953 | 2,015 | -32 % |
+  | UD-IQ4_XS, fast | 2,917 | 2,038 | -30 % |
+  | UD-IQ2_XXS, `ARC_FN_PRECISE=2` | 1,627 | 1,475 | -9 % |
+  | UD-IQ4_XS, `ARC_FN_PRECISE=2` | 1,496 | 1,481 | -1 % |
+  | UD-IQ2_XXS, `ARC_FN_PRECISE=1` | 1,567 | 1,425 | -9 % |
+
+  The gate and up products took 636 ms in f16, 491 ms in two int8 passes and 246 ms in one. XMX does half as many f16
+  products a cycle as int8, so one f16 pass can at best equal two int8 passes, and its rows are twice the bytes. Not
+  measured: the A770 (its experts run without XMX by default, so the f16 pass never ran) and the accuracy (the KL
+  runs used another number of sparse-attention keys than their reference, so they say nothing).
 - **2026-12-23, every GPU under Linux's i915 driver sends its kernels in recorded lists by default (`ARC_BATCH=64`),
   not Xe-LPG alone** (the user: "for i915 make setup automatically activate batching"; `gemm::batch_default`). Not
   measured by us: the box cannot boot i915. The numbers it rests on are the row below (pyjabox's 125H, 10.68 ->
