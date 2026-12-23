@@ -5,7 +5,9 @@
 - **Qwen4's precise mode no longer prints "prompt attention on XMX does not build here ... (SB = 1)" at the start
   on the B-series and the XMX iGPUs.** That mode's int8 cache has four scales a row and the XMX form of the prompt
   attention takes one, so the attention runs on `attn_q8` by design; the line was the start-time check building a
-  form that cannot apply, and read as a fault (#124, #128). Nothing else changes: the same kernels and results.
+  form that cannot apply, and read as a fault (#124, #128). The flash-attention form's start check is skipped there
+  too: the route never takes it in that mode, and the check gave `attn_q8` one scale a row where it reads four. Nothing
+  else changes: the same kernels and results.
 - **Meteor / Arrow Lake iGPUs without XMX under Linux's i915 driver send a token's kernels in recorded lists by
   default (`ARC_BATCH=64`).** An owner's 125H in a VM generated at 10.7 tok/s unbatched and 20.7 at 64 (Qwen3.6 35B,
   pyjabox, #129): the CPU spent the token inside i915's submit call while the GPU sat idle a third of it. The results

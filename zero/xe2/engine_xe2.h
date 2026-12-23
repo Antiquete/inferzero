@@ -589,6 +589,9 @@
   const char* attnfx_name() const { return "attn_fx"; }
   void attnfx_init() {
     if (!attnfx_wanted()) return;
+    // (per-block scales, Qwen4's precise mode: the route never takes attn_fx there (engine_qwen.h), and its check
+    //  sized the K / V scales one a row, which that mode's attn_q8 read four a row from: past the buffers)
+    if (kv8_sb(hp.head_dim) > 1) return;
     // (32 sub-groups, every thread slot of an Xe-core with 256 registers; two q heads where the GQA ratio is even: a
     //  B70's 27B 16K prompt, attention 965 ms at 4 x 6, 772 at 5 x 6, 707 at 16 x 2, 710 at 32 x 1. The attention
     //  plan's nt / nh since 2026-12-05 (zero/gemm/attn_plan.h: the kind's entry, ARC_ATTN_PLAN's nt= / nh=, or their
