@@ -518,12 +518,17 @@ class Server {
       r.set("mtp_drafts", eng_.opt.mtp_drafts);
       {  // (the web UI's controls follow the model: its thinking switch, Qwen3.8's effort levels, the GGUF's sampling)
         const std::string& tpl = eng_.gguf().get_str("tokenizer.chat_template");
-        r.set("thinking", tpl.empty() || tpl.find("enable_thinking") != std::string::npos);
+        // (Muse Glimmer: its template has no enable_thinking but a reasoning strength, and its renderer
+        //  (src/chat_glimmer.h) a switch of its own: shown with its four levels. Without it the web UI hid the row and
+        //  sent every message with thinking off, so Glimmer never reasoned there (casteng, #239))
+        r.set("thinking", glim_ || tpl.empty() || tpl.find("enable_thinking") != std::string::npos);
         Json eff = Json::array();
         if (q38_)
           for (const char* e : {"low", "medium", "xhigh"}) eff.push(e);
         if (q4_)
           for (const char* e : {"low", "high", "xhigh"}) eff.push(e);
+        if (glim_)
+          for (const char* e : {"low", "medium", "high", "xhigh"}) eff.push(e);
         r.set("reasoning_effort", eff);
         Json smp = Json::object();
         smp.set("temperature", (double)defaults_.temperature);
