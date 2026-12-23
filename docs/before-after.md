@@ -81,6 +81,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, Gemma 4 on the layer split** (`--gpus N --split layer`; `zero/mgpu/pp_cut.h`, `Engine::pp_enter`;
+  catduckgnaf, #285). Each GPU loads its layers. E2B / E4B's last layers and the drafter read the K / V of two layers
+  before them, so those stay together on the last GPU. Up to 8 rows, a layer's last norm and the next one's input norm
+  are one launch whose bits differ from the two apart, so both sides of a cut run it. Bit for bit one GPU's logits:
+  12B, E4B, 26B and 31B on 2 to 4 cards, with the drafter as well. catduckgnaf's Arc Pro B50s (PCIe 3.0, driver
+  26.44.40734.8, Linux), tok/s, one run each:
+
+  | | one card | two | three | four |
+  |---|---|---|---|---|
+  | 12B, prompt 4K | 401-406 | 410-414 | | |
+  | 12B, generation | 21.6 | 20.8 | | |
+  | 31B, prompt 4K | | 154-155 | 152-153 | 153-154 |
+  | 31B, generation | 1.1 (2.75 GiB in RAM) | 9.7-9.9 | 9.6 | 8.6 |
+  | 31B, generation with the drafter | | 22.6 | | |
+
 - **2026-12-24, Qwen4 prompts: a chunk's FFN combine inside its next layer's mixer norm** (`ARC_HC_LFUSE=2`, the
   default; `HcChunks`, `zero/engine_flashnext.h`). One token did this since 2026-12-09, but a long prompt runs layer by
   layer, so another chunk's work lay between the two. Each chunk now has rows of its own for the step, in buffers that
