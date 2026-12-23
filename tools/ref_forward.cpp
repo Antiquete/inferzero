@@ -284,6 +284,20 @@ static void matmul_had(const GgufTensor& t, const std::vector<float>& X0, int T,
   }
 }
 
+// One weight row as f32. REF_WHELD ("all" or substrings of names, REF_WHELDX = names left out): as the engine holds it
+// on the GPU, for the types it does not keep exactly: Q4_1 / Q5_1 / NVFP4 in decode32's per-32 int8, the float types
+// as Q8_0 rows (load_w, ExpertStore::float_to_q8). A control: what those roundings alone do to the logits.
+static void weight_row(const std::string& name, uint32_t type, const uint8_t* row, size_t rb, int K, float* w) {
+  if (name_sel("REF_WHELD", name) && !name_sel("REF_WHELDX", name)) {
+    if (gpu_per32_row(type, row, K, w)) return;
+    if (type == GGML_F32 || type == GGML_F16 || type == GGML_BF16) {
+      dequant_row(GGML_Q8_0, requant_rows_q8_0(type, row, rb, 1, K).data(), K, w);
+      return;
+    }
+  }
+  dequant_row(type, row, K, w);
+}
+
 // Y[T][N] = X[T][K] * W^T ; W from GGUF (any supported type).
 static void matmul(const std::string& name, const std::vector<float>& X0, int T, std::vector<float>& Y) {
   const GgufTensor& t = F->get(name);
@@ -308,7 +322,7 @@ static void matmul(const std::string& name, const std::vector<float>& X0, int T,
     std::vector<int8_t> wq(nn ? K : 0);
 #pragma omp for schedule(dynamic, 16)
     for (int n = 0; n < N; ++n) {
-      dequant_row(t.type, t.data + (size_t)n * rb, K, w.data());
+      weight_row(name, t.type, t.data + (size_t)n * rb, rb, K, w.data());
       if (n >= N - nn && npu16) {  // (the NPU's columns in f16)
         if (wq8) round_int8(w.data(), (size_t)K, 32, 1);
         f16_round(w.data(), K);

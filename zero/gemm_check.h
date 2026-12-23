@@ -365,40 +365,6 @@
       }
     }
   }
-  // the per-32 int8 form decode32 (zero/kernels/decode.cl) gives the types it requantizes as it decodes, for every path:
-  // Q5_1 / Q4_1 (s = max(|m|, |m + qmax d|) / 127, q = rint((d q + m) / s)) and NVFP4 (its per-16 scales folded per 32,
-  // src/quants.h nvfp4_block32_w8). false for any other type: dequant_row is then the form
-  static bool gc_per32_form(uint32_t type, const uint8_t* row, int K, double* out) {
-    if (type != GGML_Q5_1 && type != GGML_Q4_1 && type != GGML_NVFP4) return false;
-    for (int b = 0; b < K / 32; ++b) {
-      if (type == GGML_NVFP4) {
-        const uint8_t* p = row + (size_t)(b / 2) * 36;
-        const uint8_t sc[2] = {p[2 * (b % 2)], p[2 * (b % 2) + 1]};
-        int8_t q[32];
-        const float d = nvfp4_block32_w8(sc, p + 4 + 16 * (b % 2), q);
-        for (int i = 0; i < 32; ++i) out[b * 32 + i] = (double)d * q[i];
-        continue;
-      }
-      const bool q5 = type == GGML_Q5_1;
-      const uint8_t* p = row + (size_t)b * (q5 ? 24 : 20);
-      uint16_t hd, hm;
-      memcpy(&hd, p, 2);
-      memcpy(&hm, p + 2, 2);
-      const float bd = fp16_to_f32(hd), bm = fp16_to_f32(hm);
-      uint32_t qh = 0;
-      if (q5) memcpy(&qh, p + 4, 4);
-      const uint8_t* qs = p + (q5 ? 8 : 4);
-      const float vmax = std::fmax(std::fabs(bm), std::fabs(bm + (q5 ? 31.0f : 15.0f) * bd));
-      const float inv = vmax > 0.0f ? 127.0f / vmax : 0.0f, d = vmax / 127.0f;
-      for (int e = 0; e < 32; ++e) {
-        int q = (qs[e % 16] >> (e < 16 ? 0 : 4)) & 15;
-        if (q5) q |= (int)((qh >> e) & 1u) << 4;
-        const int i8 = std::clamp((int)std::rint((bd * (float)q + bm) * inv), -127, 127);
-        out[b * 32 + e] = (double)d * i8;
-      }
-    }
-    return true;
-  }
   // (in pieces of 8 MiB: a read stages through a host buffer of its size (zrt::staging), which stays allocated, and with
   //  the 35B-A3B's expert cache a 98 MB read of a chunk's output went out of memory on the laptop's iGPU, where host
   //  memory the driver pins counts against the same budget)
@@ -661,7 +627,8 @@
         ggml_block_info(wt, b2, by2);
         const size_t rb = (size_t)K / b2 * by2;
         for (size_t ci = 0; ci < cols.size(); ++ci)
-          if (gc_per32_form(wt, raw.data() + (size_t)cols[ci] * rb, K, &wref[ci * K])) r.ref = "decode32's per-32 int8 (CPU) x int8";
+          if (gpu_per32_row(wt, raw.data() + (size_t)cols[ci] * rb, K, &wref[ci * K]))
+            r.ref = "decode32's per-32 int8 (CPU) x int8";
         // (those types' int8 codes from the GPU's own decode32, decode_w8's launch, where it takes the rows: the CPU copy
         //  above may round a code the other way at a tie, the GPU's division and fused multiply-add being its own)
         //  (N not a multiple of 16: a copy of the rows padded with zero rows to whole groups, decoded the same way)

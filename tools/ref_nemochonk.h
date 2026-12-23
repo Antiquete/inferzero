@@ -49,13 +49,15 @@ inline float relu_sqr(float x) {
   return r * r;
 }
 // rows of a [K][N][n_expert] tensor: expert e's N x K matrix times each of the n rows of X
-inline void expert_mm(const GgufTensor& t, int e, int N, int K, const std::vector<float>& X, int n,
+// (REF_Q / REF_WHELD: the inputs and the weights rounded as the engine's, like matmul's)
+inline void expert_mm(const GgufTensor& t, int e, int N, int K, const std::vector<float>& X0, int n,
                       std::vector<float>& Y) {
+  const std::vector<float> X = fake_quant(t.name, X0, K);
   const size_t rb = t.nbytes / ((size_t)t.dims[2] * N);
   std::vector<float> w(K);
   Y.assign((size_t)n * N, 0.0f);
   for (int r = 0; r < N; ++r) {
-    dequant_row(t.type, t.data + ((size_t)e * N + r) * rb, K, w.data());
+    weight_row(t.name, t.type, t.data + ((size_t)e * N + r) * rb, rb, K, w.data());
     for (int i = 0; i < n; ++i) {
       double acc = 0;
       const float* x = &X[(size_t)i * K];

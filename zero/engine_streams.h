@@ -54,7 +54,8 @@
     std::copy(mw.begin(), mw.end(), a.v);
     int E = hp.n_embd;
     set_args(k, 0, x_, hco_, a, E);
-    size_t gws[2] = {(size_t)E / 8, (size_t)T}, lws[2] = {(size_t)std::min(256, E / 8), 1};
+    size_t gws[2] = {(size_t)E / 8, (size_t)T}, lws[2] = {256, 1};
+    while (gws[0] % lws[0]) lws[0] /= 2;  // (the group must divide the row: 128 at a width of 3,072)
     run("stream_write", k, 2, gws, lws);
   }
   void layer_streams(Layer& L, int T, int Mp) {
