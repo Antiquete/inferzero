@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Qwen4 prompts are 2.6-5.6 % faster on Alchemist (measured on an A770; lact-lab, #284, #289).** Both products of the
+  hyper-connection mixers now run on the A-series' own XMX units, not on DP4a: the down projection takes the precise
+  modes' two passes in one launch, the up projection reads whole rows. The results are the same bit for bit.
+  `ARC_HC_DOWN2=0` and `ARC_HC_UPMIX_X8=0` turn them off.
 - **Muse Glimmer's drafter downloads again from the launchers (dai-ichiro, #288).** Unsloth moved the file into the
   repository's `dflash` folder, so the old address gave a 404. The server now looks for a drafter in a `dflash`
   folder beside the model too, not only next to it.

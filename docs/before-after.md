@@ -81,6 +81,29 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-23, Alchemist: Qwen4's two mixer products on 8-lane XMX (lact-lab, #284, #289)** (`zero/kernels/hc_x.cl`
+  -DHD_XMX8 / -DHX_XMX8, `zero/gemm/strategies/mixer.h`; `ARC_HC_DOWN2`, `ARC_HC_UPMIX_X8`, both on by default there).
+  Before: `hc_down` in two launches and `hc_upmix`, both on DP4a. After: both int8 planes of the down projection in one
+  launch, the second pass on weights still in the cache, and the up projection on whole-row reads, 8 tokens a sub-group
+  in one pass and 16 in two. tok/s of a prompt of 4,096 tokens, the means of A B B A:
+
+  | card, file | mode | before | after | |
+  |---|---|---:|---:|---:|
+  | the box's A770 (Linux, xe), UD-IQ2_XXS | fast | 2,263 | 2,391 | +5.6 % |
+  | | `ARC_FN_PRECISE=2` (the default) | 1,181 | 1,222 | +3.5 % |
+  | | `=1` | 1,027 | 1,058 | +3.0 % |
+  | the box's A770, UD-IQ4_XS | fast | 1,591 | 1,632 | +2.6 % |
+  | | `=2` | 991 | 1,020 | +2.9 % |
+  | lact-lab's A770 (Windows), a UD-IQ4_XS build | fast | 2,164 | 2,289 | +5.8 % |
+  | | `=2` | 1,166 | 1,200 | +2.9 % |
+  | | `=1` | 1,018 | 1,043 | +2.4 % |
+  | lact-lab's two A770s, `--split layer` | fast | 2,572 | 2,757 | +7.2 % |
+  | | `=2` | 1,278 | 1,320 | +3.3 % |
+
+  Logits of a real prompt equal before and after: on the box in all three modes on both files, on lact-lab's card in
+  all three modes. No spills there (`--spill-scan`), no memory added. Not measured: an A750, the 140T (opt-in there), a
+  file whose up projection is Q8_0.
+
 - **2026-12-23, tried, not merged: a prompt's MoE experts in one f16 pass on XMX instead of two int8 passes**
   (`ARC_MOE_PLAN=f16=1` on the branch `feat/moe-bf16`; idea: each weight read once). Qwen4 on the B580, xe driver, tok/s of
   the prompt, int8 -> f16:
