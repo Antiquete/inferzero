@@ -104,7 +104,7 @@ inline void quant_store16(const float* v, int s, int m, int M, int K, __global c
   }
 #endif
 }
-// the squared ReLU with a soft clamp (Hparams::ffn_relu2)
+// the squared ReLU with a soft clamp (Hparams::ffn_relu2); moe.cl's MOE_ACT is the same formula (keep both equal)
 inline float relu2(float x) {
   const float r = fmax(16.0f * tanh(x * 0.0625f), 0.0f);
   return r * r;

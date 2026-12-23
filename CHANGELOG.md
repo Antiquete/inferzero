@@ -11,6 +11,9 @@
 - **The server and the web UI speak NemoChonk's chat format**: its text split (llama.cpp's `tekken-num3`), its
   template, reasoning, tool calls held to their schemas, and thinking levels low / high / max. It has no way to turn
   its reasoning off, so the web UI offers no "Off" for it and a request without thinking gets `low`.
+  Checked on the real UD-IQ2_XXS file: the prompts equal the file's own template's, and 4,608 tokens of prose and
+  code are llama.cpp's. Packages (`serverz --pack`) of it and of the two-part UD-Q4_K_XL give the GGUFs' logits bit
+  for bit; `--ctx auto` gives 131,072 tokens on an A770, and two slots give each chat's answer as alone.
 - **A layer split whose stage holds no expert layer loads.** That GPU's empty expert cache stopped the load, or
   crashed it (found with NemoChonk's small test model over 4 GPUs).
 - **`ref_forward` reads NemoChonk (Mistral 5 Nano).** The f32 CPU reference the engine's KL checks compare with. On small random models with F32 weights (`tools/make_tiny_nemochonk`)
