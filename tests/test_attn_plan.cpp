@@ -660,6 +660,36 @@ int main() {
       }
     }
   }
+  // ---- local memory (2026-12-23): attn_ps past the GPU's limit left out with a note; not checked where the limit is
+  //      not known (0); the two sizes as the kernels declare them; hs / tpw taken by hand are marked for the engine
+  {
+    gemm::AttnIn in;
+    in.kind = gemm::Kind::Xe2HPG, in.dpas = true, in.xmx16 = true, in.hpg = 8;
+    Sw s;
+    s.plan = "ps,pns=4,phg=8,ptt=1,ptpw=8";  // (32 sub-groups, 512 work-items; 8,192 + 64 x 8 x 8 x 4 = 24,576 bytes)
+    for (int slm : {0, 65536, 24576, 24575, 16384}) {
+      in.slm = slm;
+      std::string notes;
+      const gemm::AttnPlan p = gemm::plan_attention(in, env_of(s), &notes);
+      const bool fits = slm == 0 || slm >= 24576;
+      const bool said = notes.find("its local memory 24576 bytes is past this GPU's") != std::string::npos;
+      check((p.ps_pns == 4) == fits && said == !fits && (fits || !p.route_set),
+            "attn_ps's local memory against a GPU's " + std::to_string(slm) + " bytes (notes: " + notes + ")");
+    }
+    check(gemm::attn_ps_slm(256, 8, 4, 8) == 24576 && gemm::attn_ps_slm(256, 8, 1, 32) == 24576 &&
+              gemm::attn_ps_slm(256, 8, 4, 32) == 73728 && gemm::attn_fx16_slm(256, 4, 1) == 16384 &&
+              gemm::attn_fx16_slm(256, 16, 2) == 131072,
+          "attn_ps's and attn_fx16's local memory as the kernels declare it");
+    in.slm = 0;
+    for (const char* r : {"", "hs=2", "tpw=4", "hs=2,tpw=4", "hs=3", "tpw=64"}) {
+      Sw t;
+      t.plan = r;
+      const gemm::AttnPlan p = gemm::plan_attention(in, env_of(t));
+      const std::string k = r;
+      check(p.hs_set == (k.find("hs=2") != std::string::npos) && p.tpw_set == (k.find("tpw=4") != std::string::npos),
+            "hs / tpw marked as taken by hand with ARC_ATTN_PLAN=" + k);
+    }
+  }
   printf("%d cases, %d failed\n", cases, fails);
   if (fails == 0) printf("ALL OK\n");
   return fails ? 1 : 0;

@@ -607,6 +607,18 @@
     nt = 4, nhw = 1;
     if (const char* w = getenv("ARC_QSA_FX16_WG")) sscanf(w, "%d,%d", &nt, &nhw);
     if (nt < 1 || nhw < 1 || hpg % nhw || nt * nhw > 32) nt = 4, nhw = 1;
+    // (its q rows in local memory, 4 KB a sub-group: a shape past the GPU's goes back to 4 x 1, and to attn_fa where
+    //  even that does not fit; 2026-12-23, the shape was not checked)
+    if (const long slm = plan_dev_ ? (long)zrt::slm_bytes(plan_dev_->dev) : 0) {
+      if (gemm::attn_fx16_slm(256, nt, nhw) > slm) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true))
+          zlog::eprintf("inferzero: ARC_QSA_FX16_WG=%d,%d left out: its local memory %ld bytes is past the GPU's %ld\n",
+                        nt, nhw, gemm::attn_fx16_slm(256, nt, nhw), slm);
+        nt = 4, nhw = 1;
+      }
+      if (gemm::attn_fx16_slm(256, nt, nhw) > slm) return nullptr;
+    }
     const std::string defs = "-cl-intel-256-GRF-per-thread -DHD=256 -DHPG=" + std::to_string(hpg) + " -DNT=" +
                              std::to_string(nt) + " -DNH=" + std::to_string(nhw) + (mode == 2 ? " -DATTN_XMX_EMU" : "");
     static std::mutex mu;
