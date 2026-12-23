@@ -235,6 +235,13 @@ int main() {
     def("hc_down2 on Alchemist with DPAS only (2026-12-23)",
         d(K::XeHPG, 4096).hc_down2 && !gemm::defaults_for(K::XeHPG, false, 4096, false).hc_down2 && !other_d2);
   }
+  {
+    bool other_ux8 = false;
+    for (int k = 0; k < (int)K::Count; ++k)
+      if ((K)k != K::XeHPG) other_ux8 = other_ux8 || d((K)k, 0).hc_upmix_x8;
+    def("hc_upmix_x8 on Alchemist with DPAS only (2026-12-23)",
+        d(K::XeHPG, 4096).hc_upmix_x8 && !gemm::defaults_for(K::XeHPG, false, 4096, false).hc_upmix_x8 && !other_ux8);
+  }
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;
 }

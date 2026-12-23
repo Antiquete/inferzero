@@ -23,7 +23,7 @@ static int hc_upmix_env() {
 // dg2-g10; 32 spills 103-217), 8 at 128 registers 0: Xe-LP's, which has no 256-register mode
 struct HcUpmixPlan {
   int tm = 0;
-  bool xmx = false, g256 = true, res = false;  // (res: xn from the streams, -DHX_RES, ARC_HC_CNORM)
+  bool xmx = false, xmx8 = false, g256 = true, res = false;  // (res: -DHX_RES, ARC_HC_CNORM; xmx8: 8-lane DPAS)
   bool ahead = false;  // (each stream's rows read before its products, -DHX_AHEAD, ARC_HC_UPMIX_AHEAD)
 };
 HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
@@ -40,12 +40,18 @@ HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
   } else if ((up.type != kHcQ8S && up.type != kHcQ4S) || !up.raw)  // (Q4S: 2026-12-23, the Q4_K rows' exact form)
     return p;
   p.xmx = gemm_on_xmx(GGML_Q8_0);
+  // (ARC_HC_UPMIX_X8=1 / 0, else the kind's hc_upmix_x8: 8-lane DPAS, 128 registers, 0 spill on A770 driver 9261;
+  //  =2 tests -DX8_EMU on an 8-lane GPU without XMX; guarded by cl_.sg8 so 16-lane GPUs skip it)
+  static const int x8e = getenv("ARC_HC_UPMIX_X8") ? std::clamp(atoi(getenv("ARC_HC_UPMIX_X8")), 0, 2) : -1;
+  const bool want_x8 = x8e >= 0 ? x8e > 0 : gemm_defaults().hc_upmix_x8;
+  p.xmx8 = !hc_upmix_x8_failed_ && want_x8 && !p.xmx && cl_.sg8 && (cl_.xmx || (x8e == 2 && !cl_.xmx));
+  const bool q_row = up.type == kHcQ8S || up.type == kHcQ4S;
   const bool xelp = zrt::grf_xe_lp();
   const int def_tm = gemm_defaults().hc_upmix_tm;
-  int tm = env > 1 ? env : p.xmx ? 32 : def_tm > 0 ? def_tm : xelp ? 8 : 16;
+  int tm = env > 1 ? env : p.xmx ? 32 : p.xmx8 ? (q_row && !q2mm_ ? 8 : 16) : def_tm > 0 ? def_tm : xelp ? 8 : 16;
   while (tm > 8 && Mp % tm) tm /= 2;
   p.tm = tm;
-  p.g256 = !xelp && tm > 8;
+  p.g256 = !xelp && (p.xmx8 ? (!cl_.xmx || tm > 16 || (tm > 8 && q_row && !q2mm_)) : tm > 8);
   // (ARC_HC_UPMIX_AHEAD=1 / 0, else the kind's (gemm::GpuDefaults::hc_upmix_ahead); bit for bit, checked at its first
   //  use as every form: its own key)
   static const int ah = getenv("ARC_HC_UPMIX_AHEAD") ? (atoi(getenv("ARC_HC_UPMIX_AHEAD")) != 0 ? 1 : 0) : -1;
@@ -55,8 +61,10 @@ HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
 
 // each form's first-use check: 1 the same bits, -1 it differed or did not build (the separate launches kept)
 std::unordered_map<int, int> hc_upmix_state_;
+// set if the 8-lane XMX form fails to build or differs on first use: keep the fused DP4a form instead
+bool hc_upmix_x8_failed_ = false;
 int hc_upmix_key(const GpuWeight& up, const HcUpmixPlan& p, bool res) const {
-  return (up.type == kHcQ4S ? 1024 : 0) + (p.ahead ? 512 : 0) + (res ? 256 : 0) + p.tm * 4 +
+  return (p.xmx8 ? 2048 : 0) + (up.type == kHcQ4S ? 1024 : 0) + (p.ahead ? 512 : 0) + (res ? 256 : 0) + p.tm * 4 +
          (up.type == kHcQ8S ? 2 : 0) + (p.xmx ? 1 : 0);
 }
 
@@ -64,7 +72,9 @@ cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
   const bool q8s = up.type == kHcQ8S, q4s = up.type == kHcQ4S;
   const std::string grf = p.g256 ? "-cl-intel-256-GRF-per-thread " : "";
   const std::string defs = grf + "-DHX_TM=" + std::to_string(p.tm) +
-                           (p.xmx ? " -DHX_XMX" : "") + (q8s ? " -DHX_Q8S" : "") + (q4s ? " -DHX_Q4S" : "") +
+                           (p.xmx ? " -DHX_XMX" : "") +
+                           (p.xmx8 ? (cl_.xmx ? " -DHX_XMX8" : " -DHX_XMX8 -DX8_EMU") : "") +
+                           (q8s ? " -DHX_Q8S" : "") + (q4s ? " -DHX_Q4S" : "") +
                            ((q8s || q4s) && q2mm_ ? " -DHX_CHAIN" : "") +
                            (p.res ? " -DHX_RES" : "") + (p.ahead ? " -DHX_AHEAD" : "");
   struct Soft { bool& f; bool was; ~Soft() { f = was; } } soft{cl_.soft_fail, cl_.soft_fail};
@@ -72,8 +82,9 @@ cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
   try {
     return kernel("hcx", defs, "hc_upmix");
   } catch (const std::exception& e) {
-    zlog::eprintf("inferzero: hc_upmix does not build (%s): the mixers' separate launches kept (please report)\n",
-                  e.what());
+    zlog::eprintf("inferzero: hc_upmix%s does not build (%s): %s (please report)\n",
+                  p.xmx8 ? " (8-lane XMX)" : "", e.what(),
+                  p.xmx8 ? "the DP4a form kept" : "the mixers' separate launches kept");
     return nullptr;
   }
 }
@@ -91,13 +102,13 @@ void hc_upmix(cl_kernel k, const GpuWeight& up, const HcUpmixPlan& p, int Mp, cl
   if (p.res) set_args(k, 10, nw, rinv);
   const int rows = Mp / p.tm;
   int wgy = 1;
-  while (wgy < 4 && rows % (wgy * 2) == 0) wgy *= 2;
-  size_t gws[2] = {(size_t)E, (size_t)rows}, lws[2] = {16, (size_t)wgy};
+  while (wgy < (p.xmx8 ? 8 : 4) && rows % (wgy * 2) == 0) wgy *= 2;
+  size_t gws[2] = {(size_t)E, (size_t)rows}, lws[2] = {(size_t)(p.xmx8 ? 8 : 16), (size_t)wgy};
   const uint64_t act = 2ull * Mp * (256 + 4) + 4ull * Mp * W + 4ull * Mp * E;
   // (the activation-bytes budget counts the planned products: Q8_0 rows' up was one, hc_gemm_q8s never was)
   if (zrt::launch_stats && up.type == GGML_Q8_0) gemm::act_bytes_n.fetch_add(act, std::memory_order_relaxed);
   launch_bytes((uint64_t)W * (up.type == kHcQ8S ? 320 : up.type == kHcQ4S ? 192 : 288) + act, 4ull * Mp * W * 256,
-               p.xmx);
+               p.xmx || (p.xmx8 && cl_.xmx));
   run("hc_upmix", k, 2, gws, lws);
 }
 
@@ -126,12 +137,15 @@ void hc_upmix_first_use(int key, int Mp, int act32, const Old& run_old) {
   const auto b = results();
   const bool same = a == b;
   hc_upmix_state_[key] = same ? 1 : -1;
+  if (!same && (key & 2048)) hc_upmix_x8_failed_ = true;
   zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows"
                 "%s%s): %s\n",
-                key % 256 / 4, key & 1 ? "XMX" : "DP4a", key & 1024 ? "Q4S" : key & 2 ? "Q8S" : "Q8_0",
+                key % 256 / 4, key & 2048 ? (cl_.xmx ? "8-lane XMX" : "8-lane XMX emulated") : key & 1 ? "XMX" : "DP4a",
+                key % 2048 >= 1024 ? "Q4S" : key & 2 ? "Q8S" : "Q8_0",
                 key % 512 >= 256 ? ", from the streams" : "", key % 1024 >= 512 ? ", rows read ahead" : "",
                 same ? "the separate launches' results bit for bit"
-                     : "DIFFERS: the separate launches kept (please report)");
+                     : (key & 2048) ? "DIFFERS: the DP4a form kept (please report)"
+                                    : "DIFFERS: the separate launches kept (please report)");
 }
 
 // A prompt chunk's down projection of both int8 passes in one launch (kernels/hc_x.cl hc_down2), in place of the tile

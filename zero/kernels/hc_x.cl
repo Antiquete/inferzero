@@ -12,7 +12,7 @@
 // left to hc_gate_mean_quant -DHC_MEAN.
 //
 // Options: -DHX_TM=8 / 16 / 32 tokens a sub-group; -DHX_XMX: the int8 products on 16-lane DPAS (with -DTILE_EMU
-// emulated, test_hc's check), else DP4a;
+// emulated, test_hc's check), -DHX_XMX8: on 8-lane DPAS (with -DX8_EMU emulated), else DP4a;
 // -DHX_Q8S: the rows engine_load.h hc_q8s_rows writes (an f32 scale per 16 values, 320 bytes), else the W8 form of
 // Q8_0 (gemm.cl QTYPE 8: 16 columns interleaved, a scale per 32 values); -DHX_Q4S (2026-12-23): the Q4_K rows' exact
 // form (zero/hc_rows.h q4s_sb: per 32 values an f32 scale and min, the 4-bit steps, 192 bytes), as hc_gemm_q4s: each
@@ -22,7 +22,7 @@
 // -DHX_AHEAD (ARC_HC_UPMIX_AHEAD): each stream's rows of xn (or of the streams and their 1 / rms) read at the top of
 // that stream's iteration, before its products, instead of after them: the same values, bit for bit.
 // K, the up projection's inputs, is one superblock (256).
-#ifdef HD_XMX8
+#if defined(HX_XMX8) || defined(HD_XMX8)
 #define SG 8
 #else
 #define SG 16
@@ -37,7 +37,7 @@
 #endif
 #define HX_BCAST(x, i) intel_sub_group_shuffle((x), (i))
 
-#ifdef HD_XMX8
+#if defined(HX_XMX8) || defined(HD_XMX8)
 #ifdef X8_EMU
 inline int hx_x8_row(uint a, int8 b, int acc) {
   acc += dot_4x8packed_ss_int(HX_BCAST(a, 0), (uint)b.s0);
@@ -109,6 +109,31 @@ inline void hx_sums(__global const char* a, int m0, const uint8 lo, const uint8 
 #else
   c[0] = convert_float8(tile_i8_r8(al, as_int8(lo), (int8)(0)));
   c[1] = convert_float8(tile_i8_r8(ah, as_int8(hi), (int8)(0)));
+#endif
+}
+#elif defined(HX_XMX8)
+inline void hx_sums(__global const char* a, int m0, const uint8 lo, const uint8 hi, float8* c) {
+  uint2 r[8];
+#pragma unroll
+  for (int p = 0; p < 8; ++p)
+    r[p] = intel_sub_group_block_read2((__global const uint*)(a + (size_t)(m0 + p) * 256));
+  const int8 al = (int8)(r[0].s0, r[1].s0, r[2].s0, r[3].s0, r[4].s0, r[5].s0, r[6].s0, r[7].s0);
+  const int8 ah = (int8)(r[0].s1, r[1].s1, r[2].s1, r[3].s1, r[4].s1, r[5].s1, r[6].s1, r[7].s1);
+#ifdef HX_Q8S  // (each half of a 32-value block alone, the other half's weights zero)
+  const uint4 z = (uint4)(0u);
+  c[0] = convert_float8(hx_x8_mad(al, as_int8((uint8)(lo.lo, z)), (int8)(0)));
+  c[1] = convert_float8(hx_x8_mad(al, as_int8((uint8)(z, lo.hi)), (int8)(0)));
+  c[2] = convert_float8(hx_x8_mad(ah, as_int8((uint8)(hi.lo, z)), (int8)(0)));
+  c[3] = convert_float8(hx_x8_mad(ah, as_int8((uint8)(z, hi.hi)), (int8)(0)));
+#elif defined(HX_Q4S)  // (and each row's sum of the group's activations: the same rows against ones)
+  const int8 ones = as_int8((uint8)(0x01010101u));
+  c[0] = convert_float8(hx_x8_mad(al, as_int8(lo), (int8)(0)));
+  c[1] = convert_float8(hx_x8_mad(ah, as_int8(hi), (int8)(0)));
+  c[2] = convert_float8(hx_x8_mad(al, ones, (int8)(0)));
+  c[3] = convert_float8(hx_x8_mad(ah, ones, (int8)(0)));
+#else
+  c[0] = convert_float8(hx_x8_mad(al, as_int8(lo), (int8)(0)));
+  c[1] = convert_float8(hx_x8_mad(ah, as_int8(hi), (int8)(0)));
 #endif
 }
 #else
@@ -200,6 +225,12 @@ __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* re
 #endif
     __global const float* wd = (__global const float*)wp;
     __global const uint* wv = (__global const uint*)(wp + 64);
+#elif defined(HX_XMX8)
+    // W8 packs 16 columns interleaved (LS=16); each 8-lane sub-group takes one half of a 16-column group.
+    const int g = (c * E) / LS + (gc >> 1);
+    const int hof = (gc & 1) * SG;
+    __global const uint* wd = wh + (size_t)g * 8 * LS + hof;
+    __global const uint* wv = wq + (size_t)g * (64 * LS) + hof;
 #else
     const int g = (c * E) / SG + gc;
     __global const uint* wd = wh + (size_t)g * 8 * SG;
@@ -238,6 +269,17 @@ __kernel void hc_upmix(__global const uint* restrict wq, __global const uint* re
 #elif defined(HX_Q8S)
       const uint8 lo = vload8(2 * j, wv), hi = vload8(2 * j + 1, wv);
       const float4 d = vload4(j, wd);
+#elif defined(HX_XMX8)
+#define HX_BR(p, o) intel_sub_group_block_read((p) + (o) * LS)
+      __global const uint* lp = wv + 16 * j * LS;
+      __global const uint* hp = wv + (16 * j + 8) * LS;
+      const uint8 lo = (uint8)(HX_BR(lp, 0), HX_BR(lp, 1), HX_BR(lp, 2), HX_BR(lp, 3),
+                               HX_BR(lp, 4), HX_BR(lp, 5), HX_BR(lp, 6), HX_BR(lp, 7));
+      const uint8 hi = (uint8)(HX_BR(hp, 0), HX_BR(hp, 1), HX_BR(hp, 2), HX_BR(hp, 3),
+                               HX_BR(hp, 4), HX_BR(hp, 5), HX_BR(hp, 6), HX_BR(hp, 7));
+      const float2 d = (float2)(as_float(HX_BR(wd + 2 * j * LS, 0)),
+                                as_float(HX_BR(wd + 2 * j * LS, 1)));
+#undef HX_BR
 #else
       const uint8 lo = intel_sub_group_block_read8(wv + 16 * j * SG),
                   hi = intel_sub_group_block_read8(wv + (16 * j + 8) * SG);

@@ -256,6 +256,13 @@
     if (w8) {
       ux_state = &hc_upmix_state_[hc_upmix_key(up, ux, ux.res)];
       kx = ux.tm && *ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
+      if (ux.tm && !kx && ux.xmx8) {
+        hc_upmix_x8_failed_ = true;
+        ux = plan_hc_upmix(up, KP, Mp);
+        ux.res = ux.tm && hc_cnorm_ok(T) && r0 == 0 && hc_upmix_state_[hc_upmix_key(up, ux, true)] >= 0;
+        ux_state = &hc_upmix_state_[hc_upmix_key(up, ux, ux.res)];
+        kx = ux.tm && *ux_state >= 0 ? hc_upmix_kernel(up, ux) : nullptr;
+      }
       if (ux.tm && !kx) *ux_state = -1;
     }
     std::optional<zrt::LaunchReal> real_;  // (the first use's check, for real under runz --spill-dry: zero/clrt.h)
