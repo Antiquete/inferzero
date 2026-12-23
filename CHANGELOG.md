@@ -6,6 +6,11 @@
   switch and its four strengths (low, medium, high, xhigh), so the web UI shows the Thinking row for it; before, the
   row stayed hidden. The web UI names the top strength "Extra high" when the model also has "high" (Glimmer, Qwen4),
   where both read "High" before.
+- **`mgpu_probe`: GPUs of different kinds, through a dma-buf (Linux).** Each GPU kind has its own Level Zero
+  driver there, and peer access exists only within one. For every pair on different drivers (a B580 and an A770,
+  a card and the iGPU), the probe now shares a 256 MiB buffer as a dma-buf, times reads and writes through it
+  against the same copy through host memory, and says whether the kernel kept the buffer in VRAM (P2PDMA) or moved
+  it to system memory. A test tool only: the engine is unchanged (docs/multi-gpu.md).
 
 ## 2026-12-23: released as 2026.12.23.02
 
