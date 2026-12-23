@@ -192,11 +192,13 @@
         static const int g_env = getenv("ARC_MOE_G") ? atoi(getenv("ARC_MOE_G")) : 64;
         moe_group_ = std::clamp(g_env, 1, (int)NE);
         while (NE % moe_group_) --moe_group_;
-        const size_t G = moe_group_, rows = std::max(F, (size_t)hp.n_embd);
-        moe_wq_ = buf(G * F * hp.n_embd);
+        // (latent experts, NemoChonk: their matrices are F x exp_embd(), not F x n_embd; moe_gemm sizes N and K by
+        //  exp_embd(), so the W8 area is G * F * exp_embd(), not G * F * n_embd (which cost ~0.65 GiB on NemoChonk))
+        const size_t G = moe_group_, E_exp = hp.exp_embd(), rows = std::max(F, E_exp);
+        moe_wq_ = buf(G * F * E_exp);
         // (ARC_INK_MOE_GEMM's NVFP4 in the Q8_16 form: 16 header words a row and superblock, not 10)
         const size_t hw = ink_moe_gemm_on() && hp.inkling ? 16 : 10;
-        moe_wh_ = buf(w8_bytes_h((int)(G * rows), (int)(F * hp.n_embd / rows)) / 10 * hw);
+        moe_wh_ = buf(w8_bytes_h((int)(G * rows), (int)(F * E_exp / rows)) / 10 * hw);
         if (moe_gemm_pad_on() && !opt.dry) {
           static std::once_flag said;
           std::call_once(said, [] {
