@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Qwen4 prompts in the default mode are 3.5 % faster on the B-series (measured on a B580).** The router's exact
+  products now run on XMX, each value as two halves: a 4K prompt of UD-IQ4_XS went from 1,527 to 1,581 tok/s. The
+  accuracy is the same within the limit (average KL 0.0108 on prose and 0.0148 on code, 0.0117 and 0.0144 before).
+  `ARC_F32_XMX=0` turns it off. An A770 gained nothing, so Alchemist stays as it was.
 - **MoE models write 7-9 % faster on Alchemist (measured on an A770).** The router's launch now also picks each
   token's experts, and the experts' down projection prepares its own input, so a layer needs two kernel launches fewer.
   Qwen4 UD-IQ4_XS went from 55.7 to 59.4 tok/s, Qwen3.6 UD-IQ4_XS from 68.6 to 74.5, with the same results bit for

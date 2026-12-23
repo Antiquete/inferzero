@@ -362,8 +362,9 @@ $overrides["ATTN_FA_GQ"] = "alias of ARC_ATTN_PLAN's gq= (a one-line note); reti
 $overrides["MOE_DN_QIN"] = "alias of ARC_MOE_PLAN's qin= (a one-line note); retire after a release"
 $overrides["MOE_ROUTE_EPI"] = "the experts' routing in the router's own launch (bit for bit): " +
   "the default on Alchemist since 2026-12-24; =1 on, =0 off"
-$overrides["F32_XMX"] = "opt-in (KL-checked, not bit for bit): a prompt chunk's f32 products (Qwen4's precise router, its " +
-  "PLE block) on XMX in BF16 halves; =2 / =3 emulated at 16 / 8 lanes, tests; a kind's default where it wins"
+$overrides["F32_XMX"] = "KL-checked, not bit for bit: a prompt chunk's f32 products (Qwen4's precise router, its PLE block) on " +
+  "XMX in BF16 halves: the default on the B-series since 2026-12-24; =1 on, =0 off; =2 / =3 emulated, tests"
+$overrides["F32_XMX_TM"] = "ARC_F32_XMX's tokens a sub-group, 8 / 16 / 32 / 64: unset 16 at 16 lanes, 8 at 8; for tuning"
 # (Phase 1's gate: the model files' products through the shared layer, bit for bit either way; deleted at Phase 4)
 $overrides["GEMM_SHARED"] = "retire at Phase 4 (the shared layer's gate, design 6.0a point 2)"
 foreach ($k in @("INK_ATTN_PP", "INK_ATTN_PP_TT")) { $overrides[$k] = $item7 }  # (fix/ink-attn-pp-r)
