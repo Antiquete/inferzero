@@ -231,9 +231,9 @@ struct ExpertParams {
   int gu_rl = 1;             // one token: groups of those rows a sub-group takes in turn, gate / up (ARC_MOE_RL_GU) ...
   int dn_rl = 1;             // ... and down (ARC_MOE_RL_DN); the grid that many times smaller (-DGU_RL / -DDN_RL)
   // (a launch over fewer experts than the token's NU, the expert cache's split (ARC_XSPLIT: hits, then misses; or the
-  //  hits alone with ARC_XCPU): gu_rows / gu_rl / dn_rl without the kind's moe_hc_* rows, which measure faster only
-  //  over a whole layer's experts. Switches set by hand win as above; bit for bit either way)
-  int gu_rows_part = 1, gu_rl_part = 1, dn_rl_part = 1;
+  //  hits alone with ARC_XCPU): gu_rows / gu_rl / dn_rl / dn_rows without the kind's moe_hc_* rows, which measure
+  //  faster only over a whole layer's experts. Switches set by hand win as above; bit for bit either way)
+  int gu_rows_part = 1, gu_rl_part = 1, dn_rl_part = 1, dn_rows_part = 4;
   bool dn_qin = false;       // one token: the down kernel quantizes h itself, no moe_quant launch (ARC_MOE_DN_QIN)
   bool asct = false;         // the activation scales transposed first (prompt tiles, ARC_MOE_ASCT)
   bool t1_ahead = false;     // one token: gate / up's loop unrolled, Q4_K / Q5_K on vblock (ARC_MOE_T1_AHEAD)

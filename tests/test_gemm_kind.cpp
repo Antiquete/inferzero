@@ -55,6 +55,11 @@ int main() {
       d(K::Xe2HPG, 1024).moe_hc_gr_gu_2p == 0 && d(K::Xe2HPG, 1024).moe_hc_rl_dn == 0 &&
           d(K::Xe2HPG, 1280).moe_hc_gr_gu_2p == 4 && d(K::Xe2HPG, 1280).moe_hc_rl_dn == 4 &&
           d(K::Xe2HPG, 2048).moe_hc_gr_gu_2p == 4 && d(K::Xe2HPG, 2048).moe_hc_rl_dn == 4);
+  def("the precise one-token rows of 8 down, 2 groups gate / up: 1,280 threads only",
+      d(K::Xe2HPG, 1280).moe_hc_gr_dn_2p == 8 && d(K::Xe2HPG, 1280).moe_hc_rl_gu_2p == 2 &&
+          !d(K::Xe2HPG, 1024).moe_hc_gr_dn_2p && !d(K::Xe2HPG, 2048).moe_hc_gr_dn_2p &&
+          !d(K::Xe2HPG, 2048).moe_hc_rl_gu_2p && !d(K::Xe2HPG, 0).moe_hc_gr_dn_2p &&
+          !d(K::XeHPG, 1280).moe_hc_gr_dn_2p);
   def("fast gate / up expert form stays 4 at every thread count",
       d(K::Xe2HPG, 0).moe_hc_rl_gu_1p == 4 && d(K::Xe2HPG, 1024).moe_hc_rl_gu_1p == 4 &&
           d(K::Xe2HPG, 1280).moe_hc_rl_gu_1p == 4 && d(K::Xe2HPG, 2048).moe_hc_rl_gu_1p == 4);

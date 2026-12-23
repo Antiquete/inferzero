@@ -6,6 +6,10 @@
   hyper-connection mixers now run on the A-series' own XMX units, not on DP4a: the down projection takes the precise
   modes' two passes in one launch, the up projection reads whole rows. The results are the same bit for bit.
   `ARC_HC_DOWN2=0` and `ARC_HC_UPMIX_X8=0` turn them off.
+- **Qwen4's precise mode writes 1.3-1.6 % faster on a B580.** A token's expert kernels take more rows a sub-group
+  (gate / up in 2 groups of 4, down 8), so fewer threads each load the same decode tables: UD-IQ4_XS 69.6 -> 70.5
+  tok/s, UD-IQ2_XXS 73.6 -> 74.7, the same results bit for bit. On by default at 1,280 GPU threads, so on a B60 too,
+  where it is not measured yet. The fast mode was slower with it and is unchanged.
 - **Muse Glimmer's drafter downloads again from the launchers (dai-ichiro, #288).** Unsloth moved the file into the
   repository's `dflash` folder, so the old address gave a 404. The server now looks for a drafter in a `dflash`
   folder beside the model too, not only next to it.
