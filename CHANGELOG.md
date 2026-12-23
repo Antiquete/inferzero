@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Qwen4's precise mode no longer prints "prompt attention on XMX does not build here ... (SB = 1)" at the start
+  on the B-series and the XMX iGPUs.** That mode's int8 cache has four scales a row and the XMX form of the prompt
+  attention takes one, so the attention runs on `attn_q8` by design; the line was the start-time check building a
+  form that cannot apply, and read as a fault (#124, #128). The flash-attention form's start check is skipped there
+  too: the route never takes it in that mode, and the check gave `attn_q8` one scale a row where it reads four. Nothing
+  else changes: the same kernels and results.
 - **Every GPU that Linux runs on the i915 kernel driver sends a token's kernels in recorded lists by default
   (`ARC_BATCH=64`), whatever its kind.** Until now: Alchemist, the Arc 140T, and since earlier today Meteor / Arrow
   Lake iGPUs. The cost that batching removes is i915's call for each kernel sent, the same on every GPU. Measured on

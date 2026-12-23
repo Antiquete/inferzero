@@ -449,6 +449,15 @@
   void attnx_init() {
     attn_q8x_on_ = false;
     if (!attnx_wanted()) return;
+    // (an int8 cache with several scales a row, Qwen4's precise mode: attn_x takes one scale a row, so attn_q8 by
+    //  design. Before 2026-12-23 the check was built anyway and its #error printed as "does not build here", which
+    //  read as a fault (#124, #128). Said only when the XMX form was asked for by hand)
+    if (kv8_sb(hp.head_dim) > 1) {
+      if (attn_plan().q8x == 1)
+        zlog::eprintf("inferzero: prompt attention on XMX takes one scale a row; this cache has %d (Qwen4's precise "
+                      "mode): attn_q8\n", kv8_sb(hp.head_dim));
+      return;
+    }
     static std::mutex mu;
     static std::map<std::string, bool> known;
     const std::string key = cl_.device_id + "|" + attnx_defs();
@@ -582,6 +591,9 @@
   const char* attnfx_name() const { return "attn_fx"; }
   void attnfx_init() {
     if (!attnfx_wanted()) return;
+    // (per-block scales, Qwen4's precise mode: the route never takes attn_fx there (engine_qwen.h), and its check
+    //  sized the K / V scales one a row, which that mode's attn_q8 read four a row from: past the buffers)
+    if (kv8_sb(hp.head_dim) > 1) return;
     // (32 sub-groups, every thread slot of an Xe-core with 256 registers; two q heads where the GQA ratio is even: a
     //  B70's 27B 16K prompt, attention 965 ms at 4 x 6, 772 at 5 x 6, 707 at 16 x 2, 710 at 32 x 1. The attention
     //  plan's nt / nh since 2026-12-05 (zero/gemm/attn_plan.h: the kind's entry, ARC_ATTN_PLAN's nt= / nh=, or their
