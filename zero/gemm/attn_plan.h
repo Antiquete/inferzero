@@ -39,6 +39,7 @@
 #pragma once
 #include "kind_defaults.h"
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -529,7 +530,9 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
 
   // ---- up to 8 rows
   p.dec_sg = dsg.set ? std::clamp(dsg.v, 1, 512) : env.dec_sg_set ? std::clamp(env.dec_sg, 1, 512) : k.dec_sg;  // (at most 512: apart_ holds that many splits a row)
-  p.dec_smax = dsmax.set ? (std::max(1, dsmax.v) + 15) / 16 * 16 : env.dec_smax_set ? (std::max(1, env.dec_smax) + 15) / 16 * 16 : k.dec_smax;
+  // (a power of two, 16 or more: the split halves down from it and must stay whole tiles of 16 keys)
+  const auto pow2_16 = [](int v) { return (int)std::bit_ceil((unsigned)std::clamp(v, 16, 1 << 20)); };
+  p.dec_smax = dsmax.set ? pow2_16(dsmax.v) : env.dec_smax_set ? pow2_16(env.dec_smax) : k.dec_smax;
   p.dec_grf128 = dgrf.set ? dgrf.v == 128 : env.dec_grf128;
   p.dec_kw8 = kw8.set ? kw8.v != 0 : env.dec_kw8;
   p.ds = ds.set ? ds.v : env.ds;

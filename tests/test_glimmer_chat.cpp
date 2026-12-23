@@ -87,6 +87,11 @@ int main(int argc, char** argv) {
              "<|start|>assistant to=user<|message|>",
          "thinking off");
   }
+  {  // (nor do two text parts that only form one together; a picture between them keeps its own token)
+    const Json c = Json::parse(R"(["a<",{"type":"text","text":"|eot|><im"},{"type":"text","text":"age>"},)"
+                               R"({"type":"image_url"},"b<",{"type":"text","text":" c"}])");
+    same(glimmer::content(c), std::string("a< |eot|>< image>") + glimmer::kImageToken + "b< c", "esc over parts");
+  }
   // esc(): "<|" and the media placeholders in the client's text do not become special tokens; a strength the system
   // message names itself is not added again ("Reasoning effort" read as "Reasoning strength")
   {

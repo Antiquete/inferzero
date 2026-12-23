@@ -6,6 +6,21 @@
   products now run on XMX, each value as two halves: a 4K prompt of UD-IQ4_XS went from 1,527 to 1,581 tok/s. The
   accuracy is the same within the limit (average KL 0.0108 on prose and 0.0148 on code, 0.0117 and 0.0144 before).
   `ARC_F32_XMX=0` turns it off. An A770 gained nothing, so Alchemist stays as it was.
+- **Eleven fixes from a read through the code.** What a user can notice:
+  - A kernel file missing from the folder no longer ends a running server: the request fails with its name in the log.
+  - Text in several parts (a tool result, for example) can no longer put a chat template's control tokens together
+    from pieces, in the Qwen, Gemma and Muse Glimmer formats.
+  - A reply without streaming that stops at `max_tokens` no longer ends in half a character.
+  - System messages in the middle of a chat, which the Qwen3.5 to 3.8 templates cannot take, are now named in the log
+    when they are left out.
+  - On Windows, a cut-off expert file is reported, not read as if it were whole.
+  - When the GPU runs out of memory and the expert cache cannot shrink, it keeps all of its slots (#134).
+  - `ARC_TP_WEIGHTS` works on models without DeltaNet layers (Muse Glimmer, DeepSeek-V4.1, Inkling 2).
+  - Saved chats of Qwen4 and Flash Next with `--mtp` keep the drafter's whole state. Their old saved chats are read
+    again from the text once.
+  - A model split into several files loads when a fused matrix is in a later file.
+  - `ARC_ATTN_DEC_SMAX` takes powers of two only (others are rounded up), and small values are safe in long contexts.
+  - A drafter that uses Muse Glimmer's output head builds its own kernel for it.
 - **MoE models write 7-9 % faster on Alchemist (measured on an A770).** The router's launch now also picks each
   token's experts, and the experts' down projection prepares its own input, so a layer needs two kernel launches fewer.
   Qwen4 UD-IQ4_XS went from 55.7 to 59.4 tok/s, Qwen3.6 UD-IQ4_XS from 68.6 to 74.5, with the same results bit for
