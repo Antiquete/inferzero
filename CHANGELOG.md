@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Qwen4: a mixer kernel the GPU's compiler fails to build no longer stops the program.** The single-token and
+  verification mixers are built with the model's shape as constants (`ARC_HC_FLAT`, on with the fused combine).
+  A B60's driver failed one of them on UD-IQ4_XS ("IGC: Internal Compiler Error", 3 rows, #270), and the failed
+  build ended the server during its warm-up. Such a build now falls back to the forms without the shape, the same
+  results, with a warning, for the rest of the run (`ARC_HC_FLAT=0` does so from the start).
+
 ## 2026-12-23: released as 2026.12.23.01
 
 - **Precise mode's expert down projection on XMX for IQ2_XS, IQ2_S and the other types without mins, by default on
