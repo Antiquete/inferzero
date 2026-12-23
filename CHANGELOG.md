@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The file tools take a file id copied with a slip.** Muse Glimmer called `read_file` with 15 of an attached PDF's
+  16 id digits and got "no file ..." (#239). An id within two characters of exactly one saved file's id is now taken
+  as that file, and the log says so.
 - **Qwen4's precise mode no longer prints "prompt attention on XMX does not build here ... (SB = 1)" at the start
   on the B-series and the XMX iGPUs.** That mode's int8 cache has four scales a row and the XMX form of the prompt
   attention takes one, so the attention runs on `attn_q8` by design; the line was the start-time check building a
