@@ -202,6 +202,13 @@
     system prompt is processed again once a day;
   - tool calls are not forced or held to their schema yet (`tool_choice` `required` is taken as `auto`), and
     `tool_choice` `none` leaves the tools out of the prompt.
+- NemoChonk's chat format (`src/chat_nemochonk.h`, its GGUF template written out in C++):
+  - `reasoning_effort` is `low`, `high` (when none is given) or `max`; any other level is answered with a 400. The
+    model always reasons: a request that turns thinking off (`none`, `enable_thinking` false) gets `low`. `/props`
+    says so (`thinking_always`, `reasoning_effort_default`), and the web UI shows no "Off" for it;
+  - a JSON schema (`response_format`) also goes into the prompt's settings, as the template does;
+  - tool calls are held to the tools' schemas, and `tool_choice` `required` or a named function is forced;
+  - an image in a user message needs its encoder, which is not there yet.
 - Prefix reuse: consecutive requests that share a prefix (agent loops) only process the new tokens.
   `"cache_prompt": false` in a request (llama.cpp's option, e.g. for benchmarks) evaluates the whole prompt: no
   cached prefix, saved conversation or prefix file is used for it.

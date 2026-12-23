@@ -7,7 +7,10 @@
   experts without a gate, and the sparse attention without rotation. The real UD-IQ2_XXS file on a B580, 480 tokens
   of prose / code against the f32 reference: KL 0.0003 / 0.0004 in the precise modes, 0.0031 / 0.0042 in fast mode.
   `--gpus N` splits its experts (everything else whole on every GPU), `--split layer` its layers. Not ready to use:
-  images, the drafter and the web UI are still to come, and its models are not in the catalog yet.
+  images and the drafter are still to come, and its models are not in the catalog yet.
+- **The server and the web UI speak NemoChonk's chat format**: its text split (llama.cpp's `tekken-num3`), its
+  template, reasoning, tool calls held to their schemas, and thinking levels low / high / max. It has no way to turn
+  its reasoning off, so the web UI offers no "Off" for it and a request without thinking gets `low`.
 - **A layer split whose stage holds no expert layer loads.** That GPU's empty expert cache stopped the load, or
   crashed it (found with NemoChonk's small test model over 4 GPUs).
 - **`ref_forward` reads NemoChonk (Mistral 5 Nano).** The f32 CPU reference the engine's KL checks compare with. On small random models with F32 weights (`tools/make_tiny_nemochonk`)

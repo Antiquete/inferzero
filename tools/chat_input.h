@@ -2,6 +2,7 @@
 #include "../src/chat.h"
 #include "../src/chat_deepseek.h"
 #include "../src/chat_glimmer.h"
+#include "../src/chat_nemochonk.h"
 #include "../src/chat_inkling.h"
 #include "../src/chat_jinja.h"
 #include "../src/tokenizer.h"
@@ -88,7 +89,8 @@ namespace chatinput {
     const JinjaChat* gemma = nullptr;
     bool inkling = false, ds41 = false;
     bool glimmer = false;  // (Muse Glimmer, src/chat_glimmer.h)
-    std::string bos;       // (Muse Glimmer: its BOS token's text, which its template writes first)
+    bool chonk = false;    // (NemoChonk, src/chat_nemochonk.h)
+    std::string bos;       // (Muse Glimmer, NemoChonk: the BOS token's text, which their templates write first)
     bool qwen38 = false, qwen4 = false;
     bool can_preserve = false, default_preserve = false;
   };
@@ -107,6 +109,7 @@ namespace chatinput {
     if (no_calls && tools.is_array() && tools.size()) {
       const auto o = tokenizer.encode(model.gemma ? "<|tool_call>" : model.inkling ? "<|content_invoke_tool_json|>"
                                       : model.ds41 ? deepseek::kDsml : model.glimmer ? "<atem:function_calls>"
+                                      : model.chonk ? nemochonk::kCalls
                                       : "<tool_call>", true);
       if (o.size() == 1) p.no_call_tok = o[0];
       else p.offer_tools = false;  // (not one token: the tools left out, as before)
@@ -125,10 +128,12 @@ namespace chatinput {
     if (kw["enable_thinking"].is_bool()) co.enable_thinking = kw["enable_thinking"].as_bool();
     const std::string effort = body["reasoning_effort"].str(kw["reasoning_effort"].str());
     if (effort == "none" || effort == "minimal" || effort == "off") co.enable_thinking = false;
-    else if (model.qwen4 || model.glimmer) co.reasoning_effort = effort;  // (their renderers map the word)
+    else if (model.qwen4 || model.glimmer || model.chonk) co.reasoning_effort = effort;  // (their renderers map it)
     else if (effort == "low") co.reasoning_effort = "low";
     else if (effort == "medium") co.reasoning_effort = "medium";
     else if (!effort.empty()) co.reasoning_effort = "xhigh";
+    // (NemoChonk has no way to turn its reasoning off: its lowest level then)
+    if (model.chonk && !co.enable_thinking) co.enable_thinking = true, co.reasoning_effort = "low";
     // earlier turns keep their reasoning: only where the model's template offers it (Qwen3.6)
     co.preserve_thinking = model.can_preserve && kw["preserve_thinking"].as_bool(model.default_preserve);
     // Gemma 4: an assistant message with tool calls goes in without its reasoning. The template keeps that reasoning
@@ -142,7 +147,14 @@ namespace chatinput {
     if (raw_prompt) co.enable_thinking = false;
     const Json no_tools;
     const Json& rendered_tools = p.render_tools ? tools : no_tools;
+    size_t inst = 0;  // (NemoChonk: where its first user turn starts)
     auto render_msgs = [&](const Json& msgs, const Json& gemma_msgs) -> std::string {
+      if (model.chonk) {
+        nemochonk::Options no;
+        no.effort = co.reasoning_effort;
+        if (!model.bos.empty()) no.bos = model.bos;
+        return nemochonk::render(msgs, rendered_tools, body["response_format"], no, &inst);
+      }
       if (model.inkling || model.ds41) {
         const Json& re = body["reasoning_effort"].is_null() ? kw["reasoning_effort"] : body["reasoning_effort"];
         const Json level = re.is_number() || (re.is_string() && !re.as_string().empty()) ? re : Json();
@@ -167,6 +179,11 @@ namespace chatinput {
       return p;
     }
     p.text = render_msgs(messages, rmsgs);
+    if (model.chonk) {  // (the system messages, the tools and the settings: what the client's conversations share)
+      const std::string r0 = messages[0]["role"].str();
+      if (r0 == "system" || r0 == "developer" || rendered_tools.size()) p.sys_chars = inst;
+      return p;
+    }
     // the system messages' end (Prompt::sys_chars): the leading system messages rendered alone part from the whole
     // prompt at the next turn's opening special token (ChatML's <|im_start|> before "user" / "assistant", Gemma's
     // <|turn>, Inkling's message tokens); the end is where that token starts

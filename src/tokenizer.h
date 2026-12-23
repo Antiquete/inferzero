@@ -1,6 +1,7 @@
 // GPT-2 style byte-level BPE tokenizer from GGUF (Qwen2/Qwen3.5 pre-tokenizer), encode + decode.
 #pragma once
 #include "gguf.h"
+#include "unicode_case.h"
 #include "unicode_tables.h"
 #include <algorithm>
 #include <functional>
@@ -23,6 +24,11 @@ inline uint16_t flags(uint32_t cp) {
     else hi = mid;
   }
   return kUniRangeFlags[lo];
+}
+// 1: an upper or title case letter, 2: a lower case one, 0: any other codepoint (letters without case, marks)
+inline int letter_case(uint32_t cp) {
+  const uint32_t* e = kUniCase + sizeof kUniCase / sizeof kUniCase[0];
+  return (int)(*(std::upper_bound(kUniCase, e, cp * 4 + 3) - 1) & 3);
 }
 inline bool is_ws(uint32_t cp) {
   for (uint32_t w : kUniWhitespace)
@@ -87,7 +93,9 @@ class Tokenizer {
     // that is a token as a whole is that token, before any merge
     gpt4o_ = pre == "inkling2";
     // (Qwen4, llama.cpp's pre "qwen4": Qwen3.5's split (pretokenize, the default) with ignore_merges, as Inkling's)
-    ignore_merges_ = gpt4o_ || pre == "qwen4";
+    // (NemoChonk, llama.cpp's pre "tekken-num3": pretokenize_gpt4o's tekken form, ignore_merges, a BOS)
+    tekken_ = pre == "tekken-num3";
+    ignore_merges_ = gpt4o_ || tekken_ || pre == "qwen4";
     // (Muse Glimmer has the same split with a BOS, tokenizer.ggml.add_bos_token true: llama.cpp takes the file's key;
     //  Inkling 2's files say false)
     if (gpt4o_ && f.get_int("tokenizer.ggml.add_bos_token", 0) == 0) bos = -1;
@@ -103,13 +111,13 @@ class Tokenizer {
     gpt2_ = gpt2;
     init(merges);
   }
-  // GPT-4o's pre-tokenizer split of text (Inkling 2), the words as text: for tests
-  static std::vector<std::string> split_gpt4o(const std::string& text) {
+  // GPT-4o's pre-tokenizer split of text (Inkling 2; tekken: NemoChonk's), the words as text: for tests
+  static std::vector<std::string> split_gpt4o(const std::string& text, bool tekken = false) {
     std::vector<uint32_t> cps;
     std::vector<size_t> offs;
     uni::utf8_decode(text, cps, offs);
     std::vector<std::pair<size_t, size_t>> words;
-    pretokenize_gpt4o(cps, words);
+    pretokenize_gpt4o(cps, words, tekken);
     std::vector<std::string> out;
     for (auto& [a, b] : words) out.push_back(text.substr(offs[a], offs[b] - offs[a]));
     return out;
@@ -235,6 +243,7 @@ class Tokenizer {
 
  private:
   bool spm_ = false, gpt2_ = false, ds3_ = false, gpt4o_ = false, ignore_merges_ = false;
+  bool tekken_ = false;
 
   // GPT-4o's pre-tokenizer (Inkling 2), as llama.cpp runs it (LLAMA_VOCAB_PRE_TYPE_GPT4O: no custom splitter, std::regex
   // on its "collapsed" text, src/unicode.cpp), the regex
@@ -245,7 +254,10 @@ class Tokenizer {
   // anything else a class of its own), so [^a-z] / [^A-Z] tell case apart for ASCII only: a non-ASCII letter or mark
   // is "upper" (U, A's first run) and "lower" (Lo, its second) at once. ECMAScript alternation: the first alternative
   // that matches, its quantifiers greedy with backtracking (A's U* gives back characters until Lo+ can start).
-  static void pretokenize_gpt4o(const std::vector<uint32_t>& c, std::vector<std::pair<size_t, size_t>>& words) {
+  // tekken: Mistral's split with numbers in threes (llama.cpp's tekken-num3): the same words, but case is Unicode's,
+  // no contraction joins a word, and a number's groups of three digits are counted from its end
+  static void pretokenize_gpt4o(const std::vector<uint32_t>& c, std::vector<std::pair<size_t, size_t>>& words,
+                                bool tekken = false) {
     const size_t n = c.size();
     enum : uint8_t { kOther, kWs, kN, kL, kM, kP, kS };
     std::vector<uint8_t> k(n);
@@ -262,8 +274,10 @@ class Tokenizer {
            : f & uni::SYMBOL ? kS : kOther;
     }
     auto lm = [&](size_t i) { return i < n && (k[i] == kL || k[i] == kM); };
-    auto up = [&](size_t i) { return lm(i) && !(c[i] >= 'a' && c[i] <= 'z'); };  // ((?=[\p{L}\p{M}])([^a-z]))
-    auto lo = [&](size_t i) { return lm(i) && !(c[i] >= 'A' && c[i] <= 'Z'); };  // ((?=[\p{L}\p{M}])([^A-Z]))
+    // ((?=[\p{L}\p{M}])([^a-z])) and ((?=[\p{L}\p{M}])([^A-Z])); tekken: [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}] and
+    // [\p{Ll}\p{Lm}\p{Lo}\p{M}]
+    auto up = [&](size_t i) { return lm(i) && !(tekken ? uni::letter_case(c[i]) == 2 : c[i] >= 'a' && c[i] <= 'z'); };
+    auto lo = [&](size_t i) { return lm(i) && !(tekken ? uni::letter_case(c[i]) == 1 : c[i] >= 'A' && c[i] <= 'Z'); };
     auto ws = [&](size_t i) { return i < n && k[i] == kWs; };
     auto nl = [&](size_t i) { return i < n && (c[i] == '\r' || c[i] == '\n'); };
     // [^\r\n\p{L}\p{N}] (a mark or whitespace other than \r \n may lead a word)
@@ -271,7 +285,7 @@ class Tokenizer {
     auto pd = [&](size_t i) { return i < n && k[i] != kWs && k[i] != kL && k[i] != kN; };  // [^\s\p{L}\p{N}]
     auto lower = [&](size_t i) -> uint32_t { return i < n && c[i] < 128 ? (uint32_t)tolower((int)c[i]) : 0; };
     auto contraction = [&](size_t e) -> size_t {  // (?:'s|'t|'re|'ve|'m|'ll|'d)? after a letter run
-      if (e >= n || c[e] != '\'') return e;
+      if (tekken || e >= n || c[e] != '\'') return e;
       const uint32_t a = lower(e + 1), b = lower(e + 2);
       if (a == 's' || a == 't' || a == 'm' || a == 'd') return e + 2;
       if ((a == 'r' && b == 'e') || (a == 'v' && b == 'e') || (a == 'l' && b == 'l')) return e + 3;
@@ -308,7 +322,13 @@ class Tokenizer {
       }
       if (!m && k[i] == kN) {  // C
         m = i;
-        while (m < n && m - i < 3 && k[m] == kN) ++m;
+        size_t most = 3;
+        if (tekken) {  // \p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))
+          size_t e = i;
+          while (e < n && k[e] == kN) ++e;
+          most = (e - i) % 3 ? (e - i) % 3 : 3;
+        }
+        while (m < n && m - i < most && k[m] == kN) ++m;
       }
       if (!m) {  // D
         size_t j = c[i] == ' ' && pd(i + 1) ? i + 1 : pd(i) ? i : n + 1;
@@ -485,9 +505,9 @@ class Tokenizer {
   std::unordered_map<std::string, int, SvHash, std::equal_to<>> sp_text_;
   std::vector<size_t> sp_lens_;
   // how many bytes the sign at text[i] has when a special token can start with it, else 0: '<', and U+FF5C, the bar of
-  // DeepSeek's tool marker (the one token of its format with no '<' of its own)
-  static size_t special_head(const std::string& text, size_t i) {
-    if (text[i] == '<') return 1;
+  // DeepSeek's tool marker (the one token of its format with no '<' of its own); '[' for Mistral's ([INST], [THINK])
+  size_t special_head(const std::string& text, size_t i) const {
+    if (text[i] == '<' || (tekken_ && text[i] == '[')) return 1;
     return text[i] == '\xEF' && text.compare(i, 3, "\xEF\xBD\x9C") == 0 ? 3 : 0;
   }
   // the id of the longest special token written at text[i] (its length in len), -1 when none
@@ -675,7 +695,7 @@ class Tokenizer {
     std::vector<std::pair<size_t, size_t>> words;
     if (gpt2_) pretokenize_gpt2(cps, words);
     else if (ds3_) pretokenize_ds3(cps, words);
-    else if (gpt4o_) pretokenize_gpt4o(cps, words);
+    else if (gpt4o_ || tekken_) pretokenize_gpt4o(cps, words, tekken_);
     else pretokenize(cps, words);
     for (auto& [a, b] : words) bpe_word(text.substr(offs[a], offs[b] - offs[a]), out);
   }

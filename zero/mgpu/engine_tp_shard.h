@@ -274,7 +274,7 @@
     //  q-head (tp_rules' AttnGate); each block's output summed before its output norm (block_out); each shard keeps
     //  its own rings, their snapshots and rewinds through the mirrored calls (engine_rings.h))
     const bool glim = hp.arch == "muse-glimmer";
-    // (latent experts, NemoChonk, 2026-12-24: the routed experts split, their sum in the latent space added over the
+    // (latent experts, NemoChonk, 2026-12-23: the routed experts split, their sum in the latent space added over the
     //  GPUs; everything else whole on every shard, tp_dense_whole_: about a tenth of its weights)
     const bool lat = hp.n_embd_exp > 0 && moe;
     tp_dense_whole_ = lat;
