@@ -70,6 +70,8 @@ ARC_DUMP_ROUTES	logs, profiles and the KL tools	no	docs	stays hidden: test / log
 ARC_DUMP_ROWS	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile
 ARC_ECOQOS	command submission	no	none	registry row
 ARC_EXPERTS_CHECK	tests	no	docs	stays: the failsafe
+ARC_F32_XMX	the prompt GEMMs	yes	docs	opt-in (KL-checked, not bit for bit): a prompt chunk's f32 products (Qwen4's precise router, its PLE block) on XMX in BF16 halves; =2 / =3 emulated at 16 / 8 lanes, tests; a kind's default where it wins
+ARC_F32_XMX_TM	the prompt GEMMs	yes	none	decide: named nowhere
 ARC_FA_FS	attention	yes	docs	catalog + tuner
 ARC_FA_GH	attention	yes	docs	retire
 ARC_FA_GQ	attention	yes	docs	catalog + tuner
