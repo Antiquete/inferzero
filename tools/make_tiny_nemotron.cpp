@@ -13,10 +13,12 @@
 // --mats-type T: every matrix and the experts of type T where the rows are whole blocks of it (the check of every type
 //   the engine reads, CONTRIBUTING.md 3.2). --tensor-type SUBSTR=T: the matrices whose name holds SUBSTR.
 // --scale S: every matrix drawn S times its default size.
+// --experts-used N: of the 16, 6 without it. 16: every expert runs, so no rounding can change the choice, and a
+//   difference from ref_forward is the arithmetic's alone.
 // --byte-vocab: tokens 0..255 are GPT-2's byte characters, so text encodes (serverz tests).
 //
 // usage: make_tiny_nemotron OUT.gguf [--seed N] [--wide] [--mats-type T] [--tensor-type SUBSTR=T] [--scale S]
-//                           [--byte-vocab]
+//                           [--experts-used N] [--byte-vocab]
 #include "tiny_gguf.h"  // (Rng, the encoders, MatTypes, Model: the GGUF writer)
 #include <cmath>
 #include <cstdio>
@@ -31,11 +33,13 @@ static const char LAYERS[] = "MEMEMAEME";
 static const int NL = (int)sizeof(LAYERS) - 1, NV = 512;
 static const int MH = 16, MV = 64, MD = 128, MG = 8, MI = MH * MV;  // (Mamba-2: heads, channels a head, state, groups)
 static const int H = 8, HK = 2, HD = 128;                          // (attention: q heads, kv heads, head size)
-static const int NE = 16, NU = 6;                                  // (experts, used a token)
+static const int NE = 16;                                          // (experts)
+static int NU = 6;                                                 // (used a token)
 
 int main(int argc, char** argv) {
   const char* const usage = "usage: make_tiny_nemotron OUT.gguf [--seed N] [--wide] [--mats-type T] "
-                            "[--tensor-type SUBSTR=T] [--scale S] [--byte-vocab]\n";
+                            "[--tensor-type SUBSTR=T] [--scale S] "
+                            "[--experts-used N] [--byte-vocab]\n";
   if (argc < 2 || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
     LOG_ERR("%s", usage);
     return 2;
@@ -52,6 +56,7 @@ int main(int argc, char** argv) {
     std::string err;
     if (a == "--seed" && i + 1 < argc) seed = strtoull(argv[++i], nullptr, 10);
     else if (a == "--scale" && i + 1 < argc) init = std::max(0.01, atof(argv[++i]));
+    else if (a == "--experts-used" && i + 1 < argc) NU = std::max(1, std::min(NE, atoi(argv[++i])));
     else if (a == "--byte-vocab") byte_vocab = true;
     else if (a == "--wide") E = 768, FE = 1024;
     else if (types.option(a, i + 1 < argc ? argv[i + 1] : nullptr, err)) {
