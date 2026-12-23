@@ -58,7 +58,11 @@ several cards (`--gpus N`). See [Discrete GPUs](#discrete-arc-gpus-experimental)
 
 **Linux** (Ubuntu 24.04 or newer): download `inferzero-<version>-linux-x64.tar.gz` from the same release, unpack it, and
 run `./zero-launcher.sh` (a terminal menu that downloads a model and starts the headless server). It needs Intel's GPU
-runtime and nothing else (bash, curl): [docs/install.md](docs/install.md#linux). A `Dockerfile`, a `compose.yaml` (run
+runtime and nothing else (bash, curl): [docs/install.md](docs/install.md#linux). An A-series card or a Meteor Lake /
+Arrow Lake iGPU should run on Linux's `xe` kernel driver, not the older `i915` it starts on by default: generation is
+much slower on `i915` (an A770 29-33 against 55 tok/s, an Arrow Lake iGPU 4.7 against 16.3 on our test machine, with
+a newer kernel and runtime in the same step); the same page says how to check and switch.
+A `Dockerfile`, a `compose.yaml` (run
 on Unraid with an Arc B580 and with Arc Pro B50s) and a Kubernetes file (not tested yet) are in [docker/](docker).
 
 On Windows:
