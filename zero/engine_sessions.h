@@ -216,6 +216,7 @@
     std::array<float, 12> hcl_write[2] = {};  // (mix [3][3], then write [3])
     cl_mem moe_norm = nullptr;
     int ffn = 0;  // (Hparams::ffn_kind)
+    cl_mem conv_b = nullptr, ssm_d = nullptr;  // (Mamba-2: the conv's bias, each head's skip weight)
     // Experts in a latent space (Hparams::n_embd_exp): into and out of it, the norm of their sum, the router's bias
     GpuWeight lat_dn, lat_up;
     cl_mem routed_norm = nullptr, ebias = nullptr;
@@ -370,7 +371,7 @@
     for (auto& L : layers_) {
       if (hp.swa_rings) {
         if (L.kv_src < 0) v.push_back({&L, L.nkv, L.hd, L.cap, L.hd / 64});
-      } else if (!hp.recurrent(L.il) && (L.kq || L.kc)) {  // (an idle shard's attention layers hold no cache, #202)
+      } else if (hp.attends(L.il) && (L.kq || L.kc)) {  // (an idle shard's attention layers hold no cache, #202)
         // (a ring's rows: att_cap)
         v.push_back({&L, hp.n_head_kv, hp.head_dim, att_cap(L.att, ctx), kv8_sb(hp.head_dim)});
       }
@@ -727,7 +728,7 @@
     //  layers that reuse another's KV (kv_src, from n_layer_kv on) none. 6 bytes a value counted Gemma 4 31B ~2.8x;
     //  the first form of this fix (2 hd + 8, a ring of window + 2,048) 4-5 % and a chunk's length short, the
     //  Researcher's review of 71d3fa0. The old rule (exact false) keeps 6 bytes a value and window + 2,048)
-    const bool q2_est = hp.gemma || (hp.streams() && fn_precise());  // (q2_init's q2_, which runs after this)
+    const bool q2_est = hp.gemma || (two_pass_model() && fn_precise());  // (q2_init's q2_, which runs after this)
     const bool frows_est = (q2_est && hp.gemma) || hp.qwen3;
     const bool att8_est = q2_est && hp.gemma && hp.n_ple > 0 && !(getenv("ARC_G4_ATT8") && atoi(getenv("ARC_G4_ATT8")) == 0);
     // (the tight chunk; 1024 below where 4096 would cost weights in RAM, which kv_est then reads)
@@ -736,7 +737,7 @@
       double n = 0;
       const int ci = (int)std::min(c, 1e9);
       for (int il = lb; il < le; ++il) {
-        if (hp.recurrent(il)) continue;
+        if (!hp.attends(il)) continue;
         if (exact && hp.swa_rings && hp.n_layer_kv > 0 && il >= hp.n_layer_kv) continue;  // (kv_src: no cache of its own)
         const bool sw = hp.swa_rings && il < (int)hp.swa.size() && hp.swa[il];
         const int nkv = il < (int)hp.kv_heads.size() && hp.kv_heads[il] > 0 ? hp.kv_heads[il] : hp.n_head_kv;

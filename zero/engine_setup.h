@@ -43,6 +43,7 @@
     if (a == "inkling2" || a == "inkling2_loop") return load_hparams_inkling();  // (zero/engine_inkling.h)
     if (a == "muse-glimmer") return load_hparams_glimmer();  // (zero/engine_glimmer.h)
     if (a == "nemochonk") return load_hparams_nemochonk();  // (zero/engine_nemochonk.h)
+    if (a == "nemotron_h_moe") return load_hparams_nemotron();  // (zero/engine_nemotron.h)
     if (a != "qwen35" && a != "qwen35moe" && a != "qwen4exp") throw std::runtime_error("unsupported architecture: " + a);
     hp.moe = a == "qwen35moe" || a == "qwen4exp";
     hp.hc = a == "qwen4exp";

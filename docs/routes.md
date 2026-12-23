@@ -161,6 +161,10 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops_flashnext.cl` | `qsa_tail` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_flashnext.cl` | `qsa_tq` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_gdn.cl` | `gdn_chunk` | Phase 2 | the DeltaNet chain, stays its own kernel | golden; XMX forms: contributors | old default |
+| `ops_mamba.cl` | `mamba_conv` | Phase 2 | Mamba-2's causal conv (Nemotron-H); stays its own kernel | tiny models against the f32 reference | none |
+| `ops_mamba.cl` | `mamba_conv_hist` | Phase 2 | the conv's last three rows; stays its own kernel | tiny models against the f32 reference | none |
+| `ops_mamba.cl` | `mamba_recur` | Phase 2 | the state update, a channel a lane; stays its own kernel | tiny models against the f32 reference | none |
+| `ops_mamba.cl` | `mamba_norm_quant` | Phase 2 | the gate, the group norm and the int8 rows; stays its own kernel | tiny models against the f32 reference | none |
 | `ops_inkling.cl` | `dsp_addb` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `dsp_attn` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `dsp_block_init` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |

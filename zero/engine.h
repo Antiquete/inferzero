@@ -152,19 +152,32 @@ struct Hparams {
   // shared expert's too); the router's weights times expert_scale
   int n_embd_exp = 0;
   bool ffn_relu2 = false;
+  bool relu2_plain = false;  // (Nemotron-H: max(x, 0)^2, without the clamp)
   float expert_scale = 1.0f;
   int exp_embd() const { return n_embd_exp > 0 ? n_embd_exp : n_embd; }  // (the experts' input and output width)
   bool expert_gate() const { return !ffn_relu2; }  // (the experts have a gate matrix; false: up and down alone)
   // (the QSA indexer with LayerNorms and a weight a head, one key a position: NemoChonk, ops_flashnext.cl -DQSA_LN)
   bool qsa_ln = false;
   float qsa_eps = 1e-6f;  // (those LayerNorms' eps)
+  // Nemotron-H (zero/engine_nemotron.h): each layer one mixer, Mamba-2 (rec_layers), attention or an FFN (ffn_kind);
+  // n_embd_file: the file's width where n_embd is it padded to whole superblocks (0: the same)
+  bool one_mixer = false, mamba2 = false;
+  int n_embd_file = 0;
+  float mamba_eps = 0.0f;  // (ssm_norm's eps; eps is the padded rows')
   int hce() const { return hc_n * n_embd; }  // residual floats per token
   int gdn_vd() const { return ssm_nv > 0 ? ssm_d_inner / ssm_nv : 0; }  // (a head's values: Qwen's 128)
   int gdn_nab() const { return (1 + gdn_steps) * ssm_nv; }  // (alpha, and a beta an update)
-  int conv_dim() const { return (1 + gdn_steps) * ssm_nk * ssm_d_state + gdn_steps * ssm_d_inner; }
+  int conv_dim() const {
+    if (mamba2) return ssm_d_inner + 2 * ssm_nk * ssm_d_state;  // (x, B and C)
+    return (1 + gdn_steps) * ssm_nk * ssm_d_state + gdn_steps * ssm_d_inner;
+  }
   bool recurrent(int il) const {
     if (!rec_layers.empty()) return il < (int)rec_layers.size() && rec_layers[il] != 0;
     return !gemma && (il + 1) % full_attn_interval != 0;
+  }
+  // (layer il keeps keys and values: not recurrent, nor a one-mixer model's FFN)
+  bool attends(int il) const {
+    return !recurrent(il) && !(one_mixer && il < (int)ffn_kind.size() && ffn_kind[il] != 0);
   }
 };
 
@@ -2255,7 +2268,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   gemm::AccuracyModel accuracy_model() const { return {hp.gemma, hp.gemma && hp.n_ple > 0, hp.qwen3}; }
   void q2_init() {
     q2_ = hp.gemma;  // (Gemma 4's only mode since 2026-10-22: KL < 0.01 against f32, the one-pass mode removed)
-    if (hp.streams() && fn_precise()) q2_ = true;  // (Flash Next's precise mode: two passes, the experts too)
+    if (two_pass_model() && fn_precise()) q2_ = true;  // (Flash Next's precise mode: two passes, the experts too)
     // (Qwen3 dense: float attention as well, the int8 one is far off: f32 reference, 72-token prompt, q / K / V rounded
     //  to int8 per row KL 0.159, per 32 values 0.123; f16 K / V 0.0066 with the int8 matmul inputs)
     frows_ = (q2_ && hp.gemma) || hp.qwen3;
@@ -2273,7 +2286,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     acc_need_ = test ? gemm::Accuracy::OnePass : gemm::accuracy_of(accuracy_model());
     if (test && !opt.dry && first_for_device("accuracy"))
       LOG_WRN("inferzero: %s, a test switch: one int8 pass, too coarse for this model (KL)\n", test);
-    q2mm_ = two || (hp.streams() && (fn_precise() || (getenv("ARC_FN_Q2") && atoi(getenv("ARC_FN_Q2")) > 0)));
+    q2mm_ = two || (two_pass_model() && (fn_precise() || (getenv("ARC_FN_Q2") && atoi(getenv("ARC_FN_Q2")) > 0)));
     g4_att8_ = q2_ && hp.gemma && hp.n_ple > 0 && !(getenv("ARC_G4_ATT8") && atoi(getenv("ARC_G4_ATT8")) == 0);
     if (!q2mm_) return;
     const size_t M = max_chunk;
@@ -2285,6 +2298,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
                std::to_string(q2_ab_ / 2);
 
   }
+  // (the models whose precise mode, ARC_FN_PRECISE, gives every product a second pass on what int8 rounds off)
+  bool two_pass_model() const { return hp.streams() || hp.one_mixer; }
   // the longest row written into aq_ (the shared expert's input, and the MTP head's 2 * n_embd, count too)
   int aq_max_k() const {
     return std::max({hp.n_embd, 2 * hp.n_embd, std::max(hp.n_ff, mtp_g_ff_), hp.ssm_d_inner, std::max(hp.n_head, mtp_g_nh_) * hp.head_dim, hp.hce(), hp.n_ff_exp_pad, hp.n_ff_shexp});
@@ -2513,7 +2528,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         continue;
       }
       if (tokens[t] < 0 || tokens[t] >= hp.n_vocab) continue;
-      dequant_row(tok_embd_->type, tok_embd_->data + (size_t)tokens[t] * row_bytes, hp.n_embd,
+      // (n_embd_file: the row's values, the rest of n_embd zeros)
+      dequant_row(tok_embd_->type, tok_embd_->data + (size_t)tokens[t] * row_bytes,
+                  hp.n_embd_file ? hp.n_embd_file : hp.n_embd,
                   &x_host_[(size_t)t * hp.n_embd]);
       if (hp.gemma) {  // Gemma scales the embeddings by sqrt(n_embd)
         const float sc = std::sqrt((float)hp.n_embd);
@@ -2561,6 +2578,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       if (&L == &layers_.front()) ink_forward(T, Mp);
       return;
     }
+    if (hp.one_mixer) return layer_one_mixer(L, T, Mp);  // (Nemotron-H: zero/engine_nemotron.h)
     if (hp.hc_lin) return layer_streams(L, T, Mp);  // (NemoChonk: zero/engine_streams.h)
     if (hp.hc) {  // Flash Next: each block reads the mixed streams and adds its output to every stream
       // (ARC_HC_RINV: each combine tagged 2 il + block; a mixer takes the streams' 1 / rms from the combine just before
@@ -2895,6 +2913,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
 
 #include "engine_flashnext.h"  // (Qwen3.8 Flash Next)
 #include "engine_streams.h"  // (residual streams with small matrices: NemoChonk)
+#include "engine_nemotron.h"  // (Nemotron-H: the description, Mamba-2, a mixer a layer)
 #include "engine_ds41.h"  // (DeepSeek-V4.1-Flash)
 #include "engine_inkling.h"  // (Inkling 2, docs/inkling2.md)
 #include "engine_dspark.h"  // (its DSpark drafter, I2 step 6)

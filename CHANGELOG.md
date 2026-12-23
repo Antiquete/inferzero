@@ -16,6 +16,11 @@
   for bit; `--ctx auto` gives 131,072 tokens on an A770, and two slots give each chat's answer as alone.
 - **A layer split whose stage holds no expert layer loads.** That GPU's empty expert cache stopped the load, or
   crashed it (found with NemoChonk's small test model over 4 GPUs).
+- **First step of Nemotron-H MoE on the GPU (#245): the text path, checked on small random models only.** Mamba-2 has
+  kernels of its own (`ops_mamba.cl`); attention, the shared expert and the experts are the shared layers. Its width of
+  2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and IQ2_XXS models
+  are within KL 0.00001 of the f32 reference in precise mode. Not ready to use: the published files, splits over several
+  GPUs and the server are still to come.
 - **`ref_forward` reads Nemotron-H MoE (Nemotron 3 Nano, Nemotron-Labs Cascade 3; #245).** The f32 CPU reference for the
   engine's KL checks. On two small random f32 models (`tools/make_tiny_nemotron`) its log-probabilities are within 0.001
   of llama.cpp's at seven prompt lengths from 1 to 150 tokens. The engine does not run the model yet.

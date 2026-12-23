@@ -77,23 +77,25 @@
   void ffn_relu2(const GpuWeight& up, const GpuWeight& down, int T, int Mp, const char* nu, const char* nd) {
     const int F = up.N;
     linear(nu, up, Mp, big_, F, 0, 0, 1);
-    if (!k_relu2_) k_relu2_ = kernel("ops", "-DSWI_RELU2", "swiglu_quant");
+    if (!k_relu2_) k_relu2_ = kernel("ops", hp.relu2_plain ? "-DSWI_RELU2=2" : "-DSWI_RELU2", "swiglu_quant");
     int fused = 1, gelu = 0, a32 = 1;
     set_args(k_relu2_, 0, big_, F, Mp, T, aq_, asc_, absum_, a32, fused, gelu);
     size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
     if (wide_rows(T)) run_rows_wide("swiglu_quant", k_relu2_, F, T);
     else run("swiglu_quant", k_relu2_, 2, gws, lws);
     h8_last_K_ = -1;
-    tp_out_hc(nd, down, Mp, 1);
+    if (hp.one_mixer) tp_out(nd, down, Mp, 1);  // (into the residual)
+    else tp_out_hc(nd, down, Mp, 1);
   }
   cl_kernel k_relu2_ = nullptr;
   // their weights: the router's f32 rows (fast mode: BF16) and its bias, the shared expert, the latent matrices
-  void load_moe_latent(Layer& L, const std::string& p) {
-    const int E = hp.n_embd, EL = hp.n_embd_exp, NE = hp.n_expert, Fs = hp.n_ff_shexp;
+  void load_router_f32(Layer& L, const std::string& p) {
+    const int E = hp.n_embd, Ef = hp.n_embd_file ? hp.n_embd_file : E, NE = hp.n_expert;
     const GgufTensor& r = f_.get(p + "ffn_gate_inp.weight");
-    if (r.nelements() != (uint64_t)NE * E) throw std::runtime_error("unexpected MoE router shape");
+    if (r.nelements() != (uint64_t)NE * Ef) throw std::runtime_error("unexpected MoE router shape");
     std::vector<float> v(opt.dry ? 0 : (size_t)NE * E);
-    if (!opt.dry) dequant_row(r.type, r.data, NE * E, v.data());
+    if (!opt.dry)
+      for (int e = 0; e < NE; ++e) dequant_row(r.type, r.data + (size_t)e * (r.nbytes / NE), Ef, &v[(size_t)e * E]);
     L.router_w32 = fn_precise();
     if (L.router_w32) {
       L.router_bf16 = buf((size_t)NE * E * 4, v.data());
@@ -103,6 +105,10 @@
       L.router_bf16 = buf((size_t)NE * E * 2, bf.data());
     }
     L.ebias = load_vec(p + "exp_probs_b.bias", NE);
+  }
+  void load_moe_latent(Layer& L, const std::string& p) {
+    const int E = hp.n_embd, EL = hp.n_embd_exp, Fs = hp.n_ff_shexp;
+    load_router_f32(L, p);
     L.up_sh = load_w(p + "ffn_up_shexp.weight");
     L.down_sh = load_w(p + "ffn_down_shexp.weight");
     L.lat_dn = load_w(p + "ffn_latent_down.weight");
@@ -119,16 +125,21 @@
     memcpy(&u, &x, 4);
     return (uint16_t)((u + 0x7FFF + ((u >> 16) & 1)) >> 16);
   }
+  // the router's logits of the rows in hcm_, f32, into rl_
+  void router_f32(const Layer& L, int T, int Mp) {
+    const int E = hp.n_embd, NE = hp.n_expert;
+    gemm::F32In a;
+    a.in = hcm_, a.ld_in = E, a.K = E, a.w = L.router_bf16, a.wtype = L.router_w32 ? (int)GGML_F32 : (int)GGML_BF16;
+    a.N = NE, a.C = rl_, a.ldc = NE, a.T = T, a.Mp = Mp, a.tiles_from = INT_MAX;
+    linear_f32("gemm_router", a);
+  }
   // The experts in their latent space beside the shared expert: hco_ = shared(h) + up(rmsnorm(sum)). In: h quantized in
   // aq_, the experts' input rows in hcm_. layer_moe runs the experts on the latent rows, as it does Inkling 2's: their
   // input in aq_, the router's logits in rl_, the sum into lat_
   void layer_moe_latent(Layer& L, int T, int Mp) {
     ffn_relu2(L.up_sh, L.down_sh, T, Mp, "gemm_up_sh", "gemm_down_sh");
-    const int E = hp.n_embd, EL = hp.n_embd_exp, NE = hp.n_expert;
-    gemm::F32In a;
-    a.in = hcm_, a.ld_in = E, a.K = E, a.w = L.router_bf16, a.wtype = L.router_w32 ? (int)GGML_F32 : (int)GGML_BF16;
-    a.N = NE, a.C = rl_, a.ldc = NE, a.T = T, a.Mp = Mp, a.tiles_from = INT_MAX;
-    linear_f32("gemm_router", a);
+    const int E = hp.n_embd, EL = hp.n_embd_exp;
+    router_f32(L, T, Mp);
     quant_rows(hcm_, E, Mp, T, 1);
     linear("gemm_lat_down", L.lat_dn, Mp, lat_, EL, 0, 0, 1);
     quant_rows(lat_, EL, Mp, T, 1);

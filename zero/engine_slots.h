@@ -114,7 +114,7 @@
       //  none, #202)
       size_t nl = mtp_block_ ? 1 : 0, rows = mtp_block_ ? (size_t)c : 0;
       for (const Layer& L : layers_)
-        if (!hp.recurrent(L.il) && !tp_att_idle_) ++nl, rows += (size_t)att_cap(L.att, c);
+        if (hp.attends(L.il) && !tp_att_idle_) ++nl, rows += (size_t)att_cap(L.att, c);
       n += rows * hp.n_head_kv * kv_pos_bytes() + nl * v4w_bytes();  // (+ ARC_KV_V4R_WIN's window)
       n += (size_t)stage_qsa_count() * qsa_blocks(c) * hp.qsa_dim * 4;  // QSA pooled keys
     }

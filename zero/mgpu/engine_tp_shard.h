@@ -473,7 +473,8 @@
     set_args(k_tp_moe_combine_, 0, tp_part_, msh_, sgate_, my_, minv_, N, nu, shared);
     size_t gws[2] = {((size_t)N + 255) / 256 * 256, (size_t)T}, lws[2] = {256, 1};
     run("moe_combine", k_tp_moe_combine_, 2, gws, lws);
-    tp_sum_into(lat_, rows, true);
+    if (hp.one_mixer) tp_sum_into(x_, rows, false);  // (the residual's own width: added to it)
+    else tp_sum_into(lat_, rows, true);
   }
 
   // rows `rows` (empty: all) and columns `cols` (empty: all; whole blocks of the type) of a 1-D or 2-D tensor

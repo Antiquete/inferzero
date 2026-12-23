@@ -106,7 +106,11 @@ inline void quant_store16(const float* v, int s, int m, int M, int K, __global c
 }
 // the squared ReLU with a soft clamp (Hparams::ffn_relu2); moe.cl's MOE_ACT is the same formula (keep both equal)
 inline float relu2(float x) {
+#if defined(SWI_RELU2) && SWI_RELU2 == 2  // (Nemotron-H: without the clamp)
+  const float r = fmax(x, 0.0f);
+#else
   const float r = fmax(16.0f * tanh(x * 0.0625f), 0.0f);
+#endif
   return r * r;
 }
 // superblock s of row m of y = silu(gate) * up (or gelu_tanh(gate) * up; with `fused` gr holds y already), quantized:

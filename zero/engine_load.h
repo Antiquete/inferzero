@@ -115,6 +115,7 @@
     const std::string gate_sep = sized && hp.attn_gate_sep ? " -DGATE_SEP" : "";
     const std::string prep_defs = sized ? " -DPREP_HD=" + std::to_string(hp.head_dim) +
                                               (hp.rope_norm ? " -DROPE_NORM" : "") + (ring ? " -DPREP_RING" : "") +
+                                              (hp.attn_plain ? " -DPREP_PLAIN" : "") +
                                               gate_sep
                                         : hp.attn_plain ? " -DPREP_PLAIN" : "";
     k_attn_prep_ = kernel("ops", sb_opt(256) + kv8_ring_opt() + v4r_opt() + prep_defs, "attn_prep");
@@ -599,6 +600,7 @@
   GpuWeight load_w(const std::string& name) {
     const GgufTensor& t = mat(T(name));
     const int K = (int)t.dims[0], N = (int)t.dims[1];
+    if (hp.n_embd_file && (K % 256 || padded_rows(N) != N)) return load_w_pad(name, padded_rows(N));
     up_name_ = name;
     if (float_type(t.type)) {
       note_requant(t.type);
@@ -889,7 +891,7 @@
   //  token-by-token path gives 0.17 and H8 0.023)
   bool w8_mins_on() const {
     static const int env = getenv("ARC_W8_MINS") ? atoi(getenv("ARC_W8_MINS")) : -1;
-    return env == 1 || (hp.streams() && fn_precise() && env != 0);
+    return env == 1 || (two_pass_model() && fn_precise() && env != 0);
   }
   // ARC_FN_KV16=1 (a test, 2026-11-21, the user for manoreken2's stray words, #4): only precise mode's attention part,
   // the K / V cache in f16 and the scores in f32, the default mode otherwise (one pass, the default experts and H8):
@@ -1193,6 +1195,8 @@
           if (L.ple_key.N != hp.hce() || L.ple_key.K != hp.n_embd || L.ple_value.N != hp.n_embd)
             throw std::runtime_error("unexpected PLE block shape");
         }
+      } else if (hp.one_mixer) {
+        L.attn_norm = load_norm_pad(p + "attn_norm.weight");  // (zero/engine_nemotron.h)
       } else if (hp.hc_lin) {
         load_streams(L, p);  // (zero/engine_streams.h)
       } else {
@@ -1206,7 +1210,9 @@
           L.ffn_out_norm = load_vec(p + "post_ffw_norm.weight", hp.n_embd);
         }
       }
-      if (hp.recurrent(il)) {
+      if (hp.recurrent(il) && hp.mamba2) {
+        load_mamba(L, p);
+      } else if (hp.recurrent(il)) {
         load_gdn_in(L, p);
         const std::string so = p + (L.wq.N ? "attn_output.weight" : "ssm_out.weight");
         L.ssm_out = load_w(so);
@@ -1228,7 +1234,7 @@
           mem_mtp_ += rb;  // (the state of a verification pass, for rejected drafts)
           mem_mtp_rb_ += rb;
         }
-      } else if (!tp_att_idle_) {
+      } else if (hp.attends(il) && !tp_att_idle_) {
         load_attn(L, p);
       }
       // (ARC_TP_ATT_KVSPLIT: a shard past the kv-heads (tp_att_idle_) skips the attention, tp_attn_idle, so it loads
@@ -1236,7 +1242,8 @@
       //  --ctx auto get the room. hp.n_head_kv stays 1 there, so no kernel changes. The KV walkers (kv_layers,
       //  zero_context, the slots' roles) skip the layers without buffers, as every shard still takes part. #202)
       if (hp.moe_layer(il)) {
-        if (hp.n_embd_exp > 0) load_moe_latent(L, p);  // (zero/engine_streams.h)
+        if (hp.one_mixer) load_moe_plain(L, p);
+        else if (hp.n_embd_exp > 0) load_moe_latent(L, p);  // (zero/engine_streams.h)
         else load_moe(L, p);
       } else if (hp.ffn_relu2) {  // (no gate matrix; or no FFN at all)
         if (L.ffn) {

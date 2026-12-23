@@ -164,6 +164,8 @@ static void nemotron_layers(const std::vector<int>& toks, std::vector<float>& x)
     zlog::eprintf("nemotron_h_moe: a latent expert space, or heads that do not divide: not read yet\n");
     exit(1);
   }
+  // (REF_DUMP=file: the last token's residual after each layer, as runz ARC_DUMP_ROWS writes them)
+  FILE* fdump = getenv("REF_DUMP") ? fopen(getenv("REF_DUMP"), "wb") : nullptr;
   std::vector<float> h, o;
   for (int il = 0; il < nl; ++il) {
     const std::string p = "blk." + std::to_string(il) + ".";
@@ -177,8 +179,10 @@ static void nemotron_layers(const std::vector<int>& toks, std::vector<float>& x)
     else if (per_layer("attention.head_count_kv", il) == 0) mamba2(p, h, T, eps, o);
     else attention(p, il, h, T, o);
     for (size_t i = 0; i < x.size(); ++i) x[i] += o[i];
+    if (fdump) fwrite(&x[(size_t)(T - 1) * E], 4, E, fdump);
     zlog::eprintf("\rlayer %d/%d", il + 1, nl);
   }
+  if (fdump) fclose(fdump);
   const auto n = vecf("output_norm.weight");
   for (int t = 0; t < T; ++t) rmsnorm(&x[(size_t)t * E], E, n.data(), eps);
 }

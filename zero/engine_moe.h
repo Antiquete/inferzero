@@ -246,7 +246,8 @@
       // (ex.q2dn_mins: the per-16 sums too, msum_, the residual's slots_ x Fp / 16 shorts on, for the down's min term)
       cl_kernel k = kernel("moe", defs + (q2_ && q2mm_ ? " -DQ2M=" + std::to_string(q2m_hq_) + " -DQ2MS=" + std::to_string(q2m_sc_ / 4)
                                              : std::string()) +
-                                      (hp.ffn_relu2 ? " -DMOE_RELU2" : "") +  // (the gate-less experts' activation)
+                                      // (the gate-less experts' activation)
+                                      (hp.ffn_relu2 ? hp.relu2_plain ? " -DMOE_RELU2=2" : " -DMOE_RELU2" : "") +
                                       (ex.q2dn_mins ? " -DMSUM=" + std::to_string((size_t)slots_ * (Fp / 16))
                                                     : std::string()),
                        "moe_quant");
@@ -566,12 +567,12 @@
       // (the output read as zero by the kernel itself (z), not zeroed by a launch before it: a launch less a MoE layer,
       //  bit for bit (2026-12-03; a zero_k each layer before, design-step-waits.md step 1). Gemma 4 waits for its
       //  rebuild on the shared layer)
-      const int z = ink || lat ? 3 : (hp.hc || hp.ds41) ? 1 : 0;
+      const int z = hp.one_mixer ? 2 : ink || lat ? 3 : (hp.hc || hp.ds41) ? 1 : 0;
       int Ex = hp.exp_embd();
       if (g4) fill(gmoe_, (size_t)T * E * 4);    // (Gemma 4: the experts' sum alone; msh_ stays zero)
       // (Inkling: the experts' sum alone into ink_mo_; it is also the shared expert's input, read as 0 (z bit 2) times
       //  the zero gate, so no stale buffer enters the sum)
-      const cl_mem own = ink ? ink_mo_ : lat ? lat_ : nullptr;  // (the experts' sum alone)
+      const cl_mem own = ink ? ink_mo_ : hp.one_mixer ? x_ : lat ? lat_ : nullptr;  // (the experts' sum alone)
       set_args(k, 0, own ? own : g4 ? gmoe_ : hp.hc || hp.ds41 ? hco_ : x_, own ? own : msh_, sgate_, my_, minv_, Ex,
                z);
       size_t gws[2] = {((size_t)Ex + 255) / 256 * 256, (size_t)T}, lws[2] = {256, 1};  // (moe_combine checks c < N)

@@ -7,13 +7,14 @@
     const int nh_a = std::max(hp.n_head, mtp_g_nh_), nkv_a = std::max(hp.n_head_kv, mtp_g_nkv_), ff_a = std::max(hp.n_ff, mtp_g_ff_);
     const int maxK = aq_max_k();
     const int ldq = hp.ds41 ? 2 * hp.n_ff_shexp : nh_a * hp.head_dim * 2 + 2 * nkv_a * hp.head_dim;
-    const int big_w = std::max({hp.conv_dim(), 2 * ff_a, ldq});
+    const int big_w = std::max({hp.conv_dim(), 2 * ff_a, ldq,
+                                hp.mamba2 ? mamba_p() : 0, hp.one_mixer ? hp.n_ff_shexp : 0});
     x_ = buf(M * hp.hce() * 4);
     aq_ = buf(M * maxK * (q2mm_ ? 2 : 1) + h8f_off_ * 4);  // (h8f_off_: ARC_H8_FLOAT's float copy, zero/engine_h8.h)
     x16_reserve(M, maxK);  // (the f16 XMX GEMM's activations, when it is on: zero/xe2/engine_xe2.h)
     h8_reserve(M, maxK);   // (the H8 GEMM's rotated activations and staged scales, ARC_H8=1: zero/engine_h8.h)
     if (hp.hc_lin) hco_ = buf(M * hp.n_embd * 4);
-    if (hp.hc_lin && hp.moe) {
+    if ((hp.hc_lin || hp.one_mixer) && hp.moe) {
       hcm_ = buf(M * hp.n_embd * 4);
       lat_ = buf(M * hp.n_embd_exp * 4);
     }

@@ -233,6 +233,8 @@
   bool xtier_complement(const XCache& x, uint64_t ram) const { return xtier_complement_env() && ram < xtier_share(x); }
   // (float experts, BF16 / F16 / F32, written as Q8_0 records: ExpertStore::float_to_q8. Inkling 2 and NemoChonk;
   //  a package of theirs alike, zero/gguf_pack.h)
+  // (the experts' down rows where the file has fewer: ExpertStore::down_rows)
+  uint32_t down_pad() const { return hp.n_embd_file ? (uint32_t)hp.n_embd : 0; }
   bool float_experts_q8() const { return hp.inkling || hp.n_embd_exp > 0; }
   void open_experts() {
     xc_ = std::make_unique<XCache>();
@@ -251,6 +253,7 @@
         }
       }
     xc_->st.float_to_q8 = float_experts_q8();
+    xc_->st.down_rows = down_pad();
     // (Qwen4 with --mtp-model: its own block's layer left out above, so an expert file of its own, ExpertStore::fp_extra)
     if (mtp_own_) xc_->st.fp_extra = "the MTP head of " + std::filesystem::path(mtp_file_->path).filename().string();
     xc_->st.open_or_build(f_, path_, pre, hp.n_expert);
@@ -603,6 +606,7 @@
   void plan_cache_layout(XCache& x) {
     x.st.n_expert = hp.n_expert;
     x.st.float_to_q8 = float_experts_q8();
+    x.st.down_rows = down_pad();
     x.st.layout(f_, expert_prefixes());
     const std::vector<char> keep = expert_keep();
     x.plan(hp.n_layer + 1, hp.n_expert, xstage_records(), keep.empty() ? nullptr : &keep);
@@ -1353,14 +1357,15 @@
   void load_experts(Layer& L, const std::string& p) {
     const char* names[3] = {"gate", "up", "down"};
     const int E = hp.exp_embd();
-    const uint64_t per_expert = (uint64_t)hp.n_ff_exp * E;  // weights of one expert matrix
+    const uint64_t Ef = hp.n_embd_file ? (uint64_t)hp.n_embd_file : (uint64_t)E;  // (the file's width)
+    const uint64_t per_expert = (uint64_t)hp.n_ff_exp * Ef;  // weights of one expert matrix
     for (int i = hp.expert_gate() ? 0 : 1; i < 3; ++i) {
       const GgufTensor& t = f_.get(p + "ffn_" + names[i] + "_exps.weight");
       const uint32_t type = float_experts_q8() && stream_ && ExpertStore::is_float_type(t.type) ? (uint32_t)GGML_Q8_0
                                                                                                 : t.type;
       const uint64_t K = t.dims.empty() ? 0 : t.dims[0];  // (the shape tested below before anything else of it)
       if (t.dims.size() != 3 || t.dims[2] != (uint64_t)hp.n_expert || t.nelements() != per_expert * hp.n_expert ||
-          K != (i == 2 ? (uint64_t)hp.n_ff_exp : (uint64_t)E) ||
+          K != (i == 2 ? (uint64_t)hp.n_ff_exp : Ef) ||
           // (every 32-value block type: rows padded with zero blocks as for Gemma 4 26B's (pad_small_block_rows, the
           //  expert file and pin_mtp_experts alike). Flash Next's MTP head files have Q4_0 or Q8_0 experts; Q8_0 was
           //  refused here, "unexpected expert tensor blk.48.ffn_down_exps.weight" (gee456, issue #31, 2026-11-17))
@@ -1370,7 +1375,9 @@
         throw std::runtime_error("unsupported expert tensor " + t.name + " (" + ggml_type_name(t.type) + ")");
       if (K % 256 && !stream_) throw std::runtime_error("this model runs with expert streaming only");
       if (!stream_) L.ex_q[i] = upload_padded(t.type, t.data, t.nbytes);
-      else stream_bytes_ += t.dims[1] * t.dims[2] * (padded_k((int)K) / 256) * raw_padded_sb_bytes(type);
+      else
+        stream_bytes_ += ExpertStore::rec_rows(t.dims[1], i, down_pad()) * t.dims[2] * (padded_k((int)K) / 256) *
+                         raw_padded_sb_bytes(type);
       L.ex_type[i] = type;
     }
     if (!hp.expert_gate()) L.ex_type[0] = L.ex_type[1];  // (no gate matrix: the plan's type rules read up's)
@@ -1632,7 +1639,7 @@
       // (also float ones of the gated attention (a BF16 GGUF: Xiaomi-OCR-0): rows [q + gate | k | v] as layer_attn reads
       //  them, one GEMV for the three)
       const bool stack = (hp.qwen3 || (float_type(f_.get(p + "attn_q.weight").type) && !getenv("ARC_NO_QKV_FLT"))) &&
-                         f_.get(p + "attn_q.weight").type == f_.get(p + "attn_k.weight").type &&
+                         !hp.n_embd_file && f_.get(p + "attn_q.weight").type == f_.get(p + "attn_k.weight").type &&
                          f_.get(p + "attn_q.weight").type == f_.get(p + "attn_v.weight").type;
       {
         if (stack) {

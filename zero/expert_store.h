@@ -395,6 +395,9 @@ struct ExpertStore {
   //  the expert file. Empty for every other model: their files keep their names)
   std::string fp_extra;
   static bool is_float_type(uint32_t t) { return t == GGML_BF16 || t == GGML_F16 || t == GGML_F32; }
+  // the down matrix's rows an expert in a record, zeros past the file's (0: the file's; Nemotron-H's padded width)
+  uint32_t down_rows = 0;
+  static uint64_t rec_rows(uint64_t rows, int i, uint32_t down) { return i == 2 && down > rows ? down : rows; }
   uint32_t rec_type(uint32_t t) const { return float_to_q8 && is_float_type(t) ? (uint32_t)GGML_Q8_0 : t; }
   // The expert file's layout for a GGUF's MoE layers (n_expert set): each layer's record (its three matrices' rows in
   // the record's type, padded, rounded to kAlign) and place, and the file's size. Nothing is read or written:
@@ -412,7 +415,7 @@ struct ExpertStore {
         L.type[i] = rec_type(t.type);  // (the record's type: the source's, or Q8_0 for a float one, float_to_q8)
         // (a 32-value block type whose rows are not whole superblocks, Flash Next's K = 640 and Gemma 4 26B's 704
         // down rows, is padded with zero blocks to padded_k: quants.h pad_small_block_rows)
-        const uint64_t rows = m.rows, nsb = (uint64_t)padded_k((int)t.dims[0]) / 256;
+        const uint64_t rows = rec_rows(m.rows, i, down_rows), nsb = (uint64_t)padded_k((int)t.dims[0]) / 256;
         L.part[i] = rows * nsb * (uint64_t)raw_padded_sb_bytes(L.type[i]);
         sum += L.part[i];
       }
@@ -438,6 +441,7 @@ struct ExpertStore {
     mix(name.data(), name.size());
     mix(&kVersion, 4);
     if (float_to_q8) mix("float experts as Q8_0", 21);
+    if (down_rows) mix(&down_rows, 4);
     if (!fp_extra.empty()) mix(fp_extra.data(), fp_extra.size());
     char hex[17];
     snprintf(hex, sizeof hex, "%016llx", (unsigned long long)fp);
@@ -1158,6 +1162,8 @@ struct ExpertStore {
           for (int i = 0; i < 3; ++i) {
             const uint32_t ty = L.type[i];
             const size_t sbb = gguf_sb_bytes(ty), bp = raw_padded_sb_bytes(ty);
+            const size_t row_b = (size_t)padded_k((int)t[i]->dims[0]) / 256 * bp;
+            if (const size_t have = m[i].rows * row_b; have < L.part[i]) memset(dst + have, 0, L.part[i] - have);
             if (t[i]->type != ty) {  // (float_to_q8: a float source written as Q8_0 rows, row by row)
               const int K = (int)t[i]->dims[0], rows = (int)m[i].rows;
               const size_t row1 = (size_t)(e0 + j) * m[i].per + m[i].row0 - lo_row[i];
@@ -1177,7 +1183,7 @@ struct ExpertStore {
               dst += L.part[i];
               continue;
             }
-            const size_t nsb = L.part[i] / bp;  // superblocks of one expert matrix
+            const size_t nsb = (size_t)m[i].rows * (row_b / bp);  // superblocks of one expert matrix
             const int K = (int)t[i]->dims[0], rows = (int)m[i].rows;
             // the expert's first row of this matrix, counted from the first row `base[i]` holds
             const size_t row1 = (size_t)(e0 + j) * m[i].per + m[i].row0 - lo_row[i];
