@@ -149,9 +149,17 @@ between two GPUs per chunk or token.
   35B-A3B UD-IQ4_XS, precise and fast, cuts 20 / 20, 39 / 1 and 37 / 3; the contributor's runs added three stages,
   `serverz --slots 2` and saved states. Two A770s, one on a PCIe 3.0 x4 slot: generation 16.9 tok/s with the tensor
   split, 42.0 with the layer split (the contributor's numbers).
+- **Gemma 4 (2026-12-23), every size:** the logits are one GPU's bit for bit. The tensor split still refuses it.
+  - **Where it can be cut:** E2B / E4B's last layers read the K / V of the two layers before them, and the drafter
+    reads those of the last sliding and the last global layer, so these stay together on the last stage
+    (`zero/mgpu/pp_cut.h`). E4B's last stage starts at layer 22 of 42 or before it.
+  - **The cut itself:** in a pass of up to 8 rows, a layer's last norm and the next layer's input norm are one launch,
+    whose last bits differ from the two apart. Both stages run that launch (`Engine::pp_enter`).
+  - **E2B / E4B:** each stage makes the per-layer inputs from the tokens itself; only the rows pass between GPUs.
+  - **The drafter** (`--mtp`, `mtp-*.gguf`) loads on the last stage, and every stage verifies its drafts.
 - **Not yet:**
   - saved prompts and sessions in the server (as with the tensor split);
-  - Gemma, Inkling 2 and DeepSeek;
+  - DeepSeek;
   - a `--ctx` above the largest that fits, with host RAM as the second tier (the experts first, then dense weights);
     CPU experts per stage by its cache share or link (QUEUE, the layer split's memory plan);
   - the hand-off GPU to GPU (it goes through host memory now, ~20 KB a token for the 27B);
@@ -1103,7 +1111,7 @@ Other failsafes:
   (`--budget 10`); then no decode per prompt chunk. The default budget stays 9 GB, as the context then shrinks.
 - **Host memory of the sums:** `2 x N x chunk x n_embd x 4` bytes of pinned host memory, outside `--budget` (the 27B
   over 4 GPUs: 671 MB at chunk 4096, 1.3 GB at 8192): a larger `--chunk` doubles it.
-- **`serverz`:** a model that cannot be split (Gemma 4, e.g. for transcripts) or a split that fails to
+- **`serverz`:** a model that cannot be split by tensors (Gemma 4, e.g. for transcripts) or a split that fails to
   load is loaded on one GPU instead, with a line in the log. A shard that runs out of GPU or host memory while it
   is made counts as such a failure (`zrt::oom_throws`: its allocation throws instead of ending the process).
   `ARC_TP_OOM=r` (tests) fails shard r's first allocation of 256 MB or more.

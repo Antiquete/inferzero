@@ -669,7 +669,7 @@
     const int Mp = 16;
     if (pp_first()) embed(toks.data(), B, Mp);
     else {
-      pp_load(0, B, Mp, x_);  // (a layer split's later stage: the stage before's rows, zero/mgpu/engine_pp.h)
+      pp_enter(toks.data(), 0, B, Mp);  // (a layer split's later stage: the stage before's rows, zero/mgpu/engine_pp.h)
       if (has_ple()) ple_embed(toks.data(), B);
     }
     // (DFlash2: every row's features go to the first accumulator; each slot's ring takes its row below)
