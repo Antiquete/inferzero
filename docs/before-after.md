@@ -80,6 +80,23 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-23, precise mode's expert down at 1,152-1,279-token chunks: both passes again** (`zero/gemm/strategies/expert.h`
+  `plan_experts`; B-series and Alchemist). Before: since `ARC_MOE_Q2_DOWN=2` became these kinds' default (0b60f432), a
+  chunk of 1,152-1,279 tokens planned the down on `moe_rg` and still kept the two-pass GEMM's flags, so the down ran
+  `moe_down_q` with one int8 pass. After: a chunk on `moe_rg` clears the flags and runs `moe_rg -DRG_Q2A`, both passes.
+  Other chunk sizes are untouched (same routes, same logits), so speed doesn't change.
+  - The box, Qwen4 35B-A3B UD-IQ2_XXS precise, a 1,200-token prompt (one chunk, in the gap), KL against the f32
+    reference:
+
+    | | KL mean | KL max | same top token, near-ties excluded |
+    |---|---|---|---|
+    | main, default | 0.00694 | 1.090 | 1,135 / 1,150 (98.7 %) |
+    | main, `ARC_MOE_Q2_DOWN=0` | 0.00527 | 0.359 | 1,136 / 1,150 (98.8 %) |
+    | the fix, default | 0.00527 | 0.359 | 1,136 / 1,150 (98.8 %) |
+
+  - Checks: the fix's default equals main `=0` on the B580; the A770's 1,200-token logits the fix = the fix `=0`
+    (main differs); outside the gap main = the fix bit for bit on the B580 at 1,280 and 2,048 tokens. The launch
+    budget on the B580 and A770, 7 models: 0 over, 0 under.
 - **2026-12-23, the fused mixer kernel for Q4_K mixer rows** (`zero/kernels/hc_x.cl` `hc_upmix -DHX_Q4S`,
   `zero/gemm/strategies/mixer.h`). Before: a Qwen4 file whose HC mixers' up projections are Q4_K (unsloth's
   UD-IQ2_XXS) ran `hc_up` and `hc_mix` as separate launches, since `hc_upmix` took only Q8_0 / Q8S rows: under

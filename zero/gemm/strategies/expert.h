@@ -274,6 +274,11 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   const bool q8_rg = gemm_ok && gemm::moe_q8_rg(L.ex_type[0], L.ex_type[1], moe_gemm_q8());
   const bool use_rg = !ink_g && rg_ok && (rgx || (q2g && !q2gemm) || (gemm_ok && T < rg_max) || q8_rg ||
                                           (g4 && !gemm_ok && g4_rg_gu) || (tp_moe() && tp_rg_gu));
+  // (a two-pass chunk whose gate / up stay on moe_rg all the same (gemm_min to rg_max: 1,152-1,279 rows on discrete
+  //  cards, a long prompt's last chunk): its down on moe_rg too, both passes. It fell to the per-tile down, which
+  //  without Q2F reads the values' plane only: one pass, silently (q2-down's default, 2026-12-23))
+  const bool q2dn_on = q2dn && !use_rg;
+  if (use_rg) x.q2gemm = false, x.q2dn = false, x.q2dn_mins = false;
   // (ARC_INK_DOWN_TILE, 2026-11-29: Inkling 2's down projection of prompt chunks per tile (moe_down_q) instead of
   //  moe_rg. NVFP4 experts are then read exactly per 16 in the down projection too (moe_rg folds per 32): another
   //  rounding. The laptop's 125H, UD-IQ4_XS (NVFP4 experts in layers 0-19), 2026-12-01: pp512 67.5 -> 96.4 (+43 %),
@@ -311,7 +316,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                   "gate / up through decode + GEMM (ARC_INK_DOWN_RG=1; not the layers whose down is NVFP4)\n",
                   moe_rg_tm_want());
   const bool ink_dn = ink_g && !ink_rgd && ink_gemm_part_ok(L, 2) && Fp % 256 == 0;
-  const bool rg_down = ink_rgd || (!ink_dn && !down_tile && rg_ok && !q2dn &&
+  const bool rg_down = ink_rgd || (!ink_dn && !down_tile && rg_ok && !q2dn_on &&
                                    (rgx || q2g || T < rg_max || !gemm_ok || q8_rg));
   const bool use_gemm = !use_rg && gemm_ok && tm == 16 && T >= gemm_min;
   // (ARC_MOE_GEMM_PAD: gate / up alone through decode + GEMM, padded experts; their down stays on moe_rg, rg_down)

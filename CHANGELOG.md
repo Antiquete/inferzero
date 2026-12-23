@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Precise mode: a prompt chunk of 1,152-1,279 tokens again runs both passes of its expert down projection (the
+  B-series and Alchemist).** Since `ARC_MOE_Q2_DOWN=2` became the default (2026.12.23.01), such a chunk (the last
+  chunk of a long prompt, or a prompt of that length) kept its gate / up on `moe_rg` but sent its down to the
+  per-tile kernel, which read only the first of precise mode's two activation planes: fast mode's rounding in that
+  product, silently. Its down now stays on `moe_rg` with both passes, as before that default; other chunk sizes are
+  unchanged.
+
 ## 2026-12-23: released as 2026.12.23.01
 
 - **Precise mode's expert down projection on XMX for IQ2_XS, IQ2_S and the other types without mins, by default on
