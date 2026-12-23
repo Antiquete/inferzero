@@ -4,7 +4,8 @@
 // (engine_qwen.h layer_attn / qsa_attention / qsa_float_attention, engine.h attn_decode_rows, the XMX forms' set-up in
 // zero/xe2/engine_xe2.h) only read it. A plain header without the runtime, so tests/test_attn_plan.cpp checks it
 // against the expressions it replaced on any PC. Today's values on every kind, so the same kernels, options and
-// launches as before, bit for bit. Gemma 4's own attention (engine_gemma.h) and Inkling's (ink_attn) do not read it.
+// launches as before, bit for bit. The float attention of Gemma 4 and
+// Qwen3 dense has a plan of its own (float_attn.h); Inkling's attention (ink_attn) reads neither.
 //
 // ARC_ATTN_PLAN="route,key=value,...": the plan's values by hand, for sweeps (bench) and owners' tests. Every part is
 // optional; a key set here wins over the older switches below. Route (prompt chunks of a plain causal int8 attention):

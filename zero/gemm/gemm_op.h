@@ -10,6 +10,7 @@
 #include "kind.h"     // (Kind, kind_name, kind_of)
 #include "kind_defaults.h"  // (the per-kind entries: GpuDefaults, defaults_for)
 #include "attn_plan.h"      // (the attention strategy's plan: AttnPlan, plan_attention)
+#include "float_attn.h"     // (the float attention's forms: FloatAttn, plan_float_attn)
 #include "moe_plan.h"       // (the one-token MoE layer's keys: MoePlan, plan_moe)
 #include <atomic>
 #include <cstddef>

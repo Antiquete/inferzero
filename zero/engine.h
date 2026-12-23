@@ -2641,15 +2641,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   }
   // RoPE table of the current rows (pos .. pos + T - 1) for the sliding (0) or global (1) layers, computed once per
   // pass (T <= 8) or per chunk
-  cl_mem rope_table(int type, int hd, float base, cl_mem ff, int T) {
-    if (rt_pos_[type] == pos && rt_T_[type] == T) return rope_tab_[type];
+  cl_mem rope_table(int type, int hd, float base, cl_mem ff, int p, int T) {
+    if (rt_pos_[type] == p && rt_T_[type] == T) return rope_tab_[type];
     if (!k_rope_tab_) k_rope_tab_ = kernel("ops", "", "rope_table");
-    int h = hd, p0 = pos, uff = ff ? 1 : 0;
+    int h = hd, p0 = p, uff = ff ? 1 : 0;
     float b = base;
     set_args(k_rope_tab_, 0, rope_tab_[type], h, p0, b, ff ? ff : rope_tab_[type], uff);
     size_t gws[2] = {(size_t)hd / 2, (size_t)T};
     run("attn_prep", k_rope_tab_, 2, gws, nullptr);
-    rt_pos_[type] = pos;
+    rt_pos_[type] = p;
     rt_T_[type] = T;
     return rope_tab_[type];
   }
