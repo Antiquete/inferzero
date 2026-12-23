@@ -349,8 +349,15 @@
   // The first position rewind() accepts (swa_rings): the sliding-window rings must still hold the n_swa positions before it.
   int rewind_floor() const {
     if (att_rings()) return att_floor();  // (the shared attention's rings, engine_rings.h)
-    return hp.swa_rings ? std::max({0, written_hi_ - swa_cap_ + hp.n_swa, swa_lo_ > 0 ? swa_lo_ + hp.n_swa : 0}) : 0;
+    if (!hp.swa_rings) return 0;
+    const int full = written_hi_ > swa_cap_ ? written_hi_ - swa_cap_ + hp.n_swa : 0;  // (nothing overwritten: 0)
+    return std::max(full, swa_lo_ > 0 ? swa_lo_ + hp.n_swa : 0);
   }
+  // The first position the sliding layers read for a query at P, and whether the rings have lost it. A window that
+  // reaches before position 0 starts at 0: counted from P - n_swa until 2026-12-23, so a rewind below n_swa was
+  // refused while every slot was still there (the 12B with a context under its 7,168-row ring: every one)
+  int swa_window_lo(int P) const { return std::max(0, P - hp.n_swa); }
+  bool swa_window_gone(int P) const { return written_hi_ - swa_cap_ > swa_window_lo(P); }
 
   // A recurrent-state snapshot kept in host memory (no GPU memory): the server takes it where every conversation
   // of a client shares the prompt (the end of the system prompt), so a new conversation resumes there.
