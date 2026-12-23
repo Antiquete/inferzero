@@ -15,6 +15,10 @@
 // 30; the head tied to the embeddings. Types: matrices Q4_0, embeddings Q6_K, per_layer_model_proj F16, the rest F32.
 // The vocabulary (512): the real specials, the 256 byte tokens <0xXX> (any text encodes), then plain tokens.
 //
+// A KL test on --kind ple runs with ARC_G4_Q2MM=1, or checks only the KL: the one int8 pass that E2B / E4B take by
+// default misses the 98 % same-top-token rule on random weights (the real E4B passes it), so the default mode is for
+// bit-for-bit checks.
+//
 // --mats-type T, --tensor-type SUBSTR=T, --scale S: as make_tiny_glimmer's; the experts' matrices too.
 //
 // usage: make_tiny_gemma4 OUT.gguf [--kind dense|moe|ple] [--seed N] [--mats-type T] [--tensor-type SUBSTR=T]
