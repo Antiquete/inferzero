@@ -59,6 +59,48 @@ in the kernels: their form, or two of them in one launch. One kernel a pull requ
 **Done when** the targets are met with the release's defaults, or each kernel's remaining gap is explained by a
 measurement (its bytes or operations against the card's peak).
 
+## 1b. Cheaper arithmetic for the XMX units ⏳
+
+Next to item 1 (the user, 2026-12-24): look for **a new way to compute the products**, one that needs less work or fewer
+bytes for the same answer and keeps the XMX units busier. Not another tile or work-group sweep: a different form of
+the arithmetic itself. A large step is what we are after, so an unusual idea is welcome.
+
+**What holds the XMX back today:** mostly not the multiplications.
+- On the B50 the experts' products run at about 8 % of the XMX peak, and memory holds the prompt back.
+- One `dpas.8x8` keeps the unit busy about 8 cycles, and a thread issues one instruction at a time. Our kernels
+  need 2.5 to 12.4 instructions per DPAS ([docs/xe2-tuning.md](docs/xe2-tuning.md) section 16): decoding the weights,
+  scales, loads.
+
+So a form wins if it **moves fewer bytes**, or needs **fewer instructions around each DPAS**, or needs **fewer DPAS**.
+
+**Ideas to start from** (none measured; better ones of your own come first):
+1. **Weights kept narrow up to the DPAS.** The weights are 2 to 4 bits, but we widen them to int8 first. The hardware's
+   DPAS also has 2-bit and 4-bit operands, and as we understand it does twice the products an instruction when both
+   sides are 4 bits or fewer. First find out whether the driver lets a kernel use them, and at what speed.
+2. **Activations in 4-bit digits.** An int8 activation is two 4-bit digits. If idea 1 holds, 4-bit weights times two
+   digits cost the same DPAS time as int8 today, with half the weight bytes in the registers. The default mode's two int8
+   passes could become three digits (12 bits): about 1.5 passes instead of 2. That one changes the logits, so its KL
+   decides.
+3. **Fewer multiplications:** one level of Strassen or Winograd on the tiles saves one product in eight. Sums of
+   4-bit weights still fit int8 exactly; the activations need one more bit. The extra additions must cost less than
+   what is saved.
+4. **Scales out of the inner loop:** one scale a column and token, so the sums stay in the DPAS accumulators. The
+   rotated form (`ARC_H8`) does this and its rotations cost most of the gain; a cheaper way to the same end is open.
+
+**Tried already:** a byte-pair lookup table for IQ4_XS (slower, twice), and the planar IQ3_S layout (slower on the B65
+and the B70).
+
+**How:**
+1. **On paper first:** bytes, DPAS and other instructions per 1,000 products, for today's kernel and for the idea.
+2. **Then a small probe** in `bench/` (`bench/xw_peak.cpp` is a base), on a B50, against today's form with the same weights.
+3. **Then the engine**, only for a form that wins there: in the shared layer, behind a switch.
+
+**Limits:** every expert the model picks is computed, and routing stays as it is. KL within the limits above. No more
+VRAM by default.
+
+**Done when** each idea has its count and its probe's numbers, and the winners are pull requests. A negative result
+with its reason is worth posting too.
+
 ## 2. Muse Glimmer 1.5 30B on two B50s ⏳
 
 Glimmer is a dense 28B (UD-IQ4_XS 15.7 GB), so on 16 GB cards it runs split by tensors

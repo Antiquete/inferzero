@@ -368,7 +368,9 @@
       need(hp.n_ff % 256 == 0 && hp.n_ff / 256 >= N, "FFN width");
     }
     need(hp.n_vocab % 16 == 0 && hp.n_vocab / 16 >= N, "vocabulary");  // (each GPU some rows of it: MG8)
-    tpk_ = lat ? TpRange{0, hp.ssm_nk} : tp_range(hp.ssm_nk, 2, N, r);
+    // (a model without DeltaNet has no such heads to share out: ARC_TP_WEIGHTS refused it; latent experts: whole on
+    //  every GPU)
+    tpk_ = lat ? TpRange{0, hp.ssm_nk} : hp.ssm_nk > 0 ? tp_range(hp.ssm_nk, 2, N, r) : TpRange{0, 0};
     tpf_sh_ = {0, tpg_.ffs};
     static const bool want_sh_split = getenv("ARC_TP_SH_SPLIT") && atoi(getenv("ARC_TP_SH_SPLIT")) != 0;
     if (want_sh_split && moe && !hp.gemma && !hp.inkling && !lat && tpg_.ffs >= 512 && tpg_.ffs % 256 == 0) {

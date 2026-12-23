@@ -75,6 +75,13 @@ struct GpuWeight {
   mutable int g1srows = 0, g1split = 1;  // (g1k[0]'s rows per sub-group and ARC_GEMV_SPLITK's sub-groups per row group)
   mutable bool g1vk = false, guvk = false;
   cl_mem outch = nullptr;  // (ARC_OUTCH=1: the column of the residual's outlier channel, zero/engine_outch.h)
+  // the same matrix without the GEMV kernels kept above: a copy used in another role (the output head for a drafter,
+  // without the model's softcap) must choose its own
+  GpuWeight unplanned() const {
+    GpuWeight w = *this;
+    w.g1k[0] = w.g1k[1] = w.guk = w.g1ki = w.g1kc = w.g1kr = w.g3k = nullptr;
+    return w;
+  }
 };
 
 struct Hparams {
@@ -2801,6 +2808,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     auto pick_split = [&](int lo, int plast, int sg_per_split, int smax, int target, int& S, int& kstart, int& ns) {
       S = smax;
       while (S > 32 && ((plast - lo / S * S) / S + 1) * nkv * sg_per_split < target) S /= 2;
+      // (apart_ holds this many splits a row: a small ARC_ATTN_DEC_SMAX in a long context would write past it)
+      while ((plast - lo / S * S) / S + 1 > std::max(ctx / 256 + 1, 512)) S *= 2;
       kstart = lo / S * S;
       ns = (plast - kstart) / S + 1;
     };

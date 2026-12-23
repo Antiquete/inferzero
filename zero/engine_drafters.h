@@ -910,7 +910,7 @@
     //  a softcap in its GEMV, as head_nocap. The selector's probabilities then come from the N rows' sums; a token
     //  outside them is never drafted, the verification reads every row: the text is unchanged. Andr010-lang's B60,
     //  Muse Glimmer, #239: the whole head, 759 MB, read for every pass)
-    const GpuWeight head_nocap = lm_head_;
+    const GpuWeight head_nocap = lm_head_.unplanned();
     const bool dh = draft_head_on() && !split;
     const GpuWeight& hw = dh ? draft_head_ : hp.softcap > 0.0f ? head_nocap : lm_head_;
     const int nh = std::min(nd, std::max(1, max_drafts)), nl = dh ? draft_head_.N : n_logits();
