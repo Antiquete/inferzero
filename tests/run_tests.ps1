@@ -361,6 +361,15 @@ foreach ($eng in $engines) {
     $o = Run-Exe $run @($Model4B, "--tokens", $ids, "--n", "9", "--mtp", "--slots-check")
     Check "$tag slots: interleaved / batched bit-identical, misuse refused" ($o -match "slots check: passed") ([regex]::Match($o, "slots check: \w+").Value)
     Check "$tag slots: memory of a slot counted" ($o -match "slot bytes: \d+ real, \d+ counted: OK") ([regex]::Match($o, "slot bytes: [^,]*, [^:]*: \w+").Value)
+    # (the same on a tensor split, two shards on this GPU: each batched pass must run on every shard, else GPU 0 waits
+    #  for a sum that never comes)
+    $env:ARC_TP_SIM = "1"
+    try { $o = Run-Exe $run @($Model4B, "--tokens", $ids, "--n", "9", "--mtp", "--gpus", "2", "--slots-check") }
+    finally { Remove-Item Env:ARC_TP_SIM -ErrorAction SilentlyContinue }
+    Check "$tag slots on a tensor split: batched bit-identical" ($o -match "slots check: passed") `
+      ([regex]::Match($o, "slots check: \w+").Value)
+    Check "$tag slots on a tensor split: memory of a slot counted" `
+      ($o -match "slot bytes: \d+ real, \d+ counted: OK") ([regex]::Match($o, "slot bytes: [^,]*, [^:]*: \w+").Value)
     $o = Run-Exe $run @($Model4B, "--tokens", $ids, "--n", "9", "--mtp", "--attn-f32", "--slots-check")
     Check "$tag slots with --attn-f32 (f16 K/V rows; interleaved only, no batched pass)" ($o -match "slots check: passed" -and $o -match "slot bytes: \d+ real, \d+ counted: OK") ([regex]::Match($o, "slot bytes: [^,]*, [^:]*: \w+").Value)
   }
