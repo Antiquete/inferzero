@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-23: released as 2026.12.23.02
 
 - **Generation with experts in RAM: the copies inside a token go into the batch of launches (lact-lab, #271).** A
   buffer copy in the middle of a token (each MoE layer's routing copy with `ARC_XHOST=1`) went through the immediate
