@@ -148,7 +148,7 @@ struct AttnIn {
   bool inkling = false;     // Inkling 2 (the plan's ink_gq; the Qwen routes are not read)
   bool qwen4 = false;       // Qwen4 (attn_fxq's KL was checked on it alone: the kind's qfx)
   bool gemma = false;       // Gemma 4 (attn_ps off; the plan's hs is not read for Gemma, attn_hs keeps its rule)
-  bool qwen3 = false;       // Qwen3 dense (its own float route, layer_qwen3_attn: the prep is not read)
+  bool qwen3 = false;       // Qwen3 dense (the float route, layer_float_attn: the prep is not read)
   bool rope_norm = false;   // RoPE on consecutive pairs (LLAMA_ROPE_TYPE_NORM: Muse Glimmer), not NEOX's halves
   bool nope = false;        // some layers without RoPE (Muse Glimmer's full-attention layers)
   bool window = false;      // some layers with a sliding window (AttnLayer::window: attn_q8 and the decode take it)

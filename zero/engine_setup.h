@@ -277,6 +277,8 @@
     };
     hp.gemma = true;
     hp.swa_rings = true;
+    hp.post_norms = true;  // (at the file's eps)
+    hp.geglu = true;
     // the float attention's K rows in f16 instead of f32 (as Qwen3 dense has them; ARC_G4_KF16=0: f32 as before
     // 2026-11-11): half the K memory, so more context. The same speed on the laptop (its prompt attention is bound by
     // instructions, not bytes); KL against f32 as before: 20 tokens 12B 0.00000, E4B 0.00395 (0.00389), 26B 0.01013
@@ -291,7 +293,7 @@
     hp.hd_swa = I("attention.key_length_swa", hp.hd_full);
     hp.head_dim = std::max(hp.hd_full, hp.hd_swa);
     hp.n_swa = I("attention.sliding_window", 0);
-    hp.eps = (float)f_.get_float(a + ".attention.layer_norm_rms_epsilon", 1e-6);
+    hp.post_eps = hp.eps = (float)f_.get_float(a + ".attention.layer_norm_rms_epsilon", 1e-6);
     hp.rope_base = (float)f_.get_float(a + ".rope.freq_base", 1e6);
     hp.rope_base_swa = (float)f_.get_float(a + ".rope.freq_base_swa", 1e4);
     hp.softcap = (float)f_.get_float(a + ".final_logit_softcapping", 0.0);

@@ -1550,7 +1550,7 @@
             ggml_type_name(li.type[0]));
   }
 
-  // Gemma 4 26B-A4B experts of layer L (see layer_gemma_ffn): router rows padded to router_rows() (zeros past the
+  // Gemma 4 26B-A4B experts of layer L (see gemma_experts): router rows padded to router_rows() (zeros past the
   // experts), the norms and scales, the experts (streamed: the expert file; else gate / up taken apart from
   // ffn_gate_up_exps, the down rows padded to whole superblocks)
   void load_moe_gemma(Layer& L, const std::string& p) {
@@ -1615,7 +1615,7 @@
 
   void load_attn(Layer& L, const std::string& p) {
     {
-      // (Qwen3 dense: q, k, v as one stack, its output rows [q | k | v] as layer_qwen3_attn lays them out; L.wk / L.wv
+      // (Qwen3 dense: q, k, v as one stack, its output rows [q | k | v] as layer_float_attn lays them out; L.wk / L.wv
       //  stay empty. Qwen3-ASR, one token at 2048 of context: q + k + v 0.166 -> 0.139 ms a layer, gate + up (load_weights)
       //  0.437 -> 0.414; generation 23.8 -> 25.1 tok/s, the 2:34 recording's 507 tokens 19.97 -> 19.56 s (mean of 3); logits
       //  bit-identical)
