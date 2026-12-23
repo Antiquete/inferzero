@@ -546,10 +546,11 @@
   cl_kernel k_gdn_recur_n_ = nullptr;
   cl_mem gnorm_cnt_ = nullptr;
   std::string gdn_recur_defs_;
-  // (ARC_MOE_ROUTE_EPI=1, opt-in: one token's expert routing in the router's launch, gemm/strategies/gemv.h MRouteEpi)
-  static bool moe_route_epi_on() {
-    static const bool on = getenv("ARC_MOE_ROUTE_EPI") && atoi(getenv("ARC_MOE_ROUTE_EPI")) != 0;
-    return on;
+  // (ARC_MOE_ROUTE_EPI=1 / 0, else the kind's, gemm::KindMoe::route: one token's expert routing in the router's launch,
+  //  gemm/strategies/gemv.h MRouteEpi)
+  bool moe_route_epi_on() const {
+    static const int env = getenv("ARC_MOE_ROUTE_EPI") ? (atoi(getenv("ARC_MOE_ROUTE_EPI")) != 0 ? 1 : 0) : -1;
+    return env >= 0 ? env == 1 : gemm::kind_entry(gemm_kind()).moe.route;
   }
   static bool gdn_norm_epi_on() {
     static const bool on = getenv("ARC_GDN_NORM_EPI") && atoi(getenv("ARC_GDN_NORM_EPI")) != 0;
