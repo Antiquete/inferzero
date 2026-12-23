@@ -143,6 +143,7 @@ struct AttnIn {
   bool integrated = false;  // an iGPU
   int hpg = 1;              // q heads a kv head
   int hd = 256;             // the head's dims (attn_ps: 256 only)
+  int slm = 0;              // the GPU's local memory a work-group, bytes (zrt::slm_bytes); 0: not known, not checked
   int fx_hd = 256;          // attn_fx's head dims (hp.qwen3 ? head_dim : 256, as attnfx_defs)
   bool inkling = false;     // Inkling 2 (the plan's ink_gq; the Qwen routes are not read)
   bool qwen4 = false;       // Qwen4 (attn_fxq's KL was checked on it alone: the kind's qfx)
@@ -169,6 +170,7 @@ struct AttnPlan {
   // attn_q8 / attn_q8x (and the QSA prompt form): q heads a sub-group, sub-groups a token, tokens a work-group;
   // a work-group is 16 x nsp x tpw work-items (512 by default)
   int hs = 1, nsp = 1, tpw = 32;
+  bool hs_set = false, tpw_set = false;  // (taken from ARC_ATTN_PLAN: the engine's note where a cache overrides them)
   // attn_q8 on DP4a (the Qwen routes, the QSA form included): K's SLM tile read as uint4 (-DQ8_K4, bit for bit)
   bool k4 = false;
   // attn_ps for chunks ending past ps_from; pns 0: never
@@ -258,6 +260,12 @@ inline bool attn_pow2(int v) { return v > 0 && (v & (v - 1)) == 0; }
 // tpw=32, 2026-12-05). The backstop of the plan; the built kernel's own limit is read before its first launch
 // (zero/gemm/strategies/attn.h attn_q8_kernel / attn_ps_kernel)
 inline constexpr int kAttnWg256 = 512;
+// The local memory of a work-group, bytes, as the kernels declare it (2026-12-23: neither was checked, and a hand-set
+// shape past the GPU's limit failed at the build or the launch). attn_ps: K's and V's 16-key tile, and the partial
+// scores sp[row groups][pns][rows a sub-group][16] of 4 bytes, which is 64 x q heads x tokens x pns whatever phg and
+// ptt. attn_fx16: q in f16, short8 qsl[nt x nh][hd / 16][16]. The variant runner (bench) prunes by the same two
+inline long attn_ps_slm(int hd, int hpg, int pns, int ptpw) { return 32L * hd + 64L * hpg * ptpw * pns; }
+inline long attn_fx16_slm(int hd, int nt, int nh) { return 16L * 16 * (hd / 16) * nt * nh; }
 
 // The plan for one engine. notes: what was set by hand and what was left out (said once by the engine)
 inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string* notes = nullptr) {
@@ -319,14 +327,14 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
   // ---- attn_q8: hs, nsp, tpw
   p.hs = attn_hs_q8(hpg);
   if (hs.set) {
-    if (hs.v >= 1 && hpg % hs.v == 0 && attn_pow2(hpg / hs.v) && hpg / hs.v <= 32) p.hs = hs.v;
+    if (hs.v >= 1 && hpg % hs.v == 0 && attn_pow2(hpg / hs.v) && hpg / hs.v <= 32) p.hs = hs.v, p.hs_set = true;
     else note("hs=" + std::to_string(hs.v) + " left out: it must divide " + std::to_string(hpg) + " q heads into a power of two of sub-groups, at most 32");
   }
   p.nsp = hpg / p.hs;
   p.tpw = 32 / p.nsp;
   if (tpw.set) {
     const int lsz = 16 * p.nsp * tpw.v;
-    if (tpw.v >= 1 && attn_pow2(lsz) && lsz <= kAttnWg256) p.tpw = tpw.v;
+    if (tpw.v >= 1 && attn_pow2(lsz) && lsz <= kAttnWg256) p.tpw = tpw.v, p.tpw_set = true;
     else note("tpw=" + std::to_string(tpw.v) + " left out: 16 x " + std::to_string(p.nsp) + " sub-groups x tpw must be a power of two up to " + std::to_string(kAttnWg256) + " (the 256-register file)");
   }
   // (k4 from 4 q heads a sub-group: with 3 (the 27B) the K4 form spilled 416 bytes on the laptop's driver and 384 with
@@ -364,6 +372,11 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
         note("attn_ps left out: its work-group " + std::to_string(lsz) + " is past " + std::to_string(kAttnWg256) + " (the 256-register file)");
         p.ps_pns = 0;
       }
+    }
+    if (p.ps_pns && in.slm > 0 && attn_ps_slm(in.hd, hpg, p.ps_pns, p.ps_tpw) > in.slm) {
+      note("attn_ps left out: its local memory " + std::to_string(attn_ps_slm(in.hd, hpg, p.ps_pns, p.ps_tpw)) +
+           " bytes is past this GPU's " + std::to_string(in.slm));
+      p.ps_pns = 0;
     }
   } else if (pns.set || env.qwen_ps_set) {
     note("attn_ps left out: 256-dim Qwen heads only");

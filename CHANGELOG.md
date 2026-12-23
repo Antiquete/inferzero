@@ -10,6 +10,13 @@
   each Intel GPU's kernel driver, and for an A-series card or a Meteor / Arrow Lake iGPU on i915 points to
   docs/install.md's section on the xe driver; the launcher changes nothing on the system. The results are the same
   bit for bit. `ARC_BATCH=0` turns it off.
+- **A hand-set attention shape whose local memory the GPU cannot give is left out with a note, not failed at the
+  build or the launch.** `ARC_ATTN_PLAN`'s `ps` keys (`attn_ps`: up to 73 KB at 32 tokens x 4 dim groups) are checked
+  in the plan against the GPU's local memory a work-group, and `ARC_QSA_FX16_WG` (`attn_fx16`: 4 KB a sub-group, 128
+  KB at 32) goes back to 4 x 1, or to `attn_fa`. Neither was checked. And `ARC_ATTN_PLAN`'s `tpw=` or `hs=4` / `hs=8`
+  with Qwen4's precise mode now says that it was not taken: that mode's `attn_q8` runs 2 q heads a sub-group at most,
+  and `tpw` is read only with `hs=1` or `hs=2`; it was dropped without a word. The defaults are unchanged on every
+  GPU kind: the same kernels and results.
 - **Meteor / Arrow Lake iGPUs without XMX under Linux's i915 driver send a token's kernels in recorded lists by
   default (`ARC_BATCH=64`).** An owner's 125H in a VM generated at 10.7 tok/s unbatched and 20.7 at 64 (Qwen3.6 35B,
   pyjabox, #129): the CPU spent the token inside i915's submit call while the GPU sat idle a third of it. The results
