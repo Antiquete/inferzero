@@ -30,8 +30,12 @@
   }
   bool hc_flat_on() const {
     const int env = hc_flat_env();
-    return (env >= 0 ? env == 1 : hc_cfuse_on()) && hc_shape_ok();
+    return (env >= 0 ? env == 1 : hc_cfuse_on()) && hc_shape_ok() && !hc_flat_failed_;
   }
+  // (a single-token or verification mixer with the shape as constants that failed to build: the B60's driver on
+  //  Qwen4 UD-IQ4_XS, 3 rows, "IGC: Internal Compiler Error" (#270). The flat layout off from then on, for every
+  //  mixer: the forms without the shape, the same sums)
+  bool hc_flat_failed_ = false;
   static bool hc_cfuse_on() {
     static const bool on = !getenv("ARC_HC_CFUSE") || atoi(getenv("ARC_HC_CFUSE")) != 0;
     return on;
@@ -39,8 +43,8 @@
   // (whether hc_mix may take the combine before it: one row, the fused path's shape, and nothing reading the streams
   //  between (the debug rows off))
   bool hc_cfuse_ok(int T) const {
-    return hc_cfuse_on() && hc_flat_env() != 0 && T == 1 && hc_shape_ok() && hp.hce() <= 10240 &&
-           hc_lr_pad() <= 1024;
+    return hc_cfuse_on() && hc_flat_env() != 0 && !hc_flat_failed_ && T == 1 && hc_shape_ok() &&
+           hp.hce() <= 10240 && hc_lr_pad() <= 1024;
   }
   // ARC_HC_CNORM=1 / 0, else the kind's on Qwen4 (gemm::GpuDefaults::hc_cnorm; Flash Next only with =1: not run
   // there yet, and the fused norm has no check at run time; 2026-12-15): a prompt chunk's combine done inside the next
@@ -168,21 +172,6 @@
       static const int wa_env = getenv("ARC_HC_DOWN_AHEAD") ? (atoi(getenv("ARC_HC_DOWN_AHEAD")) != 0 ? 1 : 0) : -1;
       const bool wahead = (wa_env >= 0 ? wa_env == 1 : gemm_defaults().hc_down_ahead) && !shp.empty() &&
                           down.type != GGML_F32 && down.type != GGML_BF16;
-      cl_kernel k1 = kernel("ops", rt + hc_weight_defs(down) + (rinv_pre ? " -DHC_RINV" : "") + shp + cmbd +
-                                       (tail ? " -DHC_TAIL=" + std::to_string(n - 16) : std::string()) +
-                                       (wahead ? " -DHC_WAHEAD" : ""), "hc_down1");
-      set_args(k1, 0, x_, rr, normw, e, hc, eps, down.raw, n, hc_xn_, hc_rinv_);
-      if (cmb) {  // (the combine's operands, after hc_down1's 10 arguments: hc_combine's but its ld, one row)
-        int off = hp.hc_lr;
-        set_args(k1, 10, hco_, hc_lo_, off, hc_cw_);
-      }
-      size_t g1[2] = {(size_t)256 * ((n + 15) / 16 - (tail ? 1 : 0)), 8}, l1[2] = {256, 1};  // (8 K slices: HC_KS)
-      // (each launch's bytes for --prof-gen's rate, every array counted once: the weights, the residual rows and the
-      //  norm's weights read, the partial sums written / read, the mixed rows and the block input's int8 rows written;
-      //  with the combine inside, the block output read too and the streams written by hc_up1)
-      const uint64_t res_b = (uint64_t)4 * W * T, nw_b = (uint64_t)4 * W, part_b = (uint64_t)4 * 8 * n * T;
-      launch_bytes(raw_bytes(down) + res_b + nw_b + part_b + (cmb ? (uint64_t)4 * E : 0));
-      run("hc_down1", k1, 2, g1, l1);
       // (ARC_HC_UPN, 2026-12-07: hc_up1 with every stream's row loaded before the reductions, -DHC_UPN; bit for bit.
       //  Single tokens only: with 8 rows and Q8S its HC x 8 sums spill on mtl / dg2-g10 (60 scratch messages, ocloc
       //  26.24); the verification passes keep the other form, the same sums. On by default since 2026-12-07 with
@@ -200,7 +189,32 @@
       const bool ushp = T == 1 || urt == 2;
       const std::string skpc = !ushp ? " -DHC_SKPC=" + std::to_string((KP + 255) / 256 * 256) : std::string();
       const std::string udefs = rt + hc_weight_defs(up) + upn + (ushp ? shp : skpc) + cmbd + (upq ? " -DHC_UPQ" : "");
-      cl_kernel k2 = kernel("ops", udefs, "hc_up1");
+      const std::string d1 = rt + hc_weight_defs(down) + (rinv_pre ? " -DHC_RINV" : "") + shp + cmbd +
+                             (tail ? " -DHC_TAIL=" + std::to_string(n - 16) : std::string()) +
+                             (wahead ? " -DHC_WAHEAD" : "");
+      cl_kernel k1 = shp.empty() ? kernel("ops", d1, "hc_down1") : kernel_soft("ops", d1, "hc_down1");
+      cl_kernel k2 = shp.empty() || !k1 ? nullptr : kernel_soft("ops", udefs, "hc_up1");
+      if (!shp.empty() && (!k1 || !k2)) {  // (the forms without the shape, this mixer again: nothing launched yet)
+        hc_flat_failed_ = true;
+        LOG_WRN("inferzero: a mixer with its shape as build constants failed to build (%s, %d rows): the forms "
+                "without it from now on, the same results (ARC_HC_FLAT=0 does so from the start)\n",
+                k1 ? "hc_up1" : "hc_down1", T);
+        hc_mix(normw, down, up, T, Mp, act32, r0, -1, cmb_ld);
+        return;
+      }
+      set_args(k1, 0, x_, rr, normw, e, hc, eps, down.raw, n, hc_xn_, hc_rinv_);
+      if (cmb) {  // (the combine's operands, after hc_down1's 10 arguments: hc_combine's but its ld, one row)
+        int off = hp.hc_lr;
+        set_args(k1, 10, hco_, hc_lo_, off, hc_cw_);
+      }
+      size_t g1[2] = {(size_t)256 * ((n + 15) / 16 - (tail ? 1 : 0)), 8}, l1[2] = {256, 1};  // (8 K slices: HC_KS)
+      // (each launch's bytes for --prof-gen's rate, every array counted once: the weights, the residual rows and the
+      //  norm's weights read, the partial sums written / read, the mixed rows and the block input's int8 rows written;
+      //  with the combine inside, the block output read too and the streams written by hc_up1)
+      const uint64_t res_b = (uint64_t)4 * W * T, nw_b = (uint64_t)4 * W, part_b = (uint64_t)4 * 8 * n * T;
+      launch_bytes(raw_bytes(down) + res_b + nw_b + part_b + (cmb ? (uint64_t)4 * E : 0));
+      run("hc_down1", k1, 2, g1, l1);
+      if (!k2) k2 = kernel("ops", udefs, "hc_up1");
       set_args(k2, 0, x_, rr, normw, hc_rinv_, hc_xn_, n, hc_lo_, lr, kp, e, hc, up.raw, hco_);
       if (cmb) set_args(k2, 13, hc_cw_);  // (the streams' combine weights, hc_down1 wrote them)
       if (upq) {

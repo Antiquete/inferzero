@@ -11,6 +11,11 @@
   a card and the iGPU), the probe now shares a 256 MiB buffer as a dma-buf, times reads and writes through it
   against the same copy through host memory, and says whether the kernel kept the buffer in VRAM (P2PDMA) or moved
   it to system memory. A test tool only: the engine is unchanged (docs/multi-gpu.md).
+- **Qwen4: a mixer kernel the GPU's compiler fails to build no longer stops the program.** The single-token and
+  verification mixers are built with the model's shape as constants (`ARC_HC_FLAT`, on with the fused combine).
+  A B60's driver failed one of them on UD-IQ4_XS ("IGC: Internal Compiler Error", 3 rows, #270), and the failed
+  build ended the server during its warm-up. Such a build now falls back to the forms without the shape, the same
+  results, with a warning, for the rest of the run (`ARC_HC_FLAT=0` does so from the start).
 
 ## 2026-12-23: released as 2026.12.23.02
 

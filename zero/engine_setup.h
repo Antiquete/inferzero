@@ -541,6 +541,20 @@
     return swq_src_;
   }
   std::string swq_src_;
+  // a build that may fail, null then: the caller takes another form (a compiler error on one form, #270)
+  cl_kernel kernel_soft(const std::string& which, const std::string& defs, const char* name) {
+    struct Soft {
+      bool& f;
+      bool was;
+      ~Soft() { f = was; }
+    } soft{cl_.soft_fail, cl_.soft_fail};
+    cl_.soft_fail = true;
+    try {
+      return kernel(which, defs, name);
+    } catch (const std::exception&) {
+      return nullptr;
+    }
+  }
   cl_kernel kernel(const std::string& which, const std::string& defs, const char* name) {
     const std::string key = which + defs + "|" + name;
     auto it = kcache_.find(key);
