@@ -156,6 +156,7 @@ static void cross_drivers(const std::vector<std::vector<Gpu>>& by_drv, const std
                peer ? "yes" : "no");
         continue;
       }
+      close(imp.fd);  // (the import holds its own reference to the dma-buf: our copy of the descriptor goes)
       const double rd = copy_us(A.g.cl, A.loc, in, n, reps), wr = copy_us(A.g.cl, in, A.loc, n, reps);
       const double after = copy_us(B.g.cl, B.loc, B.ex, n, reps);
       zeMemFree(A.ctx, in);
