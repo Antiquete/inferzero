@@ -1570,6 +1570,7 @@ static void softcap(std::vector<float>& l) {
 static int emb_first = 0, emb_rows = 0;  // (the rows REF_EMB set)
 #include "ref_inkling2.h"  // (Inkling 2: inkling2_layers)
 #include "ref_glimmer.h"   // (Muse Glimmer: glimmer_layers)
+#include "ref_nemochonk.h"  // (NemoChonk: nemochonk_layers)
 
 // The output head on n rows of xs: the logits, soft-capped, V per row. Inkling 2's head has more rows than its
 // vocabulary (vocab_size, padded); llama.cpp drops the padding, and so does this. Other models: V = its rows, as is.
@@ -1596,8 +1597,8 @@ int main(int argc, char** argv) {
   if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
     printf("%s"
            "The f32 CPU reference forward pass (dequantized weights, f32 activations) for runz's KL checks; Qwen3 /\n"
-           "Qwen3.5 / Qwen3.6 (dense and MoE), Gemma 4, Flash Next, DeepSeek-V4.1, Inkling 2 and Muse Glimmer GGUFs\n"
-           "and inferzero packages.\n"
+           "Qwen3.5 / Qwen3.6 (dense and MoE), Gemma 4, Flash Next, DeepSeek-V4.1, Inkling 2, Muse Glimmer and\n"
+           "NemoChonk GGUFs and inferzero packages.\n"
            "Prints the next token's top 10.\n"
            "  IDS            the prompt's token ids, \"1,2,3\", or @FILE holding them\n"
            "  OUT.logprobs   writes the next token's log-probs (f32 x vocab); - for none\n"
@@ -1666,7 +1667,9 @@ int main(int argc, char** argv) {
   if (ink) inkling2_layers(toks, x);  // (x: the output norm's result)
   const bool glim = A == "muse-glimmer";
   if (glim) glimmer_layers(toks, x);  // (x: the output norm's result)
-  for (int il = 0; il < nl && A != "gemma4" && A != "qwen4exp" && A != "deepseek41" && !ink && !glim; ++il) {
+  const bool chonk = A == "nemochonk";
+  if (chonk) nemochonk_layers(toks, x);  // (x: the output norm's result)
+  for (int il = 0; il < nl && A != "gemma4" && A != "qwen4exp" && A != "deepseek41" && !ink && !glim && !chonk; ++il) {
     const std::string p = "blk." + std::to_string(il) + ".";
     auto an = vecf(p + "attn_norm.weight");
     h = x;
@@ -1885,7 +1888,7 @@ int main(int argc, char** argv) {
   }
   // (qwen4exp: no output norm, the final hyper-connection mixer is one)
   const std::vector<float> on =
-      f.find("output_norm.weight") && !ink && !glim ? vecf("output_norm.weight") : std::vector<float>();
+      f.find("output_norm.weight") && !ink && !glim && !chonk ? vecf("output_norm.weight") : std::vector<float>();
   auto out_norm = [&](float* v) { if (!on.empty()) rmsnorm(v, E, on.data(), eps); };
   if (getenv("REF_PPL")) {
     // perplexity-style scoring of this chunk: negative log-likelihood of tokens T/2+1 .. T-1

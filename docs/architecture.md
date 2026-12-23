@@ -170,7 +170,7 @@ setup.cmd   setup.ps1: checks, builds, downloads models, connects Pi;  build.ps1
 - `tools/ref_forward` is an independent f32 CPU implementation of the model; `runz --kl-ref` reports the KL
   divergence of the engine's next-token distributions against it (averaged over the prompt positions), and
   `--kl-decode` does the same through the token-by-token generation path.
-- `tools/make_tiny_inkling2` and `tools/make_tiny_glimmer` write small models with the real files' keys and
+- `tools/make_tiny_inkling2`, `make_tiny_glimmer` and `make_tiny_nemochonk` write small models with the real files' keys and
   tensor names and random weights (their encoders and writer shared, `tools/tiny_gguf.h`): `--mats-type T` puts every
   matrix in one GGUF type, so each type's path is checked against `tools/ref_forward` without the real model.
 - `tests/run_tests.ps1` runs all of the above plus chat-template rendering against the GGUF Jinja templates and an
