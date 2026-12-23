@@ -395,7 +395,8 @@ struct ExpertStore {
   //  the expert file. Empty for every other model: their files keep their names)
   std::string fp_extra;
   static bool is_float_type(uint32_t t) { return t == GGML_BF16 || t == GGML_F16 || t == GGML_F32; }
-  // the down matrix's rows an expert in a record, zeros past the file's (0: the file's; for a model kept at a padded width)
+  // the down matrix's rows an expert in a record, zeros past the file's (0: the file's): a model kept at a padded
+  // width
   uint32_t down_rows = 0;
   static uint64_t rec_rows(uint64_t rows, int i, uint32_t down) { return i == 2 && down > rows ? down : rows; }
   uint32_t rec_type(uint32_t t) const { return float_to_q8 && is_float_type(t) ? (uint32_t)GGML_Q8_0 : t; }
