@@ -220,7 +220,7 @@
     cl_mem conv_b = nullptr, ssm_d = nullptr;  // (Mamba-2: the conv's bias, each head's skip weight)
     // Experts in a latent space (Hparams::n_embd_exp): into and out of it, the norm of their sum, the router's bias
     GpuWeight lat_dn, lat_up;
-    cl_mem routed_norm = nullptr, ebias = nullptr;
+    cl_mem routed_norm = nullptr;
   };
 
   struct Snap {

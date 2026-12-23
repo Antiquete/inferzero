@@ -155,19 +155,8 @@ struct Hparams {
   bool gdn_gate_first = false;
   // (the attention without RMS norms on q and k, and without an output gate: attn_prep -DPREP_PLAIN)
   bool attn_plain = false;
-  // (which layers are recurrent, and each layer's FFN, where no interval says it: 0 none, 1 dense, 2 experts. Empty:
-  //  by full_attn_interval, and every layer the model's one kind)
-  std::vector<uint8_t> rec_layers, ffn_kind;
-  bool moe_layer(int il) const { return ffn_kind.empty() ? moe : il < (int)ffn_kind.size() && ffn_kind[il] == 2; }
-  // Experts without a gate matrix, in a latent space (NemoChonk): n_embd_exp values in and out (0: n_embd), their
-  // activation the squared ReLU with a soft clamp, max(16 tanh(x / 16), 0)^2 (ffn_relu2: the dense FFN's and the
-  // shared expert's too); the router's weights times expert_scale
-  int n_embd_exp = 0;
-  bool ffn_relu2 = false;
-  bool relu2_plain = false;  // (Nemotron-H: max(x, 0)^2, without the clamp)
-  float expert_scale = 1.0f;
-  int exp_embd() const { return n_embd_exp > 0 ? n_embd_exp : n_embd; }  // (the experts' input and output width)
-  bool expert_gate() const { return !ffn_relu2; }  // (the experts have a gate matrix; false: up and down alone)
+  // (which layers are recurrent, where no interval says it. Empty: by full_attn_interval. Each layer's FFN: ffn_kind)
+  std::vector<uint8_t> rec_layers;
   // (the QSA indexer with LayerNorms and a weight a head, one key a position: NemoChonk, ops_flashnext.cl -DQSA_LN)
   bool qsa_ln = false;
   float qsa_eps = 1e-6f;  // (those LayerNorms' eps)

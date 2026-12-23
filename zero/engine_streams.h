@@ -6,7 +6,6 @@
 
   std::array<float, 3> out_hcl_ = {};  // (the head's read)
   cl_mem hcm_ = nullptr;  // (the experts' input rows, f32: read before the layer's first part writes, used after it)
-  cl_mem lat_ = nullptr;  // (the experts' input and then their sum, in their latent space)
   std::vector<float> small_f32(const std::string& name, size_t n) {
     const GgufTensor& t = f_.get(name);
     if (t.nelements() != n) throw std::runtime_error("unexpected tensor shape: " + name);
