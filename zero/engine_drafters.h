@@ -1235,8 +1235,11 @@
   int mtp_block_drafts() const {
     return hp.gemma ? (hp.moe ? 3 : 2) : hp.hc ? 3 : hp.moe ? 5 : hp.n_embd >= 5120 ? 7 : hp.n_embd <= 2560 ? 3 : 2;
   }
-  // (Gemma 4: also on a layer split's stage without the drafter, which verifies what the last one drafted)
-  int max_drafts() const { return hp.gemma ? 3 : std::clamp(opt.mtp_drafts, 2, kMaxDrafts); }
+  // (Gemma 4's drafter: 3, also on a layer split's earlier stages, which verify what the last one drafted: opt.mtp stays
+  //  set there only when the last stage has the drafter, PpEngine::stage_options. Copy drafting alone: --mtp-drafts)
+  int max_drafts() const {
+    return gemma_mtp_ || (hp.gemma && opt.mtp && !pp_last()) ? 3 : std::clamp(opt.mtp_drafts, 2, kMaxDrafts);
+  }
   // The MTP block's KV rows of the pending accepted drafts and of `tok`, as its own drafts would write them, when
   // another drafter (DFlash2, copy drafting) drafts this step: the block attends to every position once it drafts again
   // (without the rows: stale memory)
