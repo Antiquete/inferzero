@@ -1470,7 +1470,8 @@
         L.router = view(0, NR, weight_role(p + "ffn_gate_inp.weight"));
         L.gate_sh = view(NRP, Fs, weight_role(p + "ffn_gate_shexp.weight"));
         L.up_sh = view(NRP + Fs, Fs, weight_role(p + "ffn_up_shexp.weight"));
-        // (ARC_MT_STACK=1: the shared expert's gate | up stacked for BF16-router layers; zero stage/weight bytes)
+        // (the shared expert's gate | up stacked for BF16-router layers: one token's GEMV, and 2-8 rows' with
+        //  ARC_MT_STACK=1; zero stage/weight bytes)
         if (L.router_bf16) L.gu_sh = view(NRP, 2 * Fs, kRoles - 1, false);
       } else {
         L.router = make_weight(GGML_Q8_0, q8.data(), q8.size(), NR, E, weight_role(p + "ffn_gate_inp.weight"));

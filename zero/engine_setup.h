@@ -545,6 +545,18 @@
     return swq_src_;
   }
   std::string swq_src_;
+  // (-DMROUTE, ARC_MOE_ROUTE_EPI: moe.cl's mroute block, moe_route1's body and its epilogue, in front of the router's
+  //  kernel, so the routing is moe_route1's own code)
+  const std::string& mroute_src() {
+    if (mroute_src_.empty()) {
+      const size_t a = moe_src_.find("// ---- mroute begin"), b = moe_src_.find("// ---- mroute end");
+      if (a == std::string::npos || b == std::string::npos || b < a)
+        throw std::runtime_error("moe.cl: the mroute block's begin / end lines were not found");
+      mroute_src_ = moe_src_.substr(a, b - a);
+    }
+    return mroute_src_;
+  }
+  std::string mroute_src_;
   // a build that may fail, null then: the caller takes another form (a compiler error on one form, #270)
   cl_kernel kernel_soft(const std::string& which, const std::string& defs, const char* name) {
     struct Soft {
@@ -673,6 +685,7 @@
     const bool gconv = which == "decode" && defs.find("-DGDN_CONV") != std::string::npos;
     // (-DGU_SWQ: the swq block in front, with the ops kernels' two-pass offsets, as swiglu_quant is built)
     const bool gswq = which == "decode" && defs.find("-DGU_SWQ") != std::string::npos;
+    const bool mrt = defs.find("-DMROUTE") != std::string::npos;  // (the routing in the router's launch, moe.cl)
     const bool q2_in = which == "ops" || which == "attnx" || (gswq && defs.find("-DQ2_AQ=") == std::string::npos);
     const std::string q2d = q2_in ? q2_defs_ : std::string();
     // (ARC_MOE_XEMU: the expert tiles' XMX form with the DPAS emulated, gemm.cl -DTILE_EMU: the shared tile functions
@@ -681,6 +694,7 @@
     auto p = cl_.build(rot     ? rot_src_ + "\n" + src
                        : gconv ? gdn_conv_src() + "\n" + src
                        : gswq  ? swq_src() + "\n" + src
+                       : mrt   ? mroute_src() + "\n" + src
                        : temu  ? tile_src() + src
                                : src,
                        "-cl-std=CL3.0 -cl-mad-enable " + defs + q2d +

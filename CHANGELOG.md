@@ -32,6 +32,17 @@
 - **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
   only). A record is then the up rows and the down rows; other models' files keep their layout, so none is written
   again.
+- **MoE models write 7-9 % faster on Alchemist (measured on an A770).** The router's launch now also picks each
+  token's experts, and the experts' down projection prepares its own input, so a layer needs two kernel launches fewer.
+  Qwen4 UD-IQ4_XS went from 55.7 to 59.4 tok/s, Qwen3.6 UD-IQ4_XS from 68.6 to 74.5, with the same results bit for
+  bit. `ARC_MOE_ROUTE_EPI=0` and `ARC_MOE_PLAN=qin=0` turn them off; `=1` tries them on other GPUs, Inkling 2
+  included.
+- **Qwen4 prompts are 0.9-2.1 % faster on the B-series (measured on a B580) and 0.3-0.7 % on Alchemist (an A770).** In
+  a long prompt, a chunk's last mixer step is now done inside its next layer's first kernel, one launch fewer a layer
+  and chunk, with no more memory and the same results bit for bit. It also runs on the Arc 140T, the B390 and Xe-LPG
+  iGPUs, where nobody has timed it yet. `ARC_HC_LFUSE=1` turns it off for prompts.
+- **Gemma 4 no longer reads a whole prompt again after going back to an early point of a conversation (catduckgnaf,
+  #286).** Going back to a position inside the first sliding window was refused although everything was still in memory.
 - **Qwen4 prompts are 2.6-5.6 % faster on Alchemist (measured on an A770; lact-lab, #284, #289).** Both products of the
   hyper-connection mixers now run on the A-series' own XMX units, not on DP4a: the down projection takes the precise
   modes' two passes in one launch, the up projection reads whole rows. The results are the same bit for bit.

@@ -69,6 +69,7 @@ struct GpuWeight {
   mutable cl_kernel g1k[2] = {nullptr, nullptr}, guk = nullptr;
   mutable cl_kernel g1ki = nullptr;  // (g1k[0] with Inkling's conv in its epilogue, -DINK_CONV: the attention output)
   mutable cl_kernel g1kc = nullptr;  // (g1k[0] with the DeltaNet conv in its epilogue, -DGDN_CONV: the stacked qkvz)
+  mutable cl_kernel g1kr = nullptr;  // (g1k[0] with the experts' routing in its epilogue, -DMROUTE: the stacked router)
   mutable cl_kernel g3k = nullptr;   // (gemv_g3's kernel, on the first of its three weights: g1k[0] with -DG3)
   mutable int g1rows = 0, gurows = 0;
   mutable int g1srows = 0, g1split = 1;  // (g1k[0]'s rows per sub-group and ARC_GEMV_SPLITK's sub-groups per row group)
@@ -1524,9 +1525,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     // (a split model with ARC_TP_OVERLAP: its sums on a thread of their own; nothing otherwise, zero/mgpu/engine_tp.h)
     TpoPass tpo_pass{*this, nch};
-    // (ARC_HC_LFUSE: no combine left to the next layer here, where the other chunks' rows run between)
-    struct NoLfuse { bool& s; int& p; ~NoLfuse() { s = true; p = -1; } } no_lfuse{hc_lfuse_seq_, hc_pend_ld_};
-    hc_lfuse_seq_ = nch <= 1;
+    // (ARC_HC_LFUSE: a combine left to the next layer where a chunk has rows of its own for it, engine_flashnext.h)
+    HcChunks hc_chunks(*this, x_saved, nch, !moe_seg_env());
     CkptGather ck(*this, pos0, n);  // (the prompt checkpoints inside this segment, zero/engine_prompt.h)
     // (chunk c's rows, positions and views in place for its part of a layer; its Mp)
     auto enter = [&](int c) {
@@ -1539,6 +1539,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         rpos_ = from(rp_seg, (size_t)c * max_chunk * 3 * 4);
         use_rpos_ = 1;
       }
+      hc_chunks.enter(c);
       tpo_chunk(c);
       return chunk_Mp(c);
     };
@@ -1570,6 +1571,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       }
     }
     tpo_end();
+    hc_chunks.end();
     pos = pos0 + n;
     if (!pp_last()) {  // (a layer split's earlier stage: every chunk's rows to the next stage, no head)
       for (int c = 0; c < nch; ++c) pp_save(pp_base_ + c * max_chunk, chunk_T(c), x_views_[c]);
@@ -2630,7 +2632,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       //  does the attention combine inside the FFN mixer: one launch fewer a layer, bit for bit. Only where the next
       //  run_layer is the next layer on the same row: not the last layer (the head, a layer split's stage end and the
       //  MTP head read the streams), not before the PLE layer (its block reads them first), not with the debug rows
-      //  or DFlash2's capture, not in the chunked prompt loop (forward_chunks: another chunk's layer comes between))
+      //  or DFlash2's capture; in the layer-major prompt loop where the chunk has rows of its own, HcChunks)
       if (hc_lfuse_ok(L, T) && !dbg_rows && !dfl_) {
         hc_pend_ld_ = L.hc_down[1].N;
         hc_pend_il_ = L.il;
