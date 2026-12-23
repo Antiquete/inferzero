@@ -195,6 +195,17 @@ int main() {
             !gemm::moe_lean_grf128(K::Xe2HPG, true, false) && gemm::moe_lean_grf128(K::Xe2HPG, false, false) &&
             !d(K::XeHPG, 4096).moe_tile_ahead && !d(K::XeLPG, 896).moe_tile_ahead && !d(K::Xe2LPG, 0).moe_lean);
   }
+  def("hc_cnorm_vec on Xe-LPG, Alchemist and the B-series only (2026-12-23)",
+      d(K::XeLPG, 896).hc_cnorm_vec && d(K::XeHPG, 4096).hc_cnorm_vec && d(K::Xe2HPG, 2048).hc_cnorm_vec &&
+          !d(K::XeLPGPlus, 1024).hc_cnorm_vec && !d(K::Xe2LPG, 0).hc_cnorm_vec &&
+          !d(K::Xe3LPG, 0).hc_cnorm_vec && !d(K::XeLP, 0).hc_cnorm_vec && !d(K::XeHPC, 0).hc_cnorm_vec);
+  {
+    bool other_tm = false;
+    for (int k = 0; k < (int)K::Count; ++k)
+      if ((K)k != K::XeHPG) other_tm = other_tm || d((K)k, 0).hc_upmix_tm != 0;
+    def("hc_upmix_tm is 8 on Alchemist and 0 on every other kind (2026-12-23)",
+        d(K::XeHPG, 4096).hc_upmix_tm == 8 && !other_tm);
+  }
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;
 }

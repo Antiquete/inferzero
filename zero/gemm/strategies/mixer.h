@@ -5,7 +5,7 @@
 // them, the second read and wrote them and the mean read them. Bit for bit the separate launches', checked at each
 // form's first use.
 // ARC_HC_UPMIX=1 / 0, else the kind's default (gemm::GpuDefaults::hc_upmix); =8 / 16 / 32: on, with so many tokens a
-// sub-group.
+// sub-group (else gemm::GpuDefaults::hc_upmix_tm when > 0).
 static int hc_upmix_env() {
   static const int e = [] {
     const char* s = getenv("ARC_HC_UPMIX");
@@ -41,7 +41,8 @@ HcUpmixPlan plan_hc_upmix(const GpuWeight& up, int KP, int Mp) const {
     return p;
   p.xmx = gemm_on_xmx(GGML_Q8_0);
   const bool xelp = zrt::grf_xe_lp();
-  int tm = env > 1 ? env : p.xmx ? 32 : xelp ? 8 : 16;
+  const int def_tm = gemm_defaults().hc_upmix_tm;
+  int tm = env > 1 ? env : p.xmx ? 32 : def_tm > 0 ? def_tm : xelp ? 8 : 16;
   while (tm > 8 && Mp % tm) tm /= 2;
   p.tm = tm;
   p.g256 = !xelp && tm > 8;

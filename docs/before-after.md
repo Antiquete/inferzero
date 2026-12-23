@@ -80,6 +80,25 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-23, Alchemist's Qwen4 mixer defaults: `ARC_HC_CNORM_VEC=1` and `ARC_HC_UPMIX=8`** (#125;
+  `zero/gemm/kind_defaults.h`, `zero/gemm/strategies/mixer.h`). Before: Alchemist (`Kind::XeHPG`) kept the scalar
+  `hc_norm_quant` loop and 16-token / 256-GRF DP4a `hc_upmix`. After: vectorized `hc_norm_quant` (`-DHN_VEC`) and
+  8-token / 128-GRF `hc_upmix` (`hc_upmix_tm = 8`) are the default on Alchemist only; all other GPU kinds are
+  unchanged (`ARC_HC_CNORM_VEC=0` / `ARC_HC_UPMIX=16` restore the old behavior).
+  - Checks: `--dump-logits` SHA-256 identical (old defaults `VEC=0, UPMIX=16` vs new defaults unset) on Qwen4
+    `UD-IQ4_XS` (`qwen-prose-3584.ids.txt --n 16`, Fast `9DEC9988...BB84B` and Precise `FD7EE4E4...C8DFC`, VRAM
+    unchanged at `14.38 GiB`) and Qwen3.5 9B (`4CAB892B...ED73`). `--spill-scan --spill-dry`: Fast 139 / Precise
+    129 forms, 0 spills (`hc_upmix -DHX_TM=8` and `hc_norm_quant -DHN_VEC` all 0 spill / 0 private).
+  - A770 16 GB (`0x56a0`, Windows 11, driver `32.0.101.9261`, `gpu_keepalive.py` OFF, base `b1d228fc`), Qwen4 35B-A3B
+    `UD-IQ4_XS`, A/B/B/A (`--bench-pp <N> --n 0`, mean of warm runs 1 and 2 per invocation); tok/s:
+
+    | Setup | Mode | Case | Old (`VEC=0, UPMIX=16`) | New (unset) | Delta |
+    |---|---|---|---|---|---|
+    | 1x A770 | Fast | `pp1024` | 1,346.5 / 1,365.1 (1,355.8) | 1,400.4 / 1,408.1 (1,404.2) | +3.57 % |
+    | 1x A770 | Fast | `pp4096` | 1,954.0 / 1,955.8 (1,954.9) | 2,012.7 / 2,012.1 (2,012.4) | +2.94 % |
+    | 1x A770 | Precise (`=2`) | `pp4096` | 1,141.4 / 1,141.6 (1,141.5) | 1,166.6 / 1,166.8 (1,166.7) | +2.21 % |
+    | 2x A770 | Fast (`c4096`) | `pp4096` | 2,227.1 / 2,229.0 (2,228.1) | 2,349.8 / 2,348.8 (2,349.3) | +5.44 % |
+    | 2x A770 | Precise (`c4096`) | `pp4096` | 1,237.6 / 1,235.8 (1,236.7) | 1,274.7 / 1,282.8 (1,278.7) | +3.40 % |
 - **2026-12-23, the copies inside a token recorded into the batch, and the RAM tier's redundant sync skipped** (lact-lab,
   #271; `zero/clrt.h` `clEnqueueCopyBuffer`, `zero/engine_stream.h` `xhost_token_start`). Before: a buffer copy in the
   middle of a token went through the immediate list, which ended the batch of launches there; with `ARC_XHOST=1`

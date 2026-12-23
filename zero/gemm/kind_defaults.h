@@ -389,7 +389,7 @@ struct GpuDefaults {
   // 125H, Qwen4 UD-IQ4_XS, a 4,466-token prompt, fast, old vec vec old 482.9 / 534.5 / 536.3 / 503.4 tok/s, +8.6 %;
   // hc_cnorm 402.7 -> 256.0 ms, precise 388.9 -> 265.9 ms); on the B-series since 2026-12-22 (skipzx-lab's Pro B60,
   // Qwen4 GSQ-RCO Q2_K_XL fast, an 8,036-token prompt: hc_cnorm 174.9 -> 89.6 ms, time to first token -4.3 %, #121);
-  // off until a card of the kind measures it
+  // on Alchemist since 2026-12-23 (#125, an A770, Qwen4 UD-IQ4_XS fast/precise bit-identical); off elsewhere
   bool hc_cnorm_vec = false;  // (set in defaults_for)
   int gdn_rows = 8;  // (gdn_state's state rows a sub-group, 8 or 4, ARC_GDN_ROWS; set in defaults_for)
   // ... and the streams' values kept in local memory between its two loops, read once (-DHN_SLM, ARC_HC_CNORM_SLM; with
@@ -510,6 +510,9 @@ struct GpuDefaults {
   // .10.01, Windows, the 27B GSQ IQ3_S --mtp --spill-scan) printed 22 forms spilling 128-1,920 bytes a thread, all
   // -DGROWS=5 at TB 4-8 (QT 16-29), and catduckgnaf's B50 (#154) QT 16-22 at TB 5-7: from rows x tokens 20 on
   int gemv_mt_v_grf256_from = 0;
+  // hc_upmix tokens a sub-group when ARC_HC_UPMIX is unset or 1 (0: generic 32 XMX / 8 Xe-LP / 16 DP4a).
+  // Alchemist: 8 since 2026-12-23 (#125, 128 registers, 0 spills, bit-identical)
+  int hc_upmix_tm = 0;
   // hc_upmix reads each stream's rows before its products (-DHX_AHEAD, ARC_HC_UPMIX_AHEAD; set in defaults_for)
   bool hc_upmix_ahead = false;
   // a prompt chunk's hc_down, both int8 passes in one launch (hc_x.cl hc_down2, ARC_HC_DOWN2; set in defaults_for)
@@ -580,8 +583,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.moe_rg_th = e.moe_rg_th;
   d.moe_rg_tm = e.moe_rg_tm;
   d.moe_rg_xmx = e.moe_rg_xmx, d.moe_rg_fold = e.moe_rg_fold, d.hc_w8 = e.hc_w8, d.hc_upmix = e.hc_upmix;
+  d.hc_upmix_tm = k == Kind::XeHPG ? 8 : 0;
   d.hc_cnorm = e.hc_cnorm;
-  d.hc_cnorm_vec = k == Kind::XeLPG || k == Kind::Xe2HPG;
+  d.hc_cnorm_vec = k == Kind::XeLPG || k == Kind::XeHPG || k == Kind::Xe2HPG;
   d.gdn_ahead = e.gdn_ahead;
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
   d.moe_lean = e.moe_lean && dpas, d.h8_dense = e.h8_dense && dpas, d.moe_gemm_q8 = dpas ? e.moe_gemm_q8 : 0;
