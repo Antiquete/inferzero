@@ -143,7 +143,7 @@ On Windows: `zero-server start -Opt <id>` turns one on (kept for later starts), 
 ## Kernels sent in lists (`ARC_BATCH=64`)
 
 - **What it does:** A token's kernels sent to the GPU in recorded lists instead of one by one.
-- **Default:** 64 on Alchemist (not for MoE models under Linux's xe driver), on the Arc 140T / 130T, and on Meteor / Arrow Lake iGPUs without XMX under Linux's i915 driver; off elsewhere.
+- **Default:** 64 on every GPU under Linux's i915 driver, on Alchemist (not for MoE models under Linux's xe driver) and on the Arc 140T / 130T; off elsewhere.
 - **Best for:** alchemist.
 - **Cost:** none.
 - **Output:** the same, bit for bit.

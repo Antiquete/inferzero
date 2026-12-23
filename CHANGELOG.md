@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Every GPU that Linux runs on the i915 kernel driver sends a token's kernels in recorded lists by default
+  (`ARC_BATCH=64`), whatever its kind.** Until now: Alchemist, the Arc 140T, and since earlier today Meteor / Arrow
+  Lake iGPUs. The cost that batching removes is i915's call for each kernel sent, the same on every GPU. Measured on
+  an owner's 125H (#129) and an A750 (#72); the other kinds (Xe-LP iGPUs, DG1, a B-series card on i915) take it on
+  that reasoning, not on a run of ours. The start-up log says it once a GPU. `./zero-launcher.sh --check` now shows
+  each Intel GPU's kernel driver, and for an A-series card or a Meteor / Arrow Lake iGPU on i915 points to
+  docs/install.md's section on the xe driver; the launcher changes nothing on the system. The results are the same
+  bit for bit. `ARC_BATCH=0` turns it off.
 - **Meteor / Arrow Lake iGPUs without XMX under Linux's i915 driver send a token's kernels in recorded lists by
   default (`ARC_BATCH=64`).** An owner's 125H in a VM generated at 10.7 tok/s unbatched and 20.7 at 64 (Qwen3.6 35B,
   pyjabox, #129): the CPU spent the token inside i915's submit call while the GPU sat idle a third of it. The results
