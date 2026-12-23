@@ -81,6 +81,18 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, a prompt chunk's f32 products on XMX** (`zero/kernels/f32_x.cl` `gemm_f32_x`,
+  `zero/gemm/strategies/f32.h`, `ARC_F32_XMX`; the default on the B-series). Each f32 value as two BF16 halves through
+  DPAS, the sums in f32. For Qwen4's router in its default and precise modes and its PLE block. Not bit for bit (a sum
+  differs by about its own rounding), so KL-checked: Qwen4 UD-IQ4_XS, default mode, against the f32 reference, 2,048
+  positions, average, off -> on:
+
+  | | B580 | A770 |
+  |---|---|---|
+  | prompt 4K, tok/s | 1,527 -> 1,581 (+3.5 %) | 1,021 -> 1,021 |
+  | KL, prose | 0.01171 -> 0.01077 | 0.01306 -> 0.01125 |
+  | KL, code | 0.01437 -> 0.01482 | 0.01525 -> 0.01460 |
+
 - **2026-12-24, Gemma 4 on the layer split** (`--gpus N --split layer`; `zero/mgpu/pp_cut.h`, `Engine::pp_enter`;
   catduckgnaf, #285). Each GPU loads its layers. E2B / E4B's last layers and the drafter read the K / V of two layers
   before them, so those stay together on the last GPU. Up to 8 rows, a layer's last norm and the next one's input norm

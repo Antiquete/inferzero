@@ -74,6 +74,10 @@ int main() {
       d(K::Xe2HPG, 1280).gdn_ahead == 2048 && d(K::Xe2HPG, 2048).gdn_ahead == 2048 && !d(K::Xe3LPG, 0).gdn_ahead &&
           !d(K::Xe2LPG, 0).gdn_ahead && !d(K::XeHPG, 4096).gdn_ahead && !d(K::XeLPG, 896).gdn_ahead &&
           !d(K::XeLPGPlus, 1024).gdn_ahead && !d(K::XeLP, 0).gdn_ahead && !d(K::XeHPC, 0).gdn_ahead);
+  bool f32x_rest = false;
+  for (int k = 0; k < (int)K::Count; ++k) f32x_rest = f32x_rest || ((K)k != K::Xe2HPG && d((K)k, 0).f32_xmx);
+  def("a prompt chunk's f32 products on XMX on the B-series only (2026-12-24)",
+      d(K::Xe2HPG, 1024).f32_xmx && d(K::Xe2HPG, 2048).f32_xmx && !f32x_rest);
   bool others = false;
   for (int k = 0; k < (int)K::Count; ++k)
     if ((K)k != K::Xe2HPG)

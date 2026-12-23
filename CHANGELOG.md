@@ -5,6 +5,10 @@
 - **`serverz --help all` is right about three things (erdcy, #267).** It names `ARC_BATCH` and says how it differs from
   `ARC_NO_BATCH`, says that `--plan-ram` is for `--plan-for` on discrete cards, and lists Gemma 4 under
   `--split layer`.
+- **Qwen4 prompts in the default mode are 3.5 % faster on the B-series (measured on a B580).** The router's exact
+  products now run on XMX, each value as two halves: a 4K prompt of UD-IQ4_XS went from 1,527 to 1,581 tok/s. The
+  accuracy is the same within the limit (average KL 0.0108 on prose and 0.0148 on code, 0.0117 and 0.0144 before).
+  `ARC_F32_XMX=0` turns it off. An A770 gained nothing, so Alchemist stays as it was.
 - **Eleven fixes from a read through the code.** What a user can notice:
   - A kernel file missing from the folder no longer ends a running server: the request fails with its name in the log.
   - Text in several parts (a tool result, for example) can no longer put a chat template's control tokens together

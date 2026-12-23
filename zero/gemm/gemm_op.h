@@ -166,10 +166,12 @@ struct F32In {
   int tiles_from = 0;    // hc_gemm_f32's tiles from this many rows (0: always; a large value: never)
 };
 struct F32Params {
-  int form = 0;        // 0 gemv_bf16, 1 hc_gemm_f32
+  int form = 0;        // 0 gemv_bf16, 1 hc_gemm_f32, 2 gemm_f32_x (XMX)
   int rt = 1, tt = 1;  // gemv_bf16: rows and tokens a sub-group (-DRT, -DTT)
   int rows = 16;       // hc_gemm_f32: rows a work-group (-DHCF_ROWS, ARC_HCF_ROWS)
   int nb = 1;          // hc_gemm_f32: output columns a work-item (-DHCF_NB, ARC_HCF_NB)
+  int lanes = 16;      // gemm_f32_x: DPAS lanes (-DLN) and tokens a sub-group (-DTM)
+  int tm = 32;
 };
 
 // The f16 strategy's product (design 3.3 `f16_encoder`; zero/gemm/strategies/f16.h), the vision and audio encoders':
