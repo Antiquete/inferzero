@@ -447,6 +447,15 @@
   void attnx_init() {
     attn_q8x_on_ = false;
     if (!attnx_wanted()) return;
+    // (an int8 cache with several scales a row, Qwen4's precise mode: attn_x takes one scale a row, so attn_q8 by
+    //  design. Before 2026-12-23 the check was built anyway and its #error printed as "does not build here", which
+    //  read as a fault (#124, #128). Said only when the XMX form was asked for by hand)
+    if (kv8_sb(hp.head_dim) > 1) {
+      if (attn_plan().q8x == 1)
+        zlog::eprintf("inferzero: prompt attention on XMX takes one scale a row; this cache has %d (Qwen4's precise "
+                      "mode): attn_q8\n", kv8_sb(hp.head_dim));
+      return;
+    }
     static std::mutex mu;
     static std::map<std::string, bool> known;
     const std::string key = cl_.device_id + "|" + attnx_defs();
