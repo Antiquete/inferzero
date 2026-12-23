@@ -6,6 +6,7 @@
 #include "../src/chat_inkling.h"
 #include "../src/chat_jinja.h"
 #include "../src/tokenizer.h"
+#include <atomic>
 
 namespace chatinput {
   // Gemma 4 omits reasoning from assistant messages that call tools.
@@ -133,7 +134,12 @@ namespace chatinput {
     else if (effort == "medium") co.reasoning_effort = "medium";
     else if (!effort.empty()) co.reasoning_effort = "xhigh";
     // (NemoChonk has no way to turn its reasoning off: its lowest level then)
-    if (model.chonk && !co.enable_thinking) co.enable_thinking = true, co.reasoning_effort = "low";
+    if (model.chonk && !co.enable_thinking) {
+      co.enable_thinking = true, co.reasoning_effort = "low";
+      static std::atomic<bool> said{false};
+      if (!said.exchange(true))
+        LOG_INF("inferzero: this model always reasons: thinking off is taken as \"low\" (said once)\n");
+    }
     // earlier turns keep their reasoning: only where the model's template offers it (Qwen3.6)
     co.preserve_thinking = model.can_preserve && kw["preserve_thinking"].as_bool(model.default_preserve);
     // Gemma 4: an assistant message with tool calls goes in without its reasoning. The template keeps that reasoning

@@ -47,6 +47,9 @@ struct Case {
 #define TOOL_F "{\"type\":\"function\",\"function\":{\"name\":\"f\",\"description\":\"d\",\"parameters\":" \
                "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"integer\"}},\"required\":[\"x\"]}}}"
 static const Case kCases[] = {
+    {"medium is high", R"([{"role":"user","content":"hi"}])", "[]", "medium", "<s>" SET_HIGH "[INST]hi[/INST]"},
+    {"xhigh is max", R"([{"role":"user","content":"hi"}])", "[]", "xhigh",
+     "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"max\"}[/MODEL_SETTINGS][INST]hi[/INST]"},
     {"one user message", R"([{"role":"user","content":"hi"}])", "[]", "", "<s>" SET_HIGH "[INST]hi[/INST]"},
     {"system, low", R"([{"role":"system","content":"S"},{"role":"user","content":"hi"}])", "[]", "low",
      "<s>[SYSTEM_PROMPT]S[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"low\"}[/MODEL_SETTINGS]"
@@ -93,12 +96,12 @@ static void rendering(const std::string& jinja) {
     const std::string got = nemochonk::render(m, t, Json(), o, &inst);
     same(got, c.want, c.name);
     check(got.compare(inst, 6, "[INST]") == 0, std::string(c.name) + ": the first [INST]'s place");
-    if (tpl) {
+    if (tpl && o.effort != "medium" && o.effort != "xhigh") {  // (words the template refuses)
       same(got, tpl->render(m, t, false, true, c.effort), std::string(c.name) + " (the file's template)");
     }
   }
   nemochonk::Options bad;
-  bad.effort = "medium";
+  bad.effort = "banana";
   bool threw = false;
   try {
     nemochonk::render(J(R"([{"role":"user","content":"a"}])"), Json::array(), Json(), bad);

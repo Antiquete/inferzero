@@ -37,7 +37,7 @@ inline std::string tojson(const Json& v) {
 }
 
 struct Options {
-  std::string effort;  // "low", "high", "max"; empty: "high"
+  std::string effort;  // "low", "high", "max"; empty or "medium": "high"; "xhigh": "max"
   std::string bos = "<s>", eos = "</s>";
 };
 
@@ -101,7 +101,8 @@ inline std::string content(const Json& m, Turn& t, bool strip = false) {
 // settings). inst: where the first [INST] starts in it, the end of what every conversation of a client shares
 inline std::string render(const Json& messages, const Json& tools, const Json& response_format, const Options& o,
                           size_t* inst = nullptr) {
-  const std::string effort = o.effort.empty() ? "high" : o.effort;
+  // (clients send "medium" by default: the common words as Qwen4's, chat::render_qwen4)
+  const std::string effort = o.effort.empty() || o.effort == "medium" ? "high" : o.effort == "xhigh" ? "max" : o.effort;
   if (std::find(std::begin(kEfforts), std::end(kEfforts), effort) == std::end(kEfforts))
     throw std::runtime_error("Unsupported reasoning_effort: " + effort + ". Expected one of: low, high, max.");
   auto role_of = [&](size_t k) {

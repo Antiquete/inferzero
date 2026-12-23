@@ -652,6 +652,8 @@ While the server is running:
   **Stop** cancels it.
 - **Well-formed tool calls** (Gemma 4 and Qwen): the server keeps every tool call valid for the tool's schema
   ([docs/server.md, "Run the server by hand"](docs/server.md#run-the-server-by-hand); `ARC_TOOL_CONSTRAINT=0` turns it off).
+- **NemoChonk always reasons**: its levels are `low`, `high` (the default) and `max`; a request that turns thinking off
+  gets `low`, and the web UI shows no "Off" for it.
 - **Qwen3.6 35B: `zero-pi 35b --preserve-thinking`**: the thinking of earlier turns stays in the prompt (an official
   option of the Qwen3.6 template; Qwen3.8 27B always does this). Follow-up messages do not process anything again;
   the context fills faster.
