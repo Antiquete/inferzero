@@ -80,6 +80,31 @@ That property is what every speed change is held to:
 - Tokenization equals `llama-tokenize`; chat templates render exactly like the GGUF's Jinja templates.
 
 ## Changes, newest first
+- **2026-12-23, Alchemist's Qwen4 fast-mode default: `ARC_H8_DENSE=1`** (#125; `zero/gemm/kind_defaults.h`). Before:
+  Alchemist (`Kind::XeHPG`) ran Qwen4 fast-mode dense projections on DP4a (H8 dense was default on the B-series and
+  for Inkling 2 on Alchemist). After: Qwen4 fast mode uses H8 on 8-lane XMX (`gemm_xw8`, chunks of 512+ tokens) by
+  default on Alchemist; precise mode, split models, and all other GPU kinds are unchanged (`ARC_H8_DENSE=0` disables).
+  - KL against f32 CPU reference (`tools/ref_forward`, `ARC_QSA=0`, Qwen4 `UD-IQ4_XS` fast, A770):
+
+    | Text | Pos | Min | KL off | KL on | Max off / on | Top-1 (no near-ties) off / on |
+    |---|---:|---|---:|---:|---|---|
+    | `qwen-prose-3584` | 480 | 480 | 0.01844 | 0.02156 | 0.874 / 0.549 | 445/465 (95.7 %) / 442/465 (95.1 %) |
+    | `qwen-prose-3584` | 512 | 512 | 0.01838 | 0.02129 | 0.874 / 0.549 | 470/493 (95.3 %) / 468/493 (94.9 %) |
+    | `zero/kernels/decode.cl` | 480 | 480 | 0.03303 | 0.04442 | 0.555 / 1.842 | 420/451 (93.1 %) / 423/451 (93.8 %) |
+    | `zero/kernels/decode.cl` | 512 | 512 | 0.03277 | 0.04343 | 0.555 / 1.842 | 451/482 (93.6 %) / 453/482 (94.0 %) |
+
+    (`qwen-code-11k` hits 0.187 / 0.246 at 480 on EOS/identifier runs per `bench/prompts/README.md`.)
+  - Checks: `--dump-logits` SHA-256 unchanged for fast `ARC_H8_DENSE=0` (`9DEC9988...BB84B`), precise `=0` vs unset
+    (`FD7EE4E4...C8DFC`), and Qwen3.5 9B (`4CAB892B...ED73`). `--spill-scan --spill-dry`: 166 forms, 0 new spills.
+  - A770 16 GB (`0x56a0`, Windows 11, driver `32.0.101.9261`, `gpu_keepalive.py` OFF, base `bc224e7f`), Qwen4 35B-A3B
+    `UD-IQ4_XS` fast, A/B/B/A (`--bench-pp <N> --n 0`, mean of warm runs 1 and 2 per invocation); tok/s:
+
+    | Setup | Case | Off (`ARC_H8_DENSE=0`) | On (unset) | Delta |
+    |---|---|---|---|---|
+    | 1x A770 | `pp512` | 1,005.8 / 1,022.7 (1,014.3) | 1,009.9 / 1,016.0 (1,012.9) | -0.13 % |
+    | 1x A770 | `pp1024` | 1,367.5 / 1,378.6 (1,373.1) | 1,410.6 / 1,418.0 (1,414.3) | +3.00 % |
+    | 1x A770 | `pp4096` | 1,952.3 / 1,953.4 (1,952.8) | 2,099.9 / 2,099.8 (2,099.8) | +7.53 % |
+    | 2x A770 | `pp4096` (`c4096`) | 2,221.1 / 2,222.7 (2,221.9) | 2,422.7 / 2,423.0 (2,422.8) | +9.04 % |
 - **2026-12-23, the copies inside a token recorded into the batch, and the RAM tier's redundant sync skipped** (lact-lab,
   #271; `zero/clrt.h` `clEnqueueCopyBuffer`, `zero/engine_stream.h` `xhost_token_start`). Before: a buffer copy in the
   middle of a token went through the immediate list, which ended the batch of launches there; with `ARC_XHOST=1`
