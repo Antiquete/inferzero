@@ -148,6 +148,22 @@ run_check() {
     for node in "${nodes[@]}"; do [ -r "$node" ] && [ -w "$node" ] && acc=0; done
     _c $acc "access to the render node (sudo usermod -aG render \$USER, then log in again)"
   fi
+  # (each Intel GPU's kernel driver, from sysfs: told only, nothing is changed. On i915 the engine sends its kernels
+  #  in recorded lists by itself; an A-series card or a Meteor / Arrow Lake iGPU, which xe also runs, gets a note
+  #  with the page that says how to move it: generation measured 2-3x faster on xe, 2026-12-23)
+  local dev drv id
+  for dev in /sys/bus/pci/devices/*; do
+    [ "$(cat "$dev/vendor" 2>/dev/null)" = 0x8086 ] || continue
+    case "$(cat "$dev/class" 2>/dev/null)" in 0x03*) ;; *) continue;; esac
+    drv=$(basename "$(readlink "$dev/driver" 2>/dev/null)" 2>/dev/null); id=$(cat "$dev/device" 2>/dev/null)
+    [ -n "$drv" ] || drv="none"
+    case "$drv:$id" in
+      i915:0x56*|i915:0x7d*)
+        CHECK_LINES+=("  note  GPU ${dev##*/} [${id#0x}] runs on the i915 kernel driver: slower generation than on xe"\
+" (docs/install.md, \"Run the GPU on the xe kernel driver\")");;
+      *) CHECK_LINES+=("  ok    GPU ${dev##*/} [${id#0x}] runs on the $drv kernel driver");;
+    esac
+  done
   local r; r=$(ram_gb)
   # (#99: a 14.3 GiB box with an A380 failed this at 15 GB, so plain ./zero-launcher.sh would not start; a discrete
   #  card holds the 4B / 9B / E4B's weights itself, and 8 GB of RAM is enough for those)
@@ -1581,6 +1597,7 @@ main() {
     say "(./zero-launcher.sh --check lists everything)"
     [ -x "$SERVERZ" ] || return 1
   fi
+  printf '%s\n' "${CHECK_LINES[@]}" | grep '^  note  ' | sed 's/^  note  /note: /' || true
   if [ -n "$arg_model" ]; then
     if m_known "$arg_model"; then
       case "$DSPARK" in auto|off) ;; *) sw_has "$(m_words "$arg_model")" dspark || { err "zero-launcher: --dspark: the DSpark drafter is Inkling 2's; $arg_model is not Inkling 2"; return 2; };; esac

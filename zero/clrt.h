@@ -244,6 +244,7 @@ struct Dev {
   int unord = -1;
   int batch_gpu = -1;  // (batch_def as the GPU's kind set it, before a model's choice: Engine::init, #194)
   int batch_said = -1;  // (the model's choice last logged: one line a change, not one per engine init)
+  bool batch_i915_said = false;  // (i915's default said: once a GPU)
   // (a GPU of another Level Zero driver than GPU 0's, a layer split's stage (#57: a B60 and an A770 on two drivers):
   //  that driver's context, which its memory, modules, lists and events are made in; null: the shared ctx)
   ze_context_handle_t zctx = nullptr;
@@ -549,6 +550,8 @@ inline int batch_max();
 //  21.46 / 21.48 tok/s, one CPU nearly all inside i915's execbuffer (~600 calls a token) and the GPU idle 34 of 94 ms
 //  unbatched (#129). An owner's run in a VM, which makes those calls dearer; not measured on i915 outside one.
 //  Windows stays unbatched (the 125H above))
+// (every kind under i915 the same day, the user: "for i915 make setup automatically activate batching". Measured on
+//  Xe-LPG (above) and Alchemist (#72) only; Xe-LP, DG1 and the others take it on the same reasoning, not on a run)
 // the kernel driver Linux runs this GPU with (/sys/bus/pci/devices/<address>/driver); Other on Windows, with another
 // driver, or when the address is not known
 inline gemm::Kmd kmd_of(ze_device_handle_t dev) {

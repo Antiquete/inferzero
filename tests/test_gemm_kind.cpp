@@ -197,15 +197,20 @@ int main() {
   }
   {  // (ARC_BATCH's default: zrt::batch_default_kind's rule)
     using M = gemm::Kmd;
-    def("kernels recorded by default: Alchemist, the 140T, and Xe-LPG under Linux's i915 alone (2026-12-23)",
+    def("kernels recorded by default: Alchemist, the 140T, and every kind under Linux's i915 (2026-12-23)",
         gemm::batch_default(K::XeLPG, true, false, M::I915) == 64 &&
             gemm::batch_default(K::XeLPG, true, false, M::Xe) == 0 &&
             gemm::batch_default(K::XeLPG, true, false, M::Other) == 0 &&
             gemm::batch_default(K::XeLPGPlus, true, true, M::Other) == 64 &&
             gemm::batch_default(K::XeHPG, false, true, M::Other) == 64 &&
             gemm::batch_default(K::XeHPG, false, true, M::Xe) == 64 &&
-            gemm::batch_default(K::Xe2HPG, false, false, M::I915) == 0 &&
-            gemm::batch_default(K::XeLP, true, true, M::I915) == 0 &&
+            gemm::batch_default(K::Xe2HPG, false, false, M::I915) == 64 &&
+            gemm::batch_default(K::XeLP, true, true, M::I915) == 64 &&
+            gemm::batch_default(K::XeLP, false, true, M::I915) == 64 &&
+            gemm::batch_default(K::XeHPC, false, false, M::I915) == 64 &&
+            gemm::batch_default(K::XeLP, true, true, M::Xe) == 0 &&
+            gemm::batch_default(K::XeLP, true, true, M::Other) == 0 &&
+            gemm::batch_default(K::Xe2HPG, false, false, M::Xe) == 0 &&
             gemm::batch_default(K::Xe2LPG, true, false, M::Xe) == 0 &&
             gemm::batch_default(K::Xe3LPG, true, false, M::Xe) == 0);
   }
