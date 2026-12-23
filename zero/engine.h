@@ -1859,7 +1859,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     TP_MIRROR(rewind(P), TpMirror::kNone, 0);
     if (att_rings()) return att_rewind(P);  // (the shared attention's rings, engine_rings.h)
     if (!hp.swa_rings || P < 0 || P > pos) return false;
-    if (written_hi_ - 1 - swa_cap_ >= P - hp.n_swa) return false;  // those slots were overwritten since
+    if (swa_window_gone(P)) return false;  // those slots were overwritten since
     if (swa_lo_ > 0 && P - hp.n_swa < swa_lo_) return false;  // a loaded conversation keeps K/V from there
     pos = P;
     return true;
@@ -1930,9 +1930,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (!hp.swa_rings) return;
     for (Snap& s : snaps_) {
       if (s.pos < 0 || !s.ring_want || s.ring_ok) continue;
-      if (pos + T - 1 - swa_cap_ < s.pos - hp.n_swa) continue;  // (not reached yet)
+      if (pos + T - swa_cap_ <= swa_window_lo(s.pos)) continue;  // (not reached yet)
       s.ring_want = false;
-      if (written_hi_ - 1 - swa_cap_ >= s.pos - hp.n_swa || (swa_lo_ > 0 && s.pos - hp.n_swa < swa_lo_)) continue;  // (gone)
+      if (swa_window_gone(s.pos) || (swa_lo_ > 0 && s.pos - hp.n_swa < swa_lo_)) continue;  // (gone)
       const auto segs = ring_segs(s.pos);
       s.ring.resize(segs.size());
       for (size_t i = 0; i < segs.size(); ++i) {
