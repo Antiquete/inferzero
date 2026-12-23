@@ -29,6 +29,7 @@
     for (const Seg& sg : segs) n += sg.n;
     if (hsnap_saved(true)) {
       for (const auto& v : hsnap_.S) n += v.size();
+      if (qsa_tail_buf_) n += hsnap_.qtail.size();
       if (has_mtp) n += hsnap_.h.size();
       for (const auto& v : hsnap_.ring) n += v.size();
     }
@@ -67,9 +68,9 @@
     std::vector<int32_t> hdr(11);
     if (!get(f, hdr.data(), hdr.size() * 4)) return false;
     const int spos = hdr[7], swh = hdr[8], slo = hdr[9];
-    if (hdr[0] != kStateMagic || hdr[1] != 2 || hdr[2] != hp.n_layer || hdr[3] != hp.n_embd || hdr[4] != hp.n_vocab ||
-        hdr[5] != state_flags() || hdr[6] != (has_mtp ? 1 : 0) || hdr[10] != (int)kl.size() || spos < 0 ||
-        spos > ctx || swh < 0 || swh > ctx || slo < 0)
+    if (hdr[0] != kStateMagic || hdr[1] != state_version() || hdr[2] != hp.n_layer || hdr[3] != hp.n_embd ||
+        hdr[4] != hp.n_vocab || hdr[5] != state_flags() || hdr[6] != (has_mtp ? 1 : 0) ||
+        hdr[10] != (int)kl.size() || spos < 0 || spos > ctx || swh < 0 || swh > ctx || slo < 0)
       return false;
     std::vector<int32_t> geo(kl.size() * 5);
     if (!get(f, geo.data(), geo.size() * 4)) return false;
@@ -107,7 +108,7 @@
         ok = ok && get(f, hsnap_.qtail.data(), hsnap_.qtail.size());
       }
       if (has_mtp) {
-        hsnap_.h.resize((size_t)hp.n_embd * 4);
+        hsnap_.h.resize(mtp_hw() * 4);
         ok = ok && get(f, hsnap_.h.data(), hsnap_.h.size());
       }
       if (att_rings()) {  // (the shared attention's window, as att_take copied it: one vector per KV range)
@@ -224,6 +225,9 @@
   };
   std::vector<Snap> snaps_;
   static constexpr int32_t kStateMagic = 0x53435241;  // "ARCS"
+  // (3 since 2026-12-24 where the MTP's hidden row is wider than n_embd, Flash Next and Qwen4: version 2 kept only its
+  //  first stream in the snapshots. Every other model's layout is version 2's, so its saved chats still load)
+  int32_t state_version() const { return has_mtp && mtp_hw() != (size_t)hp.n_embd ? 3 : 2; }
   struct HostSnap {
     int pos = -1;
     std::vector<std::vector<uint8_t>> S;  // per recurrent layer: state, conv state
@@ -431,7 +435,7 @@
         v.push_back({sn.conv[k], 0, conv_bytes()});
       }
       if (qsa_tail_buf_ && sn.qtail) v.push_back({sn.qtail, 0, qsa_tail_buf_->size});
-      if (has_mtp) v.push_back({sn.h, 0, (size_t)hp.n_embd * 4});
+      if (has_mtp) v.push_back({sn.h, 0, mtp_hw() * 4});
     }
     if (has_mtp) v.push_back({hlast_, 0, mtp_hw() * 4});
     return v;
@@ -457,8 +461,8 @@
     // positions [0, pos) (beyond pos a Gemma cache may still hold a longer, rewound conversation: not needed)
     // (slo: the sliding layers' first position kept, Gemma's or the shared attention's rings', engine_rings.h)
     const int hi = pos, slo = hp.swa_rings ? swa_save_lo(keep_from) : att_rings() ? att_save_lo(keep_from) : 0;
-    hdr = {kStateMagic, 2, hp.n_layer, hp.n_embd, hp.n_vocab, state_flags(), has_mtp ? 1 : 0, pos, pos, slo,
-           (int)kl.size()};
+    hdr = {kStateMagic, state_version(), hp.n_layer, hp.n_embd, hp.n_vocab, state_flags(), has_mtp ? 1 : 0, pos, pos,
+           slo, (int)kl.size()};
     std::vector<std::pair<int, int>> br;  // blocks [b0, b1) saved per KV layer
     for (const KvGeom& k : kl) {
       const int b0 = k.L->swa || k.L->att.ring ? slo / 16 : 0, b1 = std::max(b0, (hi + 15) / 16);

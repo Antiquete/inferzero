@@ -358,7 +358,8 @@
       need(hp.n_ff % 256 == 0 && hp.n_ff / 256 >= N, "FFN width");
     }
     need(hp.n_vocab % 16 == 0 && hp.n_vocab / 16 >= N, "vocabulary");  // (each GPU some rows of it: MG8)
-    tpk_ = tp_range(hp.ssm_nk, 2, N, r);
+    // (a model without DeltaNet has no such heads to share out: ARC_TP_WEIGHTS refused it)
+    tpk_ = hp.ssm_nk > 0 ? tp_range(hp.ssm_nk, 2, N, r) : TpRange{0, 0};
     tpf_sh_ = {0, tpg_.ffs};
     static const bool want_sh_split = getenv("ARC_TP_SH_SPLIT") && atoi(getenv("ARC_TP_SH_SPLIT")) != 0;
     if (want_sh_split && moe && !hp.gemma && !hp.inkling && tpg_.ffs >= 512 && tpg_.ffs % 256 == 0) {

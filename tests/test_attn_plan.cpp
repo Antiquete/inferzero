@@ -146,7 +146,9 @@ static Got before(const Hw& h, bool xmx, bool xmx_ok, int hpg, const Sw& s) {
   // attn_decode_rows
   g.dec_grf128 = s.dec_grf && std::string(s.dec_grf) == "128";
   g.dec_sg = s.dec_sg ? std::clamp(atoi(s.dec_sg), 1, 512) : 512;
-  g.dec_smax = s.dec_smax ? (std::max(1, atoi(s.dec_smax)) + 15) / 16 * 16 : 256;
+  g.dec_smax = 256;
+  if (s.dec_smax)  // (a power of two since 2026-12-24)
+    for (g.dec_smax = 16; g.dec_smax < atoi(s.dec_smax);) g.dec_smax *= 2;
   g.kw8 = s.dec_kw8 && atoi(s.dec_kw8) != 0;
   g.ds = s.ds ? atoi(s.ds) : -1;
   g.ds_len = s.ds_s ? (std::max(256, atoi(s.ds_s)) + 15) / 16 * 16 : 256;
@@ -234,6 +236,7 @@ int main() {
   { Sw s; s.what = "ARC_ATTN_DEC_SG=256"; s.dec_sg = "256"; add(s); }
   { Sw s; s.what = "ARC_ATTN_DEC_SG=4096"; s.dec_sg = "4096"; add(s); }
   { Sw s; s.what = "ARC_ATTN_DEC_SMAX=100"; s.dec_smax = "100"; add(s); }
+  { Sw s; s.what = "ARC_ATTN_DEC_SMAX=1"; s.dec_smax = "1"; add(s); }
   { Sw s; s.what = "ARC_ATTN_DEC_KW8=1"; s.dec_kw8 = "1"; add(s); }
   { Sw s; s.what = "ARC_QWEN_DSPLIT=0"; s.ds = "0"; add(s); }
   { Sw s; s.what = "ARC_QWEN_DSPLIT=1"; s.ds = "1"; add(s); }
