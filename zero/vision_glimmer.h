@@ -256,6 +256,7 @@ class VisionGlimmer : public ImageGridEncoder {
   }
   void load() {
     if (loaded_) return;
+    drop_layers();
     i8_ = int8();
     {  // the two temporal patch kernels see the same frame: their sum is the 2-D patch embedding
       std::vector<float> w = host("v.patch_embd.weight"), w1 = host("v.patch_embd.weight.1");
@@ -298,6 +299,7 @@ class VisionGlimmer : public ImageGridEncoder {
     if (Mp <= cap_) return;
     const size_t E = n_embd, F = std::max<size_t>({3 * E, (size_t)n_ff, (size_t)mm0_.N, (size_t)n_out}),
                  K0 = k0();
+    cap_ = 0;  // (none held until all are made: a smaller picture or clip after a failed one took freed buffers)
     for (cl_mem* m : {&bin_, &badd_, &bpos_, &x_, &hn_, &h_, &o_, &q_, &k_, &v_}) e_.free_buf(*m);
     bin_ = e_.buf((size_t)Mp * K0 * 4);
     badd_ = e_.buf((size_t)Mp * E * 4);

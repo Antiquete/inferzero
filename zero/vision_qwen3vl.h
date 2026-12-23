@@ -206,6 +206,7 @@ class VisionQwen3VL : public ImageGridEncoder {
   }
   void load() {
     if (loaded_) return;
+    drop_layers();
     i8_ = int8();
     // (not where the engine runs two int8 passes of its own (q2mm_): its -DQ2_AQ comes after this encoder's in every
     //  ops build, so vit_quant_pad wrote the residual at the engine's offset, past vaq_, and the GEMM ran a third
@@ -240,6 +241,7 @@ class VisionQwen3VL : public ImageGridEncoder {
   void reserve(int Mp) {
     if (Mp <= cap_) return;
     const size_t E = n_embd, F = std::max<size_t>(std::max<size_t>(3 * E, n_ff), mm0_.N), K0 = 3 * patch * patch;
+    cap_ = 0;  // (none held until all are made: a smaller picture or clip after a failed one took freed buffers)
     for (cl_mem* m : {&bin_, &badd_, &bpos_, &x_, &hn_, &h_, &o_, &q_, &k_, &v_}) e_.free_buf(*m);
     bin_ = e_.buf((size_t)Mp * K0 * 4);
     badd_ = e_.buf((size_t)Mp * E * 4);

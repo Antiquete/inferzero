@@ -736,13 +736,15 @@ inline std::string strip_tags(const std::string& s) {
 // entities still in it); "" when the tag has none
 inline std::string attr_of(const std::string& html, const std::string& lo, size_t ts, size_t te, const char* name) {
   const std::string key = std::string(name) + "=";
-  for (size_t k = lo.find(key, ts); k != std::string::npos && k < te; k = lo.find(key, k + 1)) {
+  // (inside the tag only: searched to the page's end, a page of a million tags without the attribute took hours)
+  const std::string_view tag(lo.data(), std::min(te, lo.size()));
+  for (size_t k = tag.find(key, ts); k != std::string_view::npos; k = tag.find(key, k + 1)) {
     if (!isspace((unsigned char)lo[k - 1])) continue;  // ("data-href=" is not "href=")
     size_t v = k + key.size();
     if (v >= te) return {};
     if (lo[v] == '"' || lo[v] == '\'') {
-      const size_t q = lo.find(lo[v], v + 1);
-      return q == std::string::npos || q > te ? std::string() : html.substr(v + 1, q - v - 1);
+      const size_t q = tag.find(lo[v], v + 1);
+      return q == std::string_view::npos ? std::string() : html.substr(v + 1, q - v - 1);
     }
     size_t e = v;
     while (e < te && !isspace((unsigned char)lo[e]) && lo[e] != '>') ++e;

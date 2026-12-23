@@ -137,6 +137,7 @@ class AudioQwen3A : public GemmaAudioEncoder, public Encoder {
 
   void load() {
     if (loaded_) return;
+    drop_layers();
     i8_ = int8_on();
     c1w_ = host("a.conv2d.1.weight");
     c1b_ = host("a.conv2d.1.bias");
@@ -170,6 +171,7 @@ class AudioQwen3A : public GemmaAudioEncoder, public Encoder {
   void reserve(int Mp) {  // token rows of a group (grown as needed: the smaller set released first)
     if (Mp <= cap_) return;
     const size_t E = n_embd;
+    cap_ = 0;  // (none held until all are made: a smaller picture or clip after a failed one took freed buffers)
     for (cl_mem* m : {&tmap_, &tpos_, &g_, &x_, &hn_, &h_, &o_, &q_, &k_, &v_}) e_.free_buf(*m);
     tmap_ = e_.buf((size_t)Mp * 4);
     tpos_ = e_.buf((size_t)Mp * 4);

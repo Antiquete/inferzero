@@ -319,6 +319,7 @@ class AudioGemma4A : public GemmaAudioEncoder {
   void reserve(int Mp) {  // (grown as needed: the smaller set released first)
     if (Mp <= cap_) return;
     const size_t E = n_embd, F = std::max<size_t>(n_ff, 3 * E), W = std::max<size_t>(outp_.N, n_out);
+    cap_ = 0;  // (none held until all are made: a smaller clip after a failed one took freed buffers)
     for (cl_mem* m : {&bin_, &x_, &hn_, &h_, &t_, &o_}) e_.free_buf(*m);
     bin_ = e_.buf((size_t)Mp * inp_.K * 4);
     x_ = e_.buf((size_t)Mp * E * 4);

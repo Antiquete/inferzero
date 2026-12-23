@@ -174,6 +174,18 @@ class Encoder {
     w.out_hi = scalar(p + ".output_max", FLT_MAX);
     return w;
   }
+  // the layers an earlier load that failed left (a load starts with none: its layers were added to those, and every
+  // picture after it ran through both sets, 2026-12-24)
+  void drop_layers() {
+    for (Layer& l : L_) {
+      for (cl_mem* m : {&l.ln1w, &l.ln1b, &l.ln2w, &l.ln2b, &l.qkv_b, &l.out_b, &l.up_b, &l.down_b, &l.post_attn,
+                        &l.post_ffw, &l.qn, &l.kn})
+        e_.free_buf(*m);
+      for (FW* w : {&l.qkv, &l.q, &l.k, &l.v, &l.out, &l.up, &l.down, &l.gate})
+        for (cl_mem* m : {&w->w, &w->q8.raw, &w->q8.wq, &w->q8.wh}) e_.free_buf(*m);
+    }
+    L_.clear();
+  }
   void load_layer_clamped(const std::string& root, int il) {
     const std::string p = root + ".blk." + std::to_string(il) + ".";
     Layer l;

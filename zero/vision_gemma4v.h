@@ -198,6 +198,7 @@ class VisionGemma4V : public GemmaImageEncoder, public Encoder {
   bool int8() const { return e_.q2mm_ && !(getenv("ARC_VIT_F32") && atoi(getenv("ARC_VIT_F32")) != 0); }
   void load() {
     if (loaded_) return;
+    drop_layers();
     i8_ = int8();
     {  // conv weight [E][3][16][16] = rows of (channel, row, column)
       const GgufTensor& t = f_.get("v.patch_embd.weight");
@@ -223,6 +224,8 @@ class VisionGemma4V : public GemmaImageEncoder, public Encoder {
     const int Mq = (n_tok + 127) / 128 * 128;
     if (Mp <= cap_ && Mq <= cap_tok_) return;
     const size_t E = n_embd, F = n_ff, K0 = 3 * patch * patch, R = std::max({Mp, Mq, cap_, cap_tok_});
+    const int cap = std::max(cap_, Mp), cap_tok = std::max(cap_tok_, Mq);
+    cap_ = cap_tok_ = 0;  // (none held until all are made: a smaller picture after a failed one took freed buffers)
     for (cl_mem* m : {&bin_, &badd_, &bpos_, &x_, &hn_, &h_, &g_, &t_, &o_, &q_, &k_, &v_}) e_.free_buf(*m);
     bin_ = e_.buf(R * K0 * 4);
     badd_ = e_.buf(R * E * 4);
@@ -236,7 +239,7 @@ class VisionGemma4V : public GemmaImageEncoder, public Encoder {
     q_ = e_.buf(R * E * 2 + 64);  // (+64: the 16-lane vit_attn_rows reads a block past the last row, head 72)
     k_ = e_.buf(R * E * 2 + 64);
     v_ = e_.buf(R * E * 2 + 64);
-    cap_ = std::max(cap_, Mp);
-    cap_tok_ = std::max(cap_tok_, Mq);
+    cap_ = cap;
+    cap_tok_ = cap_tok;
   }
 };

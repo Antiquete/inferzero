@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **More fixes from the second read through the code.** What a user can notice:
+  - An answer or a tool call held to a list of numbers can be any of them: with 1, 10, 11 and 12 allowed, only 1 could
+    be written.
+  - A tool parameter described by a `$ref` (what pydantic makes for nested models) is held to its schema; it took any
+    text. A `$ref` to a property works, and one that names nothing allows any value.
+  - A schema whose `$ref`s branch at every level no longer holds the server up.
+  - Damaged or hostile PDFs (a character range repeated, a text string without its end) and web pages of very many
+    tags no longer keep a request busy for hours or fail the whole file.
+  - A Word template with empty paragraphs is read and filled right.
+  - Mu-law, A-law and ADPCM WAV files are decoded, by Windows or ffmpeg; one broken sample in a float recording no
+    longer spoils the transcript.
+  - A DFlash2 drafter the GPU has no room for is left out with a warning on one GPU too; the program ended.
+  - After a picture or clip that failed for lack of GPU memory, the next one starts from new buffers.
+  - `runz`: a check that a mode would leave out (`--dump-logits` with `--bench-pp`, `--perplexity` with `--gpus`) is
+    refused, and a KL reference that does not fit the prompt ends with an error. Both ended with code 0 and nothing
+    checked.
 - **Eleven fixes from a read through the code.** What a user can notice:
   - A kernel file missing from the folder no longer ends a running server: the request fails with its name in the log.
   - Text in several parts (a tool result, for example) can no longer put a chat template's control tokens together
