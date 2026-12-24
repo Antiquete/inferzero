@@ -223,9 +223,11 @@
     const bool cache_prompt = !body["cache_prompt"].is_bool() || body["cache_prompt"].as_bool(true);
     size_t start = 0;
     if (cache_prompt) {
+      const std::vector<int> held = cached_;
       switch_conversation(P);
       load_prefix(P, sys_cut, folder);
       start = prepare_prefix(P);
+      say_reread(id, P, held, start, sys_cut);
     } else {
       // (the held conversation is saved first, as switch_conversation would; and the host snapshot of its system
       //  prompt goes too: a later request sharing this prompt's start would restore that other prompt's DeltaNet

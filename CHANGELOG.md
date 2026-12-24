@@ -17,6 +17,16 @@
   tokens differently from Unsloth's, and the engine did not know the name. It cut every number into single digits and
   some words in the wrong places, so `192.168.168.1` came out as `1.9.2.1.6.8.1.6.8.1`. Both now give the same tokens.
   The log warns when a model file names a way the engine does not know.
+- **Muse Glimmer no longer reads a whole conversation again when you go on with it (#239).** Two causes are fixed. After
+  long answers or tool results the server could lose the place where your last message began, and then it started from
+  the first token. And a conversation loaded back from the disk kept only its last answer's place, not your message's.
+  A saved Glimmer conversation takes up to about 100 MiB more on the disk, and those saved by an older version are read
+  again once.
+- **Muse Glimmer no longer reads a whole conversation again after midnight (#239).** Its prompt begins with today's date,
+  so the first message of a new day changed the start of every chat. A chat now keeps the date it began with; a new
+  chat gets today's. After a server restart a chat gets the new date, once.
+- **The server's log says why a long conversation is read again (#239).** Another request took its place, the
+  client sent an earlier part of it back changed, or the system prompt changed. The line gives the number of tokens.
 - **Web UI: switching a tool on while an answer is written no longer makes the model read the whole chat again (#298).**
   An answer that works in several steps keeps the tools it began with. A tool switched on counts from your next
   message; one switched off stops at once.
