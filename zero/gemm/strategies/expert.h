@@ -1091,7 +1091,8 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
                       : xw8 || situ_dp4a ? 0 : moe_lean_form(gqt, L.ex_type[i], on_xmx, ink_up, i == 2 && !x.q2gemm);
     // (+8: the activation rows a step ahead, gemm.cl -DTILE_AHEAD, on a lean form that reads a slot's 64 bytes at once
     //  and not as 2D blocks; moe_tile_ahead)
-    const int lean = lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead(gqt, i < 2) ? 8 : 0);
+    // (gemm_check's tile groups (gc_w8i_ 3) have no lean form: the plain tile, so that the form asked for runs)
+    const int lean = gc_w8i_ == 3 ? 0 : lean0 | ((lean0 & 1) && !(lean0 & 4) && moe_tile_ahead(gqt, i < 2) ? 8 : 0);
     // (x.w8_inline: the tile that decodes its own weights, where moe_gemm_w8i_ok takes this matrix; no decode_w8)
     // (2026-12-22, the Researcher: ARC_MOE_XUNPACK and ARC_MOE_XGROUP only where the tile runs on XMX (emulated XMX
     //  included, the laptop's checks). Every DP4a reading was a loss: the Arc 140T's Qwen4 4K prompt 664 tok/s unset,
