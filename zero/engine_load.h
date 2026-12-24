@@ -1015,6 +1015,12 @@
     }
     return v;
   }
+  // ARC_HC_Q6S=1 / 0, else the kind's (gemm::GpuDefaults::hc_q6s): the Q6_K mixer rows kept as 6-bit steps, 224 bytes a
+  // superblock, not as int8 with f32 scales, 320 (2026-12-24): the same values, the same sums bit for bit
+  bool hc_q6s() const {
+    static const int env = getenv("ARC_HC_Q6S") ? (atoi(getenv("ARC_HC_Q6S")) != 0 ? 1 : 0) : -1;
+    return env >= 0 ? env == 1 : gemm_defaults().hc_q6s;
+  }
   GpuWeight hc_mixer_weight(const hcrows::Src& src, int N, int K) {
     const auto values = [&] { return hc_rows_f32(src, N, K); };
     const auto q8_weight = [&] {
@@ -1031,14 +1037,15 @@
     const bool q4 = form == hcrows::Form::Q4S;
     if (form != hcrows::Form::Q8S && !q4) return hc_exact_weight(values, N, K, form == hcrows::Form::BF16);
     GpuWeight w;
-    w.type = q4 ? kHcQ4S : kHcQ8S;
+    w.type = q4 ? kHcQ4S : hc_q6s() ? kHcQ6S : kHcQ8S;
     w.N = N;
     w.K = K;
     const size_t bytes = (size_t)N * (K / 256) * raw_sb_bytes(w.type);
     w.raw = buf(bytes + kRawSlack, nullptr);
     if (!w.raw) return w;  // (a load on paper)
     std::vector<uint8_t> rows;
-    hcrows::exact_rows(*src[0], &rows);
+    if (w.type == kHcQ6S) hcrows::q6s_rows(*src[0], rows);
+    else hcrows::exact_rows(*src[0], &rows);
     CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, bytes, rows.data(), 0, nullptr, nullptr));
     return w;
   }
@@ -1047,6 +1054,7 @@
     return type == GGML_F32    ? " -DHC_F32"
            : type == GGML_BF16 ? " -DHC_BF16"
            : type == (int)kHcQ8S ? " -DHC_Q8S"
+           : type == (int)kHcQ6S ? " -DHC_Q6S"
            : type == (int)kHcQ4S ? " -DHC_Q4S"
                                  : "";
   }

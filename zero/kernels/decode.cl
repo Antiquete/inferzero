@@ -768,6 +768,15 @@ inline void decode32(const uchar* p, int ib, const uint* grid, const uint* aux, 
 #define XARGS_GU
 #define XARGS_D
 #endif
+#ifdef W8_TSTART
+#ifdef XCACHE
+#define TARGS_W8 , __global const int* tstart
+#else
+#define TARGS_W8 , __global const int* tstart, int xe0, int xn
+#endif
+#else
+#define TARGS_W8
+#endif
 // row n, superblock sb of an expert matrix starting at b (its address read once per work-item: XBASE)
 #define XR(b, n, sb) ((b) + ((size_t)(n) * nsb + (sb)) * BBP)
 // The decoding of one row's superblock p (its bytes in private memory) into the W8 layout, written once and opened
@@ -786,7 +795,12 @@ inline void w8_decode_sb(const uchar* p, const uint* grid, const uint* aux, W8_A
 // The conversion, one work-item per (row, superblock) with the codebooks staged in local memory once per
 // work-group. grid (N, K/256), local (LSZ, 1) with LSZ dividing N.
 __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
-                           __global uint* wh XARGS_W8) {
+                           __global uint* wh XARGS_W8 TARGS_W8) {
+#ifdef W8_TSTART
+  if (tstart[xe0 + (int)(get_group_id(0) * get_local_size(0)) / xn + 1] ==
+      tstart[xe0 + (int)(get_group_id(0) * get_local_size(0)) / xn])
+    return;
+#endif
 #ifdef GRID_OFF
   __local uint lgrid[GRID_N];
   for (int i = get_local_id(0); i < GRID_N; i += get_local_size(0)) lgrid[i] = tabs[GRID_OFF + i];
@@ -993,7 +1007,11 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
 #define H8TP (HB / 4 + 1)
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
-                         __global const float* restrict col) {
+                         __global const float* restrict col
+#ifdef WRES  // (the rounding's residual in wq's layout, then its N column scales)
+                         , __global uint* wq2
+#endif
+                         ) {
 #ifdef GRID_OFF
   __local uint lgrid[GRID_N];
   for (int i = get_local_id(0); i < GRID_N; i += get_local_size(0)) lgrid[i] = tabs[GRID_OFF + i];
@@ -1013,6 +1031,9 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
   const uint* aux = tabs;
 #endif
   __local uint tout[16 * H8TP];
+#ifdef WRES
+  __local uint tout2[16 * H8TP];
+#endif
 #define H8SB (HB / 256)
 #define H8RU (H8SB * BBP / 4)  // (uints of one row's superblocks; BBP is a multiple of 8)
 #ifndef H8D_PRIV
@@ -1094,6 +1115,11 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
   const float iv = cs > 0.0f ? 1.0f / (cs * sqrt((float)HB)) : 0.0f;
 #pragma unroll
   for (int i = 0; i < H8WPL; ++i) tout[c * H8TP + H8WPL * l + i] = rot_pack(v + 4 * i, iv);
+#ifdef WRES
+#pragma unroll
+  for (int i = 0; i < H8WPL; ++i) tout2[c * H8TP + H8WPL * l + i] = rot_pack_res(v + 4 * i, iv);
+  if (blk == 0 && l == 0) ((__global float*)(wq2 + (size_t)N * (K / 4)))[n] = cs / 254.0f;
+#endif
   barrier(CLK_LOCAL_MEM_FENCE);
   // (as h8.cl h8r_weights writes them: the 16 rows' block is 4 HB uints from the first, lane lid writes words
   //  lid / 16 + 16 i of row lid % 16 at uint 256 i + lid, or in gemm_xw8's packed order (XW_PACKW_OUT) at 256 i + o)
@@ -1111,23 +1137,302 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
                         (size_t)blk * (4 * HB) * XW_WGLB;
 #pragma unroll
     for (int i = 0; i < H8WPL; ++i) wr[256 * XW_WGLB * i + o] = tout[cl * H8TP + w0 + 16 * i];
+#ifdef WRES
+#pragma unroll
+    for (int i = 0; i < H8WPL; ++i) (wq2 + (wr - wq))[256 * XW_WGLB * i + o] = tout2[cl * H8TP + w0 + 16 * i];
+#endif
 #else
     __global uint* wr = wq + (size_t)g * 4 * K + (size_t)blk * (4 * HB);
 #pragma unroll
     for (int i = 0; i < H8WPL; ++i) wr[256 * i + o] = tout[cl * H8TP + w0 + 16 * i];
+#ifdef WRES
+#pragma unroll
+    for (int i = 0; i < H8WPL; ++i) (wq2 + (wr - wq))[256 * i + o] = tout2[cl * H8TP + w0 + 16 * i];
+#endif
 #endif
   }
   }  // (jb)
 }
 #endif  // H8RDEC
 
+#ifdef W8_ONE
+// (the largest value of a type's codes: the row's scale then comes from the blocks' scales alone, without decoding them
+//  first. The other types' rows take their real largest value)
+#if QT == IQ4_XS
+#define ONE_TOPQ 127.0f
+#elif QT == IQ2_XXS || QT == IQ2_XS || QT == IQ2_S
+#define ONE_TOPQ 43.0f
+#elif QT == IQ3_XXS || QT == IQ3_S
+#define ONE_TOPQ 62.0f
+#endif
+#ifndef ONE_GL
+#define ONE_GL GL  // (columns a group: the tile's sub-group, 8 on 8-lane XMX)
+#endif
+// The rows as int8 with one scale a row (moe_one.cl, ARC_MOE_ONE): the W8 layout's words, and in wh a float a row
+// instead of the headers. Every type through decode32, its scales and mins folded in: w = fs * q - fm a 16-value half.
+// A work-group holds whole rows: each work-item decodes its superblock, the rows' largest values meet in local memory,
+// then every value is rounded once to its row's scale. The blocks are decoded again for that (without ONE_TOPQ): their
+// words kept over the barrier (64 registers) spilled with 256 registers, ocloc 26.40 bmg-g21. grid (N, K / 256), local
+// (LSZ, K / 256), LSZ dividing N. -DWRES: what that rounding leaves out, in wr, 4 bits a value in steps of 1/14 of the
+// row's scale: a word holds 8 values in order (the DPAS's), -DWRES_DP4A: byte j values j and j + 4
+__kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
+                            __global uint* wh, __global uint* wr XARGS_W8) {
+  __local float tops[TOPS_N];  // (a work-group's superblocks)
+  const int wgs = get_local_size(0) * get_local_size(1);
+#ifdef GRID_OFF
+  __local uint lgrid[GRID_N];
+  for (int i = get_local_linear_id(); i < GRID_N; i += wgs) lgrid[i] = tabs[GRID_OFF + i];
+  const uint* grid = lgrid;
+#else
+  const uint* grid = tabs;
+#endif
+#ifdef AUX_OFF
+  __local uint laux[AUX_N];
+  for (int i = get_local_linear_id(); i < AUX_N; i += wgs) laux[i] = tabs[AUX_OFF + i];
+  const uint* aux = laux;
+#else
+  const uint* aux = tabs;
+#endif
+  barrier(CLK_LOCAL_MEM_FENCE);
+  const int n = get_global_id(0), s = get_global_id(1), nsb = K / 256, lx = get_local_id(0), LX = get_local_size(0);
+  uint sbu[BBP / 4];
+  {
+#ifdef XCACHE
+    __global const uint* src = (__global const uint*)XROW(raw, xoff, xe0 + n / xn, 0, n % xn, s);
+#else
+    __global const uint* src = (__global const uint*)(raw + ((size_t)n * nsb + s) * BBP);
+#endif
+#pragma unroll
+    for (int i = 0; i < BBP / 8; ++i) {
+      const uint2 v = vload2(i, src);
+      sbu[2 * i] = v.x;
+      sbu[2 * i + 1] = v.y;
+    }
+  }
+  float top = 0.0f;
+#pragma unroll
+  for (int ib = 0; ib < 8; ++ib) {
+    uint wv[8];
+    int sc0, sc1, mn0, mn1;
+    float d, dmin;
+    decode32((const uchar*)sbu, ib, grid, aux, wv, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+      char4 hi = as_char4(wv[4 * h]), lo = hi;
+#pragma unroll
+      for (int k = 1; k < 4; ++k) hi = max(hi, as_char4(wv[4 * h + k])), lo = min(lo, as_char4(wv[4 * h + k]));
+      const char2 h2 = max(hi.xy, hi.zw), l2 = min(lo.xy, lo.zw);
+      const float a = d * (h ? sc1 : sc0), b = dmin * (h ? mn1 : mn0);
+#ifdef ONE_TOPQ
+      top = fmax(top, fabs(a) * ONE_TOPQ);
+#else
+      top = fmax(top, fmax(fabs(a * (float)max(h2.x, h2.y) - b), fabs(a * (float)min(l2.x, l2.y) - b)));
+#endif
+    }
+  }
+  tops[s * LX + lx] = top;
+  barrier(CLK_LOCAL_MEM_FENCE);
+  for (int i = 0; i < nsb; ++i) top = fmax(top, tops[i * LX + lx]);
+  const float inv = top > 0.0f ? 127.0f / top : 0.0f;
+  const int g = n / ONE_GL, lane = n % ONE_GL;
+  if (s == 0) wh[n] = as_uint(top / 127.0f);
+  const size_t at = ((size_t)g * nsb + s) * 64 * ONE_GL + lane;
+  __global uint* dst = wq + at;
+#pragma unroll
+  for (int ib = 0; ib < 8; ++ib) {
+    uint wv[8];
+    int sc0, sc1, mn0, mn1;
+    float d, dmin;
+    decode32((const uchar*)sbu, ib, grid, aux, wv, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+#ifdef WRES
+    uint res = 0;
+#endif
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const float a = d * (k < 4 ? sc0 : sc1) * inv, b = dmin * (k < 4 ? mn0 : mn1) * inv;
+      const float4 v = convert_float4(as_char4(wv[k])) * a - b;
+      const int4 q = clamp(convert_int4_rte(v), -127, 127);
+      dst[(8 * ib + k) * ONE_GL] = as_uint(convert_char4(q));
+#ifdef WRES
+      const uint4 r = as_uint4(clamp(convert_int4_rte((v - convert_float4(q)) * 14.0f), -7, 7)) & 15u;
+#ifdef WRES_DP4A
+      const uint r4 = (r.x | (r.y << 8) | (r.z << 16) | (r.w << 24)) << (4 * (k & 1));
+#else
+      const uint r4 = (r.x | (r.y << 4) | (r.z << 8) | (r.w << 12)) << (16 * (k & 1));
+#endif
+      res = k & 1 ? res | r4 : r4;
+      if (k & 1) wr[((size_t)g * nsb + s) * 32 * ONE_GL + lane + (4 * ib + k / 2) * ONE_GL] = res;
+#endif
+    }
+  }
+}
+#endif  // W8_ONE
+
 // Same conversion for 16 rows of SL_NSB superblocks (the whole rows: K = 256 * SL_NSB) per work-group of
 // 16 * SL_NSB: the rows' bytes (contiguous) are first copied to local memory with coalesced loads, then each
 // work-item decodes one superblock from there (lane = row, so the W8 stores of a sub-group are contiguous).
 // Types without mins only. grid (N / 16 * 16 * SL_NSB), local (16 * SL_NSB).
 #ifdef SL_NSB
+#ifndef SL_NG
+#define SL_NG 1
+#endif
+#ifdef W8_SL_RQ
+__attribute__((intel_reqd_sub_group_size(16)))
+#endif
 __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
-                           __global uint* wh XARGS_W8) {
+                           __global uint* wh XARGS_W8 TARGS_W8) {
+#ifdef W8_TSTART
+  {
+    const int ex_id = xe0 + (get_group_id(0) * (16 * SL_NG)) / xn;
+    if (tstart[ex_id + 1] == tstart[ex_id]) return;
+  }
+#endif
+#ifdef W8_SL_RQ
+  // Coalesced SLM header-first decode for requantized Q4_K / Q5_K / Q2_K (ARC_W8_FAST bit 1): computes superblock
+  // range D from the 16-byte scale header first so uint wv[8][8] is never needed (0 spills at 128 GRF on every GPU),
+  // then decodes + requantizes directly from SLM in one pass. Bit for bit with decode_w8_sb.
+  __local uint sl[SL_NG * 16 * SL_NSB * BBP / 4];
+  const int lid = get_local_id(0), nsb = SL_NSB, g0 = get_group_id(0) * SL_NG, n0 = g0 * 16;
+  {
+#ifdef XCACHE
+    __global const uint* src = (__global const uint*)XROW(raw, xoff, xe0 + n0 / xn, 0, n0 % xn, 0);
+#else
+    __global const uint* src = (__global const uint*)(raw + (size_t)n0 * nsb * BBP);
+#endif
+    for (int i = lid; i < SL_NG * SL_NSB * BBP; i += SL_NG * 16 * SL_NSB) vstore4(vload4(i, src), i, sl);
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  const int lane = lid & 15, sg = lid >> 4;
+  const int lg = sg / nsb, s = sg % nsb, g = g0 + lg;
+  __local const uint* ps = sl + ((lg * 16 + lane) * nsb + s) * (BBP / 4);
+  __global uint* hd = wh + ((size_t)g * nsb + s) * HSTR * GL;
+#if QT == Q4_K || QT == Q5_K
+  const uint4 hv = vload4(0, ps);
+  const float d = f16(hv.s0 & 0xFFFFu), dmin = f16(hv.s0 >> 16);
+  uchar scb[12];
+  scb[0] = hv.s1 & 0xFFu; scb[1] = (hv.s1 >> 8) & 0xFFu;
+  scb[2] = (hv.s1 >> 16) & 0xFFu; scb[3] = (hv.s1 >> 24) & 0xFFu;
+  scb[4] = hv.s2 & 0xFFu; scb[5] = (hv.s2 >> 8) & 0xFFu;
+  scb[6] = (hv.s2 >> 16) & 0xFFu; scb[7] = (hv.s2 >> 24) & 0xFFu;
+  scb[8] = hv.s3 & 0xFFu; scb[9] = (hv.s3 >> 8) & 0xFFu;
+  scb[10] = (hv.s3 >> 16) & 0xFFu; scb[11] = (hv.s3 >> 24) & 0xFFu;
+  const float qmax = QT == Q5_K ? 31.0f : 15.0f;
+  float fs[8], fm[8], am[8];
+  float D = 0.0f;
+#pragma unroll
+  for (int ib = 0; ib < 8; ++ib) {
+    int sc, mn;
+    if (ib < 4) { sc = scb[ib] & 63; mn = scb[ib + 4] & 63; }
+    else { sc = (scb[ib + 4] & 0xF) | ((scb[ib - 4] >> 6) << 4); mn = (scb[ib + 4] >> 4) | ((scb[ib] >> 6) << 4); }
+    fs[ib] = d * sc;
+    fm[ib] = dmin * mn;
+    am[ib] = fmax(fabs(fm[ib]), fabs(fs[ib] * qmax - fm[ib]));
+    D = fmax(D, am[ib]);
+  }
+  D /= 127.0f * 127.0f;
+#if QT == Q5_K
+  const uint4 qh0 = vload4(0, ps + 4), qh1 = vload4(0, ps + 8);
+  const uint qhw[8] = {qh0.s0, qh0.s1, qh0.s2, qh0.s3, qh1.s0, qh1.s1, qh1.s2, qh1.s3};
+#endif
+  uint scw[4] = {0, 0, 0, 0};
+#pragma unroll
+  for (int j = 0; j < 4; ++j) {
+    const int ib0 = 2 * j, ib1 = 2 * j + 1;
+    const int sq0 = D > 0.0f ? clamp((int)ceil(am[ib0] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    const int sq1 = D > 0.0f ? clamp((int)ceil(am[ib1] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    scw[j] = (uint)sq0 | ((uint)sq0 << 8) | ((uint)sq1 << 16) | ((uint)sq1 << 24);
+    const float st0 = D * sq0, st1 = D * sq1;
+    const float inv0 = st0 > 0.0f ? 1.0f / st0 : 0.0f;
+    const float inv1 = st1 > 0.0f ? 1.0f / st1 : 0.0f;
+    const float fs0 = fs[ib0], fm0 = fm[ib0], fs1 = fs[ib1], fm1 = fm[ib1];
+    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + j) * 16 * GL + lane;
+    const int qoff = (QT == Q5_K ? 12 : 4) + 8 * j;
+    const uint4 q0 = vload4(0, ps + qoff), q1 = vload4(0, ps + qoff + 4);
+    const uint qw[8] = {q0.s0, q0.s1, q0.s2, q0.s3, q1.s0, q1.s1, q1.s2, q1.s3};
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const uint w = qw[k];
+#if QT == Q5_K
+      const uint h0 = ((qhw[k] >> ib0) & 0x01010101u) << 4;
+      const uint h1 = ((qhw[k] >> ib1) & 0x01010101u) << 4;
+#endif
+      uint o0 = 0, o1 = 0;
+#pragma unroll
+      for (int b = 0; b < 4; ++b) {
+        const uint by = (w >> (8 * b)) & 0xFFu;
+#if QT == Q5_K
+        const uint qv0 = (by & 0xFu) | ((h0 >> (8 * b)) & 0x10u);
+        const uint qv1 = (by >> 4) | ((h1 >> (8 * b)) & 0x10u);
+#else
+        const uint qv0 = by & 0xFu;
+        const uint qv1 = by >> 4;
+#endif
+        const float v0 = fs0 * (float)qv0 - fm0;
+        const float v1 = fs1 * (float)qv1 - fm1;
+        o0 |= (uint)(clamp(convert_int_rte(v0 * inv0), -127, 127) & 0xFF) << (8 * b);
+        o1 |= (uint)(clamp(convert_int_rte(v1 * inv1), -127, 127) & 0xFF) << (8 * b);
+      }
+      dst[k * GL] = o0;
+      dst[(8 + k) * GL] = o1;
+    }
+  }
+#elif QT == Q2_K
+  const uint4 hv = vload4(0, ps);
+  const uint dm_u = ps[20];
+  const float d = f16(dm_u & 0xFFFFu), dmin = f16(dm_u >> 16);
+  const uint sw[4] = {hv.s0, hv.s1, hv.s2, hv.s3};
+  float D = 0.0f;
+#pragma unroll
+  for (int h = 0; h < 16; ++h) {
+    const uint sb = (sw[h >> 2] >> (8 * (h & 3))) & 0xFFu;
+    const float fs = d * (int)(sb & 0xFu), fm = dmin * (int)(sb >> 4);
+    D = fmax(D, fmax(fabs(fm), fabs(fs * 3.0f - fm)));
+  }
+  D /= 127.0f * 127.0f;
+  uint scw[4] = {0, 0, 0, 0};
+#ifdef NO_SG8
+#pragma unroll
+#endif
+  for (int ib = 0; ib < 8; ++ib) {
+    const uint sb0 = (sw[ib >> 1] >> (16 * (ib & 1))) & 0xFFu;
+    const uint sb1 = (sw[ib >> 1] >> (16 * (ib & 1) + 8)) & 0xFFu;
+    const float fs0 = d * (int)(sb0 & 0xFu), fm0 = dmin * (int)(sb0 >> 4);
+    const float fs1 = d * (int)(sb1 & 0xFu), fm1 = dmin * (int)(sb1 >> 4);
+    const float am0 = fmax(fabs(fm0), fabs(fs0 * 3.0f - fm0));
+    const float am1 = fmax(fabs(fm1), fabs(fs1 * 3.0f - fm1));
+    const int sq0 = D > 0.0f ? clamp((int)ceil(am0 / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    const int sq1 = D > 0.0f ? clamp((int)ceil(am1 / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    scw[ib >> 1] |= ((uint)sq0 | ((uint)sq1 << 8)) << (16 * (ib & 1));
+    const float st0 = D * sq0, st1 = D * sq1;
+    const float inv0 = st0 > 0.0f ? 1.0f / st0 : 0.0f;
+    const float inv1 = st1 > 0.0f ? 1.0f / st1 : 0.0f;
+    const int sh = 2 * (ib & 3);
+    const int qoff = 4 + 8 * (ib >> 2);
+    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + (ib >> 1)) * 16 * GL + (ib & 1) * 8 * GL + lane;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const uint q = (ps[qoff + k] >> sh) & 0x03030303u;
+      const float fsk = k < 4 ? fs0 : fs1, fmk = k < 4 ? fm0 : fm1, invk = k < 4 ? inv0 : inv1;
+      uint o = 0;
+#pragma unroll
+      for (int b = 0; b < 4; ++b) {
+        const float v = fsk * (float)((q >> (8 * b)) & 0xFFu) - fmk;
+        o |= (uint)(clamp(convert_int_rte(v * invk), -127, 127) & 0xFF) << (8 * b);
+      }
+      dst[k * GL] = o;
+    }
+  }
+#else
+#error "W8_SL_RQ: only for Q4_K / Q5_K / Q2_K"
+#endif
+  hd[0 * GL + lane] = as_uint(D);
+  hd[1 * GL + lane] = 0u;
+#pragma unroll
+  for (int f = 0; f < 4; ++f) {
+    hd[(2 + f) * GL + lane] = scw[f];
+    hd[(6 + f) * GL + lane] = 0u;
+  }
+#else
 #ifdef GRID_OFF
   __local uint lgrid[GRID_N];
   for (int i = get_local_id(0); i < GRID_N; i += get_local_size(0)) lgrid[i] = tabs[GRID_OFF + i];
@@ -1196,6 +1501,7 @@ __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global con
     hd[(6 + f) * GL + lane] = 0u;
   }
 #endif
+#endif  // W8_SL_RQ
 }
 #endif
 
