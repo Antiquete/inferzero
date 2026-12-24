@@ -96,11 +96,9 @@ on PCs with two or more GPUs, both launchers show this under the model:
 ```
 Context:       [ Automatic v ]      Prompt chunk: [ Automatic v ]
 
-Run on:   ( ) Automatic
-          (•) Choose GPUs
-                [x] Arc Pro B70   32 GB   31 GB free   PCIe 5.0 x16   all on the GPU
-                [ ] Arc Pro B60   24 GB   23 GB free   PCIe 4.0 x4    5 GB in RAM, slower
-                [ ] Arc Pro B60   24 GB    3 GB free   PCIe 5.0 x8    too little free memory
+Run on:   [x] Arc Pro B70   32 GB   31 GB free   PCIe 5.0 x16   all on the GPU
+          [ ] Arc Pro B60   24 GB   23 GB free   PCIe 4.0 x4    5 GB in RAM, slower
+          [ ] Arc Pro B60   24 GB    3 GB free   PCIe 5.0 x8    too little free memory
           128K context, chunks of 4,096: all on the GPU
 ```
 
@@ -116,8 +114,11 @@ Run on:   ( ) Automatic
   `--ctx` already. To be added: the prompt chunk, several sizes and kinds of card in one call, a layer split, and the
   output as JSON. It runs in the background: the last lines stay, greyed, until the new ones are there.
 
-- **Automatic is selected at the start** and does what a start without a choice does today.
-- **With one GPU the choice is not shown.**
+- **The GPUs have no Automatic** (the user, 2026-12-25: "run on not automatic, the possible automatic is for ctx and
+  chunk"). The user ticks the cards. The list opens with the cards used last for this model ticked, or the first time
+  with the one card a start uses today. With nothing ticked, Start is grey and says "Choose a GPU".
+- **A start without the window or the menu** (a script, `zero-server start`) uses the cards it uses today.
+- **With one GPU the list is not shown;** context and prompt chunk are.
 - **A card is shown by its name, memory, free memory and PCIe speed** (the user: "PCIe speeds should appear beside GPU
   selection"). "slow link" where it matters for a split. A card that cannot run the model is grey, with the reason.
 - **Two alike cards** get what tells them apart: "(slot 1)", "(slot 2)" in the order of their PCI addresses.
@@ -126,10 +127,10 @@ Run on:   ( ) Automatic
   is written beside it and a click on another card's "make main" moves it.
 - **The last line sums it up** for the ticked cards together, before the start.
 - **In Advanced stay:** the port, the split's kind, the layer shares, the order as text (`-GpuOrder`, `--gpu-order`).
-- **The choice is saved per model by PCI address,** as numbers change when a card is added. A saved card that is gone:
-  Automatic, and a line that says so.
+- **The choice is saved per model by PCI address,** as numbers change when a card is added. A saved card that is
+  gone is left out, with a line that says so; if none is left, the first-time choice is ticked.
 - **Linux:** the same list in the full-screen menu, arrow keys and Space. The plain prompt asks one question, with
-  Automatic as Enter.
+  the ticked cards as Enter.
 
 **Where the values come from:** `serverz --list-gpus --json`, to be written: number, name, PCI address, total and free
 memory, PCIe link. It also serves the launchers of a PC whose driver lists cards in another order.
