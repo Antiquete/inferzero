@@ -843,7 +843,7 @@ tui_item_line_v() {  # KEY ITEM: tui_item_line's line in TUI_LINE, without a sub
       elif [ "${GPUS:-0}" -gt 1 ]; then TUI_LINE="GPUs: the model split over $GPUS"; else TUI_LINE="GPU: ${TUI_GPU:-the Intel GPU}"; fi;;
     s_mem) case "${BUDGET:-}" in
              off) TUI_LINE='Decoded weights kept: off (less memory)';;
-             '') TUI_LINE='Memory: planned at start (see the tip)';;
+             '') TUI_LINE='Decoded weights kept: as many as fit';;
              *) TUI_LINE="Decoded weights kept: up to $BUDGET GiB";;
            esac;;
     s_pick)
@@ -876,7 +876,7 @@ tui_tip() {  # KEY ITEM: the focused item's tip, for the lines under the lists
       sw_has "$SW_WORDS" moe && t=1
       gl_card_text "$i" "${TUI_GB[$1]:-0}" "$t"; t=$GL_TEXT
       printf '%s, %s, %s%s. ' "${GL_LABEL[$i]}" "${GL_MEM[$i]}" "${GL_LINK[$i]:-PCIe speed not known}" "${t:+; alone: $t}"
-      gl_slow "$i" && printf 'A slow link: a layer split may be faster than a tensor split. '
+      [ ${#GL_SEL[@]} -ge 2 ] && gl_slow "$i" && printf 'A slow link: a layer split may be faster than a tensor split. '
       printf 'Space ticks a card or takes it out; with two or more, m makes this one the main card. '
       [ -z "$GL_NOTE" ] || printf '(%s.) ' "$GL_NOTE"
       printf 'Kept for this model.';;

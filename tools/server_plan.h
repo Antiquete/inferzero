@@ -318,7 +318,8 @@ static int run_gpus(const std::string& model, const std::string& alias, ServeOpt
       zrt::plan_card(0);
       load_model(model, alias, s);
     } catch (const std::exception& e) {
-      const std::string w = e.what();
+      std::string w = e.what();
+      if (w.rfind("--split layer: ", 0) == 0) w.erase(0, 15);  // (said of the option: the list has no option names)
       l.reason = w.substr(0, w.find(':'));
     }
     line = nullptr;

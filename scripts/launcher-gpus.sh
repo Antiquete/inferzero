@@ -39,16 +39,18 @@ gl_parse() {  # TEXT: serverz --list-gpus --json into the arrays; 1 with fewer t
     GL_NUM[i]=$(gl_json "$o" number); GL_DRV[i]=$(gl_json "$o" driver); GL_PCI[i]=$(gl_json "$o" pci)
     GL_ID[i]=$(gl_json "$o" id); GL_INT[i]=$([ "$(gl_json "$o" integrated)" = true ] && printf 1 || printf 0)
     GL_TOTAL[i]=$(gl_json "$o" total_bytes); GL_FREE[i]=$(gl_json "$o" free_bytes); GL_FREE[i]=${GL_FREE[i]:-0}
-    gen=$(gl_json "$o" pcie_gen); w=$(gl_json "$o" pcie_width); GL_LINK[i]=""; GL_SPEED[i]=0
+    gen=$(gl_json "$o" pcie_gen); sp=$(gl_json "$o" pcie_max_gen)  # (a card at rest may lower its link)
+    [ "${sp:-0}" -le "${gen:-0}" ] || gen=$sp
+    w=$(gl_json "$o" pcie_width); GL_LINK[i]=""; GL_SPEED[i]=0
     if [ "${GL_INT[i]}" = 1 ]; then GL_LINK[i]="built in"
     elif [ "${gen:-0}" -gt 0 ] && [ "${w:-0}" -gt 0 ]; then
       GL_LINK[i]="PCIe $gen.0 x$w"
-      # (MB/s a direction, at the link's best generation: an idle card lowers it)
-      sp=$(gl_json "$o" pcie_max_gen); [ "${sp:-0}" -ge "$gen" ] || sp=$gen
-      GL_SPEED[i]=$((985 * w * (1 << sp) / 8))
+      GL_SPEED[i]=$((985 * w * (1 << gen) / 8))  # (MB/s a direction)
     fi
     sp=$(gl_json "$o" to_gpu_gbps); sp=${sp%%.*}
-    [ "${sp:-0}" -eq 0 ] || GL_SPEED[i]=$((sp * 1000))
+    if [ "${sp:-0}" -gt 0 ] && [ "${GL_INT[i]}" = 0 ]; then  # (measured by an earlier start)
+      GL_SPEED[i]=$((sp * 1000)); [ -n "${GL_LINK[i]}" ] || GL_LINK[i]="PCIe $sp GB/s"
+    fi
     o=$(gl_json "$o" name); o=${o//(R)/}; o=${o//(TM)/}; o=${o#Intel }; [[ "$o" != *[0-9]" Graphics" ]] || o=${o% Graphics}
     GL_LABEL[i]=$o; GL_N=$((i + 1))
   done < <(printf '%s\n' "$text" | sed 's/},{/}\n{/g')
@@ -73,7 +75,9 @@ gl_list() {  # asks serverz; GL_N 0 where there is no list to show
 }
 gl_free() {  # INDEX: "22 of 24 GB free", or the size where the driver does not say
   local t; t=$(gl_size "$1")
-  if [ "${GL_FREE[$1]}" -gt 0 ]; then printf '%s of %s GB free' $((GL_FREE[$1] / 1073741824)) "$t"; else printf '%s GB' "$t"; fi
+  if [ "${GL_FREE[$1]}" -gt 0 ]; then 
+    printf '%s of %s GB free' $(((GL_FREE[$1] / 1048576 * t * 20 / (GL_TOTAL[$1] / 1048576) + 1) / 20)) "$t"  # (+ 0.05)
+  else printf '%s GB' "$t"; fi
 }
 gl_pos() {  # INDEX: its place among the ticked cards from 1 (1: the main one), 0 when not ticked; in GL_AT
   local p; GL_AT=0
@@ -313,7 +317,7 @@ gl_split_line() {  # GL_ROW: the Split item
     layer) GL_ROW="Split  Tensor (Layer)";;
     *) GL_ROW="Split  none for these cards";;
   esac
-  if [ -n "$GL_WHY_T" ]; then GL_ROW+="  Tensor $GL_WHY_T"; elif [ -n "$GL_WHY_L" ]; then GL_ROW+="  Layer: $GL_WHY_L"; fi
+  if [ -n "$GL_WHY_T" ]; then GL_ROW+="  Tensor: $GL_WHY_T"; elif [ -n "$GL_WHY_L" ]; then GL_ROW+="  Layer: $GL_WHY_L"; fi
 }
 gl_sum() {  # GL_ROW: the ticked cards together
   local i t=""
@@ -323,5 +327,5 @@ gl_sum() {  # GL_ROW: the ticked cards together
   GL_ROW="Runs on: $t"
   [ ${#GL_SEL[@]} -lt 2 ] || GL_ROW+="$([ -n "$GL_USE" ] && printf ', %s split' "$GL_USE" || printf ': these cannot share this model')"
   i=${GL_LINE["${GL_NOW:-}|$GL_ALL"]:-}
-  GL_CTX=""; [ -z "$i" ] || { gl_where "$i"; GL_ROW+=": $GL_TEXT"; }
+  GL_CTX=""; [ -z "$i" ] || { gl_where "$i"; GL_ROW+=": $GL_TEXT"; [ "${i%% *}" != no ] || GL_CTX=""; }
 }

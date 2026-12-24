@@ -23,7 +23,13 @@ function Get-GpuSize($g) {
   return "{0:N0} GB" -f $gb
 }
 # "29 of 32 GB free"; the size alone where the driver does not say what is free
-function Get-GpuFree($g) { if ($g.free_bytes) { "{0:N0} of {1} free" -f [math]::Floor([double]$g.free_bytes / 1GB), (Get-GpuSize $g) } else { Get-GpuSize $g } }
+# (of the size as it is sold too: a card with nothing on it is "12 of 12", not "11 of 12")
+function Get-GpuFree($g) {
+  $size = Get-GpuSize $g
+  if (-not $g.free_bytes) { return $size }
+  $gb = [math]::Floor([double]$g.free_bytes / [double]$g.total_bytes * [int]("$size" -replace '\D', '') + 0.05)
+  return "{0:N0} of {1} free" -f $gb, $size
+}
 # the PCIe link: its generation and lanes where they can be read, else the speed an earlier start measured
 function Get-GpuLink($g) {
   if ($g.integrated) { return "built in" }
