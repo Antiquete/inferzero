@@ -220,9 +220,16 @@ __kernel void h8r_colmax(__global const uint* restrict wq, __global const uint* 
 // the same grid: the weight rotated and rounded at its column scales, written back over the words it read
 __attribute__((intel_reqd_sub_group_size(SG)))
 __kernel void h8r_weights(__global uint* wq, __global const uint* restrict wh, __global const float* restrict col,
-                          int K) {
+                          int K
+#ifdef WRES  // (as h8r_decode's)
+                          , __global uint* wq2
+#endif
+                          ) {
   __local uint tw[SG * TP];
   __local uint tq[SG * TP];
+#ifdef WRES
+  __local uint tq2[SG * TP];
+#endif
   float v[ROT_NV];
   h8r_stage(wq, K, tw);
   h8r_column(wh, K, tw, v);
@@ -231,6 +238,12 @@ __kernel void h8r_weights(__global uint* wq, __global const uint* restrict wh, _
   const float iv = cs > 0.0f ? 1.0f / (cs * sqrt((float)HB)) : 0.0f;
 #pragma unroll
   for (int i = 0; i < WPL; ++i) tq[c * TP + WPL * l + i] = rot_pack(v + 4 * i, iv);
+#ifdef WRES
+#pragma unroll
+  for (int i = 0; i < WPL; ++i) tq2[c * TP + WPL * l + i] = rot_pack_res(v + 4 * i, iv);
+  if (get_group_id(1) == 0 && l == 0)
+    ((__global float*)(wq2 + get_num_groups(0) * 4 * K))[get_group_id(0) * SG + c] = cs / 254.0f;
+#endif
   barrier(CLK_LOCAL_MEM_FENCE);
   // (lane lid writes words lid / 16 + 16 i of column lid % 16, as h8r_stage read them)
   const int lid = get_local_id(0), colm = lid % SG, w0 = lid / SG;
@@ -244,6 +257,10 @@ __kernel void h8r_weights(__global uint* wq, __global const uint* restrict wh, _
   __global uint* wr = wq + h8r_region(K);
 #pragma unroll
   for (int i = 0; i < WPL; ++i) wr[256 * i + o] = tq[colm * TP + w0 + SG * i];
+#ifdef WRES
+#pragma unroll
+  for (int i = 0; i < WPL; ++i) wq2[h8r_region(K) + 256 * i + o] = tq2[colm * TP + w0 + SG * i];
+#endif
 }
 #else
 // A token's row: its blocks, one sub-group each, into int8 at the token's one scale (asch[M]). The source: the f32
