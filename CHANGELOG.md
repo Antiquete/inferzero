@@ -9,6 +9,8 @@
 - **Muse Glimmer no longer reads a whole conversation again when you go on with it (#239).** Two causes are fixed. After
   long answers or tool results the server could lose the place where your last message began, and then it started from
   the first token. And a conversation loaded back from the disk kept only its last answer's place, not your message's.
+  A saved Glimmer conversation takes up to about 100 MiB more on the disk, and those saved by an older version are read
+  again once.
 - **The server's log says why a long conversation is read again (#239).** Another request took its place, the
   client sent an earlier part of it back changed, or the system prompt changed. The line gives the number of tokens.
 - **Web UI: switching a tool on while an answer is written no longer makes the model read the whole chat again (#298).**
