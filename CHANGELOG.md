@@ -7,6 +7,7 @@
   list. Tick one card, or several and mark the main one, then Tensor or Layer split. The choice is kept for each model.
   Context and prompt chunk now stand in the open instead of under Advanced. `serverz --list-gpus` and `--plan-gpus` give
   the same list and plans ([docs/plan-for.md](docs/plan-for.md)).
+  A card that is only busy now (another program holds its memory) says "not now" and leaves Start on.
 - **`ARC_GPU_ORDER` and `--gpu-order` reach every card when the driver lists each one apart** (Linux with an unlike pair
   of cards): a number past the first driver's cards was ignored. A number that no card has is now said.
 - **The launchers offer the layer split for every model the engine splits by layers,** Gemma 4 included

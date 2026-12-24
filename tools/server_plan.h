@@ -45,6 +45,7 @@ struct Opts {
 
 // one choice's line for the launchers' list
 struct Line {
+  bool whole = false;  // (against the cards' whole memory, not what is free now)
   const char* where = "no";  // (gpu: all on the GPU; ram, ssd: a part there; no: it does not run, reason)
   uint64_t ram = 0;          // (bytes of the model outside the GPUs' memory, for ram)
   int ctx = 0, chunk = 0;
@@ -233,8 +234,8 @@ static void measure(const std::string& model, const EngineOptions& eo, const Ser
                        (double)Engine::driver_slack();
     if (all > 1.02 * (double)p.device_mem() && l.reason.empty()) {
       char b[96];
-      snprintf(b, sizeof b, "%.1f GB more than %s has free", (all - (double)p.device_mem()) / G,
-               so.gpus > 1 ? "a card" : "the card");
+      snprintf(b, sizeof b, "%.1f GB more than %s has%s", (all - (double)p.device_mem()) / G,
+               so.gpus > 1 ? "a card" : "the card", l.whole ? "" : " free");
       l.reason = b;
     }
     return R.experts ? R.ram_tier + p.ckpt_reserve() : 0;
@@ -297,12 +298,11 @@ static int run_gpus(const std::string& model, const std::string& alias, ServeOpt
   // (read before the plan's RAM is set: from then on ram_available() gives the plan's)
   const uint64_t avail = o.whole ? calm : std::min(calm, plat::ram_available());
   plat::ram_planned().total = ram, plat::ram_planned().avail = avail;
-  Json out = Json::object();
-  std::stringstream ss(o.choices);
-  for (std::string text; std::getline(ss, text, ';');) {
-    if (text.empty()) continue;
+  // (whole: the cards' whole memory and a calm machine's RAM, not what is free now)
+  auto plan_one = [&](const std::string& text, bool whole) {
     Line l;
-    line = &l;
+    line = &l, l.whole = whole;
+    plat::ram_planned().avail = whole ? calm : avail;
     try {
       const size_t colon = text.find(':');
       ServeOpts s = so;
@@ -325,7 +325,7 @@ static int run_gpus(const std::string& model, const std::string& alias, ServeOpt
       zrt::plan_cards.clear();
       bool measured = true;  // (every card's free memory from Sysman: what PpEngine::auto_shares cuts the layers by)
       for (const gpulist::Gpu* g : cards) {
-        zrt::plan_cards.push_back(as_card(*g, o.whole, o.map_gb > 0 ? (uint64_t)(o.map_gb * 1073741824.0) : ram / 2));
+        zrt::plan_cards.push_back(as_card(*g, whole, o.map_gb > 0 ? (uint64_t)(o.map_gb * 1073741824.0) : ram / 2));
         measured = measured && g->sysman;
       }
       if (s.split_layer && s.shares.empty() && measured)
@@ -342,12 +342,28 @@ static int run_gpus(const std::string& model, const std::string& alias, ServeOpt
       l.reason = w.substr(0, w.find(':'));
     }
     line = nullptr;
+    return l;
+  };
+  Json out = Json::object();
+  std::stringstream ss(o.choices);
+  for (std::string text; std::getline(ss, text, ';');) {
+    if (text.empty()) continue;
+    Line l = plan_one(text, o.whole);
+    // ("no" for the memory in use now only: a start can work once the other program lets go of it; else the reason
+    //  that stays, against the card's whole memory)
+    bool busy = false;
+    if (!o.whole && !strcmp(l.where, "no")) {
+      const Line w = plan_one(text, true);
+      busy = strcmp(w.where, "no") != 0;
+      if (!busy) l = w;
+    }
     Json j = Json::object();
     j.set("where", std::string(l.where));
     j.set("ram_bytes", (double)l.ram);
     j.set("ctx", l.ctx);
     j.set("chunk", l.chunk);
     if (!l.reason.empty()) j.set("reason", l.reason);
+    if (busy) j.set("busy", true);
     Json held = Json::array();
     for (const uint64_t b : l.cards) held.push((double)b);
     j.set("cards", held);

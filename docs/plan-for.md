@@ -62,6 +62,7 @@ One line of JSON, one entry a choice, for the launchers' GPU list. A choice name
 | Field | What it says |
 |---|---|
 | `where` | `gpu`: all on the GPU; `ram`: `ram_bytes` of it in RAM; `ssd`: experts are read from the SSD too; `no`: it cannot run, `reason` |
+| `busy` | with `no`: only the memory in use now stands in the way; it runs on cards that are free |
 | `ctx`, `chunk` | the context and the prompt chunk such a start gets |
 | `cards` | the bytes the start takes of each card's memory, the main card first |
 
