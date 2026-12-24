@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
     }
     std::vector<std::string> pre(kLayers + 1);
     for (int il = 1; il < kLayers; ++il) pre[il] = "blk." + std::to_string(il) + ".";
-    // (each case's part 2, whether the expert file is written: the first, the same again, other weights, the same again)
+    // (part 2 at each step: the first, the same again, other weights, the same again; the even steps write the file)
     for (int step = 0; step < 4; ++step) {
       if (step % 2 == 0) {
         write_model(b, GGML_Q8_0, 64, true, 7 + step);
