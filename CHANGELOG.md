@@ -6,10 +6,18 @@
   several changes were kept to Qwen4 because nobody had measured Flash Next's accuracy with them. With the switch, the
   precise mode keeps its keys and values in int8 (about half the memory of f16, and saved chats work), and prompts take
   Qwen4's faster steps on each GPU kind. `ARC_FN_PRECISE=0` / `1` / `2` choose the mode, as on Qwen4. Without the
-  switch nothing changes. It has run on a small synthetic model only: owners' accuracy and speed numbers decide whether
+  switch nothing changes. Nothing of it was measured on the real model, only run on a small synthetic one: owners' accuracy and speed numbers decide whether
   it becomes the default.
 - **`tools/make_tiny_flashnext`** writes a small Flash Next with the real shapes and random weights, to check the engine
   against `ref_forward` without the real files.
+- **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
+  mode: a B580 1,650 -> about 2,840 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
+  goes from 3,475 to 3,910. The
+  experts now use one scale a column and a token instead of one per 32 values, and in the default and precise modes the
+  larger dense products keep the weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change
+  slightly: on a B580 the KL on prose goes from 0.0108 to 0.0116, on code it stays at 0.0148. In fast mode generation is
+  about 4 % slower on a B580. The B60 has the same chip as the B580 and has not been measured. `ARC_MOE_ONE=0` with
+  `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes, `ARC_MOE_ONE=0` in fast mode.
 - **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
   run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
   faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.

@@ -35,10 +35,11 @@
   }
   // ARC_FN_QWEN4=1 (opt-in, 2026-12-24, the user: "Implement Qwen4 changes to QFN"): Flash Next takes what was held to
   // Qwen4 until its KL is measured: precise mode's int8 K/V cache (ARC_FN_PRECISE=2, then the default as on Qwen4), and
-  // the GPU kind's defaults hc_cnorm (bit for bit), h8_dense, gdn_ahead and qfx (other logits, fast mode's but
-  // gdn_ahead, which every mode takes), and a DFlash2 drafter's learned mix of the streams (dfl_mixed). Each one's own
-  // switch still wins. Not the 4,096-token chunks of small cards (its larger experts need the cache) nor the image
-  // encoder's XMX forms (Flash Next magnifies the encoder's rounding)
+  // the GPU kind's defaults: hc_cnorm (bit for bit); with other logits gdn_ahead in every mode, h8_dense and qfx in the
+  // fast mode, precise_one's dense products in two planes (h8p_precise, ARC_H8_W2=2) in the precise ones; and a
+  // DFlash2 drafter's learned mix of the streams (dfl_mixed). Each one's own switch still wins. Not ARC_MOE_ONE, which
+  // does not take experts padded to 768 rows, nor the 4,096-token chunks of small cards (its larger experts need the
+  // cache), nor the image encoder's XMX forms (Flash Next magnifies the encoder's rounding)
   static bool fn_qwen4_env() {
     static const bool on = getenv("ARC_FN_QWEN4") && atoi(getenv("ARC_FN_QWEN4")) != 0;
     return on;
