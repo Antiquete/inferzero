@@ -1046,12 +1046,13 @@ static int moe_one_cols() {
   return v;
 }
 // (ARC_MOE_ONE_RES: the matrices with the weights' residual plane, whose products join the residual pass's sums: 1 the
-//  gate and up, 2 the down, 3 all, 0 none)
-static int moe_one_res() {
-  static const int v = getenv("ARC_MOE_ONE_RES") ? atoi(getenv("ARC_MOE_ONE_RES")) & 3 : 3;
-  return v;
+//  gate and up, 2 the down, 3 all, 0 none. Unset: all in two passes (Qwen4's precise modes), none in one pass (the fast
+//  mode, a B580's 4K prompt 3,181 tok/s without, 2,808 with, 2,914 before; the user, 2026-12-24))
+int moe_one_res() const {
+  static const int e = getenv("ARC_MOE_ONE_RES") ? atoi(getenv("ARC_MOE_ONE_RES")) & 3 : -1;
+  return e >= 0 ? e : q2_ ? 3 : 0;
 }
-static bool moe_one_res(int i) { return moe_one_res() & (i == 2 ? 2 : 1); }
+bool moe_one_res(int i) const { return moe_one_res() & (i == 2 ? 2 : 1); }
 // (its buffers, moe1_aq_ / moe1_sc_ / moe1_wr_, made in alloc_buffers where this holds: before the XMX
 //  check, so xmx_ is not known there yet)
 bool moe_one_asked() const {
