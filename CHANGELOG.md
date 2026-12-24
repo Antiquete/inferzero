@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Web UI: a message is saved the moment it is sent.** Before, it was saved only once its answer could begin. A page
+  closed while it asked about your other chats, waited for its turn, started MCP servers or shortened a long chat
+  lost the message.
+- **The first answers are faster when the RAM cannot hold every expert.** The experts the GPU lacks are now read into the
+  RAM while the model loads, not during the first requests. On a B580 with Qwen3.6 35B and 7 GiB of RAM for them, the
+  first prompt took 1.2 s instead of 2.7 s. Loading takes a few seconds longer. `ARC_XTIER_FILL=0` turns it off.
+- **Web UI: with web search on, the model asks before it reads your other chats.** A web page could trick it into
+  sending their text out. A new setting, off at first, makes each message ask before its answer begins. The yes holds
+  until that answer is done. With the setting off, the model reads no other chat while web search is on. With web search
+  off nothing changes.
 - **The Windows launcher says when a model needs the SSD (#298).** The "Fits" column said "RAM" for every
   mixture-of-experts model larger than the GPU memory, also when it is larger than the GPU memory and the RAM together
   (Qwen4 on an 8 GB card with 16 GB of RAM: 3 tokens/s). It now says "SSD (slow)" there, and the summary beside the list
@@ -9,6 +19,13 @@
 - **The web page tool no longer opens this computer's own public address.** On a server started with `--host 0.0.0.0`,
   a web page could have told the model to read the saved chats there and pass them on. `web_fetch`, `web_download` and
   `web_view` refuse it now, as they do 127.0.0.1 and home network addresses.
+- **A chat goes on from one device to another.** Open the web UI on a laptop and a phone: both show every chat, and an
+  answer appears on both while it is written, with its tool steps. Either one can stop it or type the next message.
+  Closing the page, a locked phone or a laptop that sleeps no longer ends an answer: the server finishes and saves it.
+  To end one, press Stop; with no page open on any device for 30 minutes it stops by itself.
+  - An answer that was about to use a tool when its page closed waits, with **Continue the answer** under it.
+  - Commands and other tools that ask first are still allowed only on the device that sent the message.
+  - A page that was away can no longer save an old copy over what another device wrote.
 - **`serverz --help all` is right about three things (erdcy, #267).** It names `ARC_BATCH` and says how it differs from
   `ARC_NO_BATCH`, says that `--plan-ram` is for `--plan-for` on discrete cards, and lists Gemma 4 under
   `--split layer`.

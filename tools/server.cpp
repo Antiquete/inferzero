@@ -1188,6 +1188,7 @@ class Server {
 #include "server_whisper.h"  // (the speech service: Whisper, Qwen3-ASR, the transcript library)
 #include "server_speech.h"  // (starting it, Gemma 4 E4B for transcripts, /v1/audio/*)
 
+#include "server_live_chats.h"  // (the web UI's chats on several devices)
 #include "server_file_tools.h"  // (the model's file tools, /v1/tools/*, and the files API)
 #include "server_mcp.h"         // (MCP servers' tools for the model, /v1/mcp)
 
@@ -2348,7 +2349,7 @@ static int server_main(int argc, char** argv) {
     for (char& c : path)
       if ((unsigned char)c < 0x20 || c == 0x7f) c = '?';
     const bool poll = rq.method == "GET" || rq.method == "HEAD" || rq.method == "OPTIONS" || rq.path == "/tokenize" ||
-                      rq.path == "/detokenize";
+                      rq.path == "/detokenize" || rq.path == "/v1/chats/live/beat";
     if (poll) {  // (a poll that keeps failing, e.g. /health without a model: logged once per path and status, again
                  //  after it succeeded)
       static std::mutex mu;
@@ -2375,6 +2376,12 @@ static int server_main(int argc, char** argv) {
               rs.error().c_str());
   };
   http.handler = [&](const HttpRequest& rq, HttpResponse& rs) {
+    // (an answer in a chat of the web UI: every device that shows the chat follows it, and it goes on without them)
+    if (rq.method == "POST" && rq.path == "/v1/chat/completions" && !rq.foreign && rq.headers.count("x-chat-id")) {
+      HttpRequest q = rq;
+      q.headers.erase("x-chat-id");
+      return livechat::hub().start(rq.header("x-chat-id"), rq.header("x-page-id"), q, rs, http.handler);
+    }
     // (Prometheus: numbers only, vLLM's names with inferzero:, tools/server_metrics.h)
     if (rq.path == "/metrics" && rq.method == "GET")
       return rs.send(200, "text/plain; version=0.0.4; charset=utf-8", zmet::render());
