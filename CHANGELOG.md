@@ -17,7 +17,8 @@
   against `ref_forward` without the real files.
 - **Flash Next: two conversations answered in one batch give the same logits as each alone again.** A batched step
   rounded the mixers' norms a little differently from a single token's step, so an answer could change slightly when
-  another conversation ran beside it. The size of the difference was within rounding. Qwen4 was not affected.
+  another conversation ran beside it. The size of the difference was within rounding. A prompt's last logits change
+  by the same rounding, at the same accuracy. Qwen4 is not affected, its logits are the same bit for bit.
 - **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
   mode: a B580 1,650 -> about 2,840 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
   goes from 3,475 to 3,910. The
