@@ -3,7 +3,8 @@
 ## Unreleased
 
 - **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
-  mode: a B580 1,650 -> about 2,840 tok/s, an A770 820 -> about 1,300. In fast mode a B580 goes from 3,470 to 3,926. The
+  mode: a B580 1,650 -> about 2,840 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
+  goes from 3,475 to 3,910. The
   experts now use one scale a column and a token instead of one per 32 values, and in the default and precise modes the
   larger dense products keep the weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change
   slightly: on a B580 the KL on prose goes from 0.0108 to 0.0116, on code it stays at 0.0148. In fast mode generation is
