@@ -156,6 +156,7 @@
     att_lo_ = slo;
     pend_toks_.clear();
     last_drafts_.clear();
+    mtp_tier_.reset();
     attn_in_ready_ = ffn_in_ready_ = false;
     rt_pos_[0] = rt_pos_[1] = -1;
     return true;
@@ -273,6 +274,7 @@
     double dfl_ema = 4.0;
     int dfl_wait = 0, dfl_gap = 8;
     bool dfl_probe = false, dfl_used = false, vrows = false;
+    MtpVocabTierState mtp_tier;
     std::vector<int> last_drafts;
   };
   struct SlotView { ZMem* m; int role; size_t off; };

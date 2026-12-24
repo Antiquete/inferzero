@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
+  run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
+  faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.
+- **Qwen4 reads prompts faster on a B580 and an A770 16 GB**: 4,096 tokens a step instead of 2,048. A B580 with
+  UD-IQ4_XS reads a 4K prompt 18 % faster in fast mode (2,945 -> 3,470 tok/s) and 7 % faster in the default mode (1,542
+  -> 1,650). Generation after it is 5 % and 3 % slower, as the expert cache gets 0.6 GiB less. `--chunk 2048` gives the
+  old behaviour. Flash Next and the other cards are unchanged.
+- **Pro B50: Qwen4 generates up to 3 % faster** (catduckgnaf's PR #303). UD-IQ2_XXS in the default mode 53.9 -> 55.5
+  tok/s, UD-IQ4_XS 46.8 -> 47.5. The answers are the same. Other cards are unchanged.
+- **A faster one-token GEMV for Q4_K and Q5_K, opt-in** (`ARC_GEMV_PAIR64=1`, iluebbe's PR #296). On a Core Ultra 7
+  165U, Qwen3.5 2B Q4_K_S generates 11-16 % faster with it at the same rows a sub-group (`ARC_GEMV_ROWS=4`), 25-27 %
+  faster than the defaults with both; a Core Ultra 5 245K, Qwen3.5 4B, 13 % by itself. A B580 and an A770 gain 2-3 %.
+  Off on every GPU kind for now.
+- **MTP drafting keeps up in Japanese and other non-ASCII text, opt-in** (`ARC_MTP_VOCAB_TIER=1`, lact-lab's PR #281).
+  With `ARC_MTP_VOCAB`, the drafts come from the most common tokens only, which leaves out most of these scripts. A
+  chat that uses such tokens now drafts from the full output head for a while. No extra GPU memory, and the text stays
+  exactly the same. On A770s: Japanese +1.5 % to +59 %, English the same.
+- **Qwen4's one-token mixers have faster forms, opt-in** (`ARC_HC_DEC=3`, WitcherWanderer's PR #299). On a Pro B70 with
+  Qwen4 UD-IQ4_XS, generation is 2.0-2.7 % faster, with and without the drafter, with the same logits bit for bit. A
+  B580 gains 2 % without the drafter and nothing with it; an A770 is 1.5-2.6 % slower, so leave it off there.
 - **Muse Glimmer's GSQ-RCO files read and write numbers correctly (#239).** These files name the way text is cut into
   tokens differently from Unsloth's, and the engine did not know the name. It cut every number into single digits and
   some words in the wrong places, so `192.168.168.1` came out as `1.9.2.1.6.8.1.6.8.1`. Both now give the same tokens.
