@@ -560,6 +560,10 @@ Ways 9-12 come after Inkling is on the layer and ways 1-8 have brought it to its
 
 #### 3.7b A megakernel decode route, opt-in (the user, 2026-12-23)
 
+**Stopped after step 1 (the user, 2026-12-24): the route is not built.** On a B580 a barrier inside one kernel costs
+more than the launch it would replace (the measurement at the end of this section). The text stays as the record;
+"3.7b's opt-in decode route" elsewhere in this document does not exist.
+
 **Why.** The B70 targets reach 300+ tok/s for one generated token (an outside engine showed 311 on Qwen4 35B-A3B), so
 a token has ~3.3 ms. Qwen4 UD-IQ4_XS issues ~774 launches a token today (`tests/launch_budget.txt`), and ways 1-12
 bring that to a few hundred at best (3.7a). At ~0.6-2.7 µs a launch on the B-series (replay_probe; the B60 under
