@@ -162,7 +162,8 @@ struct EngineOptions {
   int qsa = -2;        // ARC_QSA: -1 the model's own attention, 0 full, 1 sparse; -2: ARC_QSA / ARC_QSA_DENSE
   int mtp_vocab = -1;  // ARC_MTP_VOCAB: the drafts' head rows (0: the full head); -1: ARC_MTP_VOCAB
   int h8_q2 = -1;      // ARC_H8_Q2: 0 / 1; -1: ARC_H8_Q2
-  int fn_precise = -1;  // Qwen4 / Flash Next's mode: 0 fast, 1 precise f16 KV, 2 precise int8 KV; -1: ARC_FN_PRECISE
+  int fn_precise = -1;  // Qwen4 / Flash Next's mode: 0 fast, 1 precise f16 KV, 2 precise int8 KV,
+                        // Engine::kFnPreciseOwn precise with the model's own KV; -1: ARC_FN_PRECISE
   int ctx = 8192;
   int chunk = 0;              // prompt tokens per forward step; 0 = auto
   int min_chunk = 0;          // at least this many (Gemma 4 images: one non-causal block of up to the image limit)
@@ -823,9 +824,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     batch_for_model();
     if (opt.no_weights && (hp.moe || hp.n_expert > 0)) opt.no_weights = false;  // (gemm_check's expert checks read the layers' own router and shared expert)
     // Flash Next precision includes attention: per-row int8 Q/K/V can amplify small errors through routing.
-    // (Qwen4's precise mode keeps the int8 KV cache, ARC_FN_PRECISE=2, its default since 2026-12-22 (fn_mode): half
-    //  the KV memory (64K: 1.25 -> 0.64 GiB). Flash Next's precise mode and ARC_FN_PRECISE=1: the f16 cache)
-    if (hp.hc && ((fn_precise() && !kv8_q4()) || fn_kv16())) opt.attn_int8 = false;
+    // (ARC_FN_PRECISE=2, Qwen4's default since 2026-12-22 (fn_mode), keeps the int8 KV cache in precise mode: half the
+    //  KV memory (Qwen4 at 64K: 1.25 -> 0.64 GiB). =1, Flash Next's default: the f16 cache)
+    if (hp.hc && ((fn_precise() && !kv8_hc()) || fn_kv16())) opt.attn_int8 = false;
     if (getenv("ARC_KV8_PRECISE") && !opt.dry) {
       static std::atomic<bool> said{false};
       if (!said.exchange(true))

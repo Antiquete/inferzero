@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Flash Next takes the same mode switches as Qwen4.** `--faster-precise` (`-FasterPrecise`, `ARC_FN_PRECISE=2`) now
+  gives Flash Next the precise mode with an int8 KV cache too: less GPU memory, more room for the expert cache, and
+  saved conversations. Before, the switch was accepted there and did nothing. Its accuracy on Flash Next has not been
+  measured, so the default stays the f16 cache (`--precise-f16`), and `--precise` still means each model's own default.
+  `ARC_MOE_BIG_CHUNK=1` also works in Flash Next's fast mode. The defaults of both models are unchanged.
 - **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
   mode: a B580 1,650 -> about 2,840 tok/s, an A770 820 -> about 1,300. In fast mode a B580 goes from 3,470 to 3,926. The
   experts now use one scale a column and a token instead of one per 32 values, and in the default and precise modes the
