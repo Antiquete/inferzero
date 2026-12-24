@@ -49,8 +49,7 @@
   }
   mutable int h8q2_ = -1;
   bool h8_q2() const {
-    // (ARC_H8_DENSE in the precise mode: its value and residual planes, h8_act; ARC_H8_W2=2: the value plane alone)
-    if (h8p_ && q2mm_) return !(h8_w2_env() == 2 && h8_row());
+    if (h8p_ && q2mm_) return true;  // (ARC_H8_DENSE in the precise mode: its value and residual planes, h8_act)
     if (h8q2_ < 0) h8q2_ = (opt.h8_q2 >= 0 ? opt.h8_q2 != 0 : h8_q2_var()) && h8_row() ? 1 : 0;
     return h8q2_ == 1;
   }
@@ -61,17 +60,12 @@
   // ARC_H8_W2=1 (opt-in, with ARC_H8_DENSE=1 in the precise mode): the weights in two int8 planes too. The rotated
   // weight's rounding, 8 bits a value at one scale a column, is most of that mode's KL; its residual is a second plane
   // made in the same decode, and a third GEMM adds activations x residual (residual x residual is left out)
-  // ARC_H8_W2=2: the same two weight planes with the activations in one. The rotated input, the value and its
-  // residual added, is rounded once to 8 bits at one scale a token, so the product is two GEMMs, not three:
-  // activations x weights and activations x the weights' residual. The activations' own residual plane is not made
+  // ARC_H8_W2=2: the same three products in one launch where the GPU has 16-lane XMX (engine_xw.h xw_w2_matmul)
   static int h8_w2_env() {
     static const int v = getenv("ARC_H8_W2") ? atoi(getenv("ARC_H8_W2")) : 0;
     return v;
   }
   bool h8_w2() const { return h8_w2_env() != 0 && h8p_ && q2mm_ && h8_row(); }
-  // (a product is more than one GEMM, on two activation planes or two weight planes: none of the forms that fold a
-  //  GEMM's input or output into another kernel)
-  bool h8_2p() const { return h8_q2() || h8_w2(); }
   bool h8_w2_pass_ = false;  // (that third GEMM is running)
   cl_mem stage_r_[kRoles] = {};  // (a role's residual plane, N x K bytes, then its N column scales)
   size_t stage_r_bytes_[kRoles] = {};
@@ -392,7 +386,7 @@
     const PlanFrom plan_from(this, plan_loc);  // (ARC_GEMM_PLAN=1: the model file's line, zero/gemm_plan.h)
     XwRole xr(this, next.role);  // (the input in the order of the GEMM that reads it)
     const int hb = h8_block(K);
-    if (outch_ >= 0 || !h8_norm_env(hb) || h8_2p() || !h8_share_ || !h8_row() || h8f_defs_.empty() || wide_rows(T) ||
+    if (outch_ >= 0 || !h8_norm_env(hb) || h8_q2() || !h8_share_ || !h8_row() || h8f_defs_.empty() || wide_rows(T) ||
         !h8_takes(next, Mp) ||
         next.K != K || K % 256 || K % hb || K / hb > 16 || (size_t)K * 4 + 64 > 60 * 1024) {  // (the row in local memory)
       rmsnorm_quant(x, row_off, w, K, Mp, T, act32);
@@ -427,7 +421,7 @@
   }
   bool h8_out_ok(const GpuWeight& next, int K, int Mp, int T) const {
     const int hb = h8_block(K);
-    return h8_out_env() && !h8_2p() && h8_row() && !h8f_defs_.empty() && !wide_rows(T) && h8_takes(next, Mp) &&
+    return h8_out_env() && !h8_q2() && h8_row() && !h8f_defs_.empty() && !wide_rows(T) && h8_takes(next, Mp) &&
            next.K == K && K % 256 == 0 && K % hb == 0 && K / hb <= 16 && (size_t)K * 4 + 64 <= 60 * 1024;
   }
   // (name: gated_norm_h8r or attn_gate_h8r; args: the kernel's own up to act32, set by the caller after this builds it;
@@ -533,9 +527,7 @@
   }
   void h8_act(int Mp, int K, bool act32) {
     ++h8_act_calls_;
-    // (ARC_H8_Q2's second pass: both planes were made by the first; ARC_H8_W2's pass on the weights' residual: the
-    //  first pass's input)
-    if (h8_q2_pass_ || h8_w2_pass_) return;
+    if (h8_q2_pass_) return;  // (ARC_H8_Q2's second pass: both planes were made by the first)
     // (rmsnorm_h8 left this input rotated: from the f32 values, so per-32 scales or not make no difference)
     if (h8_pre_live_ && !h8_fsrc_ && h8_row() && Mp == h8_pre_M_ && K == h8_pre_K_) return;
     h8_pre_live_ = false;
@@ -650,17 +642,12 @@
   // second pass on the residual plane, added (a = 1): the planes and the scales swapped in, the same kernels, pieces
   // and weights; the fused SwiGLU (a = 2) is not linear, so it is never asked for then (engine_qwen.h layer_ffn)
   void h8_matmul(const char* name, const GpuWeight& w, int Mp, cl_mem C, int ldc, int c_off, int a, bool act32) {
-    h8_matmul1(name, w, Mp, C, ldc, c_off, a, act32);
-    if (!h8_q2()) {
-      if (!h8_w2()) return;
-      // (ARC_H8_W2=2: the one activation plane again, on the weights' residual, added)
-      if (a == 2) throw std::logic_error(std::string("gemm ") + name + ": ARC_H8_W2 with the fused SwiGLU epilogue");
-      h8_w2_pass_ = true;
-      h8_matmul1(name, w, Mp, C, ldc, c_off, 1, act32);
-      h8_w2_pass_ = false;
-      q2_fused_ = true;  // (the residual is in the rotated input: matmul runs no second pass)
+    if (xw_w2_matmul(name, w, Mp, C, ldc, c_off, a, act32)) {
+      q2_fused_ = true;  // (both activation planes are in: matmul runs no second pass)
       return;
     }
+    h8_matmul1(name, w, Mp, C, ldc, c_off, a, act32);
+    if (!h8_q2()) return;
     if (a == 2) throw std::logic_error(std::string("gemm ") + name + ": ARC_H8_Q2 with the fused SwiGLU epilogue");
     struct Swap {
       Engine* e;
