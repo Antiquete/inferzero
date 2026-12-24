@@ -13,6 +13,8 @@
 #                              kernel forms timed without a model, bench/pp_kit.cpp; vision_testz: an image
 #                              encoder on a picture, zero/vision_testz.cpp; hc_up1_check: the HC mixers' up kernels
 #                              bit for bit, two sources and the weight forms, bench/hc_up1_check.cpp;
+#                              make_tiny_nemochonk: a small random NemoChonk of any weight types, for its checks;
+#                              make_tiny_nemotron: the same for Nemotron-H MoE;
 #                              make_tiny_gemma4: a small random Gemma 4, tools/make_tiny_gemma4.cpp;
 #                              make_tiny_flashnext: a small random Flash Next, tools/make_tiny_flashnext.cpp)
 #   ./build.sh test_hc         a test: test_<name> builds tests/test_<name>.cpp (the ones the docs ask owners to run,
@@ -30,6 +32,8 @@ declare -A SRC=([runz]=zero/runz.cpp [serverz]=zero/serverz.cpp [mgpu_probe]=zer
                 [membw_probe]=bench/membw_probe.cpp [clinfo]=tools/clinfo.cpp [gemv_grid]=bench/gemv_grid.cpp
                 [task_gen]=bench/task_gen.cpp [task_run]=bench/task_run.cpp [order_probe]=bench/order_probe.cpp
                 [pp_kit]=bench/pp_kit.cpp [vision_testz]=zero/vision_testz.cpp [hc_up1_check]=bench/hc_up1_check.cpp
+                [make_tiny_nemochonk]=tools/make_tiny_nemochonk.cpp
+                [make_tiny_nemotron]=tools/make_tiny_nemotron.cpp
                 [make_tiny_gemma4]=tools/make_tiny_gemma4.cpp
                 [make_tiny_flashnext]=tools/make_tiny_flashnext.cpp [coop_probe]=bench/coop_probe.cpp)
 targets=("$@")

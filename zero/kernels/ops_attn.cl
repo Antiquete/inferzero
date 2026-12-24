@@ -100,7 +100,9 @@ __kernel void rope_table_q(__global float* rt, int n_half, int pos0, float theta
 #define PREP_HD 256
 #endif
 #define PREP_VPL (PREP_HD / 16)
-#ifdef GATE_SEP
+// -DPREP_PLAIN: no norms on q and k (their weights unread) and no gate in the row, q (nh * n) | k | v (NemoChonk,
+// Hparams::attn_plain; attn_gate_quant -DNO_GATE then only quantizes)
+#if defined(GATE_SEP) || defined(PREP_PLAIN)
 #define PREP_QS PREP_HD
 #else
 #define PREP_QS (2 * PREP_HD)  // (q's stride a head: q | gate interleaved)
@@ -141,6 +143,10 @@ __kernel void attn_prep(__global const float* qkv, int ldq, int nh, int nkv, __g
   __global const float* src = isq ? row + hs * PREP_QS : row + nh * PREP_QS + (hs - nh) * PREP_HD;
   __global const float* nw = isq ? qn : kn;
   float v[PREP_VPL];
+#ifdef PREP_PLAIN
+#pragma unroll
+  for (int i = 0; i < PREP_VPL; ++i) v[i] = src[PREP_VPL * lane + i];
+#else
   float ss = 0.0f;
 #pragma unroll
   for (int i = 0; i < PREP_VPL; ++i) {
@@ -151,6 +157,7 @@ __kernel void attn_prep(__global const float* qkv, int ldq, int nh, int nkv, __g
   const float r = rsqrt(ss / (float)PREP_HD + eps);
 #pragma unroll
   for (int i = 0; i < PREP_VPL; ++i) v[i] *= r * nw[PREP_VPL * lane + i];
+#endif
 
 #ifdef ROPE_NORM
   // (pair i = (PREP_VPL * lane + j) / 2: dims 2i and 2i + 1, both in this lane)
@@ -711,6 +718,14 @@ __kernel void attn_gate_quant(__global const float* att, __global const float* q
        s += get_num_groups(0) * get_num_sub_groups()) {
     const int base = s * 256 + 16 * lane, h = base / GATE_HD, d = base % GATE_HD;
     float v[16];
+#ifdef NO_GATE  // (Hparams::attn_plain: the attention's rows as they are)
+    if (valid) {
+      const float16 aa = vload16(0, att + (size_t)m * K + base);
+      GATE_ATT(av, aa, d)
+#pragma unroll
+      for (int i = 0; i < 16; ++i) v[i] = av[i];
+    } else
+#else
     if (valid) {  // (the row flag tested once, vector loads; the same arithmetic)
       const float16 ga = vload16(0, GATE_ROW(qkv + (size_t)m * ldq, h, d)),
                     aa = vload16(0, att + (size_t)m * K + base);
@@ -718,7 +733,9 @@ __kernel void attn_gate_quant(__global const float* att, __global const float* q
       GATE_ATT(av, aa, d)
 #pragma unroll
       for (int i = 0; i < 16; ++i) v[i] = av[i] / (1.0f + exp(-gv[i]));
-    } else {
+    } else
+#endif
+    {
 #pragma unroll
       for (int i = 0; i < 16; ++i) v[i] = 0.0f;
     }

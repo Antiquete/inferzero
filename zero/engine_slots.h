@@ -69,7 +69,7 @@
   // Qwen KV bytes per position and kv head: K and V int8 + their scales
   size_t kv_pos_bytes() const {
     if (!opt.attn_int8) return 4 * (size_t)hp.head_dim;  // (--attn-f32: f16 K and V rows, load_attn's kc / vc)
-    if (hp.qwen3) return (size_t)(kc_bytes() + 2) * hp.head_dim;  // (Qwen3 dense: f16 (or f32) K and f16 V rows only)
+    if (float_attn_model()) return (size_t)(kc_bytes() + 2) * hp.head_dim;  // (f16 (or f32) K and f16 V rows only)
     if (kv_v4r()) return (size_t)hp.head_dim + hp.head_dim / 2 + 8;  // (ARC_KV_V4R: V in 4 bits, load_attn)
     return 2 * (size_t)hp.head_dim + 2 * (size_t)kv8_sb(hp.head_dim) * 4;
   }
@@ -131,7 +131,7 @@
       //  none, #202)
       size_t nl = mtp_block_ ? 1 : 0, rows = mtp_block_ ? (size_t)c : 0;
       for (const Layer& L : layers_)
-        if (!hp.recurrent(L.il) && !tp_att_idle_) ++nl, rows += (size_t)att_cap(L.att, c);
+        if (hp.attends(L.il) && !tp_att_idle_) ++nl, rows += (size_t)att_cap(L.att, c);
       n += rows * hp.n_head_kv * kv_pos_bytes() + nl * v4w_bytes();  // (+ ARC_KV_V4R_WIN's window)
       // (a tensor split's MTP block, on GPU 0, keeps the whole model's kv-heads; the layers hold this shard's)
       if (mtp_block_ && mtp_g_nkv_ > hp.n_head_kv) n += (size_t)c * (mtp_g_nkv_ - hp.n_head_kv) * kv_pos_bytes();
@@ -996,9 +996,11 @@
     for (const Layer& L : layers_)
       if (hp.recurrent(L.il)) {
         n += state_bytes() + conv_bytes();
-        if (spec)
+        if (spec && hp.mamba2)
+          n += state_bytes() + conv_bytes() + (size_t)(1 + kMaxDrafts) * (hp.conv_dim() + mamba_p()) * 4;
+        else if (spec)
           n += state_bytes() + conv_bytes() + 2 * (size_t)(1 + kMaxDrafts) * hp.conv_dim() * 4 +
-               (size_t)(1 + kMaxDrafts) * 2 * hp.ssm_nv * 4;
+               (size_t)(1 + kMaxDrafts) * hp.gdn_nab() * 4;
       }
     n += qsa_tail_bytes();
     if (hp.hc && !has_ple() && spec && stage_qsa_count() > 0) n += qsa_bak_bytes();
