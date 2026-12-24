@@ -366,6 +366,9 @@ struct GpuDefaults {
   bool gemv_grf256 = false;  // the one-token GEMV in 256 registers, as ARC_GEMV_GRF=256
   bool rope_tab = false;     // the Qwen attention's rotary angles from one table a pass, as ARC_ROPE_TAB=1
   bool hc_down_wave = false;  // the HC models' one-token hc_down1 without its last work-group, as ARC_HC_DOWN_WAVE=1
+  // the HC mixers' Q6_K rows as their own 6-bit steps, 224 bytes a superblock against 320 (ARC_HC_Q6S; set in
+  // defaults_for)
+  bool hc_q6s = false;
   // ... and its row's weights read before the norm and the activations (-DHC_WAHEAD, ARC_HC_DOWN_AHEAD=1; bit for bit):
   // off until a card measures it (the laptop's 125H, Qwen4 generation with MTP: hc_down1 321 -> 363 ms, 2026-12-21)
   bool hc_down_ahead = false;
@@ -809,6 +812,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  tg after 16K +1.1 % (WitcherWanderer, #122, .04); the other kinds until measured)
   //  Alchemist since 2026-12-22: lact-lab's A770, generation +1.7 % (Windows, #125)
   d.hc_up1_quant = k == Kind::XeLPG || k == Kind::Xe2HPG || k == Kind::XeHPG;
+  // (2026-12-24, bit for bit: the mixers' Q6_K rows in 224 bytes a superblock, not 320. An A770: hc_up1 11.8 ->
+  //  9.7-9.8 us, generation +0.7 % fast / +1.0 % in the default mode, the prompt -0.1 %, 60 MiB back to the expert
+  //  cache. A 245K's Xe-LPG: hc_up1 36.8 -> 38.6 us, so off there; the other kinds until measured)
+  d.hc_q6s = k == Kind::XeHPG;
   d.ze_unordered = ze_unordered_default(k);
   // (2026-12-19, bit for bit: the lean expert tile reads the next step's activation rows before this step's DPAS. A
   //  B70's gate tile ran at 16.7 % of XMX in the kit, each DPAS pair waiting on rows read ~25 instructions earlier
