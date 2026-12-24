@@ -148,6 +148,7 @@ echo "$@" >> "${0%/*}/asked"
 printf '{"0":{"where":"gpu","ram_bytes":0,"ctx":8192,"chunk":512},'
 printf '"1":{"where":"ram","ram_bytes":5368709120,"ctx":65536,"chunk":4096},'
 printf '"3":{"where":"no","ram_bytes":0,"ctx":0,"chunk":0,"reason":"4.2 GB more than the card has"},'
+printf '"2":{"where":"no","ram_bytes":0,"ctx":0,"chunk":0,"reason":"1 GB more than the card has free","busy":true},'
 printf '"1,2":{"where":"gpu","ram_bytes":0,"ctx":131072,"chunk":4096}}\n'
 EOS
 chmod +x "$SERVERZ"; ROOT=$T; dspark_pick() { :; }
@@ -156,9 +157,9 @@ gl_tick_plan 27b off 1; wait "$GL_PID"; gl_tick_plan 27b off 1; q=$(cat "$T/bin/
 [[ "$q" == *"--plan-gpus 0;1;2;3;1,2"* ]] && [[ "$q" != *"--gpus "* ]]; ok $? "asked: $q"
 gl_card_text 1 12 0; a=$GL_TEXT; gl_card_text 3 12 0; b=$GL_TEXT; gl_card_text 2 12 0; c=$GL_TEXT; gl_sum
 [ "$a" = "5 GB in RAM, slower" ] && [ "$b" = "cannot run: 4.2 GB more than the card has" ] &&
-  [ "$c" = "should fit on the GPU" ] &&
+  [ "$c" = "not now: 1 GB more than the card has free" ] &&
   [[ "$GL_ROW" == *"tensor split: all on the GPU" ]] && [ "$GL_CTX" = 131072 ]
-ok $? "the lines: $a | $b | $c (an estimate: no plan for it) | $GL_ROW"
+ok $? "the lines: $a | $b | $c | $GL_ROW"
 gl_tick 2; GL_DUE=1; gl_tick_plan 27b off 1; [ -z "$GL_PID" ]; ok $? "planned before: not asked again"
 gl_tick 0; GL_DUE=1; gl_reasons ""; gl_tick_plan 27b off 1; wait "$GL_PID"; q=$(tail -n 1 "$T/bin/asked"); gl_stop
 [[ "$q" == *"--plan-gpus 1,0:layer"* ]]; ok $? "a new choice alone is asked: ${q##*--plan-gpus }"

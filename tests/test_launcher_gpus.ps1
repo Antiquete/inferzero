@@ -77,6 +77,29 @@ Check "estimate: too big" (Get-WhereText (Get-GpuEstimate $igpu 20GB $false 32GB
 Check "plan: a reason" (Get-WhereText ([pscustomobject]@{
   where = "no"; reason = "3 GB short" }) -Full) "cannot run: 3 GB short"
 
+# "no" only for memory in use now: said so, and Start stays on
+$busy = [pscustomobject]@{ where = "no"; busy = $true; reason = "1.2 GB more than a card has free" }
+Check "busy" (Get-WhereText $busy -Full) "not now: 1.2 GB more than a card has free"
+Check "busy: the table" (Get-FitOfPlan $busy) "in use"
+Check "busy: the note" ((Get-BusyNote $busy) -like `
+  "Other programs use*Not now: 1.2 GB*start anyway*") $true
+Check "not busy: no note" (Get-BusyNote ([pscustomobject]@{ where = "no" })) ""
+function Sel-Group { return $true }
+$t = $null; $e = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile(
+  (Join-Path $PSScriptRoot "..\scripts\launcher-gpus.ps1"), [ref]$t, [ref]$e)
+foreach ($f in "Test-GpuList", "Get-GpuStartReason", "Clear-BusyPlans") {  # (from the window's part)
+  . ([scriptblock]::Create($ast.Find({ param($x)
+    $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $f }, $true).Extent.Text))
+}
+$script:gpus = $four; $script:gpuSel = @($b70.pci); $script:gpuPlan = @{ all = $busy }
+Check "busy: Start on" (Get-GpuStartReason) ""
+$script:gpuPlan = @{ all = [pscustomobject]@{ where = "no" } }
+Check "too big: Start off" (Get-GpuStartReason) "The model does not run on this choice"
+$script:planLines = @{ a = $busy; b = $null; c = [pscustomobject]@{ where = "gpu" } }
+Check "asked again: only the busy lines" `
+  "$(Clear-BusyPlans)/$(($script:planLines.Keys | Sort-Object) -join ',')" "True/b,c"
+
 # a split: what each card holds, the main one first; the table's word for the cards together
 $p2 = [pscustomobject]@{ where = "gpu"; cards = @(12GB, 9.6GB, 1000) }
 Check "held" ((0..3 | ForEach-Object { Get-HeldText $p2 $_ }) -join "|") "holds 12 GB|holds 10 GB||"

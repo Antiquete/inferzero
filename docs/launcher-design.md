@@ -127,6 +127,8 @@ Run on:   [x] Arc Pro B70   32 GB   31 GB free   PCIe 5.0 x16   all on the GPU
 - **With one GPU the list is not shown;** context and prompt chunk are.
 - **A card is shown by its name, memory, free memory and PCIe speed** (the user: "PCIe speeds should appear beside GPU
   selection"). "slow link" where it matters for a split. A card that cannot run the model is grey, with the reason.
+  - Where only the memory in use now stands in the way (another program holds the card), it says "not now" with the
+    reason. Start stays on, and Windows asks again every 10 seconds while the window is in front.
 - **Two alike cards** get what tells them apart: "(slot 1)", "(slot 2)" in the order of their PCI addresses.
 - **With two or more ticked, the user chooses the split and the main card,** both in the open, not in Advanced (the
   user, 2026-12-25: "for tensor split and layer split, user need to chose which GPU for main and slave"):

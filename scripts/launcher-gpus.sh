@@ -226,6 +226,7 @@ gl_where() {  # LINE ("where ram ctx chunk reason"): in words, in GL_TEXT; GL_CT
     ram) gb=$(gl_gb "$r"); [ "$gb" -ge 1 ] || gb=1; GL_TEXT="$gb GB in RAM, slower";;
     ssd) GL_TEXT="part on SSD, much slower";;
     no) GL_TEXT="cannot run${reason:+: $reason}";;
+    busy) GL_TEXT="not now${reason:+: $reason}";;  # ("no" for memory another program uses now only)
     *) GL_TEXT="";;
   esac
 }
@@ -271,6 +272,7 @@ gl_tick_plan() {  # KEY DRAFT IMG, from the menu's idle second: 0 where the scre
       if [ "$i" = "$o" ]; then GL_LINE["$GL_FP|$t"]=""; continue; fi
       i="{${i%%\}*}}"
       o2=""; for f in where ram_bytes ctx chunk reason; do o2+="${o2:+ }$(gl_json "$i" $f)"; done
+      [[ "$i" != *'"busy":true'* ]] || o2="busy ${o2#* }"
       GL_LINE["$GL_FP|$t"]=$o2
       if [[ "$i" =~ \"cards\":\[([0-9,]*)\] ]]; then GL_HELD["$GL_FP|$t"]=${BASH_REMATCH[1]//,/ }; fi
     done
@@ -345,5 +347,5 @@ gl_sum() {  # GL_ROW: the ticked cards together
     if [ -n "$GL_USE" ]; then GL_ROW+=", $GL_USE split"; else GL_ROW+=": these cannot share this model"; fi
   fi
   i=${GL_LINE["${GL_NOW:-}|$GL_ALL"]:-}
-  GL_CTX=""; [ -z "$i" ] || { gl_where "$i"; GL_ROW+=": $GL_TEXT"; [ "${i%% *}" != no ] || GL_CTX=""; }
+  GL_CTX=""; [ -z "$i" ] || { gl_where "$i"; GL_ROW+=": $GL_TEXT"; case "${i%% *}" in no|busy) GL_CTX="";; esac; }
 }

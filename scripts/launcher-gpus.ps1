@@ -141,7 +141,7 @@ function Get-WhereText($p, [switch]$Full) {
     "gpu" { $(if ($e) { "should fit on the GPU" } else { "all on the GPU" }) }
     "ram" { $(if ($e) { "about " } else { "" }) + "$gb in RAM, slower" }
     "ssd" { "part on SSD, much slower" }
-    default { "cannot run" + $(if ($Full) {
+    default { $(if ($p.busy) { "not now" } else { "cannot run" }) + $(if ($Full) {
       ": " + $(if ($p.reason) { "$($p.reason)" } else { "too little memory" }) } else { "" }) }
   }
   return $t
@@ -160,7 +160,15 @@ function Get-GpuEstimate($g, [double]$modelBytes, [bool]$moe, [double]$ramBytes)
 # the model table's word for a plan's line
 function Get-FitOfPlan($p) {
   if (-not $p) { return "-" }
+  if ($p.busy) { return "in use" }
   switch ("$($p.where)") { "gpu" { "fits" } "ram" { "RAM" } "ssd" { "SSD (slow)" } default { "too big" } }
+}
+# under the cards: the ticked ones' memory is in use now, and nothing keeps the user from starting
+function Get-BusyNote($p) {
+  if (-not $p -or -not $p.busy) { return "" }
+  # (short lines: the label does not wrap)
+  return (@("Other programs use the GPU memory now.", $(if ($p.reason) { "Not now: $($p.reason)." }),
+    "Close them, or start anyway. Checked again every 10 seconds.") | Where-Object { $_ }) -join "`r`n"
 }
 # several cards as one for the estimate: their free memory together, each with buffers of its own
 function Get-GpuTogether($cards) {
@@ -287,7 +295,7 @@ function Update-GpuRows {
       $i = [array]::IndexOf(@($script:gpuSel), $pci) + 1
       $p = $script:gpuPlan[$pci]
       if (-not $p -and $m) { $p = Get-GpuEstimate $g ([double]$m.bytes) ([bool]$m.moe) (Get-RamBytes) }
-      $no = $p -and "$($p.where)" -eq "no" -and -not $p.estimate
+      $no = $p -and "$($p.where)" -eq "no" -and -not $p.estimate -and -not $p.busy
       $r.box.Checked = $on
       $r.box.Enabled = $on -or $many -or -not $no  # (a card too small alone may still hold a part of the model)
       $r.main.Visible = $many -and $on; $r.main.Checked = $i -eq 1
@@ -300,7 +308,8 @@ function Update-GpuRows {
       $tips.SetToolTip($r.where, $(if ($slow) {
         "A tensor split passes data between the cards for every token: a layer split may be faster on this link."
         } else { Get-WhereText $p -Full }))
-      $r.where.ForeColor = $(if ($slow) { $Pal.warn } elseif ($script:gpuPlanOld) { $Pal.line } else { $Pal.sub })
+      $r.where.ForeColor = $(if ($slow -or ($p -and $p.busy)) { $Pal.warn }
+        elseif ($script:gpuPlanOld) { $Pal.line } else { $Pal.sub })
       $r.box.AccessibleName = (@($r.label, (Get-GpuFree $g), (Get-GpuLink $g),
         $(if ($many -and $on) { $r.where.Text } else { Get-WhereText $p -Full }),
         $(if ($many -and $on) { Get-OrderWord $i } else { "" })) | Where-Object { $_ }) -join ", "
@@ -347,7 +356,8 @@ function Show-GpuParts {
   $list = Test-GpuList; $many = $list -and @($script:gpuSel).Count -ge 2
   foreach ($c in $script:gpuParts) { $c.Visible = $list }
   foreach ($c in $script:splitParts) { $c.Visible = $many }
-  $gpuNoteLbl.Text = $script:gpuNote; $gpuNoteLbl.Visible = $list -and [bool]$script:gpuNote
+  $gpuNoteLbl.Text = (@($script:gpuNote, (Get-BusyNote $script:gpuPlan["all"])) | Where-Object { $_ }) -join "`r`n"
+  $gpuNoteLbl.Visible = $list -and [bool]$gpuNoteLbl.Text
 }
 # the ticked cards changed (by a click, a model's saved choice, a preset): the options Start passes follow
 function Set-GpuChoice($sel, [string]$split = $script:gpuSplit) {
@@ -375,7 +385,9 @@ function Get-GpuStartReason {
   if (-not @($script:gpuSel).Count) { return "Choose a GPU" }
   if (@($script:gpuSel).Count -ge 2 -and -not (Get-Split (Get-GpuSplitReasons) $script:gpuSel $script:gpuSplit)) {
     return "These cards cannot share this model" }
-  if ($script:gpuPlan["all"] -and "$($script:gpuPlan['all'].where)" -eq "no" -and -not $script:gpuPlanOld) {
+  # (memory another program uses now: Start stays on, Get-BusyNote says it)
+  $p = $script:gpuPlan["all"]
+  if ($p -and "$($p.where)" -eq "no" -and -not $p.busy -and -not $script:gpuPlanOld) {
     return "The model does not run on this choice" }
   return ""
 }
@@ -492,6 +504,7 @@ function Check-GpuList {
 # plan; the lines of choices planned before are kept, and the old ones stay greyed until the new ones are there
 $script:planDue = $false; $script:planLines = @{}; $script:planProc = $null; $script:planAsked = @()
 $script:planOut = Join-Path $env:TEMP "zero-launcher-plan.json"
+$script:planAt = Get-Date  # (when the last plan came)
 function Request-GpuPlan {
   $script:planDue = $true
   if ((Test-GpuList) -and $env:ARC_SELFTEST_PLAN) {
@@ -513,8 +526,20 @@ function Get-PlanChoices {
   }
   return $c
 }
+# a line that is "no" only for memory in use now is asked again every 10 seconds while the window is in front
+function Clear-BusyPlans {
+  $b = @($script:planLines.Keys | Where-Object { $script:planLines[$_] -and $script:planLines[$_].busy })
+  foreach ($k in $b) { $script:planLines.Remove($k) }
+  return $b.Count -gt 0
+}
 function Check-GpuPlan {
   if ($env:ARC_SELFTEST_PLAN -or -not (Test-GpuList)) { return }
+  $again = $false
+  if (-not $script:planProc -and -not $script:planDue -and $form.ContainsFocus -and
+      ((Get-Date) - $script:planAt).TotalSeconds -ge 10 -and
+      @($script:gpuPlan.Values | Where-Object { $_.busy }).Count) {
+    $again = Clear-BusyPlans; $script:planDue = $again
+  }
   if ($script:planProc) {
     if (-not $script:planProc.HasExited) { return }
     $o = $null
@@ -522,7 +547,7 @@ function Check-GpuPlan {
     # (no line for a choice: asked once, not again and again; the estimate stays)
     foreach ($t in $script:planAsked) {
       $script:planLines[$script:planFor + "|" + $t] = $(if ($o) { $o.$t } else { $null }) }
-    $script:planProc = $null; $script:planDue = $true
+    $script:planProc = $null; $script:planDue = $true; $script:planAt = Get-Date
   }
   if (-not $script:planDue) { return }
   $script:planDue = $false
@@ -534,7 +559,7 @@ function Check-GpuPlan {
   $c = Get-PlanChoices
   $ask = @($c.Values | Where-Object { -not $script:planLines.ContainsKey("$key|$_") } | Select-Object -Unique)
   if ($ask.Count) {
-    $script:gpuPlanOld = $true
+    if (-not $again) { $script:gpuPlanOld = $true }  # (asked again for the same choices: the lines stay as they are)
     $script:planFor = $key; $script:planAsked = $ask
     $x = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$arcServer`"") + $a +
       @("-Port", [int]$portBox.Value, "-PlanGpus", ('"' + ($ask -join ";") + '"'), "-PlanModels",
