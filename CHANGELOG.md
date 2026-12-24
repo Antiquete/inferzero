@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Flash Next can run with Qwen4's newer settings, opt-in** (`ARC_FN_QWEN4=1`). The two models share their code, but
+  several changes were kept to Qwen4 because nobody had measured Flash Next's accuracy with them. With the switch, the
+  precise mode keeps its keys and values in int8 (about half the memory of f16, and saved chats work), and prompts take
+  Qwen4's faster steps on each GPU kind. `ARC_FN_PRECISE=0` / `1` / `2` choose the mode, as on Qwen4. Without the
+  switch nothing changes. It has run on a small synthetic model only: owners' accuracy and speed numbers decide whether
+  it becomes the default.
+- **`tools/make_tiny_flashnext`** writes a small Flash Next with the real shapes and random weights, to check the engine
+  against `ref_forward` without the real files.
 - **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
   run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
   faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.

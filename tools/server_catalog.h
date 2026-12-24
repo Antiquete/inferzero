@@ -925,7 +925,8 @@ static bool kv8_model(const std::string& model, const EngineOptions& eo) {
   const int m = eo.fn_precise >= 0 ? eo.fn_precise : Engine::fn_mode_env();
   if (!eo.attn_int8 || (m >= 0 && m != 2)) return false;
   try {
-    return qwen4_file(GgufFile(model));
+    const GgufFile g(model);
+    return qwen4_file(g) || (Engine::fn_qwen4_env() && g.get_str("general.architecture", "") == "qwen4exp");
   } catch (const std::exception&) {
     return false;
   }

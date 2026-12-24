@@ -27,7 +27,7 @@ const gemm::AttnPlan& attn_plan() const {
     in.hd = hp.head_dim, in.fx_hd = hp.qwen3 ? hp.head_dim : 256, in.gemma = hp.gemma, in.inkling = hp.inkling;
     in.xmx16 = (cl_.xmx && !cl_.sg8) || (attn_xemu() && !attn_xemu8());
     in.xmx8 = (cl_.xmx && cl_.sg8) || attn_xemu8();
-    in.qwen4 = hp.qwen4;
+    in.qwen4 = q4_forms();
     in.qwen3 = hp.qwen3, in.rope_norm = hp.rope_norm, in.gate_sep = hp.attn_gate_sep;
     for (const gemm::AttnLayer& a : hp.attn_layers)
       in.nope = in.nope || !a.rope, in.window = in.window || a.window > 0, in.ring = in.ring || a.ring;
@@ -86,10 +86,11 @@ void attn_wg_drop(const char* key, const char* kern, int lsz, uint32_t limit) co
 // process (2026-12-23: tpw= without hs=1 or hs=2 was dropped without a word)
 void attn_sb_note() const {
   const gemm::AttnPlan& ap = attn_plan();
-  if (kv8_sb(hp.head_dim) <= 1 || ap.hs <= 2 || !(ap.hs_set || ap.tpw_set)) return;
+  const bool other = ap.hs_set && attn_hs() != ap.hs;
+  if (kv8_sb(hp.head_dim) <= 1 || ap.hs <= 2 || !(other || ap.tpw_set)) return;
   static std::atomic<bool> said{false};
   if (said.exchange(true)) return;
-  const std::string a = ap.hs_set ? "hs=" + std::to_string(ap.hs) + " taken as 2" : std::string();
+  const std::string a = other ? "hs=" + std::to_string(ap.hs) + " taken as 2" : std::string();
   const std::string b =
       ap.tpw_set ? "tpw=" + std::to_string(ap.tpw) + " left out (it is read with hs=1 or hs=2)" : std::string();
   zlog::eprintf("inferzero: ARC_ATTN_PLAN: %s%s%s: this cache has %d scales a row, where attn_q8 spills past 2 q heads "

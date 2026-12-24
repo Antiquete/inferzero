@@ -59,7 +59,7 @@
   }
   bool hc_cnorm_ok(int T) const {
     const int env = hc_cnorm_env();
-    return (env >= 0 ? env == 1 : hp.qwen4 && gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
+    return (env >= 0 ? env == 1 : q4_forms() && gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
   }
   // ARC_HC_CNORM_VEC=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_vec): the norm's vector form, -DHN_VEC
   static int hc_cnorm_vec_env() {

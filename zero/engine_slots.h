@@ -33,19 +33,30 @@
     }();
     return m;
   }
-  // (Qwen4's precise mode with the int8 K/V cache: ARC_FN_PRECISE=2, its default since 2026-12-22; not with
-  //  ARC_FN_KV16, and kv8_precise_on not with --attn-f32 either)
-  bool kv8_q4() const { return hp.qwen4 && fn_mode() == 2 && !fn_kv16(); }
+  // ARC_FN_QWEN4=1 (opt-in, 2026-12-24, the user: "Implement Qwen4 changes to QFN"): Flash Next takes what was held to
+  // Qwen4 until its KL is measured: precise mode's int8 K/V cache (ARC_FN_PRECISE=2, then the default as on Qwen4), and
+  // the GPU kind's defaults hc_cnorm (bit for bit), h8_dense, gdn_ahead and qfx (other logits, fast mode's but
+  // gdn_ahead, which every mode takes), and a DFlash2 drafter's learned mix of the streams (dfl_mixed). Each one's own
+  // switch still wins. Not the 4,096-token chunks of small cards (its larger experts need the cache) nor the image
+  // encoder's XMX forms (Flash Next magnifies the encoder's rounding)
+  static bool fn_qwen4_env() {
+    static const bool on = getenv("ARC_FN_QWEN4") && atoi(getenv("ARC_FN_QWEN4")) != 0;
+    return on;
+  }
+  bool q4_forms() const { return hp.qwen4 || (hp.hc && fn_qwen4_env()); }
+  // (Qwen4's precise mode with the int8 K/V cache: ARC_FN_PRECISE=2, its default since 2026-12-22, and Flash Next's
+  //  with ARC_FN_QWEN4=1; not with ARC_FN_KV16, and kv8_precise_on not with --attn-f32 either)
+  bool kv8_q4() const { return q4_forms() && fn_mode() == 2 && !fn_kv16(); }
   bool kv8_precise_on() const { return kv8_q4() && opt.attn_int8; }
   // int8 attention scale blocks per row: Gemma 4's rings and Qwen4's KV8 cache use one per 64 dims; other Qwen
   // int8 caches keep one a row
   int kv8_sb(int hd) const {
-    return hp.swa_rings ? hd / 64 : (hp.qwen4 && kv8_precise_on() ? 4 : 1);
+    return hp.swa_rings ? hd / 64 : (kv8_precise_on() ? 4 : 1);
   }
   // Qwen4 KV8 decode: the last 128 tokens' K/V stay in f16 in a ring of 1024 rows per kv head (single-slot only;
   // multiple conversation slots keep int8 only, slots added after the load too: the ring is not a slot's state, and
   // two conversations shared it; runz --slots-check, 2026-12-22)
-  int kv8_win() const { return hp.qwen4 && kv8_precise_on() && opt.slots <= 1 && !kv8_win_off_ ? 128 : 0; }
+  int kv8_win() const { return kv8_precise_on() && opt.slots <= 1 && !kv8_win_off_ ? 128 : 0; }
   bool kv8_win_off_ = false;  // (add_slots: more than one slot)
   int kv8_ring() const { return kv8_win() > 0 ? 1024 : 0; }
   // KV cache bytes of the MTP block's attention layer (allocated with the block)

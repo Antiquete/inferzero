@@ -355,7 +355,9 @@
     const int hs = attn_plan().hs;
     // (Qwen4 KV8's SB=4 path spills attn_q8 at HS=4 even at 256 registers (1,408-1,664 B a thread on the A750);
     //  two q heads a sub-group has no spill and keeps the 512 work-item group with tpw 32 / nsp)
-    return kv8_sb(hp.head_dim) > 1 && hs > 2 ? 2 : hs;
+    // (only where 2 leaves a power of two of sub-groups a token: Flash Next's 12 q heads a kv head stay at 3, four
+    //  sub-groups, not six, whose work-group would not divide the K / V tile)
+    return kv8_sb(hp.head_dim) > 1 && hs > 2 && hpg % 2 == 0 && gemm::attn_pow2(hpg / 2) ? 2 : hs;
   }
   static int attn_hs_for(int hpg) { return gemm::attn_hs_for(hpg); }
   int attn_nsp() const { return hp.n_head / hp.n_head_kv / attn_hs(); }
