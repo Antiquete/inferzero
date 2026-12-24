@@ -568,6 +568,9 @@ struct GpuDefaults {
 
   // a 2-4 row two-pass verification's gemv_mt fused (-DQ2F, ARC_GEMV_MT_Q2F; set in defaults_for)
   bool gemv_mt_q2f = false;
+
+  // the one-token gemv of Q4_K / Q5_K with 64 values a lane (-DGEMV_PAIR64, ARC_GEMV_PAIR64); no kind yet
+  bool gemv_pair64 = false;
 };
 // (2026-12-22, Alchemist: lact-lab's A770 (Windows, #125), ARC_ZE_UNORDERED=1 against the default, A B B A, the same
 //  logits, ARC_ZE_GROUP_CHECK clean: Qwen4 IQ2_XXS fast tg +5.3 %, the 27B +5.9 %, the 9B +1.6 %. The other kinds as

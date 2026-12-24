@@ -160,6 +160,7 @@ ARC_GEMV_GU	the generation GEMVs and the head	yes	user,sweep,kind,test	stays: a 
 ARC_GEMV_MT_GRF	the generation GEMVs and the head	yes	sweep,kind	catalog + tuner
 ARC_GEMV_MT_Q2F	the generation GEMVs and the head	yes	docs	the default on Alchemist since 2026-12-20 (bit for bit: two-pass verification activations fused in one gemv_mt launch; two A770s +5.5-6.6 % Qwen4 precise MTP, 0 spills, #241); other kinds to measure before default
 ARC_GEMV_MT_ROWS	the generation GEMVs and the head	yes	kind	stays hidden: test / log / profile
+ARC_GEMV_PAIR64	the generation GEMVs and the head	yes	none	decide: named nowhere
 ARC_GEMV_PF	the generation GEMVs and the head	yes	sweep,kind	catalog + tuner
 ARC_GEMV_ROWS	the generation GEMVs and the head	yes	docs	catalog + tuner
 ARC_GEMV_SMALL_WG	the generation GEMVs and the head	yes	sweep,kind	catalog + tuner
