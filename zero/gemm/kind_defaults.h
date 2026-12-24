@@ -347,6 +347,9 @@ struct GpuDefaults {
   int tile_tm = 16, tile_cg = 1, tile_split_sb = 17, tile_rgroup = 4, tile_wgy_max = 8;
   int moe_gr_gu = 1, moe_gr_dn = 4, moe_cg = 1;  // the experts' (KindEntry's)
   int moe_rl_gu = 1, moe_rl_dn = 1;  // one token's row groups a sub-group (ARC_MOE_RL_GU / _DN; 1 on every kind until measured)
+  // 2-8 rows' (a verification pass's) row groups a sub-group (ARC_MOE_RL_GU_S / _DN_S), and the slots of a two-pass
+  // tile of 5-8 rows (ARC_MOE_TM_SMALL); set in defaults_for
+  int moe_rl_gu_rows = 1, moe_rl_dn_rows = 1, moe_tm_rows = 8;
   // 2-8 rows' (a verification pass's) down rows a sub-group, one pass and two (-DQ2F), as ARC_MOE_GR_DN_S
   int moe_gr_dn_rows = 4, moe_gr_dn_rows_q2f = 4;
   // the HC models' (Qwen4, Flash Next) one-token experts, where they differ from the above (0: as above): the down
@@ -802,6 +805,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  at 52 % of its bandwidth, 1.31 ms of a 10.8 ms token after 16K (#122). On on Xe-LPG: the laptop's 125H gate /
   //  up -4.0 %, down -6.3 % a launch, generation +1.0 %; the other kinds until measured)
   d.moe_t1_ahead = k == Kind::XeLPG;
+  // (2026-12-25, bit for bit: a verification pass's expert work-groups take two row groups in turn, their decode
+  //  tables staged once, in tiles of 4 slots. An A770's Qwen4 UD-IQ2_XXS precise with DFlash2: a check 35.8 -> 34.8 ms
+  //  on code, 44.9 -> 43.2 on a long prompt, prose level; the other kinds until measured)
+  if (k == Kind::XeHPG) d.moe_rl_gu_rows = d.moe_rl_dn_rows = 2, d.moe_tm_rows = 4;
   // (2026-12-19, bit for bit: qsa_select's histograms counted in runs and its bins found by a scan. A B70 spent
   //  0.56 ms of a 10.8 ms token in it after a 16K prompt, one work-group a layer (#122); the laptop's 125H at
   //  29K: 68.3 -> 30.7 ms / 64 tokens, generation +1.7 %. On every kind: the same mask, one work-group anywhere)
