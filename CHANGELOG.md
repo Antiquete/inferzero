@@ -9,6 +9,13 @@
   products now run on XMX, each value as two halves: a 4K prompt of UD-IQ4_XS went from 1,527 to 1,581 tok/s. The
   accuracy is the same within the limit (average KL 0.0108 on prose and 0.0148 on code, 0.0117 and 0.0144 before).
   `ARC_F32_XMX=0` turns it off. An A770 gained nothing, so Alchemist stays as it was.
+- **Two servers with the same model file can share the conversation cache.** A conversation saved by both in the same
+  second could get one file name, and coming back to it then went on from the other conversation. File names now carry
+  the process, a file is checked against its conversation before it is loaded, and a starting server no longer deletes
+  a file the other one is writing.
+- **A GPU that hung no longer blocks the other ones (discrete cards, Linux).** A program started on another card with
+  `ZE_AFFINITY_MASK` was refused until a restart; it now runs, with a warning, and the marker stays for the card that
+  hung.
 - **More fixes from the second read through the code.** What a user can notice:
   - An answer or a tool call held to a list of numbers can be any of them: with 1, 10, 11 and 12 allowed, only 1 could
     be written.
