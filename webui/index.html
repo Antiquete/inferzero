@@ -3982,7 +3982,8 @@ async function openConv(id, again) {
   if (!history.length && !job && !far) showEmpty("New conversation");
   // (its answer was cut off between a call and its result, with no device there to go on)
   const end = history[history.length - 1];
-  const cut = end?.role === "tool" && String(end.content).startsWith("error: not finished (the answer was interrupted)");
+  const cut = end?.role === "tool" &&
+    String(end.content).startsWith("error: not finished (the answer was interrupted)");
   if (!job && !far && cut) {
     const b = document.createElement("button");
     b.className = "goon";

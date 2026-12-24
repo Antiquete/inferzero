@@ -435,6 +435,7 @@ While the server is running:
     - Send a message on the laptop, open the chat on the phone, and go on there. A message typed while the other
       device's answer runs waits for its end; Stop works from both.
     - An answer goes on when its page closes. If it needed a tool at that moment, it waits: **Continue the answer**.
+      With no page open anywhere for 30 minutes it stops, and what was written is kept.
     - Other devices reach the server when it was started with `--host 0.0.0.0` (everyone on that network can then read
       the chats), or through remote access.
   - **Projects** (the project menu over the chat list): a project is a folder of yours.

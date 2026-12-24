@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
       if (rq.body.find("throw") != std::string::npos) throw 42;
       rs.sse_begin();
       rs.sse_comment("prefill 1/1");
-      for (int i = 0; i < 20 && !rs.client_gone(); ++i) {
+      for (int i = 0; i < (rq.body.find("long") != std::string::npos ? 60 : 20) && !rs.client_gone(); ++i) {
         rs.sse_event(R"({"choices":[{"delta":{"content":"w)" + std::to_string(i) + R"( "}}]})");
         std::this_thread::sleep_for(50ms);
       }
@@ -161,6 +161,15 @@ int main(int argc, char** argv) {
     const std::string t = ask("GET", "/v1/chats/c");
     check("a call without its page: marked as not finished", has(t, "\"tool_calls\"") && has(t,
         livechat::kInterrupted), t);
+  }
+  {  // nobody comes back
+    hub.lease_time = 200ms, hub.alone_time = 100ms;
+    ask("PUT", "/v1/chats/h?page=laptop", chat(1));
+    run("h", "laptop", "long")->until("w1 ");
+    std::this_thread::sleep_for(4s);
+    const std::string t = ask("GET", "/v1/chats/h");
+    check("no page anywhere: stopped, and saved so far", has(t, "w0 w1 ") && !has(t, "w59 "), t);
+    hub.lease_time = 1500ms, hub.alone_time = 30min;
   }
   {  // a page that answers its heartbeats keeps the chat
     ask("PUT", "/v1/chats/d?page=laptop", chat(1));

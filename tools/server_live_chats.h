@@ -5,7 +5,8 @@
 //
 // One page owns a chat while it answers (it runs the tool rounds and saves the chat); the others watch, and queue what
 // is typed there. The owner answers each heartbeat of its event stream; one that stopped answering loses the chat once
-// the turn under way has ended, and the server then writes that turn into the saved chat itself.
+// the turn under way has ended, and the server then writes that turn into the saved chat itself. With no page open on
+// any device for 30 minutes the turn is stopped, and what was written is saved.
 //
 //   GET  /v1/chats/live?page=P            events: hello, live, idle, saved, deleted, stop, beat (a heartbeat)
 //   POST /v1/chats/live/beat?page=P       the owner's answer: {"status": {"<chat>": "model|tools|waiting|asking"}}
@@ -136,6 +137,7 @@ class Hub {
   using Handler = std::function<void(const HttpRequest&, HttpResponse&)>;
   // (shorter in the test)
   std::chrono::milliseconds lease_time{35000}, bye_time{6000}, beat_time{10000}, grace{5000};
+  std::chrono::milliseconds alone_time{30 * 60 * 1000};  // an answer with no page open anywhere is stopped after this
 
   Hub() {
     turns_ = now_ms();  // (turn numbers of an earlier run of the server are never used again)
@@ -285,6 +287,7 @@ class Hub {
   std::deque<std::string> events_;  // (the latest; seq_: the number of the newest)
   uint64_t seq_ = 0;
   int64_t turns_ = 0;
+  clk::time_point seen_ = clk::now();  // a page was there
 
   static Json event(const char* type, const std::string& id) {
     Json e = Json::object();
@@ -354,6 +357,13 @@ class Hub {
 
   void tick() {
     std::lock_guard<std::recursive_mutex> g(mu_);
+    for (const auto& [page, p] : pages_)
+      if (clk::now() < p.until) seen_ = clk::now();
+    if (clk::now() - seen_ > alone_time)
+      for (auto& [id, c] : chats_)
+        if (c.turn && !c.turn->over() && !c.turn->stop.exchange(true))
+          LOG_INF("chat %s: its answer stopped, no page was open for %d minutes\n", id.c_str(),
+                  (int)std::chrono::duration_cast<std::chrono::minutes>(alone_time).count());
     for (auto it = chats_.begin(); it != chats_.end();) {
       Chat& c = it->second;
       bool ended = !alive(c.page);

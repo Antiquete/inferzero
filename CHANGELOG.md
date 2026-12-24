@@ -19,7 +19,7 @@
 - **A chat goes on from one device to another.** Open the web UI on a laptop and a phone: both show every chat, and an
   answer appears on both while it is written, with its tool steps. Either one can stop it or type the next message.
   Closing the page, a locked phone or a laptop that sleeps no longer ends an answer: the server finishes and saves it.
-  To end one, press Stop.
+  To end one, press Stop; with no page open on any device for 30 minutes it stops by itself.
   - An answer that was about to use a tool when its page closed waits, with **Continue the answer** under it.
   - Commands and other tools that ask first are still allowed only on the device that sent the message.
   - A page that was away can no longer save an old copy over what another device wrote.
