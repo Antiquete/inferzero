@@ -315,6 +315,11 @@ static const char* glimmer_note() {
          "cards)";
 }
 
+// Nemotron-H's, in the same places
+static const char* nemotron_note() {
+  return "Nemotron-H (Nemotron-Labs Cascade 3): new, text only (its 30B checked on a B580 and an A770)";
+}
+
 // DeepSeek-V4.1's, in the same places
 static const char* ds41_note() {
   return "DeepSeek-V4.1: experimental (its chat format has only run on a tiny test model so far)";
@@ -453,7 +458,8 @@ static std::vector<ModelInfo> scan_models() {
       {"Inkling-2-Mini-UD-IQ4_XS.gguf", {"inkling-2-mini-ud-iq4_xs", "inkling"}},
       {"Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", {"qwen4-35b-a3b", "qwen4"}},
       // (Unsloth's Muse Glimmer 1.5, the file the launchers download: its DFlash2 drafter and projector beside it)
-      {"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf", {"muse-glimmer-1.5-30b", "glimmer"}}};
+      {"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf", {"muse-glimmer-1.5-30b", "glimmer"}},
+      {"Nemotron-Labs-Cascade-3-30B-A3B.i1-IQ4_XS.gguf", {"nemotron-cascade-3-30b-a3b", "nemotron"}}};
   std::vector<ModelInfo> out;
   for (size_t i = 0; i < cands.size(); ++i) {
     const Cand& c = cands[i];
@@ -543,6 +549,9 @@ static std::vector<ModelInfo> scan_models() {
     //  weight type on a tiny model), owners' cards not yet: QUEUE.md's Glimmer row, step 6)
     m.supported = m.supported || m.arch == "muse-glimmer";
     if (m.arch == "muse-glimmer") m.note = glimmer_note();
+    // (Nemotron-H MoE, #245: the 30B's KL against f32 and its chats in the server, docs/before-after.md 2026-12-24)
+    m.supported = m.supported || m.arch == "nemotron_h_moe";
+    if (m.arch == "nemotron_h_moe") m.note = nemotron_note();
     (void)gsq;
     m.vision = mmproj;  // (Gemma 4 12B: gemma4uv; E2B / E4B: gemma4v)
     m.audio = audio;

@@ -32,6 +32,12 @@ $ArcModels = @(
       "not yet on every card. 32 GB laptops."
     files = @("Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf", "dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf",
       "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf") },
+  # (the first start writes a 17 GB expert file, which `disk` counts)
+  [pscustomobject]@{ key = "nemotron"; name = "Nemotron Cascade 3 30B-A3B (new; mixture of experts; text only)"
+    repo = "mradermacher/Nemotron-Labs-Cascade-3-30B-A3B-i1-GGUF"; gb = 18.0; disk = 35; ram = 32
+    plain = "NVIDIA's mixture of experts for code and tools; its memory use grows little with a long context. " +
+      "New here, text only. 32 GB laptops, ~35 GB of disk."
+    files = @("Nemotron-Labs-Cascade-3-30B-A3B.i1-IQ4_XS.gguf") },
   # (two GGUF parts in the repository's IQ3_S folder; the first start writes its 56 GB expert file, so `disk` counts
   #  both; serverz --pack then makes a package and the parts can go to a backup disk. Its image projector: bartowski's
   #  f16, put next to the parts, where the server looks for it)
