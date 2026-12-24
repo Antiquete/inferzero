@@ -218,6 +218,7 @@ $overrides["MOE_RG_FOLD"] = (
   "B390 since 2026-12-16 (+5 %), =0 off; opt-in elsewhere (the laptop's DP4a 2x slower in gate / up)")
 $overrides["MOE_RG_TH"] = "opt-in (=8; bit for bit; removes the 32-byte-register kinds' spills with ocloc 26.40, but the laptop 18 % slower): the 140T / A770 owners to measure, then the default where it wins"
 $overrides["MTP_AUTO"] = "stays: the server's drafting guard, on by default since 2026-12-10 (a slot drafts only while drafting is faster than plain decoding, measured per slot); =0 drafts at every step, as before"
+$overrides["MTP_VOCAB_TIER"] = "opt-in (2-hit non-ASCII full-head fallback for ARC_MTP_VOCAB, per slot; bit for bit)"
 $overrides["DFL_ATTN"] = ("the default since 2026-12-21 (the DFlash2 drafter's attention split over the keys; " +
   "the drafts only, the answers unchanged; the laptop's Muse Glimmer 186 -> 13 ms a step); =0 the old dfl_attn")
 $overrides["DFL_GEMV"] = ("the default since 2026-12-21 (the DFlash2 drafter's 16-row products, where its weights " +
@@ -297,6 +298,11 @@ $overrides["HC_UPMIX_X8"] = "the default on Alchemist since 2026-12-23 (#284, bi
   "opt-in elsewhere"
 $overrides["HC_DOWN_AHEAD"] = "opt-in everywhere (bit for bit, one token's and a verification pass's hc_down1 with " +
   "its weights read first; the laptop 13 % slower): the B70 / B60 to measure, then the default where it wins"
+$overrides["HC_DEC"] = "opt-in everywhere (bit for bit, hc_down1 with one stream a work-group, hc_up1 with its " +
+  "weights read first; a Pro B70 +2.0-2.7 % generation, #299): the other kinds to measure, then the default " +
+  "where it wins"
+$overrides["GEMV_PAIR64"] = "opt-in everywhere (not bit for bit, a lane of gemv takes 64 values of Q4_K / Q5_K; a " +
+  "165U +11-16 % generation, #296): the other kinds to measure, then the default where it wins"
 $overrides["HC_DOWN2"] = "the default on Alchemist since 2026-12-23 (#284, 8-lane XMX, bit for bit; =0 off), " +
   "opt-in elsewhere (=2 16-lane XMX emulated, =3 8-lane XMX emulated, tests; the 140T DP4a was slower, #127)"
 $overrides["GDN_ROWS"] = "opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, " +
@@ -323,6 +329,9 @@ $overrides["MOE_SEG"] = "opt-in everywhere (bit for bit: a layer-major segment's
 $overrides["MOE_W8I_WY"] = $hid
 # (feat/b60-gemv-forms: the B60's one-token GEMV forms, opt-in until its gemv_probe --shapes table and an A B decide)
 # (2026-12-15: the residual's outlier channel kept exact, zero/engine_outch.h; accuracy only, at a cost)
+# (feat/moe-one-scale: the experts with one scale a column and a token)
+$overrides["MOE_ONE"] = "opt-in (KL-checked): the speed and KL on each GPU kind decide"
+$overrides["MOE_ONE_RES"] = "with ARC_MOE_ONE: the experts' matrices that keep their weights' residual"
 $overrides["OUTCH"] = "opt-in (accuracy only, at a cost; the 27B's KL): the owners' coding task tests decide"
 $overrides["GV_DEEP"] = "opt-in everywhere (bit for bit): the B60 to measure (gemv_probe's gvdeep rows), then the default where it wins"
 $overrides["GEMV_WIDE"] = "opt-in everywhere (bit for bit): the B60 to measure (gemv_probe's wide rows), then the default where it wins"

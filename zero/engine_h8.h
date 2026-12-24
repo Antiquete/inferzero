@@ -24,8 +24,8 @@
 // per matrix input, so the shards' parts still sum to the product. ARC_H8_HB=256 / 512: smaller blocks (tests).
 
   bool h8_ = false;
-  // (mxw8: zero/kernels/moe_xw8.cl, ARC_MOE_XW8; f32x: zero/kernels/f32_x.cl, ARC_F32_XMX)
-  std::string h8_src_, x8_src_, rot_src_, mxw8_src_, hcx_src_, f32x_src_;
+  // (mxw8: zero/kernels/moe_xw8.cl, ARC_MOE_XW8; one: moe_one.cl, ARC_MOE_ONE; f32x: f32_x.cl, ARC_F32_XMX)
+  std::string h8_src_, x8_src_, rot_src_, mxw8_src_, one_src_, hcx_src_, f32x_src_;
   cl_mem h8_aq_ = nullptr, h8_asc_ = nullptr;   // (one GEMM input rotated: int8 [M][K], per-256 scales [K / 256][M])
   cl_mem stage_hh_[kRoles] = {};                // (the H8 scales of the weight staged per role)
   bool stage_h8_[kRoles] = {};                  // (the staged weight is in its rotated H8 form, not W8: the 140T preset mixes both)

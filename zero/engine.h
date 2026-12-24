@@ -21,6 +21,7 @@
 #include "gemm/accuracy.h"  // (the int8 passes a model needs, and the routes refused below them)
 #include "gemm/catalog.h"  // (the shared GEMM layer's types and per-GPU-kind catalogs, zero/gemm/: Phase 1)
 #include "hc_rows.h"  // (the HC mixer rows' form on the GPU: engine_load.h hc_mixer_weight)
+#include "mtp_vocab_tier.h"  // (ARC_MTP_VOCAB_TIER's non-ASCII fallback state: engine_sessions.h, engine_drafters.h)
 #include "mgpu/tp_rules.h"  // (the tensor split's rules by block kind: Engine::T, zero/mgpu/engine_tp_shard.h)
 #include "xram_plan.h"  // (the RAM tier's room and its runtime guard, pure functions: engine_stream.h, tests/test_xram_plan.cpp)
 #include "../src/json.h"
@@ -1230,6 +1231,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     att_hi_ = att_lo_ = 0;  // (the shared attention's rings, engine_rings.h)
     pend_toks_.clear();
     last_drafts_.clear();  // (a verification pass never settled, a batch that threw: nothing left of them)
+    mtp_tier_.reset();
     vrows_ = dfl_used_ = spec_ = false;
     batch_.clear();
     ckpts_.clear();  // (the prompt checkpoints: their KV cache rows are gone)
@@ -1988,7 +1990,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // a snapshot restore() can use (Gemma: with its rings' copy; one of a loaded conversation has none)
   bool snapshot_usable(int slot) const {
     return snapshot_pos(slot) >= 0 && (!hp.swa_rings || snaps_[slot].ring_ok || snaps_[slot].ring_want) &&
-           (!att_rings() || snaps_[slot].att_ok || snaps_[slot].att_want);  // (engine_rings.h)
+           (!att_rings() || snaps_[slot].att_ok ||
+            (snaps_[slot].att_want && att_holds(snaps_[slot].pos)));  // (engine_rings.h)
   }
   size_t snapshot_host_bytes(int slot) const {  // (Gemma: the rings' copy in host memory)
     size_t n = 0;
@@ -2048,6 +2051,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (has_mtp) {
       CL_CHECK(clEnqueueCopyBuffer(cl_.queue, s.h, hlast_, 0, 0, mtp_hw() * 4, 0, nullptr, nullptr));
       pend_toks_.clear();
+      mtp_tier_.reset();
     }
     pos = s.pos;
     kv8_ring_from_ = pos;  // (the f16 ring is not snapshotted: restored keys read from int8)
@@ -2292,7 +2296,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   }
   // the longest row written into aq_ (the shared expert's input, and the MTP head's 2 * n_embd, count too)
   int aq_max_k() const {
-    return std::max({hp.n_embd, 2 * hp.n_embd, std::max(hp.n_ff, mtp_g_ff_), hp.ssm_d_inner, std::max(hp.n_head, mtp_g_nh_) * hp.head_dim, hp.hce(), hp.n_ff_exp_pad, hp.n_ff_shexp});
+    return std::max({hp.n_embd, 2 * hp.n_embd, std::max(hp.n_ff, mtp_g_ff_), hp.ssm_d_inner,
+                     std::max(hp.n_head, mtp_g_nh_) * hp.head_dim, hp.hce(), hp.n_ff_exp_pad, hp.n_ff_shexp,
+                     dfl_ ? std::max(dfl_F_, dfl_nh_ * 128) : 0});
   }
   // (ARC_ZE_UNORDERED=1 launch groups, #135: a dense product of T rows is one GEMV launch, plan_dense's Gemv or GemvMt
   //  route: one token, or 2-8 rows with the one-pass activations. With two passes at 2-8 rows matmul runs a second
