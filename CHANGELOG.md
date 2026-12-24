@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Muse Glimmer's GSQ-RCO files read and write numbers correctly (#239).** These files name the way text is cut into
+  tokens differently from Unsloth's, and the engine did not know the name. It cut every number into single digits and
+  some words in the wrong places, so `192.168.168.1` came out as `1.9.2.1.6.8.1.6.8.1`. Both now give the same tokens.
+  The log warns when a model file names a way the engine does not know.
 - **Web UI: switching a tool on while an answer is written no longer makes the model read the whole chat again (#298).**
   An answer that works in several steps keeps the tools it began with. A tool switched on counts from your next
   message; one switched off stops at once.
