@@ -2710,6 +2710,10 @@ function otherChat(name, args, job) {
 // asked in the answer's bubble; no answer in a minute, or in Talk: no; an OCR model reads pages only: not asked
 async function askChats(job, el) {
   if (!$("web").checked || !$("ftools").checked || !$("chatsweb").checked || job.voice || caps.ocr) return;
+  // (the message on disk while it asks: a closed page keeps it, and another device shows it; in the history after that)
+  job.history.push(job.user);
+  saveConv(false, job);
+  job.history.pop();
   const card = toolCard(el), ac = new AbortController(), stop = () => ac.abort();
   let late = false;
   card.head.textContent = "Your other chats";
