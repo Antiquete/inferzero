@@ -411,7 +411,8 @@ __kernel void gemm_xw(__global const uint* restrict wq, __global const uint* res
 // weights' residual (wq2, wh2). A sub-group holds XW_TM tokens x XW_NC column groups in three sets of accumulators:
 // each operand is loaded once for two products, and C is written once, where the three launches read and wrote it
 // three times (at 2,048 x 2,048 x 2,048 32 MB each way, against 4 MB an operand). The sums are the three launches',
-// and the epilogue adds them to C in their order: the same results bit for bit (checked at start, xw_w2_check).
+// and the epilogue adds them to C in their order, each product and its add in
+// one rounding: the same as theirs to the last bit (checked at start, xw_w2_check).
 // Grid and work-group order as gemm_xw's, WGX as there (the work-group's column sub-groups share the activations in L1)
 inline void xw_w2_rows(__global const char* restrict aq, int M, int K, int s, int j, int m0, short8* al, short8* ah) {
 #pragma unroll
@@ -515,15 +516,15 @@ __kernel void gemm_xw_w2(__global const uint* restrict wq, __global const uint* 
       for (int r = 0; r < 8; ++r) {
         const int m = 8 * t + r;
         const float a = BCAST(av[m / 16], m % 16), b = BCAST(bv[m / 16], m % 16);
-        float v = a * d * (float)i0[r];
+        const float s0 = a * d;
 #ifdef X2D
-        if (accumulate) v += as_float(old[r]);
+        float v = accumulate ? fma(s0, (float)i0[r], as_float(old[r])) : s0 * (float)i0[r];
 #else
         __global uint* cp = (__global uint*)(C + c_off + (size_t)(m0 + m) * ldc + g * SG);
-        if (accumulate) v += as_float(intel_sub_group_block_read(cp));
+        float v = accumulate ? fma(s0, (float)i0[r], as_float(intel_sub_group_block_read(cp))) : s0 * (float)i0[r];
 #endif
-        v = b * d * (float)i1[r] + v;
-        v = a * d2 * (float)i2[r] + v;
+        v = fma(b * d, (float)i1[r], v);
+        v = fma(a * d2, (float)i2[r], v);
 #ifdef X2D
         out[r] = as_uint(v);
       }

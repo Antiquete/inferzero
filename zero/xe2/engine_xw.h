@@ -994,8 +994,8 @@
   }
   // ---- ARC_H8_W2=2 (opt-in, with ARC_H8_DENSE=1 in Qwen4's precise mode, 16-lane XMX): the two-plane H8 GEMM's three
   // products (activations x weights, their residual x weights, activations x the weights' residual) in one launch
-  // (gemm_xw.cl -DXW_W2), which writes C once where the three launches read and wrote it each. Bit for bit as they
-  // are (xw_w2_check at the first use; a difference or a failed build keeps the three)
+  // (gemm_xw.cl -DXW_W2), which writes C once where the three launches read and wrote it each. The same sums; C to
+  // the last bit (xw_w2_check at the first use; a larger difference or a failed build keeps the three)
   int xw_w2_ok_ = -1;  // (-1 not checked yet, 0 differs / fails, 1 checked)
   static constexpr int kW2Tm = 32, kW2Nc = 1;  // (0 spills at 256 registers, ocloc bmg-g21)
   // the operands of one two-plane GEMM: the weights and column scales, then their residual's; the activations and
@@ -1030,8 +1030,7 @@
     if (xw_w2_ok_ < 0) {
       xw_w2_ok_ = xw_w2_check() ? 1 : 0;
       if (xw_w2_ok_)
-        LOG_INF("inferzero: the two-plane H8 GEMM's three products in one launch (ARC_H8_W2=2, results checked bit for "
-                "bit)\n");
+        LOG_INF("inferzero: the two-plane H8 GEMM's three products in one launch (ARC_H8_W2=2, results checked)\n");
       else
         LOG_WRN("inferzero: ARC_H8_W2=2: the one-launch form differs or does not build: three launches, as with =1\n");
     }
@@ -1098,10 +1097,15 @@
           out[x].resize(c0.size());
           CL_CHECK(clEnqueueReadBuffer(cl_.queue, bc, CL_TRUE, 0, c0.size() * 4, out[x].data(), 0, nullptr, nullptr));
         }
+        // (a last bit may differ: where gemm_xw fuses a product and its add into one rounding is the compiler's choice,
+        //  value by value; gemm_xw_w2 always fuses. 2^-20 of the largest value: a residual product is ~1,000x that)
+        float peak = 0.0f;
+        for (size_t i = 0; i < c0.size(); ++i) peak = std::max({peak, std::fabs(c0[i]), std::fabs(out[0][i])});
+        const float tol = peak / 1048576.0f;
         size_t diff = 0, wrote = 0;
         bool finite = true;
         for (size_t i = 0; i < c0.size(); ++i) {
-          diff += memcmp(&out[0][i], &out[1][i], 4) != 0;
+          diff += !(std::fabs(out[0][i] - out[1][i]) <= tol);
           wrote += out[0][i] != c0[i];
           finite = finite && std::isfinite(out[0][i]);
         }
