@@ -16,15 +16,15 @@
   for bit; `--ctx auto` gives 131,072 tokens on an A770, and two slots give each chat's answer as alone.
 - **A layer split whose stage holds no expert layer loads.** That GPU's empty expert cache stopped the load, or
   crashed it (found with NemoChonk's small test model over 4 GPUs).
-- **First step of Nemotron-H MoE on the GPU (#245): the text path, checked on small random models only.** Mamba-2 has
-  kernels of its own (`ops_mamba.cl`); attention, the shared expert and the experts are the shared layers. Its width of
-  2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and IQ2_XXS models
-  are within KL 0.00001 of the f32 reference in precise mode. Not ready to use: the published files and the server are
-  still being checked. On the small models (Q8_0, IQ4_NL) a generated token takes 75 kernel launches, from 83, with the
-  same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it 71. The model has the precise mode only, with its
-  attention in float (the shared form of Qwen3 and Gemma 4, f16 K / V): the 30B IQ4_XS file on a B580 is within KL
-  0.001 of the f32 reference on four texts, where int8 attention gave up to 0.0099. `--fast` is ignored with a
-  message: one int8 pass gave KL 0.0405 on code.
+- **First step of Nemotron-H MoE on the GPU (#245): the text path, checked on small random models and on 30B files.**
+  Mamba-2 has kernels of its own (`ops_mamba.cl`); attention, the shared expert and the experts are the shared layers.
+  Its width of 2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and
+  IQ2_XXS models are within KL 0.00001 of the f32 reference in precise mode. The real 30B file has not run in the
+  server yet, nor split over several GPUs, and the model is not in the catalog. On the small models (Q8_0, IQ4_NL) a
+  generated token takes 75 kernel launches, from 83, with the same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it
+  71. The model has the precise mode only, with its attention in float (the shared form of Qwen3 and Gemma 4, f16 K /
+  V): the 30B IQ4_XS file on a B580 is within KL 0.001 of the f32 reference on four texts, where int8 attention gave
+  up to 0.0099. `--fast` is ignored with a message: one int8 pass gave KL 0.0405 on code.
 - **The server writes Nemotron-H's chat format** (thinking, tools, its text split, llama.cpp's `tekken`). Checked with
   the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
   scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's
@@ -33,17 +33,23 @@
   (Nemotron-H, and Qwen4, Flash Next and NemoChonk outside fast mode). They were requantized with one scale a block
   before. The 30B Nemotron file in Q4_1 on 480 tokens of code: KL 0.0275 -> 0.0013 on a B580, 0.0270 -> 0.0022 on an
   A770. No extra GPU memory; `ARC_W8_MINS=0` turns it off.
+- **`gemm_check` tests the experts of Nemotron-H and NemoChonk on real input.** Its expert stage called the experts
+  without the step that prepares their input and the router's rows, so it compared leftovers: "ok" with `--stage
+  experts`, "not ok" in the whole run. A form the plan does not take is "not taken" now, not an error.
 - **A DFlash2 drafter with BF16, F16 or F32 matrices in a GGUF file no longer ends the program on Nemotron-H.** The
   loader's first pass, which only counts memory, read past the end of the file's rows while padding them. The drafter's
   BF16 file now gives the same text as its safetensors file (30B IQ2_XXS, an A770, 128 tokens).
-- **`ref_forward` reads Nemotron-H MoE (Nemotron 3 Nano, Nemotron-Labs Cascade 3; #245).** The f32 CPU reference for the
-  engine's KL checks. On two small random f32 models (`tools/make_tiny_nemotron`) its log-probabilities are within 0.001
-  of llama.cpp's at seven prompt lengths from 1 to 150 tokens. The engine does not run the model yet.
+- **`ref_forward` reads Nemotron-H MoE (Nemotron 3 Nano, Nemotron-Labs Cascade 3; #245).** The f32 CPU reference for
+  the engine's KL checks. On two small random f32 models (`tools/make_tiny_nemotron`) its log-probabilities are within
+  0.001 of llama.cpp's at seven prompt lengths from 1 to 150 tokens.
 - **`ref_forward` reads NemoChonk (Mistral 5 Nano).** The f32 CPU reference the engine's KL checks compare with. On small random models with F32 weights (`tools/make_tiny_nemochonk`)
   it gives llama.cpp's log-probs to 0.00004, the sparse attention included.
 - **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
   only). A record is then the up rows and the down rows; other models' files keep their layout, so none is written
   again.
+- **Web UI: a message is saved the moment it is sent.** Before, it was saved only once its answer could begin. A page
+  closed while it asked about your other chats, waited for its turn, started MCP servers or shortened a long chat
+  lost the message.
 - **The first answers are faster when the RAM cannot hold every expert.** The experts the GPU lacks are now read into the
   RAM while the model loads, not during the first requests. On a B580 with Qwen3.6 35B and 7 GiB of RAM for them, the
   first prompt took 1.2 s instead of 2.7 s. Loading takes a few seconds longer. `ARC_XTIER_FILL=0` turns it off.
@@ -58,6 +64,13 @@
 - **The web page tool no longer opens this computer's own public address.** On a server started with `--host 0.0.0.0`,
   a web page could have told the model to read the saved chats there and pass them on. `web_fetch`, `web_download` and
   `web_view` refuse it now, as they do 127.0.0.1 and home network addresses.
+- **A chat goes on from one device to another.** Open the web UI on a laptop and a phone: both show every chat, and an
+  answer appears on both while it is written, with its tool steps. Either one can stop it or type the next message.
+  Closing the page, a locked phone or a laptop that sleeps no longer ends an answer: the server finishes and saves it.
+  To end one, press Stop; with no page open on any device for 30 minutes it stops by itself.
+  - An answer that was about to use a tool when its page closed waits, with **Continue the answer** under it.
+  - Commands and other tools that ask first are still allowed only on the device that sent the message.
+  - A page that was away can no longer save an old copy over what another device wrote.
 - **`serverz --help all` is right about three things (erdcy, #267).** It names `ARC_BATCH` and says how it differs from
   `ARC_NO_BATCH`, says that `--plan-ram` is for `--plan-for` on discrete cards, and lists Gemma 4 under
   `--split layer`.
