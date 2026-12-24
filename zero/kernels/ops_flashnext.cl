@@ -666,9 +666,17 @@ __kernel void hc_combine(__global float* res, __global const float* out, __globa
 // c of row m as hc_combine does, and sums the squares of the new values as hc_down1's prologue sums them (the same
 // sub-group size, thread stride, order and work-group reduction: the same rinv bit for bit), so hc_down1 -DHC_RINV
 // reads rinv instead of 136 work-groups each summing a stream again. grid (256, HC, M_valid), local (256, 1, 1).
+// -DHC_CRE=E: the width a build constant, as hc_down1 has it with HC_SHAPE: the compiler divides by a constant with
+// other rounding than by an argument. The same for Qwen4's 2,048, a power of two, not for Flash Next's 2,560, whose
+// batched rows differed from one token's (runz --slots-check, 2026-12-24)
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void hc_combine_rms(__global float* res, __global const float* out, __global const float* inject, int ld,
-                             int off, int E, int HC, float eps, __global float* rinv) {
+                             int off, int E_, int HC, float eps, __global float* rinv) {
+#ifdef HC_CRE
+  const int E = HC_CRE;
+#else
+  const int E = E_;
+#endif
   const int li = get_local_id(0), ls = get_local_size(0), c = get_group_id(1), m = get_group_id(2);
   const float w = 2.0f / (1.0f + exp(-inject[(size_t)m * ld + off + c] / (float)HC));
   __global float* xr = res + (size_t)m * HC * E;

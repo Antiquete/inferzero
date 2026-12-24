@@ -81,6 +81,13 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, Flash Next's batched rows equal to one token's again** (`hc_combine_rms`, `-DHC_CRE`; `ARC_HC_RINV`).
+  The kernel divided a stream's sum of squares by its width as an argument, `hc_down1` by the same width as a build
+  constant, which the compiler rounds differently. Qwen4's 2,048 is a power of two and hides it; Flash Next's 2,560 does
+  not. `runz --slots-check` on a small synthetic Flash Next, 750 tokens a conversation, modes 0 and 1, an A770 and a
+  245K's iGPU: the batched steps different from the second or third row on -> bit-identical, with `ARC_HC_FLAT=0` in
+  mode 0 too. KL token by token over 1,500 positions unchanged (fast mode 0.00021). Speed not measured: the launches are
+  the same ones. The real model was not run.
 - **2026-12-24, Qwen4's prompt experts with one scale a column and a token, and the precise modes' dense products with
   the weights in two planes** (`ARC_MOE_ONE`, `ARC_MOE_ONE_RES`, `moe_one.cl`; `ARC_H8_DENSE=1` with `ARC_H8_W2=2`, from
   catduckgnaf's PR #300, its three products in one launch). On by default at 1,280 threads of Xe2 (the B580, the B60) in
