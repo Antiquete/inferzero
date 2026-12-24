@@ -7,6 +7,10 @@
   one back to RAM. Now a prompt's experts keep their place in RAM, so most of those copies back are gone. An A770 with
   Qwen4 UD-IQ4_XS reads a 4K prompt 26 % faster in that case (818 -> 1,029 tok/s), a B580 4 %. The answers are the same,
   and it uses no more RAM. Little changes when the RAM set aside is too small for the experts the GPU lacks.
+- **Flash Next: two conversations answered in one batch give the same logits as each alone again.** A batched step
+  rounded the mixers' norms a little differently from a single token's step, so an answer could change slightly when
+  another conversation ran beside it. The size of the difference was within rounding. A prompt's last logits change
+  by the same rounding, at the same accuracy. Qwen4 is not affected, its logits are the same bit for bit.
 - **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
   mode, with room in the RAM for every expert: a B580 1,650 -> 2,860 tok/s, an A770 1,040 -> 1,300 (with little free
   RAM 819 -> 957). In fast mode a B580 goes from 3,475 to 3,910. The
