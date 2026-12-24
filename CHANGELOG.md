@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Short prompts of MoE models faster on the A770 and on Arrow Lake / Meteor Lake iGPUs:** 7-22 % at 512 and 1,024
+  tokens on the A770, 11-25 % on a 245K's iGPU (Qwen3.6 and Qwen4 35B, Linux), the same results bit for bit. Chunks of
+  4,096 tokens as before.
 - **The launchers let you choose the GPUs from a list by name** (the window and the Linux menu, with two or more GPUs):
   each card with its free memory, PCIe speed and where the model would be with the context and prompt chunk above the
   list. Tick one card, or several and mark the main one, then Tensor or Layer split. The choice is kept for each model.
