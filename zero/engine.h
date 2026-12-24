@@ -26,6 +26,7 @@
 #include "../src/json.h"
 #include "../src/load_progress.h"
 #include "../src/logits_scan.h"  // (a logits row's first maximum, its sum of exponentials, its k largest: the drafters)
+#include "../src/prompt_plan.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -898,11 +899,13 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     //  IQ3_S at 2048 / 4096, prompt 465.9 / 466.3 -> 527.0 / 528.3 tok/s (+13 %), generation 12.17 / 12.76 -> 13.13 /
     //  13.43 (+5 %): a chunk's sums go through the split, 192 at 2048 against 96 at 4096, so the smaller chunk pays them
     //  twice; one card has none, and 2048 wins there. The user's "keep the faster one")
-    const bool fn_4k = o.tp_size > 1 || zrt::D().global_mem >= (zrt::integrated() ? (15ull << 30) : (20ull << 30));
+    // (Qwen4 on an A770 or a B580: 4096 since 2026-12-24, src/prompt_plan.h hc_chunk)
+    const int hc = prompt_plan::hc_chunk(hp.qwen4, o.tp_size > 1, zrt::integrated(), zrt::D().global_mem,
+                                         zrt::pci_device_id());
     // (the user, 2026-11-20: "Yes, 4096 for all", then "gemma4 2048 then": a MoE model with every expert on the GPU
     //  (the 35B-A3B on a B60 / B70) 2048 -> 4096 too, Gemma 4 2048 either way)
     max_chunk = o.chunk > 0 ? o.chunk : hp.ds41 ? 1024 : hp.inkling ? ink_chunk_default()
-              : stream_ ? (hp.gemma ? 2048 : hp.hc ? (fn_4k ? 4096 : 2048) : 4096)
+              : stream_ ? (hp.gemma ? 2048 : hp.hc ? hc : 4096)
               : hp.moe ? (hp.gemma ? 2048 : 4096)
               : tight_ ? (small_plan_ ? small_chunk_ : tight_chunk_)
                        : (w8_resident && !res_long ? 512 : 4096);
