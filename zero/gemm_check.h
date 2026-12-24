@@ -849,6 +849,23 @@
     CL_CHECK(clEnqueueWriteBuffer(cl_.queue, rl, CL_TRUE, 0, v.size() * 4, v.data(), 0, nullptr, nullptr));
   }
  public:
+  // one expert step on the rows xs, and the buffer its result is in. Experts by the latent path (Hparams::n_embd_exp)
+  // get their int8 input and the router's rows from the model's own step, not from layer_moe: called alone it read
+  // whatever aq_ held, so the paths were compared on leftovers (until 2026-12-24)
+  cl_mem gc_moe_step(Layer& L, const std::vector<float>& xs, int T, int Mp) {
+    const bool streams = hp.n_embd_exp > 0 && !hp.one_mixer;
+    const cl_mem in = streams ? hcm_ : x_;
+    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, in, CL_TRUE, 0, (size_t)T * hp.n_embd * 4, xs.data(), 0, nullptr, nullptr));
+    cur_T_ = T;
+    if (streams) {
+      quant_rows(hcm_, hp.n_embd, Mp, T, 1);
+      layer_moe_latent(L, T, Mp);
+      return hco_;
+    }
+    if (hp.one_mixer) layer_one_mixer(L, T, Mp);
+    else layer_moe(L, T, Mp);
+    return x_;
+  }
   std::vector<GcRow> gemm_check_moe(const GcOptions& o) {
     std::vector<GcRow> rows;
     if (!hp.moe || !hp.moe_std || hp.gemma || hp.hc || hp.ds41 || hp.inkling || layers_.empty()) return rows;
@@ -891,21 +908,20 @@
           Pass p;
           const int Mp = (T + tm - 1) / tm * tm;
           for (int rep = 0; rep < 2; ++rep) {
-            CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, (size_t)T * E * 4, xs.data(), 0, nullptr, nullptr));
-            cur_T_ = T;
             std::vector<std::string> log;
+            cl_mem res = x_;
             gc_rl_ = &lg;
             gc_log_ = &log;
             gc_props_.clear();
             try {
-              layer_moe(layers_[il], T, Mp);
+              res = gc_moe_step(layers_[il], xs, T, Mp);
             } catch (const std::exception& e) {
               p.err = e.what();
             }
             clFinish(cl_.queue);
             gc_rl_ = nullptr;
             gc_log_ = nullptr;
-            std::vector<float> out = gc_read<float>(x_, (size_t)T * E);
+            std::vector<float> out = gc_read<float>(res, (size_t)T * E);
             if (rep == 0) {
               p.out = out;
               for (const std::string& s : log)
@@ -929,6 +945,8 @@
         // the decoding tile against decode_w8 + the tile, the same rows: bit for bit. Mode 1 its local copy
         // (ARC_MOE_W8_INLINE=1), 2 its registers (ARC_MOE_XUNPACK=1); 3 decode_w8 + the tile groups over its words
         // (ARC_MOE_XGROUP=4)
+        cur_T_ = Tbig;
+        const bool decodes = plan_experts(layers_[il], Tbig).ex.gu == gemm::Route::ExpertGemm;
         for (int mode = 1; mode <= 3 && !runs.empty() && runs[0].T == Tbig; ++mode) {
           gc_w8i_ = mode;
           Pass q = pass(Tbig);
@@ -951,7 +969,8 @@
           } else {
             gc_cmpf(q.out, runs[0].p.out, r);
             if (runs[0].p.kernels.find("decode_w8") == std::string::npos)
-              r.status = "ERROR", r.note = "no decode + GEMM at this T (ARC_MOE_RG_MAX / _GEMM_MIN): nothing compared";
+              r.status = decodes ? "ERROR" : "not taken",
+              r.note = "no decode + GEMM at this T (ARC_MOE_RG_MAX / _GEMM_MIN): nothing compared";
             else if (mode == 3 ? q.kernels.find("W8I_LOAD") == std::string::npos
                                : q.kernels.find("decode_w8") != std::string::npos ||
                                      q.kernels.find("W8_INLINE") == std::string::npos ||
