@@ -900,8 +900,8 @@ int moe_rg_th() const {
   if (env == 8 || env == 16) return env;
   return gemm_defaults().moe_rg_th;
 }
-// moe_rg's DP4a tile kept whole where the driver spills it, without the rebuild's halves (zrt::narrow_form leaves a form
-// that says its RG_TH alone): ARC_MOE_RG_TH=16, or the kind's (gemm::GpuDefaults::moe_rg_whole)
+// moe_rg's DP4a tile kept whole where the driver spills it, without the rebuild's halves (zrt::narrow_form leaves a
+// form that says its RG_TH alone): ARC_MOE_RG_TH=16, or the kind's (gemm::GpuDefaults::moe_rg_whole)
 bool moe_rg_whole() const {
   static const bool env = getenv("ARC_MOE_RG_TH") && atoi(getenv("ARC_MOE_RG_TH")) == 16;
   return moe_rg_th() == 16 && (env || gemm_defaults().moe_rg_whole);
