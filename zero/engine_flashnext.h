@@ -521,7 +521,8 @@
     const size_t W = (size_t)hp.hce();
     if (T > 8 && hco_ && E % 16 == 0) {
       // (blocking: x_host_ is refilled by the next chunk; in order, so hco_'s readers of before are done)
-      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, hco_, CL_TRUE, 0, (size_t)T * E * 4, x_host_.data(), 0, nullptr, nullptr));
+      const size_t bytes = (size_t)T * E * 4;
+      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, hco_, CL_TRUE, 0, bytes, x_host_.data(), 0, nullptr, nullptr));
       cl_kernel k = kernel("ops", "", "hc_streams");
       set_args(k, 0, hco_, x_, E, HC, T);
       size_t gws[2] = {16, (size_t)Mp}, lws[2] = {16, 1};
