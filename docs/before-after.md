@@ -96,6 +96,27 @@ That property is what every speed change is held to:
 
   \* pass 3 only; pass 2 was the run's slow one, 2,430.3. The same logits bit for bit on 2,048 tokens of code in both
   modes on both cards. No more GPU memory. Flash Next and DeepSeek-V4.1 take the same code and were not run.
+- **2026-12-24, Qwen4's prompt experts with one scale a column and a token, and the precise modes' dense products with
+  the weights in two planes** (`ARC_MOE_ONE`, `ARC_MOE_ONE_RES`, `moe_one.cl`; `ARC_H8_DENSE=1` with `ARC_H8_W2=2`, from
+  catduckgnaf's PR #300, its three products in one launch). On by default at 1,280 threads of Xe2 (the B580, the B60) in
+  every mode, and at 4,096 threads of Alchemist (the A770) in the default and precise modes; opt-in elsewhere. Qwen4
+  UD-IQ4_XS, code prompt of 4,096 tokens, 4,096-token chunks, Linux, 26.44, warm passes.
+  - B580, default mode, every expert in the RAM: 1,650 -> 2,834-2,850 tok/s, each side from its own A B B A run, not from
+    one run of both.
+  - A770, default mode, little free RAM (the RAM tier holds only what the GPU lacks), A B B A: 819-820 -> 957-958 tok/s
+    (+17 %), the two planes in three launches. With every expert in the RAM and one launch it reads 1,298-1,300; the
+    build before was not timed so. (An earlier version of this row set 819 against 1,298: two different RAM settings.)
+  - B580, fast mode, A B B A: 3,475 -> 3,896-3,926 tok/s (+13 %); tg128 after it 67.2 -> 64.6 tok/s (-4 %).
+  - KL against f32, default mode, 2,048 positions, before -> after: B580 code 0.0148 -> 0.0148, prose 0.0108 -> 0.0116
+    (+0.0009 +- 0.0004, spread over many positions; the same top token 1,943 -> 1,959); A770 code 0.0153 -> 0.0154,
+    prose 0.0131 -> 0.0113. Code over 480 positions on the B580: 0.0244 after; before it an A770 read 0.0229, a B580
+    was not measured. Accepted by the user for UD-IQ4_XS.
+  - KL, fast mode, B580, 2,048 positions: code 0.0283 -> 0.0306, prose 0.0238 after (its limit is ~0.05).
+  - Switched off, the logits are the ones before, bit for bit: a B580 in the fast and default modes, an A770 in the
+    default mode.
+  - Extra VRAM: one more copy of a chunk's expert inputs, ~16 MiB at 4K, twice that in the default and precise modes,
+    and there 32 MiB for the experts' residual plane and one more plane for each staged dense weight.
+  - Not measured: a B60, UD-IQ2_XXS (KL and speed), generation in the default mode, the launch budget.
 - **2026-12-24, both passes of a prompt's expert GEMMs in one launch, opt-in** (`ARC_MOE_TILE_TWO=1`, `gemm.cl
   -DTILE_TWO`; catduckgnaf's PR #301, #262). In the precise modes every expert GEMM ran twice, on the activations and on
   their residual, and each launch read the same decoded weights. Prompt chunks through decode + GEMM on the lean XMX
