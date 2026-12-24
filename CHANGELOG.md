@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Qwen4 reads prompts faster on a B580 and an A770 16 GB**: 4,096 tokens a step instead of 2,048. A B580 with
+  UD-IQ4_XS reads a 4K prompt 18 % faster in fast mode (2,945 -> 3,470 tok/s) and 7 % faster in the default mode (1,542
+  -> 1,650). Generation after it is 5 % and 3 % slower, as the expert cache gets 0.6 GiB less. `--chunk 2048` gives the
+  old behaviour. Flash Next and the other cards are unchanged.
+- **Pro B50: Qwen4 generates up to 3 % faster** (catduckgnaf's PR #303). UD-IQ2_XXS in the default mode 53.9 -> 55.5
+  tok/s, UD-IQ4_XS 46.8 -> 47.5. The answers are the same. Other cards are unchanged.
 - **A faster one-token GEMV for Q4_K and Q5_K, opt-in** (`ARC_GEMV_PAIR64=1`, iluebbe's PR #296). On a Core Ultra 7
   165U, Qwen3.5 2B Q4_K_S generates 11-16 % faster with it at the same rows a sub-group (`ARC_GEMV_ROWS=4`), 25-27 %
   faster than the defaults with both; a Core Ultra 5 245K, Qwen3.5 4B, 13 % by itself. A B580 and an A770 gain 2-3 %.

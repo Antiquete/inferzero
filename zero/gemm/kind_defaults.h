@@ -692,6 +692,10 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
     //  bit; the fast mode lost 0.6-0.7 % and keeps its forms. A B60 has the thread count, not measured. A B70 (2,048)
     //  keeps its own: half as many sub-groups fill less of it)
     if (threads == 1280) d.moe_hc_rl_gu_2p = 2, d.moe_hc_gr_dn_2p = 8;
+    // (1,024 threads, since 2026-12-24, #262: the precise mode's gate / up 8 rows a sub-group, the down 2 groups of
+    //  its rows in both modes. A Pro B50, Qwen4, 256 tokens, precise: UD-IQ2_XXS 53.9 -> 55.5 tok/s, UD-IQ4_XS 46.8 ->
+    //  47.5; fast +0.5 / +0.8 %, bit for bit. The fast mode's gate / up keeps its form: 8 rows lost 11 % there)
+    if (threads == 1024) d.moe_hc_gr_gu_2p = 8, d.moe_hc_rl_dn = 2;
   }
   // (Alchemist, 2026-12-12, the 27B GSQ IQ3_S tg128, A B B A, #125: 22.80 -> 23.06 tok/s (lact-lab, Windows), 22.52 ->
   //  22.80 (skipzx-lab, Linux), kernels batched as by default. Dense models only: hansong80's
