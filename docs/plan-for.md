@@ -69,6 +69,8 @@ One line of JSON, one entry a choice, for the launchers' GPU list. A choice name
   whole memory: for a start that replaces the running server.
 - The free RAM counts too, by the load's own rules: one card's experts in RAM grow to what its cache lacks, while a
   layer split's stages share half the RAM free beyond 16 GiB, so a split reads from the SSD sooner.
+  `ARC_PP_XRAM=1` (opt-in, each GPU in a context of its own) is not planned: that load can take more RAM than the
+  plan says.
 - `--gpu-list FILE` takes the cards from a saved `--list-gpus --json`, to test a list without the cards.
 - A tensor split gives every card the same share, so it is planned as the card with the least memory.
   Unlike cards say `no`: only the layer split takes them.
