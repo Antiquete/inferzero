@@ -2707,9 +2707,9 @@ function otherChat(name, args, job) {
   const gave = (m) => m?.role === "user" && Array.isArray(m.content) && m.content.some((p) => p.file?.file_id === id);
   return gave(job?.user) || (job?.history || history).some(gave) ? "" : id;
 }
-// asked in the answer's bubble; no answer in a minute, or in Talk: no
+// asked in the answer's bubble; no answer in a minute, or in Talk: no; an OCR model reads pages only: not asked
 async function askChats(job, el) {
-  if (!$("web").checked || !$("ftools").checked || !$("chatsweb").checked || job.voice) return;
+  if (!$("web").checked || !$("ftools").checked || !$("chatsweb").checked || job.voice || caps.ocr) return;
   const card = toolCard(el), ac = new AbortController(), stop = () => ac.abort();
   let late = false;
   card.head.textContent = "Your other chats";
