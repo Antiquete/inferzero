@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The Windows launcher says when a model needs the SSD (#298).** The "Fits" column said "RAM" for every
+  mixture-of-experts model larger than the GPU memory, also when it is larger than the GPU memory and the RAM together
+  (Qwen4 on an 8 GB card with 16 GB of RAM: 3 tokens/s). It now says "SSD (slow)" there, and the summary beside the list
+  says why and that a smaller model is much faster.
 - **The web page tool no longer opens this computer's own public address.** On a server started with `--host 0.0.0.0`,
   a web page could have told the model to read the saved chats there and pass them on. `web_fetch`, `web_download` and
   `web_view` refuse it now, as they do 127.0.0.1 and home network addresses.
