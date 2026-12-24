@@ -5,7 +5,8 @@
 // uploads (src/quants.h gpu_raw_sb: regrouped / padded superblocks), the record padded to a multiple of 4 KB, so one
 // unbuffered read (FILE_FLAG_NO_BUFFERING: no Windows file cache in RAM) brings a whole expert, ready for the GPU.
 // The file is made from the GGUF when missing or when it does not match the GGUF (size, time, name: the fingerprint;
-// a split GGUF's later parts by their time alone, newer_part), and reused otherwise (a layer more than this run reads is no mismatch: layers_fit); it can be deleted at any time.
+// a split GGUF's later parts by their time alone, newer_part), and reused otherwise (a layer more than this run reads
+// is no mismatch: layers_fit); it can be deleted at any time.
 #pragma once
 #include <atomic>
 #include <condition_variable>
