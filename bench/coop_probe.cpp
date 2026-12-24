@@ -9,9 +9,10 @@
 // Every step reads values other work-groups wrote in the step before (a shift that changes a step), so a barrier that
 // lets a work-group see old memory shows in the results, which are compared bit for bit with the launches'.
 // Safety (3.7b's rules): only a cooperative launch, only with the driver's own count, and a barrier waits at most
-// --rounds reads, all of a chain's barriers together four times that: past them it raises a flag, every work-group leaves, and the probe says so. --abort tests that: the
-// barriers wait for one work-group more than the grid has, at every size, and each must give up. Without it the first
-// grid that gives up, or whose values differ, ends the probe (exit code 2).
+// --rounds reads, all of a chain's barriers together four times that: past them it raises a flag, every work-group
+// leaves, and the probe says so. --abort tests that: the barriers wait for one work-group more than the grid has, at
+// every size, and each must give up. Without it the first grid that gives up, or whose values differ, ends the probe
+// (exit code 2).
 #include "../zero/clrt.h"
 #include <algorithm>
 #include <chrono>
