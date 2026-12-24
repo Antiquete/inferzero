@@ -36,8 +36,22 @@
     }();
     return m;
   }
+  // ARC_FN_QWEN4=1 (opt-in, 2026-12-24, the user: "Implement Qwen4 changes to QFN"): Flash Next takes what was held to
+  // Qwen4 until its KL is measured: the int8 K/V cache as precise mode's own default (fn_mode; ARC_FN_PRECISE=2 gives
+  // it without this switch too), and the GPU kind's defaults: hc_cnorm (bit for bit); with other logits gdn_ahead in
+  // every mode, h8_dense and qfx in the fast mode, precise_one's dense products in two planes (h8p_precise,
+  // ARC_H8_W2=2) in the precise ones; and a DFlash2 drafter's learned mix of the streams (dfl_mixed). Each one's own
+  // switch still wins. Not ARC_MOE_ONE, which does not take experts padded to 768 rows, nor the 4,096-token chunks of
+  // small cards (its larger experts need the cache), nor the image encoder's XMX forms (Flash Next magnifies the
+  // encoder's rounding)
+  static bool fn_qwen4_env() {
+    static const bool on = getenv("ARC_FN_QWEN4") && atoi(getenv("ARC_FN_QWEN4")) != 0;
+    return on;
+  }
+  bool q4_forms() const { return hp.qwen4 || (hp.hc && fn_qwen4_env()); }
   // (precise mode with the int8 K/V cache, Qwen4 and Flash Next: ARC_FN_PRECISE=2, Qwen4's default since 2026-12-22,
-  //  Flash Next's only when asked for; not with ARC_FN_KV16, and kv8_precise_on not with --attn-f32 either)
+  //  Flash Next's when asked for or with ARC_FN_QWEN4=1; not with ARC_FN_KV16, and kv8_precise_on not with
+  //  --attn-f32 either)
   bool kv8_hc() const { return hp.hc && fn_mode() == 2 && !fn_kv16(); }
   bool kv8_precise_on() const { return kv8_hc() && opt.attn_int8; }
   // int8 attention scale blocks per row: Gemma 4's rings and the precise KV8 cache use one per 64 dims; other Qwen

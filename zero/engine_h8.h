@@ -64,7 +64,7 @@
   // Unset: =2 in Qwen4's precise mode where the kind has it (GpuDefaults::precise_one)
   int h8_w2_env() const {
     static const int v = getenv("ARC_H8_W2") ? std::max(0, atoi(getenv("ARC_H8_W2"))) : -1;
-    return v >= 0 ? v : hp.qwen4 && gemm_defaults().precise_one ? 2 : 0;
+    return v >= 0 ? v : q4_forms() && gemm_defaults().precise_one ? 2 : 0;
   }
   bool h8_w2() const { return h8_w2_env() != 0 && h8p_ && q2mm_ && h8_row(); }
   // (the one launch on 8 lanes adds both residuals' products in one sum: the activations' residual in 1/254 of its

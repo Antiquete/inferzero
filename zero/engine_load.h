@@ -853,12 +853,12 @@
   // cache, four 64-dim scale blocks a row and a f16 window of the last 128 tokens (the faster precise mode of #233;
   // serverz --faster-precise). The same on Qwen4 and Flash Next (since 2026-12-24; before, 2 ran as 1 on Flash Next).
   // Unset, or "on" (serverz --precise): the model's own, 2 on Qwen4, 1 on Flash Next, whose KL with the int8 cache has
-  // not been measured. ARC_KV8_PRECISE, the switch of before, where ARC_FN_PRECISE
-  // is unset: =1 as 2, =0 as 1 (a line at load)
+  // not been measured (2 with ARC_FN_QWEN4=1). ARC_KV8_PRECISE, the switch of before, where ARC_FN_PRECISE is unset:
+  // =1 as 2, =0 as 1 (a line at load)
   // (fn_mode_env: the switches' value, in engine_slots.h with the other public ones the server reads)
   int fn_mode() const {
     const int m = opt.fn_precise >= 0 ? opt.fn_precise : fn_mode_env();  // (EngineOptions::fn_precise: a variant's)
-    return m >= 0 && m != kFnPreciseOwn ? m : hp.qwen4 ? 2 : 1;
+    return m >= 0 && m != kFnPreciseOwn ? m : q4_forms() ? 2 : 1;
   }
   bool fn_precise() const { return fn_mode() != 0; }
   // (each of precise mode's parts alone, for measuring which one carries the default mode's error (the plan's F1,
