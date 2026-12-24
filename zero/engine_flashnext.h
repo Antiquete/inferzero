@@ -330,7 +330,34 @@
                       (int)hc_bf16(), (int)down.type, (unsigned)up.type, HC * E, KP);
       }
     }
-    const int a32m = w8 ? 0 : act32;  // (the mixers' activation scales: per 256 with ARC_HC_W8)
+    // (ARC_HC_W8_ONE, the A770's per-256-vs-per-32 HC switch ported from a770-etap4 (K.4b, 2026-12-13), fast mode
+    //  only and opt-in (off by default, per #125's review): the HC mixers of prompt chunks take one int8 pass instead
+    //  of two where it pays. 2 = both projections in one pass with per-32 activation scales; 3 = the down projection
+    //  in one pass with per-32 scales, the up two passes as before. 0 or unset: the two-pass path as before. Per-32
+    //  is quant_store16's act32 layout, which linear() GEMMs read (the default int8 path uses it); the asc_ region
+    //  holds it for any K <= maxK (ASC_ is per-32, HC*E and the up's K are <= maxK). A two-pass model (q2mm_) takes
+    //  both passes inside its GEMMs (Q2_AQ stores the residual); a Q8S up cannot take per-32 (hc_gemm_q8s reads
+    //  per-256) and keeps it. On an A770 with Qwen4 35B-A3B (#125): =2 prompts about +15 % over two passes at KL
+    //  0.032 / 0.031 (prose / code; two passes 0.027 / 0.019); =3 the down alone, a smaller gain at a smaller KL)
+    static const int w8_one_env = [] {
+      const char* e = getenv("ARC_HC_W8_ONE");
+      if (!e || !*e) return 0;  // (unset: off, as before)
+      const int v = atoi(e);
+      if (v == 0) return 0;
+      if (v == 2 || v == 3) return v;
+      zlog::eprintf("ARC_HC_W8_ONE=%d: not 2 or 3, the two passes as before\n", v);
+      return 0;
+    }();
+    const int w8_one_sw = w8_one_env;
+    const bool w8_fast = w8_one_sw != 0 && !fn_precise();
+    // (each projection's own single pass (one_dn / one_up) and per-32 activation scales (a32_dn / a32_up))
+    const bool one_dn = w8_fast && (w8_one_sw == 2 || w8_one_sw == 3);
+    const bool one_up = w8_fast && w8_one_sw == 2;
+    const bool a32_dn = w8_fast && (w8_one_sw == 2 || w8_one_sw == 3);
+    const bool a32_up = w8_fast && w8_one_sw == 2 && up.type == GGML_Q8_0;
+    const int w8_npass_dn = q2mm_ || one_dn ? 1 : 2;  // (a two-pass model: each call takes both)
+    const int w8_npass_up = q2mm_ || one_up ? 1 : 2;
+    const int a32m = w8 ? (a32_dn ? act32 : 0) : act32;  // (the mixers' activation scales: per 256 with ARC_HC_W8)
     int* ux_state = nullptr;
     cl_kernel kx = nullptr;
     if (w8) {
@@ -413,11 +440,14 @@
       static bool w8_logged = false;
       if (!w8_logged) {
         w8_logged = true;
-        zlog::eprintf("HC mixers of prompt chunks: int8, two passes, per-256 scales (ARC_HC_W8=1)\n");
+        const std::string one = w8_one_sw ? ", ARC_HC_W8_ONE=" + std::to_string(w8_one_sw) : std::string();
+        zlog::eprintf("HC mixers of prompt chunks: int8, down: %s per-%d, up: %s per-%d (ARC_HC_W8=1%s)\n",
+                      w8_npass_dn == 1 ? "one pass" : "two passes", a32_dn ? 32 : 256,
+                      w8_npass_up == 1 ? "one pass" : "two passes", a32_up ? 32 : 256, one.c_str());
       }
-      const int K1 = HC * E, npass = q2mm_ ? 1 : 2;  // (a two-pass model: each call takes both)
+      const int K1 = HC * E;
       auto down_two = [&] {  // (the tile GEMM's launches, one a pass)
-        for (int pass = 0; pass < npass; ++pass) {
+        for (int pass = 0; pass < w8_npass_dn; ++pass) {
           struct Rows {  // (the norm made the residual's rows: this pass reads them)
             Engine& e;
             cl_mem a, s, b;
@@ -432,13 +462,13 @@
             size_t gws[2] = {(size_t)16 * K1 / 256, (size_t)Mp}, lws[2] = {16, 1};
             run("hc_norm", k, 2, gws, lws);
           }
-          linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, false);
+          linear("hc_down", down, Mp, hc_lo_, LD, 0, pass, a32_dn);
         }
       };
       // (ARC_HC_DOWN2: both passes in one launch, where the norm made the residual's rows or q2mm_ laid out both;
-      //  under q2mm_ && !q2_off_, npass is 1 because linear() runs both passes internally)
+      //  under q2mm_ && !q2_off_, w8_npass_dn is 1 because linear() runs both passes internally)
       const bool q2 = q2mm_ && !q2_off_;
-      const int dform = (nres && npass == 2) || q2 ? hc_down2_form(down, Mp) : 0;
+      const int dform = (nres && w8_npass_dn == 2) || q2 ? hc_down2_form(down, Mp) : 0;
       int* dstate = dform ? &hc_down2_state_[dform] : nullptr;
       cl_kernel kd = dform && *dstate >= 0 ? hc_down2_kernel(dform) : nullptr;
       if (dform && !kd) *dstate = -1;
@@ -455,16 +485,17 @@
       // (one pass of the up projection's int8 rows: the values, or with pass 1 their rounding residual)
       auto lo_quant = [&](int pass, cl_mem aq, cl_mem asc, cl_mem absum) {
         cl_kernel k = kernel("ops", "", pass ? "hc_lo_quant_res" : "hc_lo_quant");
-        int lr = LR, ld = LD, kp = KP, hc = HC, mm = Mp, tt = T, a32 = 0;
+        // (a per-32 up is a single pass; the residual pass keeps per-256, and a Q8S up is per-256 always)
+        int lr = LR, ld = LD, kp = KP, hc = HC, mm = Mp, tt = T, a32 = pass ? 0 : a32_up;
         set_args(k, 0, hc_lo_, lr, ld, kp, hc, mm, tt, aq, asc, absum, a32);
         size_t gws[2] = {(size_t)16 * KP / 256, (size_t)Mp}, lws[2] = {16, 1};
         run("hc_lo", k, 2, gws, lws);
       };
       auto up_mean = [&] {  // (the separate launches: each pass's up GEMM, then the gated mean)
-        for (int pass = 0; pass < npass; ++pass) {
+        for (int pass = 0; pass < w8_npass_up; ++pass) {
           lo_quant(pass, aq_, asc_, absum_);
           if (up.type == GGML_Q8_0) {
-            linear("hc_up", up, Mp, hc_gate_, W, 0, pass, false);
+            linear("hc_up", up, Mp, hc_gate_, W, 0, pass, a32_up);
           } else {
             cl_kernel kq = kernel("ops", "-DHCF_ROWS=16", up.type == kHcQ4S ? "hc_gemm_q4s" : "hc_gemm_q8s");
             int kk = KP, nn = W, lc = W, mm2 = Mp, ac = pass;
