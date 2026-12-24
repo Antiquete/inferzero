@@ -366,6 +366,9 @@ struct GpuDefaults {
   bool gemv_grf256 = false;  // the one-token GEMV in 256 registers, as ARC_GEMV_GRF=256
   bool rope_tab = false;     // the Qwen attention's rotary angles from one table a pass, as ARC_ROPE_TAB=1
   bool hc_down_wave = false;  // the HC models' one-token hc_down1 without its last work-group, as ARC_HC_DOWN_WAVE=1
+  // the HC mixers' Q6_K rows as their own 6-bit steps, 224 bytes a superblock against 320 (ARC_HC_Q6S; set in
+  // defaults_for)
+  bool hc_q6s = false;
   // ... and its row's weights read before the norm and the activations (-DHC_WAHEAD, ARC_HC_DOWN_AHEAD=1; bit for bit):
   // off until a card measures it (the laptop's 125H, Qwen4 generation with MTP: hc_down1 321 -> 363 ms, 2026-12-21)
   bool hc_down_ahead = false;

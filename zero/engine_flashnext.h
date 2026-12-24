@@ -171,7 +171,8 @@
   }
   bool hc_w8_ok(const GpuWeight& down, const GpuWeight& up) const {
     return (hc_w8_env() >= 0 ? hc_w8_env() == 1 : gemm_defaults().hc_w8) && hc_bf16() && down.type == GGML_Q8_0 &&
-           (up.type == kHcQ8S || up.type == kHcQ4S || up.type == GGML_Q8_0) && hp.hce() % 256 == 0 &&
+           (up.type == kHcQ8S || up.type == kHcQ6S || up.type == kHcQ4S || up.type == GGML_Q8_0) &&
+           hp.hce() % 256 == 0 &&
            hc_lr_pad() % 256 == 0;
   }
   // cmb_ld >= 0: the combine before this mixer (hc_combine(cmb_ld, T)) is still to do; done inside the mixer where it
@@ -215,7 +216,7 @@
       //  the norm and the activations, -DHC_WAHEAD; the fixed shape, Q8 / Q8S weights)
       static const int wa_env = getenv("ARC_HC_DOWN_AHEAD") ? (atoi(getenv("ARC_HC_DOWN_AHEAD")) != 0 ? 1 : 0) : -1;
       const bool wahead = (wa_env >= 0 ? wa_env == 1 : gemm_defaults().hc_down_ahead) && !shp.empty() &&
-                          down.type != GGML_F32 && down.type != GGML_BF16;
+                          down.type != GGML_F32 && down.type != GGML_BF16 && down.type != kHcQ6S;
       // (ARC_HC_UPN, 2026-12-07: hc_up1 with every stream's row loaded before the reductions, -DHC_UPN; bit for bit.
       //  Single tokens only: with 8 rows and Q8S its HC x 8 sums spill on mtl / dg2-g10 (60 scratch messages, ocloc
       //  26.24); the verification passes keep the other form, the same sums. On by default since 2026-12-07 with
@@ -430,7 +431,8 @@
           if (up.type == GGML_Q8_0) {
             linear("hc_up", up, Mp, hc_gate_, W, 0, pass, false);
           } else {
-            cl_kernel kq = kernel("ops", "-DHCF_ROWS=16", up.type == kHcQ4S ? "hc_gemm_q4s" : "hc_gemm_q8s");
+            cl_kernel kq = kernel("ops", up.type == kHcQ6S ? "-DHCF_ROWS=16 -DHC_Q6S" : "-DHCF_ROWS=16",
+                                  up.type == kHcQ4S ? "hc_gemm_q4s" : "hc_gemm_q8s");
             int kk = KP, nn = W, lc = W, mm2 = Mp, ac = pass;
             set_args(kq, 0, aq_, asc_, kk, up.raw, nn, hc_gate_, lc, mm2, ac);
             size_t g2[2] = {(size_t)256 * ((W + 255) / 256), (size_t)(Mp + 15) / 16}, l2[2] = {256, 1};
