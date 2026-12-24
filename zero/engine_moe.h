@@ -36,7 +36,7 @@
     std::optional<zrt::LaunchGroup> lg_rt;
     // (ARC_MOE_ROUTE_EPI: one token's routing in the router's launch, gemm/strategies/gemv.h MRouteEpi: softmax models
     //  with a shared expert here, Inkling's router in ink_layer; the routing below otherwise. Disarmed on every exit.
-    //  Not for latent experts: their caller ran the router before this, so no launch here is the router's)
+    //  Not for latent experts: their router ran before this, router_f32 armed it there)
     struct MRouteArm {
       MRouteEpi& m;
       ~MRouteArm() { m = {}; }
@@ -153,7 +153,7 @@
                              (Fp != F ? " -DFV=" + std::to_string(F) : std::string()) + (g4 ? " -DESCALE" : "") +
                              (hp.ds41 ? " -DROUTE_DS -DRSCALE=" + flt_def(ds_.wscale) : std::string()) +
                              (ink ? ink_route_defs() : std::string()) +
-                             (lat ? " -DROUTE_SIG -DRSCALE=" + flt_def(hp.expert_scale) : std::string());
+                             (lat ? lat_route_defs() : std::string());
     if (!pre || mroute_.ran) {  // (routed: an earlier step, or in the router's launch)
     } else if (T == 1 && !q2g) {  // one token: its NU experts are the tiles
       cl_kernel k = kernel("moe", defs, "moe_route1");

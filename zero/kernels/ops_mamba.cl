@@ -6,8 +6,14 @@
 
 // The conv over the C channels at column `off` of the rows `in`. One sub-group per 128 channels and token, 8 channels a
 // lane; the three rows before the first from cstate. grid (C / 128 * 16, T)
+// MB_HIST: one token (T = 1), its history updated here too, mamba_conv_hist's launch saved (each lane its own channels)
+#ifdef MB_HIST
+#define MB_CST
+#else
+#define MB_CST const
+#endif
 __attribute__((intel_reqd_sub_group_size(16)))
-__kernel void mamba_conv(__global const float* in, int P, int off, __global const float* cstate,
+__kernel void mamba_conv(__global const float* in, int P, int off, __global MB_CST float* cstate,
                          __global const float* cw, __global const float* cb, int C, int T, __global float* out) {
   const int m = get_global_id(1), c0 = get_global_id(0) / 16 * 128 + get_sub_group_local_id() * 8;
   if (m >= T || c0 >= C) return;
@@ -29,7 +35,13 @@ __kernel void mamba_conv(__global const float* in, int P, int off, __global cons
 #undef MB_TAP
   const float8 a = (float8)(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
   vstore8(a / (1.0f + exp(-a)), 0, out + (size_t)m * C + c0);
+#ifdef MB_HIST
+#pragma unroll
+  for (int t = 0; t < 3; ++t) vstore8(h[t + 1], 0, cstate + (size_t)t * C + c0);
+#endif
 }
+
+#undef MB_CST
 
 // The conv's history after T tokens: the last three input rows. grid (C)
 __kernel void mamba_conv_hist(__global const float* in, int P, int off, __global float* cstate, int C, int T) {

@@ -190,6 +190,7 @@
     const int Di = hp.ssm_d_inner, C = hp.conv_dim(), H = hp.ssm_nv, G = hp.ssm_nk, P = mamba_p();
     if (!k_mb_recur_) {
       k_mb_conv_ = kernel("ops", "", "mamba_conv");
+      k_mb_conv1_ = kernel("ops", "-DMB_HIST", "mamba_conv");
       k_mb_hist_ = kernel("ops", "", "mamba_conv_hist");
       k_mb_recur_ = kernel("ops", "-cl-intel-256-GRF-per-thread -DMB_DV=" + std::to_string(Di / H) + " -DMB_G=" +
                                       std::to_string(G), "mamba_recur");
@@ -201,16 +202,19 @@
     auto seq = [&](int r0, int Tq) {
       cl_mem in = from(big_, (size_t)r0 * P * 4), cv = from(conv_out_, (size_t)r0 * C * 4),
              y = from(o_, (size_t)r0 * Di * 4);
-      set_args(k_mb_conv_, 0, in, P, Di, L.conv_state, L.conv_w, L.conv_b, C, Tq, cv);
+      // (one token: the conv updates its history itself; a verification pass keeps the history from before it)
+      const bool one = Tq == 1 && !spec_;
+      cl_kernel kc = one ? k_mb_conv1_ : k_mb_conv_;
+      set_args(kc, 0, in, P, Di, L.conv_state, L.conv_w, L.conv_b, C, Tq, cv);
       size_t gws[2] = {(size_t)C / 128 * 16, (size_t)Tq}, lws[2] = {64, 1};
       while (gws[0] % lws[0]) lws[0] /= 2;
-      run("mamba_conv", k_mb_conv_, 2, gws, lws);
+      run("mamba_conv", kc, 2, gws, lws);
       if (spec_) {  // (a verification pass: what mamba_replay needs)
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, L.conv_state, L.conv_pre, 0, 0, conv_bytes(), 0, nullptr, nullptr));
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, in, L.qkvin, 0, 0, (size_t)Tq * P * 4, 0, nullptr, nullptr));
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, cv, L.xin, 0, 0, (size_t)Tq * C * 4, 0, nullptr, nullptr));
       }
-      mamba_hist(in, L.conv_state, Tq);
+      if (!one) mamba_hist(in, L.conv_state, Tq);
       mamba_recur(L, in, cv, Tq, y, spec_ ? L.S_next : L.S);
     };
     if (batch_.empty()) seq(0, T);
@@ -227,7 +231,8 @@
     h8_last_K_ = -1;
     tp_out("gemm_ssm_out", L.ssm_out, Mp, a_out);
   }
-  cl_kernel k_mb_conv_ = nullptr, k_mb_hist_ = nullptr, k_mb_recur_ = nullptr, k_mb_norm_ = nullptr;
+  cl_kernel k_mb_conv_ = nullptr, k_mb_conv1_ = nullptr, k_mb_hist_ = nullptr,
+            k_mb_recur_ = nullptr, k_mb_norm_ = nullptr;
 
   // ---- the layers
   void load_moe_plain(Layer& L, const std::string& p) {
@@ -254,8 +259,10 @@
       run("rmsnorm_quant", k_rmsnorm_, 2, gws, lws);
       h8_last_K_ = -1;
       router_f32(L, T, Mp);
-      ffn_relu2(L.up_sh, L.down_sh, T, Mp, "gemm_up_sh", "gemm_down_sh");
-      quant_rows(hcm_, E, Mp, T, 1);
+      if (!shexp_beside(L, T, Mp)) {
+        ffn_relu2(L.up_sh, L.down_sh, T, Mp, "gemm_up_sh", "gemm_down_sh");
+        quant_rows(hcm_, E, Mp, T, 1);
+      }
       layer_moe(L, T, Mp);  // (x_ += the experts' sum)
     } else {
       layer_attn(L, T, Mp);

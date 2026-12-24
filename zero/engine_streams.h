@@ -76,6 +76,10 @@
   void ffn_relu2(const GpuWeight& up, const GpuWeight& down, int T, int Mp, const char* nu, const char* nd) {
     const int F = up.N;
     linear(nu, up, Mp, big_, F, 0, 0, 1);
+    relu2_down(down, F, T, Mp, nd);
+  }
+  // ...its second half: big_'s F columns squared where positive, quantized into aq_, and the down product
+  void relu2_down(const GpuWeight& down, int F, int T, int Mp, const char* nd) {
     if (!k_relu2_) k_relu2_ = kernel("ops", hp.relu2_plain ? "-DSWI_RELU2=2" : "-DSWI_RELU2", "swiglu_quant");
     int fused = 1, gelu = 0, a32 = 1;
     set_args(k_relu2_, 0, big_, F, Mp, T, aq_, asc_, absum_, a32, fused, gelu);
@@ -125,21 +129,52 @@
     return (uint16_t)((u + 0x7FFF + ((u >> 16) & 1)) >> 16);
   }
   // the router's logits of the rows in hcm_, f32, into rl_
+  // (the sigmoid router with a bias and a scale: the options of moe.cl's routing kernels for latent experts)
+  std::string lat_route_defs() const { return " -DROUTE_SIG -DRSCALE=" + flt_def(hp.expert_scale); }
   void router_f32(const Layer& L, int T, int Mp) {
     const int E = hp.n_embd, NE = hp.n_expert;
     gemm::F32In a;
     a.in = hcm_, a.ld_in = E, a.K = E, a.w = L.router_bf16, a.wtype = L.router_w32 ? (int)GGML_F32 : (int)GGML_BF16;
     a.N = NE, a.C = rl_, a.ldc = NE, a.T = T, a.Mp = Mp, a.tiles_from = INT_MAX;
+    // (ARC_MOE_ROUTE_EPI: one token's routing in this launch; layer_moe then skips moe_route)
+    if (T == 1 && !gc_rl_) {
+      mroute_arm(L, lat_route_defs());
+      mroute_.bias = L.ebias;
+    }
     linear_f32("gemm_router", a);
+    mroute_.armed = false;
+  }
+  // Up to 8 rows: the shared expert with its activations past the FFN input in the same buffers (views, as
+  // ARC_MOE_GU_SWQ's), so the experts read the input as rmsnorm_quant wrote it and quant_rows' launch is saved. False
+  // where they do not fit before the two-pass residuals (or the buffers' ends), or with H8's float copy: nothing run
+  bool shexp_beside(Layer& L, int T, int Mp) {
+    const size_t E = hp.n_embd, F = L.up_sh.N, M = Mp;
+    if (T > 8 || !h8f_defs_.empty()) return false;
+    auto up = [](size_t b) { return (b + 255) / 256 * 256; };
+    const size_t oa = up(M * E), os = up(M * (E / 32) * 4), ob = up(M * (E / 16) * 2);
+    const size_t ra = q2mm_ ? q2_aq_ : aq_->size, rs = q2mm_ ? q2_sc_ : asc_->size, rb = q2mm_ ? q2_ab_ : absum_->size;
+    if (oa + M * F > ra || os + M * (F / 32) * 4 > rs || ob + M * (F / 16) * 2 > rb) return false;
+    struct Beside {
+      Engine& e;
+      cl_mem a, s, b;
+      ~Beside() { e.aq_ = a, e.asc_ = s, e.absum_ = b; }
+    } keep{*this, aq_, asc_, absum_};
+    cl_mem va = from(aq_, oa), vs = from(asc_, os), vb = from(absum_, ob);
+    // (the up product reads the input; ffn_relu2's activations and its down product take the views)
+    linear("gemm_up_sh", L.up_sh, Mp, big_, (int)F, 0, 0, 1);
+    aq_ = va, asc_ = vs, absum_ = vb;
+    relu2_down(L.down_sh, (int)F, T, Mp, "gemm_down_sh");
+    return true;
   }
   // The experts in their latent space beside the shared expert: hco_ = shared(h) + up(rmsnorm(sum)). In: h quantized in
   // aq_, the experts' input rows in hcm_. layer_moe runs the experts on the latent rows, as it does Inkling 2's: their
   // input in aq_, the router's logits in rl_, the sum into lat_
   void layer_moe_latent(Layer& L, int T, int Mp) {
-    ffn_relu2(L.up_sh, L.down_sh, T, Mp, "gemm_up_sh", "gemm_down_sh");
     const int E = hp.n_embd, EL = hp.n_embd_exp;
+    const bool kept = shexp_beside(L, T, Mp);
+    if (!kept) ffn_relu2(L.up_sh, L.down_sh, T, Mp, "gemm_up_sh", "gemm_down_sh");
     router_f32(L, T, Mp);
-    quant_rows(hcm_, E, Mp, T, 1);
+    if (!kept) quant_rows(hcm_, E, Mp, T, 1);
     linear("gemm_lat_down", L.lat_dn, Mp, lat_, EL, 0, 0, 1);
     quant_rows(lat_, EL, Mp, T, 1);
     layer_moe(L, T, Mp);
