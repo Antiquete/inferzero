@@ -81,6 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, the RAM tier filled while the model loads, now the default** (`ARC_XTIER_FILL=0`: off;
+  `zero/xcache.h` tier_fill_on). For a tier too small to hold every expert, which keeps those the GPU's cache lacks
+  (`ARC_XTIER_COMP`). Before, it started empty, and the first requests read these experts from the SSD.
+  - Measured on a B580 (12 GB), Qwen3.6 35B A3B UD-IQ4_XS, a tier of 7 GiB, six real texts one after the other through
+    serverz, then the first and the fifth again. Prompt in ms, off -> on:
+
+    | prompt (tokens) | 1 (648) | 2 (683) | 3 (764) | 4 (644) | 5 (3,431) | 6 (3,883) | 1 again | 5 again |
+    |---|---|---|---|---|---|---|---|---|
+    | off (mean of 2) | 2,668 | 1,139 | 1,169 | 931 | 1,308 | 1,279 | 923 | 1,254 |
+    | on (mean of 2) | 1,173 | 970 | 1,066 | 880 | 1,256 | 1,281 | 923 | 1,255 |
+    | a tier with every expert | 1,788 | 718 | 842 | 652 | 886 | 936 | 557 | 861 |
+
+  - Generation on the same texts: 49.9 -> 56.1 tokens/s on the first, 76.5 -> 78.9 on the second, equal once warm.
+  - Cost: a longer load, 6.65 GB read in 4.3 s here. The RAM is the tier's own size, taken at load instead of during
+    the first requests, and it stops where less than 4 GiB would stay free. No VRAM. The same bytes in the same kernels.
+  - Tried with it: no guessed read-ahead for short prompts (`ARC_XPF_MIN=2048`). Equal with the fill, and without it
+    the first prompt took 4,475 ms instead of 2,668. Left as it was.
+  - Still slower than a tier with every expert, also when nothing comes from the SSD any more.
 - **2026-12-24, a prompt chunk's f32 products on XMX** (`zero/kernels/f32_x.cl` `gemm_f32_x`,
   `zero/gemm/strategies/f32.h`, `ARC_F32_XMX`; the default on the B-series). Each f32 value as two BF16 halves through
   DPAS, the sums in f32. For Qwen4's router in its default and precise modes and its PLE block. Not bit for bit (a sum
@@ -8661,6 +8679,10 @@ That property is what every speed change is held to:
 
 ### What did not pay off (kept out on purpose)
 
+- **IQ4_XS expert values computed in registers instead of read from the table** (2026-12-24, one token's expert
+  GEMVs, gate + up, down or both; UD-IQ4_XS files; same bits). Median ms a token, off -> on: B580 Qwen4 12.5 ->
+  12.4-12.6, Qwen3.6 10.0 -> 10.0; A770 Qwen4 16.5-16.7 -> 16.4-16.5, Qwen3.6 13.1-13.2 -> 13.1-13.2. The A770's
+  kernels got 2 % faster, about 0.3 % of a token.
 - The RAM tier's prompt rule per request ("epoch", 2026-12-09, #123): a full tier on a prompt chunk would evict its
   oldest record demoted by an earlier request and drop the demotion only when every record is this request's, so a
   repeated or new prompt could refresh the tier. `bench/xtrace_sim --tier` (`--repeat N`, `--relabel` added for it), the

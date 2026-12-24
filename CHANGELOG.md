@@ -29,6 +29,10 @@
   the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
   scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's
   results on the small models (`tests/test_split_sim`, every part on one GPU); not run on several GPUs yet.
+- **Q4_1 and Q5_1 weights are used exactly as the file has them** where every product takes two int8 passes (Nemotron-H,
+  and Qwen4 and Flash Next outside fast mode). They were requantized with one scale a block before. The 30B Nemotron
+  file in Q4_1 on 480 tokens of code: KL 0.0275 -> 0.0013 on a B580, 0.0270 -> 0.0022 on an A770. No extra GPU memory;
+  `ARC_W8_MINS=0` turns it off.
 - **A DFlash2 drafter with BF16, F16 or F32 matrices in a GGUF file no longer ends the program on Nemotron-H.** The
   loader's first pass, which only counts memory, read past the end of the file's rows while padding them. The drafter's
   BF16 file now gives the same text as its safetensors file (30B IQ2_XXS, an A770, 128 tokens).
@@ -40,6 +44,20 @@
 - **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
   only). A record is then the up rows and the down rows; other models' files keep their layout, so none is written
   again.
+- **The first answers are faster when the RAM cannot hold every expert.** The experts the GPU lacks are now read into the
+  RAM while the model loads, not during the first requests. On a B580 with Qwen3.6 35B and 7 GiB of RAM for them, the
+  first prompt took 1.2 s instead of 2.7 s. Loading takes a few seconds longer. `ARC_XTIER_FILL=0` turns it off.
+- **Web UI: with web search on, the model asks before it reads your other chats.** A web page could trick it into
+  sending their text out. A new setting, off at first, makes each message ask before its answer begins. The yes holds
+  until that answer is done. With the setting off, the model reads no other chat while web search is on. With web search
+  off nothing changes.
+- **The Windows launcher says when a model needs the SSD (#298).** The "Fits" column said "RAM" for every
+  mixture-of-experts model larger than the GPU memory, also when it is larger than the GPU memory and the RAM together
+  (Qwen4 on an 8 GB card with 16 GB of RAM: 3 tokens/s). It now says "SSD (slow)" there, and the summary beside the list
+  says why and that a smaller model is much faster.
+- **The web page tool no longer opens this computer's own public address.** On a server started with `--host 0.0.0.0`,
+  a web page could have told the model to read the saved chats there and pass them on. `web_fetch`, `web_download` and
+  `web_view` refuse it now, as they do 127.0.0.1 and home network addresses.
 - **`serverz --help all` is right about three things (erdcy, #267).** It names `ARC_BATCH` and says how it differs from
   `ARC_NO_BATCH`, says that `--plan-ram` is for `--plan-for` on discrete cards, and lists Gemma 4 under
   `--split layer`.
