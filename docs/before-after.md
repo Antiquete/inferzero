@@ -89,15 +89,15 @@ That property is what every speed change is held to:
 
     | prompt (tokens) | 1 (648) | 2 (683) | 3 (764) | 4 (644) | 5 (3,431) | 6 (3,883) | 1 again | 5 again |
     |---|---|---|---|---|---|---|---|---|
-    | off | 2,653 | 1,136 | 1,164 | 932 | 1,305 | 1,282 | 922 | 1,254 |
+    | off (mean of 2) | 2,668 | 1,139 | 1,169 | 931 | 1,308 | 1,279 | 923 | 1,254 |
     | on (mean of 2) | 1,173 | 970 | 1,066 | 880 | 1,256 | 1,281 | 923 | 1,255 |
     | a tier with every expert | 1,788 | 718 | 842 | 652 | 886 | 936 | 557 | 861 |
 
-  - Generation on the same texts: 49.6 -> 56.1 tokens/s on the first, 76.3 -> 78.9 on the second, equal once warm.
+  - Generation on the same texts: 49.9 -> 56.1 tokens/s on the first, 76.5 -> 78.9 on the second, equal once warm.
   - Cost: a longer load, 6.65 GB read in 4.3 s here. The RAM is the tier's own size, taken at load instead of during
     the first requests, and it stops where less than 4 GiB would stay free. No VRAM. The same bytes in the same kernels.
   - Tried with it: no guessed read-ahead for short prompts (`ARC_XPF_MIN=2048`). Equal with the fill, and without it
-    the first prompt took 4,459 ms instead of 2,653. Left as it was.
+    the first prompt took 4,475 ms instead of 2,668. Left as it was.
   - Still slower than a tier with every expert, also when nothing comes from the SSD any more.
 - **2026-12-24, a prompt chunk's f32 products on XMX** (`zero/kernels/f32_x.cl` `gemm_f32_x`,
   `zero/gemm/strategies/f32.h`, `ARC_F32_XMX`; the default on the B-series). Each f32 value as two BF16 halves through

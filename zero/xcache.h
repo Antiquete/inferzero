@@ -896,9 +896,9 @@ struct XCache {
     warm_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (tier_fill_on() && comp() && st.ram_capacity() > 0) warm_tier(want);
   }
-  // ARC_XTIER_FILL (2026-12-18, #133; on since 2026-12-24, =0 turns it off): complement mode's tier filled at load with
-  // the experts no slot took. Without it the tier starts empty and gets only what the cache drops, so the first requests
-  // read those experts from the SSD, one miss at a time.
+  // ARC_XTIER_FILL (2026-12-18, #133; on since 2026-12-24, =0 turns it off): complement mode's tier filled at load
+  // with the experts no slot took. Without it the tier starts empty and gets only what the cache drops, so the first
+  // requests read those experts from the SSD, one miss at a time.
   // want: the saved state's lists (the last run's cached experts, the most recent first): its experts without a slot
   // now come first, then the first of every layer. Published with the first of them last, so tier_evict takes it last.
   // tier_floor: the RAM left free, read again before each batch that needs a new piece of pinned memory
