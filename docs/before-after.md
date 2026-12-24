@@ -81,6 +81,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, a layer split's stage reads its GPU's free memory before it allocates** (`init_sysman_cap` in
+  `zero/engine_slots.h`). Read at the first use, after the weights and the context were on the GPU, it left them out, and
+  the expert cache's size took them off a second time. Linux, xe, a B580 and an A770, `--gpus 2 --split layer`, Qwen4
+  UD-IQ4_XS, a 2,048-token code prompt and 200 tokens, against 4866c294 in the order old, new, new, old (both runs of
+  each; the experts kept on the A770 / the B580):
+
+  | Context | Prompt tok/s, old | new | Generation tok/s, old | new | Experts on the GPUs, old | new |
+  |---|---|---|---|---|---|---|
+  | 32K | 1,114, 1,114 | 1,436, 1,405 | 50.1, 50.1 | 54.4, 54.0 | 94 / 69 % | 100 / 100 % |
+  | 131K | 1,028, 848 | 1,416, 1,421 | 52.1, 44.6 | 54.3, 54.2 | 82 / 52 % | 100 / 100 % |
+  | 262K | 687, 697 | 1,420, 1,423 | 43.3, 36.3 | 53.6, 53.5 | 64 / 28 % | 100 / 93 % |
+  | 1,032K | 333, 335 | 738, 719 | 9.1, 9.1 | 33.3, 41.6 | 4 / 6 % | 59 / 23 % |
+
+  The same greedy tokens in every run and at every context. The 27B, which has no expert cache, runs as before (prompt
+  1,333-1,372, generation 24.7 at 32K and 131K). The GPUs hold what the cache gained: 12.0 / 8.0 GiB to 12.5 / 10.1 at
+  32K, 9.8 / 9.8 to 14.9 / 11.0 at 1,032K. Not measured on Windows.
 - **2026-12-25, a split's dry load no longer copies its weights** (`Engine::tp_slice` returns the part's size alone when
   `opt.dry`). Planning copied each matrix's part for GPU 0, four times over for `--ctx auto`. The plan of Qwen3.8 27B
   GSQ-RCO IQ3_S over two simulated B60s (`serverz --plan-gpus "1,2"`, the laptop, nothing loaded): 33 s -> 1.0 s, the
