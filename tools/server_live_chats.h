@@ -164,6 +164,7 @@ class Hub {
   void save(const std::string& id, const std::string& body, const std::string& page, HttpResponse& rs) {
     Json c;
     if (!Json::try_parse(body, c) || !c.is_object()) return fail(rs, 400, "a chat is a JSON object");
+    int64_t now = 0;
     {
       std::lock_guard<std::recursive_mutex> g(mu_);
       FolderLock lock;
@@ -175,11 +176,20 @@ class Hub {
           return fail(rs, 409, "this chat is answering on another device", "chat_busy");
         if (cur < 0 && c["rev"].as_number() > 1)  // (by another server)
           return fail(rs, 410, "this chat was deleted", "chat_deleted");
-        if ((int64_t)c["rev"].as_number() <= cur)
+        now = (int64_t)c["rev"].as_number();
+        const auto w = wrote_.find(id);
+        if (now == cur && !page.empty() && w != wrote_.end() && w->second == std::pair(page, cur)) {
+          // (the page's own save, whose reply was lost on the way: it counts on from there)
+          c.set("rev", (double)(now = cur + 1));
+          store(id, c, c.dump(), page);
+        } else if (now <= cur) {
           return fail(rs, 409, "this chat was changed on another device", "chat_newer");
-        store(id, c, body, page);
+        } else {
+          store(id, c, body, page);
+        }
       } else {  // (a client that does not number its saves)
-        c.set("rev", (double)(std::max<int64_t>(cur, 0) + 1));
+        now = std::max<int64_t>(cur, 0) + 1;
+        c.set("rev", (double)now);
         store(id, c, c.dump(), page);
       }
       if (it != chats_.end() && it->second.page == page && it->second.turn && it->second.turn->over() &&
@@ -190,6 +200,7 @@ class Hub {
     }
     Json r = Json::object();
     r.set("saved", true);
+    r.set("rev", (double)now);
     rs.send(200, "application/json", r.dump());
   }
 
@@ -298,6 +309,7 @@ class Hub {
   std::map<std::string, Chat> chats_;
   std::map<std::string, Page> pages_;
   std::set<std::string> gone_;
+  std::map<std::string, std::pair<std::string, int64_t>> wrote_;  // chat -> the page of its last save here, its number
   std::deque<std::string> events_;  // (the latest; seq_: the number of the newest)
   uint64_t seq_ = 0;
   int64_t turns_ = 0;
@@ -331,6 +343,7 @@ class Hub {
 
   void store(const std::string& id, const Json& c, const std::string& body, const std::string& page) {
     files::store().chat_put(id, body);  // (throws when it cannot write: the number stays)
+    wrote_[id] = {page, (int64_t)c["rev"].as_number(0)};
     Json e = event("saved", id);
     e.set("page", page);
     for (const char* k : {"rev", "title", "at", "model", "snippet", "project"})

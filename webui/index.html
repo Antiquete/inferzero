@@ -3806,7 +3806,7 @@ function saveConv(force, job) {
     const rev = (chatRev.get(id) || 0) + 1;  // (counted when it goes: a save that failed leaves no gap)
     const r = await fetch("/v1/chats/" + id + "?page=" + PAGE, { method: "PUT",
       headers: { "Content-Type": "application/json" }, body: body.slice(0, -1) + ',"rev":' + rev + "}" });
-    if (r.ok) chatRev.set(id, rev);
+    if (r.ok) chatRev.set(id, (await r.json().catch(() => ({}))).rev || rev);
     else if (r.status === 409 || r.status === 410) {  // (changed or deleted on another device: that one stays)
       const j = jobs.get(id);
       if (terms.get(id)?.log.length) termOwed.add(id);

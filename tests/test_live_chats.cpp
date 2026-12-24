@@ -204,6 +204,24 @@ int main(int argc, char** argv) {
     check("deleted: its answer stops", again->until(": stopped"), again->out);
     check("deleted: a late save refused", has(ask("PUT", "/v1/chats/e?page=laptop", chat(2)), "chat_deleted"));
   }
+  {  // a save whose reply was lost: the page sends the next one with the same number
+    std::string reply;
+    auto save = [&](int64_t rev, const char* text, const char* page) {
+      HttpResponse r(plat::kNoSocket);
+      int st = 0;
+      r.on_send = [&](int s, const std::string& b) { st = s, reply = b; };
+      hub.save("lost", chat(rev, text), page, r);
+      return st;
+    };
+    std::string t;
+    check("lost reply: saved", save(1, "one", "pA") == 200);
+    check("lost reply: the same page goes on", save(1, "one more", "pA") == 200);
+    check("lost reply: one number up", has(reply, "\"rev\":2"), reply);
+    check("lost reply: with its new text", files::store().chat_get("lost", t) && has(t, "one more"), t);
+    check("lost reply: another page with that number is refused", save(2, "STALE", "pB") == 409);
+    check("lost reply: so is the page's older number", save(1, "STALE", "pA") == 409);
+    check("lost reply: after another page's save too", save(3, "B", "pB") == 200 && save(3, "STALE", "pA") == 409);
+  }
   {  // two servers on one chats folder
     livechat::Hub& other = *new livechat::Hub;
     auto code = [](const std::function<void(HttpResponse&)>& f) {
@@ -213,8 +231,8 @@ int main(int argc, char** argv) {
       f(r);
       return st;
     };
-    auto save = [&](livechat::Hub& h, int64_t rev, const char* text) {
-      return code([&](HttpResponse& r) { h.save("two", chat(rev, text), "p", r); });
+    auto save = [&](livechat::Hub& h, int64_t rev, const char* text, const std::string& page = "p") {
+      return code([&](HttpResponse& r) { h.save("two", chat(rev, text), page, r); });
     };
     check("two servers: both save in turns", save(hub, 1, "one") == 200 && save(hub, 2, "two") == 200 &&
                                                  save(other, 3, "three") == 200 && save(other, 4, "four") == 200);
@@ -225,7 +243,7 @@ int main(int argc, char** argv) {
     std::atomic<int> won{0};
     std::vector<std::thread> v;
     for (int i = 0; i < 8; ++i)
-      v.emplace_back([&, i] { won += save(i % 2 ? hub : other, 5, "race") == 200; });
+      v.emplace_back([&, i] { won += save(i % 2 ? hub : other, 5, "race", "p" + std::to_string(i)) == 200; });
     for (auto& t : v) t.join();
     check("two servers: of eight equal saves one wins", won == 1, std::to_string(won.load()));
     other.remove("", [] {
