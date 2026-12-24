@@ -627,8 +627,10 @@ before), so the token becomes one launch, plus the head and the sampling where t
   | 4,096 floats | 1.33 us a step | 3.01 us (16 groups of 256) | - |
   | 65,536 floats | 1.52 us | - | 7.1-31.5 us (40-640 groups) |
 
-  A token's 816 launches at 1.33 us are ~1.1 ms on this card, the most the route could save if its barriers were free;
-  at 7 us a barrier it loses from ~155 steps a token on, and the lowest count of 3.7a is 202 for a 40-layer MoE model.
+  A token's 816 launches at 1.33 us are ~1.1 ms on this card, the most the route could save if its barriers were free.
+  With 3.7a's lowest count for a 40-layer MoE model, 202 barriers: at 3.0 us they cost ~0.6 ms, so the route would save
+  ~0.5 ms, ~3 % of a 60 tok/s token; at 7.1 us they cost ~1.4 ms and it loses (from ~155 steps a token on). The same 202
+  steps as launches of their own (ways 1-12) cost ~0.3 ms, less than either.
   A barrier needs two trips to device memory (the last arrival, then the release seen by everyone), so another counter
   layout may narrow this; it has not been tried. The bounded wait works: with one work-group missing, every size and
   both register modes left by themselves in 3.5-66 ms, nothing hung.
