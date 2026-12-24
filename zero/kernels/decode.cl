@@ -1086,6 +1086,90 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
 }
 #endif  // H8RDEC
 
+#ifdef W8_ONE
+#ifndef ONE_GL
+#define ONE_GL GL  // (columns a group: the tile's sub-group, 8 on 8-lane XMX)
+#endif
+// The rows as int8 with one scale a row (moe_one.cl, ARC_MOE_ONE): the W8 layout's words, and in wh a float a row
+// instead of the headers. Every type through decode32, its scales and mins folded in: w = fs * q - fm a 16-value half.
+// A work-group holds whole rows: each work-item decodes its superblock, the rows' largest values meet in local memory,
+// then every value is rounded once to its row's scale. The blocks are decoded again for that: their words kept over the
+// barrier (64 registers) spilled with 256 registers, ocloc 26.40 bmg-g21. grid (N, K / 256), local (LSZ, K / 256),
+// LSZ dividing N
+__kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
+                            __global uint* wh XARGS_W8) {
+  __local float tops[TOPS_N];  // (a work-group's superblocks)
+  const int wgs = get_local_size(0) * get_local_size(1);
+#ifdef GRID_OFF
+  __local uint lgrid[GRID_N];
+  for (int i = get_local_linear_id(); i < GRID_N; i += wgs) lgrid[i] = tabs[GRID_OFF + i];
+  const uint* grid = lgrid;
+#else
+  const uint* grid = tabs;
+#endif
+#ifdef AUX_OFF
+  __local uint laux[AUX_N];
+  for (int i = get_local_linear_id(); i < AUX_N; i += wgs) laux[i] = tabs[AUX_OFF + i];
+  const uint* aux = laux;
+#else
+  const uint* aux = tabs;
+#endif
+  barrier(CLK_LOCAL_MEM_FENCE);
+  const int n = get_global_id(0), s = get_global_id(1), nsb = K / 256, lx = get_local_id(0), LX = get_local_size(0);
+  uint sbu[BBP / 4];
+  {
+#ifdef XCACHE
+    __global const uint* src = (__global const uint*)XROW(raw, xoff, xe0 + n / xn, 0, n % xn, s);
+#else
+    __global const uint* src = (__global const uint*)(raw + ((size_t)n * nsb + s) * BBP);
+#endif
+#pragma unroll
+    for (int i = 0; i < BBP / 8; ++i) {
+      const uint2 v = vload2(i, src);
+      sbu[2 * i] = v.x;
+      sbu[2 * i + 1] = v.y;
+    }
+  }
+  float top = 0.0f;
+#pragma unroll
+  for (int ib = 0; ib < 8; ++ib) {
+    uint wv[8];
+    int sc0, sc1, mn0, mn1;
+    float d, dmin;
+    decode32((const uchar*)sbu, ib, grid, aux, wv, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+      char4 hi = as_char4(wv[4 * h]), lo = hi;
+#pragma unroll
+      for (int k = 1; k < 4; ++k) hi = max(hi, as_char4(wv[4 * h + k])), lo = min(lo, as_char4(wv[4 * h + k]));
+      const char2 h2 = max(hi.xy, hi.zw), l2 = min(lo.xy, lo.zw);
+      const float a = d * (h ? sc1 : sc0), b = dmin * (h ? mn1 : mn0);
+      top = fmax(top, fmax(fabs(a * (float)max(h2.x, h2.y) - b), fabs(a * (float)min(l2.x, l2.y) - b)));
+    }
+  }
+  tops[s * LX + lx] = top;
+  barrier(CLK_LOCAL_MEM_FENCE);
+  for (int i = 0; i < nsb; ++i) top = fmax(top, tops[i * LX + lx]);
+  const float inv = top > 0.0f ? 127.0f / top : 0.0f;
+  const int g = n / ONE_GL, lane = n % ONE_GL;
+  if (s == 0) wh[n] = as_uint(top / 127.0f);
+  __global uint* dst = wq + ((size_t)g * nsb + s) * 64 * ONE_GL + lane;
+#pragma unroll
+  for (int ib = 0; ib < 8; ++ib) {
+    uint wv[8];
+    int sc0, sc1, mn0, mn1;
+    float d, dmin;
+    decode32((const uchar*)sbu, ib, grid, aux, wv, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const float a = d * (k < 4 ? sc0 : sc1) * inv, b = dmin * (k < 4 ? mn0 : mn1) * inv;
+      const float4 v = convert_float4(as_char4(wv[k])) * a - b;
+      dst[(8 * ib + k) * ONE_GL] = as_uint(convert_char4(clamp(convert_int4_rte(v), -127, 127)));
+    }
+  }
+}
+#endif  // W8_ONE
+
 // Same conversion for 16 rows of SL_NSB superblocks (the whole rows: K = 256 * SL_NSB) per work-group of
 // 16 * SL_NSB: the rows' bytes (contiguous) are first copied to local memory with coalesced loads, then each
 // work-item decodes one superblock from there (lane = row, so the W8 stores of a sub-group are contiguous).
