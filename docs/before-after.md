@@ -151,6 +151,24 @@ That property is what every speed change is held to:
     The logits are the same bit for bit on both cards in fast, default and both with MTP. So not for Alchemist, and on
     the B580 without a drafter only.
   - No launch more or less. Not run: several GPUs, several slots, Flash Next's own shape (it keeps the old kernels).
+- **2026-12-24, DFlash2 drafters read as they were trained, and GGUF drafters for every model** (chaples55's PR #249;
+  `dfl_conv`'s second base kernel, a GGUF drafter's target layers counted from 1).
+  - Our B580, 256 tokens at temperature 0, `--draft dflash`; the text is the same as without a drafter in every run:
+
+    | model, drafter | prompt | plain, tok/s | with the drafter, tok/s | drafts accepted, before -> after |
+    |---|---|---|---|---|
+    | Qwen3.5 9B Q4_K_XL, GGUF Q8_0 | code | 58.2 | 110.2 | not read before -> 198 of 243 (4.41 tokens a pass) |
+    | Qwen3.5 9B Q4_K_XL, GGUF Q8_0 | story | 56.7 | 55.6 | not read before -> 113 of 205 (1.80 a pass) |
+    | Qwen3.6 35B A3B IQ4_XS, safetensors | code | 65.3 | 77.7, 77.0 | 200 -> 201 of 265 (4.57 -> 4.65 a pass) |
+    | Qwen3.6 35B A3B IQ4_XS, safetensors | story | 63.4 | 69.1, 58.9 | 140 -> 142 of 235 (2.23 -> 2.27 a pass) |
+
+  - No speed claim for the 35B: the old build gave 74.7 and 82.9 tok/s on the code, 109.4 and 60.4 on the story, so
+    the runs differ by more than the builds. What the two fixes change is the drafts accepted, a little here.
+  - The author's A770, Qwen3.5 9B Q4_K_XL with a Q4_K_M GGUF drafter, code: 54.1 plain, 56.9 with it (71.9 % accepted).
+  - The server finds the 9B's GGUF drafter in the model's folder (`--mtp`): 200 tokens of code, 57.8 tok/s without
+    drafting, 113.8 with DFlash2 alone (153 of 185 accepted), 104.4 with DFlash2 and MTP picked per step; the same
+    answer.
+  - Not measured: Muse Glimmer with its own drafter, whose target layers were read one layer late before.
 - **2026-12-24, the RAM tier filled while the model loads, now the default** (`ARC_XTIER_FILL=0`: off;
   `zero/xcache.h` tier_fill_on). For a tier too small to hold every expert, which keeps those the GPU's cache lacks
   (`ARC_XTIER_COMP`). Before, it started empty, and the first requests read these experts from the SSD.
