@@ -768,6 +768,26 @@ class Server {
         if (P[i] == im_start_ && !(i + 1 < P.size() && tok_.piece(P[i + 1]) == "system")) return i;
     return 0;
   }
+  // Muse Glimmer: a chat that goes on takes the date of the held or saved conversation it goes on from, the one that
+  // shares the most with it (glimmer::shared_but_date); a new chat keeps today's, and so does a request that names its
+  // own date. Under the lock, before the slot is chosen
+  void keep_date(std::vector<int>& P, const Json& body, size_t sys_known) const {
+    if (!glim_ || body["__raw_prompt"].is_string() || body["chat_template_kwargs"]["current_date"].is_string()) return;
+    bool goes_on = false;
+    for (const Json& m : body["messages"].items()) goes_on = goes_on || m["role"].str() == "assistant";
+    if (!goes_on) return;
+    size_t best = system_end(P, sys_known) + 8, head = 0;
+    const std::vector<int>* from = nullptr;
+    auto look = [&](const std::vector<int>& c) {
+      size_t h = 0;
+      const size_t n = glimmer::shared_but_date(P, c, [&](int t) { return tok_.piece(t); }, h);
+      if (n > best) best = n, head = h, from = &c;
+    };
+    for (int k = 0; k < (int)slots_.size(); ++k) look(k == cur_slot_ ? cached_ : slots_[k].cached);
+    if (slots_.empty()) look(cached_);
+    for (const SavedConv& s : saved_) look(s.tokens);
+    if (from) std::copy(from->begin(), from->begin() + head, P.begin());
+  }
   // A free slot for the request (waits while every slot is in use): the one whose conversation it continues (shares
   // more than the system prompt), else an empty one, else the one used longest ago (its conversation goes to the
   // session cache when the request does not continue it).
