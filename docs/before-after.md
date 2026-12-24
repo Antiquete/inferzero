@@ -81,6 +81,21 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, a prompt chunk's token rows go to the GPU once** (`Engine::write_streams`, kernel `hc_streams`; Qwen4,
+  Flash Next, DeepSeek-V4.1). These models hold hc_n copies of every row (the streams). The host made the copies and
+  uploaded them all, 134 MB for 4,096 rows of Qwen4; now it uploads one and the GPU copies it. Up to 8 rows are laid out
+  on the host as before, with no launch. Qwen4 UD-IQ4_XS, pp4096 in chunks of 2,048 (before the 4,096-token default),
+  before / after / after / before, passes 2 and 3 of each run, tok/s:
+
+  | | before | after | |
+  |---|---|---|---|
+  | B580, fast | 3,044.3 *, 3,043.4 / 3,046.7 | 3,081.1 / 3,081.6, 3,082.7 / 3,081.7 | +1.2 % |
+  | B580, default mode | 1,571.9 / 1,572.0, 1,573.5 / 1,574.2 | 1,583.1 / 1,582.5, 1,582.3 / 1,582.8 | +0.6 % |
+  | A770, fast | 1,631.9 / 1,632.1, 1,635.0 / 1,635.3 | 1,652.8 / 1,653.0, 1,654.2 / 1,653.2 | +1.2 % |
+  | A770, default mode | 1,018.8 / 1,018.3, 1,017.6 / 1,017.2 | 1,026.4 / 1,025.5, 1,027.0 / 1,025.5 | +0.8 % |
+
+  \* pass 3 only; pass 2 was the run's slow one, 2,430.3. The same logits bit for bit on 2,048 tokens of code in both
+  modes on both cards. No more GPU memory. Flash Next and DeepSeek-V4.1 take the same code and were not run.
 - **2026-12-24, both passes of a prompt's expert GEMMs in one launch, opt-in** (`ARC_MOE_TILE_TWO=1`, `gemm.cl
   -DTILE_TWO`; catduckgnaf's PR #301, #262). In the precise modes every expert GEMM ran twice, on the activations and on
   their residual, and each launch read the same decoded weights. Prompt chunks through decode + GEMM on the lean XMX
