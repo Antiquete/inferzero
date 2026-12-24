@@ -51,6 +51,17 @@ int main() {
   // no bridge on the card: the GPU's own entry
   CHECK(is(pcie::read(dev(dev(t / "bare", "0000:00:01.0", I, B, g4, "16", g4, "16"), "0000:01:00.0", I, V, g4, "16",
                           g4, "16")), 4, 16, 4, 16));
+  // behind more than its own bridges: a switch of another maker on the board, a Thunderbolt dock's Intel ones
+  auto behind = [&](const char* root, const char* maker) {
+    fs::path p = dev(t / root, "0000:00:06.0", I, B, g4, "4", g4, "4");
+    p = dev(p, "0000:01:00.0", maker, B, g4, "4", g4, "4");
+    p = dev(p, "0000:02:01.0", maker, B, g4, "16", g4, "16");
+    p = dev(p, "0000:03:00.0", I, B, g4, "16", g4, "16");
+    p = dev(p, "0000:04:01.0", I, B, g1, "1", g1, "1");
+    return dev(p, "0000:05:00.0", I, V, g1, "1", g1, "1");
+  };
+  CHECK(is(pcie::read(behind("switch", "0x10b5")), 0, 0, 0, 0));
+  CHECK(is(pcie::read(behind("dock", I)), 0, 0, 0, 0));
   // an integrated GPU, a folder without the files, none
   CHECK(is(pcie::read(dev(t / "igpu", "0000:00:02.0", I, V, "Unknown", "0", "Unknown", "255")), 0, 0, 0, 0));
   fs::create_directories(t / "empty");

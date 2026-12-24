@@ -41,7 +41,7 @@ function Get-GpuLink($g) {
     return "PCIe $gen.0 x$([int]$g.pcie_width)"
   }
   if ([double]$g.to_gpu_gbps -gt 0) { return "PCIe {0:N0} GB/s" -f [double]$g.to_gpu_gbps }
-  return ""
+  return "link not known"
 }
 # about the GB/s a link carries (0: not known)
 function Get-GpuLinkSpeed($g) {
@@ -157,6 +157,25 @@ function Get-GpuEstimate($g, [double]$modelBytes, [bool]$moe, [double]$ramBytes)
   return @{ where = "no"; reason = "too little memory"; estimate = $true }
 }
 
+# the model table's word for a plan's line
+function Get-FitOfPlan($p) {
+  if (-not $p) { return "-" }
+  switch ("$($p.where)") { "gpu" { "fits" } "ram" { "RAM" } "ssd" { "SSD (slow)" } default { "too big" } }
+}
+# several cards as one for the estimate: their free memory together, each with buffers of its own
+function Get-GpuTogether($cards) {
+  $c = @($cards); $free = -1.5GB * ($c.Count - 1)
+  foreach ($g in $c) { $free += $(if ($g.free_bytes) { [double]$g.free_bytes } else { [double]$g.total_bytes }) }
+  return @{ free_bytes = [math]::Max(1.0, $free); integrated = @($c | Where-Object { -not $_.integrated }).Count -eq 0 }
+}
+# what card $i (0: the main one) holds of a split, from the ticked cards' line; "" where it is not known
+function Get-HeldText($p, [int]$i) {
+  if (-not $p) { return "" }
+  $b = @($p.cards)
+  if ($i -lt 0 -or $i -ge $b.Count -or [double]$b[$i] -lt 0.5GB) { return "" }
+  return "holds {0:N0} GB" -f ([double]$b[$i] / 1GB)
+}
+
 # ---- the window's part: $gpuBox (the cards) and $splitBox, drawn in zero-launcher.ps1's style ($Pal, S, New-Label)
 $script:gpus = @(); $script:gpuStart = 0; $script:gpuSel = @(); $script:gpuSplit = "tensor"; $script:gpuNote = ""
 $script:gpuPlan = @{}  # (the plan's line of each card by address; "all": the ticked ones together)
@@ -182,6 +201,8 @@ function Add-GpuCell($t, $c, [int]$col, [int]$row, [int]$left = 3) {
   $c.Anchor = "Left"; $c.Margin = New-Object System.Windows.Forms.Padding((S $left), (S 3), (S 2), (S 3))
   $t.Controls.Add($c, $col, $row)
 }
+# (the layer split's models run on real cards so far: docs/multi-gpu.md)
+$script:layerRun = "On real cards so far: Qwen4 35B, Qwen3.8 27B, Gemma 4 E4B; other models on simulated ones."
 $script:splitText = @{ tensor = "Every card works on every token: for alike cards on fast links."
   layer = "Each card holds some of the layers: for unlike cards or slow links." }
 # the cards' rows, built once a list; Update-GpuRows then sets what they say
@@ -204,7 +225,7 @@ function Build-GpuRows {
     # (the last column: where the model would be, or in a split the card's place: main, 2nd, 3rd)
     $mb = New-Object System.Windows.Forms.CheckBox; $mb.Appearance = "Button"; $mb.AutoSize = $false
     $mb.AutoCheck = $false
-    $mb.Size = New-Object System.Drawing.Size((S 56), (S 25)); $mb.FlatStyle = "Flat"; $mb.TextAlign = "MiddleCenter"
+    $mb.Size = New-Object System.Drawing.Size((S 46), (S 25)); $mb.FlatStyle = "Flat"; $mb.TextAlign = "MiddleCenter"
     $mb.Tag = $g.pci
     $mb.FlatAppearance.BorderColor = $Pal.line; $mb.FlatAppearance.CheckedBackColor = $Pal.accent
     $mb.Add_Click({ param($s) Set-GpuChoice (Set-GpuMain $script:gpuSel $s.Tag) })
@@ -272,7 +293,10 @@ function Update-GpuRows {
       $r.main.Visible = $many -and $on; $r.main.Checked = $i -eq 1
       $r.main.Text = $(if ($i -gt 0) { Get-OrderWord $i } else { "" }); Paint-Choice $r.main
       $slow = $many -and $on -and $split -eq "tensor" -and (Test-GpuSlowLink $g)
-      $r.where.Text = $(if ($many -and $on) { $(if ($slow) { "slow link" } else { "" }) } else { Get-WhereText $p })
+      $held = $(if ($many -and $on) { Get-HeldText $script:gpuPlan["all"] ($i - 1) } else { "" })
+      $r.where.Text = $(if ($many -and $on) {
+        (@($(if ($slow) { $held -replace '^holds ', '' } else { $held }), $(if ($slow) { "slow link" })) |
+          Where-Object { $_ }) -join ", " } else { Get-WhereText $p })
       $tips.SetToolTip($r.where, $(if ($slow) {
         "A tensor split passes data between the cards for every token: a layer split may be faster on this link."
         } else { Get-WhereText $p -Full }))
@@ -285,12 +309,39 @@ function Update-GpuRows {
     Update-Choices $splitPanel @([pscustomobject]@{ value = "tensor"; label = "Tensor split" }, [pscustomobject]@{
       value = "layer"; label = "Layer split" }) $split {
       param($v) -not $why[$v]
-    } ("Tensor split: " + $script:splitText.tensor + "`r`nLayer split: " + $script:splitText.layer)
+    } ("Tensor split: " + $script:splitText.tensor + "`r`nLayer split: " + $script:splitText.layer +
+      " " + $script:layerRun)
     $splitWhy.Text = (@($(if ($split) { $script:splitText[$split] }),
       $(if ($why.tensor) { "Tensor split $($why.tensor)." }), $(if ($why.layer) { "Layer split $($why.layer)." })) |
       Where-Object { $_ }) -join "`r`n"
   } finally { $script:gpuFilling = $false }
-  Show-GpuParts
+  Show-GpuParts; Update-GridFit
+}
+# the model table's "Fits" and "Auto context" for the ticked cards, where they are not the one card the list's own
+# figures are for: the selected model from its plan, the others by the estimate
+function Get-GpuFit($m, [bool]$selected) {
+  $r = @{ fit = "-"; ctx = "-" }
+  if (-not @($script:gpuSel).Count) { return $r }
+  $p = $(if ($selected) { $script:gpuPlan["all"] } else { $null })
+  if ($p -and $p.ctx) { $r.ctx = "{0:N0}" -f [int]$p.ctx }
+  if (-not $p) {
+    $c = @($script:gpus | Where-Object { $script:gpuSel -contains $_.pci })
+    $p = Get-GpuEstimate (Get-GpuTogether $c) ([double]$m.bytes) ([bool]$m.moe) (Get-RamBytes)
+  }
+  $r.fit = Get-FitOfPlan $p
+  return $r
+}
+function Update-GridFit {
+  $other = Test-GpuOther
+  foreach ($row in $grid.Rows) {
+    $g = $row.Cells["model"].Tag
+    if (-not $g -or -not $g.entries[0].supported) { continue }
+    $e = $g.entries[0]
+    $v = $(if ($other) { Get-GpuFit $e $row.Selected } else {
+      @{ fit = Get-FitWord $e; ctx = $(if ($e.ctx) { "{0:N0}" -f $e.ctx } else { "-" }) } })
+    if ($row.Cells["fit"].Value -ne $v.fit) { $row.Cells["fit"].Value = $v.fit }
+    if ($row.Cells["ctx"].Value -ne $v.ctx) { $row.Cells["ctx"].Value = $v.ctx }
+  }
 }
 function Show-GpuParts {
   $list = Test-GpuList; $many = $list -and @($script:gpuSel).Count -ge 2

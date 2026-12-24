@@ -882,7 +882,7 @@ tui_tip() {  # KEY ITEM: the focused item's tip, for the lines under the lists
       local i=${2#g_} t=0
       sw_has "$SW_WORDS" moe && t=1
       gl_card_text "$i" "${TUI_GB[$1]:-0}" "$t"; t=$GL_TEXT
-      printf '%s, %s, %s%s. ' "${GL_LABEL[$i]}" "${GL_MEM[$i]}" "${GL_LINK[$i]:-PCIe speed not known}" \
+      printf '%s, %s, %s%s. ' "${GL_LABEL[$i]}" "${GL_MEM[$i]}" "${GL_LINK[$i]}" \
         "${t:+; alone: $t}"
       [ ${#GL_SEL[@]} -ge 2 ] && gl_slow "$i" && printf 'A slow link: a layer split may be faster than a tensor split. '
       printf 'Space ticks a card or takes it out; with two or more, m makes this one the main card. '

@@ -100,7 +100,7 @@ ok $? "two GPUs: ${GL_LABEL[*]}"
 gl_parse "$(list 1 "$IG" "$B1" "$B2" "$A3")" && [ "$GL_N" = 4 ] && [ "${GL_LABEL[1]}" = "Arc Pro B60 (slot 2)" ] &&
   [ "${GL_LABEL[2]}" = "Arc Pro B60 (slot 1)" ] && [ "${GL_LABEL[3]}" = "Arc A380" ] &&
     [ "${GL_MEM[1]}" = "22 of 24 GB free" ] &&
-  [ "${GL_MEM[3]}" = "6 GB" ] && [ "${GL_LINK[2]}" = "PCIe 4.0 x4" ] && [ -z "${GL_LINK[3]}" ]
+  [ "${GL_MEM[3]}" = "6 GB" ] && [ "${GL_LINK[2]}" = "PCIe 4.0 x4" ] && [ "${GL_LINK[3]}" = "link not known" ]
 ok $? "four GPUs: ${GL_LABEL[*]} / ${GL_MEM[*]} / ${GL_LINK[*]}"
 gl_slow 2 && ! gl_slow 1 && ! gl_slow 3 && ! gl_slow 0; ok $? "slow link: PCIe 4.0 x4 only"
 # ticks, the main card, the order
@@ -112,6 +112,11 @@ GL_SPLIT=tensor; gl_reasons ""; gl_split; [ "$GL_USE" = layer ] && [ -n "$GL_WHY
 gl_reasons "models other than DeepSeek"; gl_split; [ -z "$GL_USE" ]; ok $? "neither split: none"
 GL_SEL=(1 2); gl_reasons ""; gl_split; [ "$GL_USE" = tensor ]; ok $? "alike cards: tensor"
 GL_SPLIT=layer; gl_split; gl_choices; [ "$GL_USE" = layer ] && [ "$GL_ALL" = 1,2:layer ]; ok $? "layer chosen: $GL_ALL"
+# what each ticked card holds, from the plan's line, the main card first
+gl_choices; GL_HELD["|$GL_ALL"]="12884901888 1000"; GL_NOW=""
+gl_held 1; a=$GL_TEXT; gl_held 2; [ "$a" = ", holds 12 GB" ] && [ -z "$GL_TEXT" ]; ok $? "a card's share:$a"
+GL_HELD=()
+
 # the cards of an order or a count
 gl_from_order 2 3; [ "$(gl_order)" = 2,1,3 ]; ok $? "count 3 from card 2: $(gl_order)"
 gl_from_order "" 1; [ "$(gl_order)" = 1 ]; ok $? "one card: the one a start uses"

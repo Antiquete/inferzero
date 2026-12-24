@@ -37,7 +37,7 @@ Check "free not known" (Get-GpuFree $a770) "16 GB"
 Check "links" ((@($b70, $b60a, $a770, $igpu) |
   ForEach-Object { Get-GpuLink $_ }) -join "|") "PCIe 5.0 x16|PCIe 4.0 x4|PCIe 6 GB/s|built in"
 $none = Card 0 "B580" "0000:04:00.0" "0xe20b" 11.7 11
-Check "no PCIe value" (Get-GpuLink $none) ""
+Check "no PCIe value" (Get-GpuLink $none) "link not known"
 Check "slow links" ((@($b70, $b60a, $b60b, $a770, $igpu, $none) |
   ForEach-Object { Test-GpuSlowLink $_ }) -join ",") "False,True,False,True,False,False"
 
@@ -76,6 +76,15 @@ Check "estimate: SSD" (Get-WhereText (Get-GpuEstimate $b60b 60GB $true 32GB)) "p
 Check "estimate: too big" (Get-WhereText (Get-GpuEstimate $igpu 20GB $false 32GB) -Full) "cannot run: too little memory"
 Check "plan: a reason" (Get-WhereText ([pscustomobject]@{
   where = "no"; reason = "3 GB short" }) -Full) "cannot run: 3 GB short"
+
+# a split: what each card holds, the main one first; the table's word for the cards together
+$p2 = [pscustomobject]@{ where = "gpu"; cards = @(12GB, 9.6GB, 1000) }
+Check "held" ((0..3 | ForEach-Object { Get-HeldText $p2 $_ }) -join "|") "holds 12 GB|holds 10 GB||"
+Check "held: no plan yet" (Get-HeldText $null 0) ""
+Check "together" (Get-FitOfPlan (Get-GpuEstimate (Get-GpuTogether @($b60a, $b60b)) 20GB $true 32GB)) "fits"
+Check "together: integrated" (Get-GpuTogether @($b70, $igpu)).integrated $false
+Check "the table's words" ((@("gpu", "ram", "ssd", "no") | ForEach-Object {
+  Get-FitOfPlan ([pscustomobject]@{ where = $_ }) }) -join "|") "fits|RAM|SSD (slow)|too big"
 
 # the window's own classes compile: the launcher takes Windows' plain boxes without a word when they do not
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing

@@ -3,6 +3,8 @@
 // An Arc card has a bridge of its own: the GPU's entry and the port above it say "2.5 GT/s x1", the link inside the
 // card. The card's link to the computer is the topmost bridge on the card. An Intel computer's own port is an Intel
 // bridge too, so the maker does not tell the two apart; that port has no PCI device above it, the card's bridge has.
+// A card behind something else (a switch on the board, a Thunderbolt or M.2 adapter with a bridge) has more PCI devices
+// above it than its own two bridges and the port: its narrowest link may be any of them, so none is told.
 // On the test box (2026-12-24, xe):  B580: root port 8086:ae4d (x8 of x16) > 8086:e2ff (16 GT/s x8) > e2f0 (2.5 x1) >
 // the GPU (2.5 x1);  A770: root port 8086:7f3c (x4) > 8086:4fa0 (16 GT/s x4, at most x16) > 4fa4 > the GPU.
 #pragma once
@@ -55,7 +57,9 @@ inline Link read(const std::filesystem::path& dev) {
     return is_dev(p) && line_of(p / "vendor") == "0x8086" && line_of(p / "class").rfind("0x0604", 0) == 0;
   };
   fs::path card = gpu;
-  while (bridge(card.parent_path()) && is_dev(card.parent_path().parent_path())) card = card.parent_path();
+  int own = 0;  // (the bridges between the GPU and the computer's port: two at most on a card)
+  for (; bridge(card.parent_path()) && is_dev(card.parent_path().parent_path()); card = card.parent_path()) ++own;
+  if (own > 2 || (is_dev(card.parent_path()) && is_dev(card.parent_path().parent_path()))) return l;
   l.gen = gen_of(line_of(card / "current_link_speed")), l.width = lanes_of(line_of(card / "current_link_width"));
   l.max_gen = gen_of(line_of(card / "max_link_speed")), l.max_width = lanes_of(line_of(card / "max_link_width"));
   const fs::path port = card.parent_path();

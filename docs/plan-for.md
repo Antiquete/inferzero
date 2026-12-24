@@ -63,6 +63,7 @@ One line of JSON, one entry a choice, for the launchers' GPU list. A choice name
 |---|---|
 | `where` | `gpu`: all on the GPU; `ram`: `ram_bytes` of it in RAM; `ssd`: experts are read from the SSD too; `no`: it cannot run, `reason` |
 | `ctx`, `chunk` | the context and the prompt chunk such a start gets |
+| `cards` | the bytes the start takes of each card's memory, the main card first |
 
 - The cards' free memory at that moment counts, so a card another program fills says `no`. `--plan-whole` counts the
   whole memory: for a start that replaces the running server.

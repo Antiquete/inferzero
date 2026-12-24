@@ -425,6 +425,11 @@ foreach ($c in @(
   $col.Name = $c[0]; $col.HeaderText = $c[1]; $col.FillWeight = $c[2]
   [void]$grid.Columns.Add($col)
 }
+# (a table that was laid out narrow keeps changed weights: set again once the window has its size)
+$script:gridWeights = @{}
+foreach ($col in $grid.Columns) { $script:gridWeights[$col.Name] = $col.FillWeight }
+function Fit-Grid { foreach ($col in $grid.Columns) { $col.FillWeight = $script:gridWeights[$col.Name] } }
+$grid.Add_SizeChanged({ Fit-Grid })
 
 # ---- options (every server option zero-server.ps1 passes on). Each field shows what the server picks for the
 # selected model; a field you change turns yellow and is passed on (the others are left to the server)

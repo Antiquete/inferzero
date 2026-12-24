@@ -3202,9 +3202,12 @@ struct ClRt {
         gpu_drv.swap(d2);
       }
       if ((int)gpus.size() < n) {
+        // (every other GPU: of another kind, or of GPU 0's on a driver of its own)
+        if (!mixed) other = (int)numbered_gpus().size() - (int)gpus.size();
         err = std::to_string(n) + " GPUs asked for, " + (mixed ? "the drivers have " : "the driver has ") +
               std::to_string(gpus.size()) + (mixed ? "" : " of GPU 0's kind") +
-              (other && !mixed ? " (and " + std::to_string(other) + " of another kind: --split layer can use them)" : "");
+              (other > 0 && !mixed
+                   ? " (and " + std::to_string(other) + " of another kind or driver: --split layer can use them)" : "");
         return 0;
       }
     }

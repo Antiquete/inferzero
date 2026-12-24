@@ -48,6 +48,7 @@ struct Line {
   const char* where = "no";  // (gpu: all on the GPU; ram, ssd: a part there; no: it does not run, reason)
   uint64_t ram = 0;          // (bytes of the model outside the GPUs' memory, for ram)
   int ctx = 0, chunk = 0;
+  std::vector<uint64_t> cards;  // (what the start takes of each card's memory, GPU 0 first; --plan-gpus)
   std::string reason;
 };
 
@@ -208,7 +209,8 @@ static void measure(const std::string& model, const EngineOptions& eo, const Ser
   const double G = 1073741824.0;
   Line& l = *line;
   uint64_t experts = 0, held = 0, cached = 0, host = 0;
-  auto add = [&](const EngineOptions& o, int copies) {
+  l.cards.assign(std::max(1, so.gpus), 0);
+  auto add = [&](const EngineOptions& o, int copies, int gpu) {  // (gpu: whose stage; -1: every card alike)
     EngineOptions pe = o;
     pe.dry = true, pe.plan = true;
     if (copies > 1) pe.tp_size = copies, pe.tp_rank = 0;
@@ -222,6 +224,8 @@ static void measure(const std::string& model, const EngineOptions& eo, const Ser
       experts += R.all * copies, cached += cache * copies;
       held += std::min<uint64_t>(cache + R.ram_tier, R.all) * copies;
     }
+    for (int i = 0; i < (int)l.cards.size(); ++i)
+      if (gpu < 0 || gpu == i) l.cards[i] = R.experts ? R.before + cache : p.gpu_bytes;
     // (as report counts it; a context given by hand, or a split's floor of 4,096, can be past the memory)
     const double all = (double)(R.experts ? R.before + cache : p.gpu_bytes) +
                        (double)p.snapshot_bytes() * std::max(eo.slots, 1) + (double)pe.stream_reserve +
@@ -240,11 +244,11 @@ static void measure(const std::string& model, const EngineOptions& eo, const Ser
       EngineOptions o = PpEngine::stage_options(eo, c, r);
       if (r + 1 < so.gpus) o.stream_reserve = 0;  // (the encoders are on the last stage, GPU 0)
       if (r < (int)stage_host_gb.size() && stage_host_gb[r] >= 0) o.host_weights_gb = stage_host_gb[r];
-      add(o, 1);
+      add(o, 1, PpEngine::gpu_of(r, so.gpus));
     }
     zrt::plan_card(0);
   } else {
-    add(eo, std::max(1, so.gpus));
+    add(eo, std::max(1, so.gpus), -1);
   }
   if (!l.reason.empty()) return;
   l.ram = host + (experts - cached);
@@ -329,6 +333,9 @@ static int run_gpus(const std::string& model, const std::string& alias, ServeOpt
     j.set("ctx", l.ctx);
     j.set("chunk", l.chunk);
     if (!l.reason.empty()) j.set("reason", l.reason);
+    Json held = Json::array();
+    for (const uint64_t b : l.cards) held.push((double)b);
+    j.set("cards", held);
     out.set(text, j);
   }
   zrt::plan_as = zrt::PlanAs{};

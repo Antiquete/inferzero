@@ -157,10 +157,14 @@ and free memory, PCIe link. It also serves the launchers of a PC whose driver li
 - **PCIe on Linux:** `/sys/bus/pci` (`src/pcie_link.h`). The GPU's own entry and the port just above it say 2.5 GT/s
   x1 on a B580 and an A770: the card's inner link. The card's link to the computer is the topmost bridge on the card.
   The computer's own port is an Intel bridge too, on an Intel computer: it is told apart by having no PCI device above
-  it (checked on the test box, 2026-12-24). A card at rest may report a lower generation: `max_link_*` is shown.
+  it (checked on the test box, 2026-12-24). A card behind more bridges than its own two (a switch on the board, a
+  Thunderbolt or M.2 adapter) says "link not known": its narrowest link may be another one. A card at rest may report a lower generation: `max_link_*` is shown.
 - **PCIe on Windows:** the generation and lanes are not read yet; an earlier start's measured GB/s
-  (`time_host_links`, `zero/clrt.h`, kept in `gpu_order.txt`) is shown in their place, else nothing.
+  (`time_host_links`, `zero/clrt.h`, kept in `gpu_order.txt`) is shown in their place, else "link not known".
 - An integrated GPU says "built in".
+- **With a split** each ticked card says what it holds ("holds 12 GB": weights, context and buffers, from the plan), and
+  "slow link" in a tensor split on less than about 12 GB/s. The model table's "Fits" and "Auto context" are for the
+  ticked cards: the selected model from its plan, the others by an estimate.
 
 ## What changes for the user
 

@@ -9,6 +9,7 @@ GL_N=0; GL_START=-1; GL_FIXED=0; GL_SPLIT=tensor; GL_SEL=(); GL_KEY=""; GL_NOTE=
 GL_NUM=(); GL_DRV=(); GL_PCI=(); GL_ID=(); GL_INT=(); GL_TOTAL=(); GL_FREE=(); GL_LINK=(); GL_SPEED=(); GL_LABEL=()
 GL_MEM=()
 declare -A GL_LINE=()  # ("<what a start would use>|<cards>" -> "where ram_bytes ctx chunk reason")
+declare -A GL_HELD=()  # (the same -> the bytes each card holds, main first, with spaces)
 GL_DUE=0; GL_PID=""; GL_FP=""; GL_ASKED=(); GL_OUT=""
 
 gl_json() {  # OBJECT FIELD: a flat JSON object's value (serverz's own output: no nested objects, no escapes)
@@ -53,6 +54,7 @@ gl_parse() {  # TEXT: serverz --list-gpus --json into the arrays; 1 with fewer t
     if [ "${sp:-0}" -gt 0 ] && [ "${GL_INT[i]}" = 0 ]; then  # (measured by an earlier start)
       GL_SPEED[i]=$((sp * 1000)); [ -n "${GL_LINK[i]}" ] || GL_LINK[i]="PCIe $sp GB/s"
     fi
+    [ -n "${GL_LINK[i]}" ] || GL_LINK[i]="link not known"
     o=$(gl_json "$o" name); o=${o//(R)/}; o=${o//(TM)/}; o=${o#Intel }
     [[ "$o" != *[0-9]" Graphics" ]] || o=${o% Graphics}
     GL_LABEL[i]=$o; GL_N=$((i + 1))
@@ -197,7 +199,7 @@ gl_ask() {  # KEY: the plain prompt's one question, the cards by number; Enter t
   say ""; say "GPUs:"
   for ((i = 0; i < GL_N; i++)); do
     gl_estimate "$i" "$(m_field "$1" 3)" "$(sw_has "$SW_WORDS" moe && printf 1 || printf 0)"
-    say "  ${GL_NUM[i]}  ${GL_LABEL[i]}, ${GL_MEM[i]}, ${GL_LINK[i]:-PCIe speed not known}${GL_TEXT:+, ${GL_TEXT%%:*}}"
+    say "  ${GL_NUM[i]}  ${GL_LABEL[i]}, ${GL_MEM[i]}, ${GL_LINK[i]}${GL_TEXT:+, ${GL_TEXT%%:*}}"
   done
   [ -z "$GL_NOTE" ] || say "  ($GL_NOTE)"
   gl_reasons "$w"; gl_split; a=$(gl_order)
@@ -270,6 +272,7 @@ gl_tick_plan() {  # KEY DRAFT IMG, from the menu's idle second: 0 where the scre
       i="{${i%%\}*}}"
       o2=""; for f in where ram_bytes ctx chunk reason; do o2+="${o2:+ }$(gl_json "$i" $f)"; done
       GL_LINE["$GL_FP|$t"]=$o2
+      if [[ "$i" =~ \"cards\":\[([0-9,]*)\] ]]; then GL_HELD["$GL_FP|$t"]=${BASH_REMATCH[1]//,/ }; fi
     done
     GL_DUE=1
   fi
@@ -305,7 +308,7 @@ gl_row() {  # INDEX WIDTH GB MOE: the card's line in GL_ROW; short of room the l
   gl_pos "$i"; local at=$GL_AT
   [ "$at" -eq 0 ] || on=x
   if [ $many = 1 ] && [ "$at" -gt 0 ]; then
-    gl_word "$at"; st=$GL_WORD
+    gl_word "$at"; st=$GL_WORD; gl_held "$at"; st+=$GL_TEXT
     [ "$GL_USE" = tensor ] && gl_slow "$i" && st+=", slow link"
   else gl_card_text "$i" "$3" "$4"; st=${GL_TEXT%%:*}; fi
   for ((j = 0; j < GL_N; j++)); do [ ${#GL_LABEL[j]} -gt $n ] && n=${#GL_LABEL[j]}; done
@@ -313,6 +316,11 @@ gl_row() {  # INDEX WIDTH GB MOE: the card's line in GL_ROW; short of room the l
   GL_ROW="[$on] $lab  $fr  $ln  $st"
   [ ${#GL_ROW} -le "$w" ] || GL_ROW="[$on] $lab  $fr  $st"
   [ ${#GL_ROW} -le "$w" ] || GL_ROW="[$on] $lab  $st"
+}
+gl_held() {  # PLACE (1: the main card): what the ticked cards' plan puts on this one, in GL_TEXT
+  local b; GL_TEXT=""; gl_choices
+  read -r -a b <<< "${GL_HELD["${GL_NOW:-}|$GL_ALL"]:-}"
+  [ "${b[$1 - 1]:-0}" -lt 536870912 ] || GL_TEXT=", holds $(gl_gb "${b[$1 - 1]}") GB"
 }
 gl_slow() {  # INDEX: a link a tensor split's sums wait for (below PCIe 4.0 x8's 15.8 GB/s)
   [ "${GL_INT[$1]}" = 0 ] && [ "${GL_SPEED[$1]}" -gt 0 ] && [ "${GL_SPEED[$1]}" -lt 12000 ]
