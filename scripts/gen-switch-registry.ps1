@@ -368,7 +368,7 @@ $overrides["GDN_SPEC_FUSE"] = ("the default on Alchemist and the 140T since 2026
 # (phase2/attn-plan: the attention plan by hand, zero/gemm/attn_plan.h; the three switches it replaces are its aliases
 #  for a release, each with a one-line note, then retired)
 $overrides["ATTN_PLAN"] = "catalog + tuner: the attention plan by hand (route,key=value; zero/gemm/attn_plan.h)"
-# (PR #233's int8 KV cache in Qwen4's precise mode: its default since 2026-12-22, ARC_FN_PRECISE=2; the switch of
+# (PR #233's int8 KV cache in the precise mode: Qwen4's default since 2026-12-22, ARC_FN_PRECISE=2; the switch of
 #  before an alias)
 $overrides["KV8_PRECISE"] = "alias of ARC_FN_PRECISE (=1: 2, =0: 1; a one-line note); retire after a release"
 # (feat/kv-v4r: the int8 cache's V rotated per head and stored in 4 bits, opt-in until KL-checked and measured)

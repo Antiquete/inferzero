@@ -26,6 +26,20 @@
   B580, and prompts under 1,152 tokens are read as before. The B60 has the same chip as the B580 and has not been
   measured. `ARC_MOE_ONE=0` with `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes,
   `ARC_MOE_ONE=0` in fast mode.
+- **Flash Next takes the same mode switches as Qwen4.** `--faster-precise` (`-FasterPrecise`, `ARC_FN_PRECISE=2`) now
+  gives Flash Next the precise mode with an int8 KV cache too: less GPU memory, more room for the expert cache, and
+  saved conversations. Before, it ran the precise mode with the f16 cache there. The old switch `ARC_KV8_PRECISE=1` now
+  turns the int8 cache on for Flash Next too. Its accuracy on Flash Next has not been measured, so the default stays the
+  f16 cache (`--precise-f16`), and `--precise` still means each model's own default.
+  `ARC_MOE_BIG_CHUNK=1` also works in Flash Next's fast mode. The defaults of both models are unchanged.
+- **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
+  mode: a B580 1,650 -> about 2,840 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
+  goes from 3,475 to 3,910. The
+  experts now use one scale a column and a token instead of one per 32 values, and in the default and precise modes the
+  larger dense products keep the weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change
+  slightly: on a B580 the KL on prose goes from 0.0108 to 0.0116, on code it stays at 0.0148. In fast mode generation is
+  about 4 % slower on a B580. The B60 has the same chip as the B580 and has not been measured. `ARC_MOE_ONE=0` with
+  `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes, `ARC_MOE_ONE=0` in fast mode.
 - **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
   run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
   faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.
