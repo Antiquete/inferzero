@@ -554,6 +554,7 @@
       w.w8_mins = true;
       w.gemm_qtype = 100 + w8_variant_mins(type);
     }
+    if (per32_min_type(type) && w8_mins_on()) w.gemm_qtype = kGemmQ8M;  // (kernel() builds their decode -DPMIN)
     const size_t qb = w8_bytes_q(N, K), hb = w8_bytes_h(N, K);
     if (!absent && (w8_resident || w8_part_take(role, qb + hb))) {
       w.wq = buf(qb);

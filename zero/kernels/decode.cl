@@ -37,6 +37,18 @@
 #define Q4_1 3  // (#88, 2026-11-23: as Q5_1 without the fifth bit; it was requantized to Q8_0 on the CPU at load)
 #define Q5_0 6  // (the same day: d (q - 16), q = 0..31, exact in int8)
 #define Q8_1 9  // (the same day: d q with a block sum the GEMV does not need, exact in int8)
+// (-DPMIN, 2026-12-24, zero/engine_setup.h kernel(): Q4_1 / Q5_1 as the file has them, w = d q + m, q = 0..15 or 0..31,
+//  sc = mn = 1 and dmin = -m per 32-block, in the generic form above; without it each block is requantized to int8.
+//  A two-pass model's precise mode: the rounding alone gave Nemotron-H 30B's Q4_1 a KL of 0.025. decode_w8 writes
+//  the block's f16 d and m as one header word, gemm.cl's QTYPE 7)
+#if defined(PMIN) && (QT == Q4_1 || QT == Q5_1)
+#define PMIN_ON 1
+#define PMIN_WORDS (QT == Q5_1 ? 6 : 5)  // (a block's 32-bit words: f16 d and m, Q5_1's high bits, the nibbles)
+// (four bits, one to the 16s place of each byte)
+#define PMIN_HI(x) (((((x) & 15u) * 0x00204081u) & 0x01010101u) << 4)
+#else
+#define PMIN_ON 0
+#endif
 // The per-type lists, in one place (a new type goes here, and in src/quants.h is_per32_type / is_small_block_type):
 // per-32 float scales (decoded into the W8 GEMM's VARIANT 4 layout: one f32 per 32-block in the header; C++
 // is_per32_type)
@@ -47,7 +59,7 @@
 //  gemv_v and the dense paths are as before. 2026-11-24, after skipzx-lab's B60: the per-tile experts still 1.50x /
 //  1.64x IQ4_NL's time through the staged window, #45)
 #define VB_TYPE (QT == IQ4_XS || QT == Q6_K || QT == Q4_0 || QT == Q8_0 || QT == IQ4_NL || QT == Q2_0 || \
-                 QT == MXFP4 || (QT == NVFP4 && NV16_ON))
+                 QT == MXFP4 || (QT == NVFP4 && NV16_ON) || PMIN_ON)
 
 // header uints per superblock and lane: W8 (d, dmin, 16 scales, 16 mins) or, for PER32, the 8 f32 block scales in
 // the layout of the GEMM's native Q8_0 form (kernels/gemm.cl QTYPE 8), which reads the decoded weights directly
@@ -379,6 +391,27 @@ inline void decode32(const uchar* p, int ib, const uint* grid, const uint* aux, 
     sc0 = sc1 = 1;
 #pragma unroll
     for (int k = 0; k < 8; ++k) w[k] = q2_word(p[8 + 16 * (ib / 2) + 8 * (ib % 2) + k]);
+  }
+#elif PMIN_ON
+  {
+    const uchar* b = p + 4 * PMIN_WORDS * ib;
+    const uint h = rd32(b);
+    d = f16(h & 0xFFFFu);
+    dmin = -f16(h >> 16);
+    sc0 = sc1 = mn0 = mn1 = 1;
+#if QT == Q5_1
+    const uint qh = rd32(b + 4);
+#endif
+#pragma unroll
+    for (int k = 0; k < 4; ++k) {
+      const uint v = rd32(b + 4 * (PMIN_WORDS - 4) + 4 * k);
+      w[k] = v & 0x0F0F0F0Fu;
+      w[4 + k] = (v >> 4) & 0x0F0F0F0Fu;
+#if QT == Q5_1
+      w[k] |= PMIN_HI(qh >> (4 * k));
+      w[4 + k] |= PMIN_HI(qh >> (16 + 4 * k));
+#endif
+    }
   }
 #elif QT == Q5_1
   {
@@ -909,6 +942,8 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
 #if defined(W8N16)
     hd[(2 * ib) * GL + lane] = as_uint(d);
     hd[(2 * ib + 1) * GL + lane] = as_uint(dmin);
+#elif PMIN_ON
+    hd[ib * GL + lane] = rd32(p + 4 * PMIN_WORDS * ib);  // (f16 d, f16 m: gemm.cl QTYPE 7)
 #elif PER32
     hd[ib * GL + lane] = as_uint(d);
 #else
@@ -1141,6 +1176,8 @@ __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global con
 #if defined(W8N16)
     hd[(2 * ib) * GL + lane] = as_uint(d);
     hd[(2 * ib + 1) * GL + lane] = as_uint(dmin);
+#elif PMIN_ON
+    hd[ib * GL + lane] = rd32(p + 4 * PMIN_WORDS * ib);  // (f16 d, f16 m: gemm.cl QTYPE 7)
 #elif PER32
     hd[ib * GL + lane] = as_uint(d);
 #else
@@ -1611,13 +1648,13 @@ __kernel void gemv(__global const uchar* raw, int N, int K, __global const uint*
     const bool has = sp + lane / 8 < nsb;
     const uint8 a8 = has ? vload8(0, (__global const uint*)(aq + 32 * b)) : (uint8)0;
     const float sa = has ? asc[(size_t)b * M] : 0.0f;
-#if QT == Q2_K || QT == Q4_K || QT == Q5_K
+#if QT == Q2_K || QT == Q4_K || QT == Q5_K || PMIN_ON
     const int bs0 = has ? (short)absum[(size_t)(2 * b) * M] : 0, bs1 = has ? (short)absum[(size_t)(2 * b + 1) * M] : 0;
 #endif
 #ifdef Q2F
     const uint8 r8 = has ? vload8(0, (__global const uint*)(aq + Q2_AQ + 32 * b)) : (uint8)0;
     const float sr = has ? asc[Q2_SC + (size_t)b * M] : 0.0f;
-#if QT == Q2_K || QT == Q4_K || QT == Q5_K
+#if QT == Q2_K || QT == Q4_K || QT == Q5_K || PMIN_ON
     const int rs0 = has ? (short)absum[Q2_AB + (size_t)(2 * b) * M] : 0;
     const int rs1 = has ? (short)absum[Q2_AB + (size_t)(2 * b + 1) * M] : 0;
 #endif
@@ -1698,7 +1735,7 @@ __kernel void gemv(__global const uchar* raw, int N, int K, __global const uint*
       hi += dot_4x8packed_ss_int(a8.s5, w[5]);
       hi += dot_4x8packed_ss_int(a8.s6, w[6]);
       hi += dot_4x8packed_ss_int(a8.s7, w[7]);
-#if QT == Q2_K || QT == Q4_K || QT == Q5_K
+#if QT == Q2_K || QT == Q4_K || QT == Q5_K || PMIN_ON
       acc[r] += sa * (d * (float)(IMUL16(sc0) * lo + IMUL16(sc1) * hi) - dmin * (float)(IMUL16(mn0) * bs0 + IMUL16(mn1) * bs1));
 #else
       acc[r] += sa * d * (float)(IMUL16(sc0) * lo + IMUL16(sc1) * hi);
@@ -1712,7 +1749,7 @@ __kernel void gemv(__global const uchar* raw, int N, int K, __global const uint*
       hi2 += dot_4x8packed_ss_int(r8.s5, w[5]);
       hi2 += dot_4x8packed_ss_int(r8.s6, w[6]);
       hi2 += dot_4x8packed_ss_int(r8.s7, w[7]);
-#if QT == Q2_K || QT == Q4_K || QT == Q5_K
+#if QT == Q2_K || QT == Q4_K || QT == Q5_K || PMIN_ON
       acc2[r] += sr * (d * (float)(IMUL16(sc0) * lo2 + IMUL16(sc1) * hi2) - dmin * (float)(IMUL16(mn0) * rs0 + IMUL16(mn1) * rs1));
 #else
       acc2[r] += sr * d * (float)(IMUL16(sc0) * lo2 + IMUL16(sc1) * hi2);
@@ -1876,6 +1913,26 @@ inline void vblock(__global const uchar* p, int ib, __local const uint* kt, uint
     const uint bk = k == 0 ? q.x : k == 1 ? q.y : k == 2 ? q.z : q.w;
     w[k] = kt[bk & 15u] | kt[16 + ((bk >> 8) & 15u)] | kt[32 + ((bk >> 16) & 15u)] | kt[48 + ((bk >> 24) & 15u)];
     w[4 + k] = kt[(bk >> 4) & 15u] | kt[16 + ((bk >> 12) & 15u)] | kt[32 + ((bk >> 20) & 15u)] | kt[48 + (bk >> 28)];
+  }
+#elif PMIN_ON
+  __global const uint* pb = pu + PMIN_WORDS * ib;
+  const uint h = pb[0];
+  const uint4 q = vload4(0, pb + PMIN_WORDS - 4);
+  *d = f16(h & 0xFFFFu);
+  *dmin = -f16(h >> 16);
+  *sc0 = *sc1 = *mn0 = *mn1 = 1;
+#if QT == Q5_1
+  const uint qh = pb[1];
+#endif
+#pragma unroll
+  for (int k = 0; k < 4; ++k) {
+    const uint v = k == 0 ? q.x : k == 1 ? q.y : k == 2 ? q.z : q.w;
+    w[k] = v & 0x0F0F0F0Fu;
+    w[4 + k] = (v >> 4) & 0x0F0F0F0Fu;
+#if QT == Q5_1
+    w[k] |= PMIN_HI(qh >> (4 * k));
+    w[4 + k] |= PMIN_HI(qh >> (16 + 4 * k));
+#endif
   }
 #elif QT == Q6_K
   const int nn = ib / 4, quarter = ib % 4;
@@ -2154,6 +2211,8 @@ __kernel void decode_w8_vb(__global const uchar* raw, int N, int K, __global con
 #if defined(W8N16)
     hd[(2 * ib) * GL + lane] = as_uint(d);
     hd[(2 * ib + 1) * GL + lane] = as_uint(dmin);
+#elif PMIN_ON
+    hd[ib * GL + lane] = ((__global const uint*)p)[PMIN_WORDS * ib];  // (f16 d, f16 m: gemm.cl QTYPE 7)
 #elif PER32
     hd[ib * GL + lane] = as_uint(d);
 #else
@@ -2257,13 +2316,13 @@ __kernel void gemv_v(__global const uchar* raw, int N, int K, __global const uin
     const int s = has ? sp + hs : sp;
     const uint8 a8 = has ? vload8(0, (__global const uint*)(aq + 32 * b)) : (uint8)0;
     const float sa = has ? asc[(size_t)b * M] : 0.0f;
-#if QT == Q4_K || QT == Q5_K  // (the mins' activation sums per 16, as gemv reads them)
+#if QT == Q4_K || QT == Q5_K || PMIN_ON  // (the mins' activation sums per 16, as gemv reads them)
     const int bs0 = has ? (short)absum[(size_t)(2 * b) * M] : 0, bs1 = has ? (short)absum[(size_t)(2 * b + 1) * M] : 0;
 #endif
 #ifdef Q2F
     const uint8 r8 = has ? vload8(0, (__global const uint*)(aq + Q2_AQ + 32 * b)) : (uint8)0;
     const float sr = has ? asc[Q2_SC + (size_t)b * M] : 0.0f;
-#if QT == Q4_K || QT == Q5_K
+#if QT == Q4_K || QT == Q5_K || PMIN_ON
     const int rs0 = has ? (short)absum[Q2_AB + (size_t)(2 * b) * M] : 0;
     const int rs1 = has ? (short)absum[Q2_AB + (size_t)(2 * b + 1) * M] : 0;
 #endif
@@ -2297,7 +2356,7 @@ __kernel void gemv_v(__global const uchar* raw, int N, int K, __global const uin
       hi += dot_4x8packed_ss_int(a8.s5, w[5]);
       hi += dot_4x8packed_ss_int(a8.s6, w[6]);
       hi += dot_4x8packed_ss_int(a8.s7, w[7]);
-#if QT == Q4_K || QT == Q5_K
+#if QT == Q4_K || QT == Q5_K || PMIN_ON
       acc[r] += sa * (d * (float)(IMUL16(sc0) * lo + IMUL16(sc1) * hi) - dmin * (float)(IMUL16(mn0) * bs0 + IMUL16(mn1) * bs1));
 #else
       acc[r] += sa * d * (float)(IMUL16(sc0) * lo + IMUL16(sc1) * hi);
@@ -2311,7 +2370,7 @@ __kernel void gemv_v(__global const uchar* raw, int N, int K, __global const uin
       hi2 += dot_4x8packed_ss_int(r8.s5, w[5]);
       hi2 += dot_4x8packed_ss_int(r8.s6, w[6]);
       hi2 += dot_4x8packed_ss_int(r8.s7, w[7]);
-#if QT == Q4_K || QT == Q5_K
+#if QT == Q4_K || QT == Q5_K || PMIN_ON
       acc2[r] += sr * (d * (float)(IMUL16(sc0) * lo2 + IMUL16(sc1) * hi2) - dmin * (float)(IMUL16(mn0) * rs0 + IMUL16(mn1) * rs1));
 #else
       acc2[r] += sr * d * (float)(IMUL16(sc0) * lo2 + IMUL16(sc1) * hi2);
@@ -2580,7 +2639,7 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
     const int b = has ? sp * 8 + lane : sp * 8 + lane % 8;
     __global const uint* ap = (__global const uint*)aq + 8 * b;
     __global const float* ascb = asc + (size_t)b * M;
-#if QT == Q2_K || QT == Q4_K || QT == Q5_K
+#if QT == Q2_K || QT == Q4_K || QT == Q5_K || PMIN_ON
     __global const short* ab0 = (__global const short*)absum + (size_t)(2 * b) * M;
     __global const short* ab1 = ab0 + M;
 #endif
@@ -2605,7 +2664,7 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
       __global const uint* apt = ap + MT_APO(t);
       const uint4 al = an;
       const float st = has ? sn : 0.0f;
-#if QT == Q2_K || QT == Q4_K || QT == Q5_K
+#if QT == Q2_K || QT == Q4_K || QT == Q5_K || PMIN_ON
       const int b0 = ab0[MT_ABO(t)], b1 = ab1[MT_ABO(t)];
 #endif
       an = vload4(1, apt);
@@ -2633,7 +2692,7 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
       for (int r = 0; r < GROWS; ++r) hi[r] += dot_4x8packed_ss_int(ah.w, w[r][7]);
 #pragma unroll
       for (int r = 0; r < GROWS; ++r) {
-#if QT == Q2_K || QT == Q4_K || QT == Q5_K
+#if QT == Q2_K || QT == Q4_K || QT == Q5_K || PMIN_ON
         acc[r][t] += st * (dr[r] * (float)(IMUL16(s0r[r]) * lo[r] + IMUL16(s1r[r]) * hi[r]) - dmr[r] * (float)(IMUL16(m0r[r]) * b0 + IMUL16(m1r[r]) * b1));
 #else
         acc[r][t] += st * dr[r] * (float)(IMUL16(s0r[r]) * lo[r] + IMUL16(s1r[r]) * hi[r]);

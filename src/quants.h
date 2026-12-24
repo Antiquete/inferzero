@@ -861,6 +861,10 @@ inline bool is_w8_type(uint32_t t) {
 // Types with mins (Q2_K/Q4_K/Q5_K) are requantized to signed int8 by decode_w8_sb (no min term in the GEMM: 3x the
 // speed of the scales + mins variants 2/3, about 0.5 % weight error; the scales + mins form was less accurate end to
 // end, docs/archive/review_notes.md).
+// (Q4_1 / Q5_1 with their mins, zero/engine_load.h w8_mins_on: a float scale and min per 32, gemm.cl QTYPE 7 and
+//  decode.cl -DPMIN; requantized to int8 per block otherwise)
+constexpr int kGemmQ8M = 7;
+inline bool per32_min_type(uint32_t t) { return t == GGML_Q4_1 || t == GGML_Q5_1; }
 inline bool w8_requant(uint32_t t) { return t == GGML_Q2_K || t == GGML_Q4_K || t == GGML_Q5_K; }
 inline int w8_variant(uint32_t t) {
   if (is_per32_type(t)) return 4;  // per-32 f32 scales (the GEMM runs them as its native Q8_0 form)

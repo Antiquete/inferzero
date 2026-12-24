@@ -627,7 +627,7 @@
         ggml_block_info(wt, b2, by2);
         const size_t rb = (size_t)K / b2 * by2;
         for (size_t ci = 0; ci < cols.size(); ++ci)
-          if (gpu_per32_row(wt, raw.data() + (size_t)cols[ci] * rb, K, &wref[ci * K]))
+          if (w.gemm_qtype != kGemmQ8M && gpu_per32_row(wt, raw.data() + (size_t)cols[ci] * rb, K, &wref[ci * K]))
             r.ref = "decode32's per-32 int8 (CPU) x int8";
         // (those types' int8 codes from the GPU's own decode32, decode_w8's launch, where it takes the rows: the CPU copy
         //  above may round a code the other way at a tie, the GPU's division and fused multiply-add being its own)
@@ -650,11 +650,18 @@
         }
       } else {
         const cl_mem wq = w.wq ? w.wq : stage_q_[role], wh = w.wq ? w.wh : stage_h_[role];
-        const bool per32 = w.gemm_qtype == (int)GGML_Q8_0;
+        const bool per32 = w.gemm_qtype == (int)GGML_Q8_0, q8m = w.gemm_qtype == kGemmQ8M;
         const std::vector<uint32_t> q = gc_read<uint32_t>(wq, w8_bytes_q(N, Kp) / 4);
-        const std::vector<uint32_t> hh = gc_read<uint32_t>(wh, (per32 ? w8_bytes_h(N, Kp) / 10 * 8 : w8_bytes_h(N, Kp)) / 4);
-        gc_w8_rows(q, hh, Kp, per32, false, cols, wref);
-        r.ref = per32 ? "W8 (per-32) x int8" : "W8 x int8";
+        const size_t hb = per32 || q8m ? w8_bytes_h(N, Kp) / 10 * 8 : w8_bytes_h(N, Kp);
+        const std::vector<uint32_t> hh = gc_read<uint32_t>(wh, hb / 4);
+        if (q8m) {  // (Q4_1 / Q5_1 with their mins: the file's own values)
+          wref.assign(cols.size() * (size_t)Kp, 0.0);
+          for (size_t ci = 0; ci < cols.size(); ++ci)
+            for (int k = 0; k < K; ++k) wref[ci * Kp + k] = deq[ci * K + k];
+        } else {
+          gc_w8_rows(q, hh, Kp, per32, false, cols, wref);
+        }
+        r.ref = q8m ? "the file's values x int8" : per32 ? "W8 (per-32) x int8" : "W8 x int8";
         // (the W8 form against the raw rows: 0 for the types stored exactly, the requantization's error for the rest)
         double dm = 0, wm = 0;
         for (size_t ci = 0; ci < cols.size(); ++ci)

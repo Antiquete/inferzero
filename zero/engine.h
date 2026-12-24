@@ -1002,7 +1002,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       // (and the expert tiles' own results, 2026-12-14: only the engine that ran the check had them, so the next one in
       //  the process (a model loaded again, a split's second shard) kept the defaults: the Q8_0 form's tiles on DP4a
       //  where XMX had passed, and the opt-in 8-lane tiles on XMX where they had failed)
-      struct XmxKnown { int xmx = -1, x2d = 0, slow = 0; bool q8 = false, situ = false, x8 = true, xw8 = true; };
+      struct XmxKnown {
+        int xmx = -1, x2d = 0, slow = 0;
+        bool q8 = false, situ = false, x8 = true, xw8 = true, q8m = false;
+      };
       static std::mutex xmx_mu;
       static std::map<std::string, XmxKnown> xmx_by_dev;
       XmxKnown got;
@@ -1012,7 +1015,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         //  so on a 140T the first model of a server decided XMX for every later model, with or without the speed check)
         // (and by whether the MoE tiles were checked, xmx_check_moe: a dense model's result does not vouch for them)
         XmxKnown& kn = xmx_by_dev[cl_.device_id + (p140_ ? "|p140" : "") + (xmx_check_moe() ? "|moe" : "") +
-                                   (hp.inkling ? "|situ" : "")];  // (Inkling's own tile form)
+                                   (hp.inkling ? "|situ" : "") +  // (Inkling's own tile form)
+                                   (w8_mins_on() ? "|mins" : "")];  // (the Q4_1 / Q5_1 form, QTYPE 7)
         if (kn.xmx < 0) {
           int& xmx_known = kn.xmx;
           int& x2d_known = kn.x2d;
@@ -1029,6 +1033,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
           x2d_known = x2d_ && xmx_known ? 1 : 0;
           slow_known = xmx_slow_ ? 1 : 0;
           kn.q8 = moe_q8_xmx_ok_, kn.situ = moe_situ_xmx_ok_, kn.x8 = moe_x8_ok_, kn.xw8 = moe_xw8_ok_;
+          kn.q8m = q8m_xmx_ok_;
           if (xmx_known) zlog::eprintf("inferzero: XMX on for the prompt GEMMs (results checked against DP4a)%s\n",
                                  x2d_known ? ", with 2D block loads" : "");
         }
@@ -1037,6 +1042,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       xmx_ = got.xmx == 1;
       x2d_ = got.x2d == 1;
       moe_q8_xmx_ok_ = got.q8, moe_situ_xmx_ok_ = got.situ, moe_x8_ok_ = got.x8, moe_xw8_ok_ = got.xw8;
+      q8m_xmx_ok_ = got.q8m;
       // (the XMX expert switches are skipped when XMX is off here: said, not silent (#45, skipzx-lab's A770, where the
       //  speed check picks DP4a for the 35B and ARC_MOE_X8 / ARC_MOE_RG_XMX did nothing without a word). Untested here)
       if (!xmx_ && !opt.dry && hp.n_expert > 0 && first_for_device("moe_xmx_unused")) {
@@ -2461,7 +2467,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     return N * Kp + N * (Kp / 256) * hdr + M * (Kp + Kp / 32 * 4) + M * N * 4 * (acc ? 2 : 1);
   }
   // (the W8 form's header bytes per row and superblock, decode.cl HSTR: 8 words for the per-32 Q8_0 form, 10 else)
-  static uint64_t w8_hdr_bytes(int gemm_qtype) { return gemm_qtype == (int)GGML_Q8_0 ? 32 : 40; }
+  static uint64_t w8_hdr_bytes(int gemm_qtype) {
+    return gemm_qtype == (int)GGML_Q8_0 || gemm_qtype == kGemmQ8M ? 32 : 40;
+  }
   // (--prof's bytes of int8 attention: a position's K and V in one kv head, hd int8 values each and their f32 scales,
   //  one a row (Qwen, SB = 1) or hd / 64 (Gemma 4's rings, sb_opt). A launch reads each kv head's positions in its
   //  range at least once, its rows' int8 queries and scales, and writes its output: the split partials (o and the two
