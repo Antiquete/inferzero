@@ -81,6 +81,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, a Pro B50's one-token experts at rows of its own** (`moe_hc_gr_gu_2p` 8, `moe_hc_rl_dn` 2 at exactly
+  1,024 threads, `zero/gemm/kind_defaults.h`; catduckgnaf's PR #303, #262). Before, one row in both: the 4-row forms of
+  the larger B-series cards lost 3.3 % there (#124). Qwen4 and Flash Next only; `ARC_MOE_GR_GU` / `ARC_MOE_RL_DN` still
+  win. The author's B50, Linux, driver 26.44.40734.8, 512 tokens of prose, 256 generated, A B B A, tok/s:
+
+  | | default (precise) | fast |
+  |---|---|---|
+  | UD-IQ2_XXS | 53.95 -> 55.55 (+3.0 %) | 60.85 -> 61.18 (+0.5 %) |
+  | UD-IQ4_XS | 46.79 -> 47.55 (+1.6 %) | 51.70 -> 52.09 (+0.8 %) |
+
+  - The logits after the prompt and 8 tokens are the same bit for bit, both files, both modes; no spill reported. The
+    fast mode's gate / up keeps its form: 8 rows lost 11 % there.
+  - Not measured: Flash Next, which takes the same rows; drafting; several GPUs.
+
 - **2026-12-24, one token's GEMV of Q4_K / Q5_K with 64 values a lane, opt-in** (`ARC_GEMV_PAIR64=1`, `gemv
   -DGEMV_PAIR64`; iluebbe's PR #296, #291). Four superblocks a step in block reads; a lane uses both halves of each code
   byte it loads, where before two lanes loaded the same byte.
