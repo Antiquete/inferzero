@@ -1768,7 +1768,8 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
       //  else the engine's default (zero/engine.h max_chunk): DeepSeek-V4.1 1,024; Gemma 4's MoE 2,048;
       //  Flash Next 4,096 on a split or a
       //  GPU of 20 GiB or more (an iGPU's 15), else 2,048
-      //  (Qwen4 on an A770 / B580 4,096: src/prompt_plan.h hc_chunk); MoE 4,096; a dense model with weights in host memory 1,024;
+      //  (Qwen4 on an A770 / B580 4,096: src/prompt_plan.h hc_chunk); MoE 4,096;
+      //  a dense model with weights in host memory 1,024;
       //  resident decoded weights 512 on an iGPU or a card below 11 GiB, else 4,096. The repair list A1, 2026-11-22:
       //  this said "MoE 8192" while the server ran 4,096)
       const uint64_t gm = device_global_mem();
