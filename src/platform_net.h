@@ -28,6 +28,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 #endif
+#include <cstring>
 
 namespace plat {
 
@@ -140,8 +141,8 @@ inline bool sock_name(socket_t s, sockaddr_storage& sa) {
   return getsockname(s, (sockaddr*)&sa, &sl) == 0;
 }
 // An address of this computer, a public one of its own included (true too when that cannot be found out: the web tools
-// then refuse it). Windows: only an own address can be bound, nothing is sent; Linux: the interfaces' list (a bind could
-// succeed for any address there, ip_nonlocal_bind)
+// then refuse it). Windows: only an own address can be bound, nothing is sent; Linux: the interfaces' list (a bind
+// could succeed for any address there, ip_nonlocal_bind)
 inline bool own_addr(const sockaddr* sa) {
   sockaddr_in v4{};
   if (sa->sa_family == AF_INET6) {  // (an IPv4 address in its IPv6 form: that IPv4 address)
