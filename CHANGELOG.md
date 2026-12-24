@@ -24,7 +24,7 @@
   again once.
 - **Muse Glimmer no longer reads a whole conversation again after midnight (#239).** Its prompt begins with today's date,
   so the first message of a new day changed the start of every chat. A chat now keeps the date it began with; a new
-  chat gets today's. After a server restart a chat gets the new date, once.
+  chat gets today's. This also holds for a chat loaded back from the disk.
 - **The server's log says why a long conversation is read again (#239).** Another request took its place, the
   client sent an earlier part of it back changed, or the system prompt changed. The line gives the number of tokens.
 - **Web UI: switching a tool on while an answer is written no longer makes the model read the whole chat again (#298).**
