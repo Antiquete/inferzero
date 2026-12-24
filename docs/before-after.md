@@ -92,7 +92,10 @@ That property is what every speed change is held to:
   - The logits are the same bit for bit: his B70, fast mode, both files.
   - Switched off or on (`=3`), the logits are main's, bit for bit, on 2,048 tokens of code: a B580 and an A770, Linux,
     26.44, Qwen4 UD-IQ4_XS and UD-IQ2_XXS, fast and default mode, before the one-scale experts were the default. Off and
-    on are equal on Qwen3.5 9B UD-Q4_K_XL too. Speed on these two cards: not measured.
+    on are equal on Qwen3.5 9B UD-Q4_K_XL too.
+  - Speed on these two cards in that build, UD-IQ4_XS, `--bench-pp 4096` on code, passes 2 and 3, off on on off, tok/s:
+    fast mode, a B580 2,954-2,957 -> 3,071-3,072 (+3.9 %; one pass of 2,376, off, left out), an A770 1,562-1,565 ->
+    1,617-1,636 (+4.3 %); default mode 1,541-1,542 -> 1,544-1,546 and 997-1,000 -> 1,000-1,002 (+0.2 %).
   - The one-scale experts (`ARC_MOE_ONE`: a B580, a B60, an A770 16 GB) unpack through `decode_w8_one`, which this does
     not change.
 - **2026-12-24, a prompt chunk's token rows go to the GPU once** (`Engine::write_streams`, kernel `hc_streams`; Qwen4,
