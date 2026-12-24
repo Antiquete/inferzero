@@ -11,6 +11,9 @@
   rounded the mixers' norms a little differently from a single token's step, so an answer could change slightly when
   another conversation ran beside it. The size of the difference was within rounding. A prompt's last logits change
   by the same rounding, at the same accuracy. Qwen4 is not affected, its logits are the same bit for bit.
+- **Qwen4 writes about 1 % faster on an Arc A770, with 60 MiB less GPU memory.** Part of its weights stay in the file's
+  6 bits on the GPU. With UD-IQ4_XS: +0.7 % in the fast mode, +1.0 % in the default mode, the prompt 0.1 % slower
+  (at 2,048 tokens a step; the A770 reads 4,096 now). The answers are the same bit for bit. `ARC_HC_Q6S=0` turns it off.
 - **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
   mode, with room in the RAM for every expert: a B580 1,650 -> 2,860 tok/s, an A770 1,040 -> 1,300 (with little free
   RAM 819 -> 957). In fast mode a B580 goes from 3,475 to 3,910. The
