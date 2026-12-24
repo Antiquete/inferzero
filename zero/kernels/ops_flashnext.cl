@@ -523,6 +523,8 @@ __kernel void hc_gate_mean_quant(__global const float* xn, __global const float*
 // in two planes, value i = 4 h + j: its low 4 bits in word h / 2 at 8 j + 4 (h % 2), its high 2 in word 2 at
 // 8 j + 2 h, so that four values become four bytes at once (hc_q6). d x sc is exact (11 and 7 bits), so s x q is
 // Q8S's bit for bit; every kernel that takes Q8S rows takes these
+// -DHC_BF16 (Flash Next): the mixer rows as the file's BF16 values, exact, in their natural order (256 per
+// superblock, lane l the 16 values 16 l ..): the same lane / input pairing as q8sb_dot, no scale
 inline float bf16_at(uint w, int odd) { return as_float(odd ? (w & 0xFFFF0000u) : (w << 16)); }
 inline float bf16sb_dot(__global const ushort* p, __local const float* x) {
   const int lane = get_sub_group_local_id();
