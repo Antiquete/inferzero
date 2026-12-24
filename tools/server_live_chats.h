@@ -16,7 +16,9 @@
 //   GET  /v1/chats/<id>/turn?n=N&at=B     turn N's stream from byte B on, then as it is written
 //
 // A saved chat has a number, "rev", one higher at each save: a save that is not newer than the file is refused (409),
-// so a page that slept does not overwrite what another device wrote meanwhile.
+// so a page that slept does not overwrite what another device wrote meanwhile. The number is read from the file each
+// time, under a lock file, as two servers may share the chats folder. Who answers a chat is known to each server alone:
+// with two of them on one chat, the first to save wins and the other's page shows what it wrote.
 #pragma once
 #include <atomic>
 #include <chrono>
@@ -137,6 +139,7 @@ class Hub {
   using Handler = std::function<void(const HttpRequest&, HttpResponse&)>;
   // (shorter in the test)
   std::chrono::milliseconds lease_time{35000}, bye_time{6000}, beat_time{10000}, grace{5000};
+  std::chrono::milliseconds remote_time{60000};  // a remote session's stream ends after this; the page asks again
   std::chrono::milliseconds alone_time{30 * 60 * 1000};  // an answer with no page open anywhere is stopped after this
 
   Hub() {
@@ -149,16 +152,12 @@ class Hub {
     }).detach();
   }
 
-  // The chat's saved number: the file's "rev" the first time (0: none yet).
-  int64_t rev(const std::string& id) {
-    std::lock_guard<std::recursive_mutex> g(mu_);
-    auto it = revs_.find(id);
-    if (it != revs_.end()) return it->second;
+  // The chat's saved number, from its file (0: a file without one; -1: no file).
+  static int64_t rev(const std::string& id) {
     std::string t;
     Json c;
-    int64_t r = 0;
-    if (files::store().chat_get(id, t) && Json::try_parse(t, c)) r = (int64_t)c["rev"].as_number(0);
-    return revs_[id] = r;
+    if (!files::store().chat_find(id, t)) return -1;
+    return Json::try_parse(t, c) ? (int64_t)c["rev"].as_number(0) : 0;
   }
 
   // PUT /v1/chats/<id>
@@ -167,17 +166,20 @@ class Hub {
     if (!Json::try_parse(body, c) || !c.is_object()) return fail(rs, 400, "a chat is a JSON object");
     {
       std::lock_guard<std::recursive_mutex> g(mu_);
+      FolderLock lock;
       if (gone_.count(id)) return fail(rs, 410, "this chat was deleted", "chat_deleted");
       const int64_t cur = rev(id);
       auto it = chats_.find(id);
       if (c["rev"].is_number()) {
         if (it != chats_.end() && it->second.page != page)
           return fail(rs, 409, "this chat is answering on another device", "chat_busy");
+        if (cur < 0 && c["rev"].as_number() > 1)  // (by another server)
+          return fail(rs, 410, "this chat was deleted", "chat_deleted");
         if ((int64_t)c["rev"].as_number() <= cur)
           return fail(rs, 409, "this chat was changed on another device", "chat_newer");
         store(id, c, body, page);
       } else {  // (a client that does not number its saves)
-        c.set("rev", (double)(cur + 1));
+        c.set("rev", (double)(std::max<int64_t>(cur, 0) + 1));
         store(id, c, c.dump(), page);
       }
       if (it != chats_.end() && it->second.page == page && it->second.turn && it->second.turn->over() &&
@@ -194,9 +196,9 @@ class Hub {
   // Deletes chats: del (the store's part) runs while no save can come in between; the ids it returns are gone.
   void remove(const std::string& page, const std::function<std::vector<std::string>()>& del) {
     std::lock_guard<std::recursive_mutex> g(mu_);
+    FolderLock lock;
     for (const std::string& id : del()) {
       gone_.insert(id);
-      revs_.erase(id);
       if (auto it = chats_.find(id); it != chats_.end()) {
         if (it->second.turn) it->second.turn->stop = true;
         chats_.erase(it);
@@ -241,7 +243,7 @@ class Hub {
     } catch (const std::exception&) {  // (no thread to be had)
       finish(*t, 503, "the server is out of threads: try again");
     }
-    follow(*t, 0, rs);
+    follow(*t, 0, rq.remote, rs);
   }
 
   // The requests under /v1/chats/live and /v1/chats/<id>/...; false: not one of them.
@@ -250,7 +252,7 @@ class Hub {
     const std::string page = arg(rq, "page");
     if (rest == "live" || rest == "live/beat") {
       if (!files::valid_id(page)) return fail(rs, 400, "page required"), true;
-      if (rest == "live" && rq.method == "GET") return events(page, rs), true;
+      if (rest == "live" && rq.method == "GET") return events(page, rq.remote, rs), true;
       if (rest == "live/beat" && rq.method == "POST") return beat(page, rq.body, rs), true;
       return fail(rs, 405, "method not allowed"), true;
     }
@@ -258,7 +260,8 @@ class Hub {
     if (s == std::string::npos) return false;
     const std::string id = rest.substr(0, s), what = rest.substr(s + 1);
     if (!files::valid_id(id)) return fail(rs, 400, "bad chat id"), true;
-    if (what == "turn" && rq.method == "GET") return turn(id, number(arg(rq, "n")), number(arg(rq, "at")), rs), true;
+    if (what == "turn" && rq.method == "GET")
+      return turn(id, number(arg(rq, "n")), number(arg(rq, "at")), rq.remote, rs), true;
     if (rq.method != "POST") return fail(rs, 405, "method not allowed"), true;
     if (what == "stop") return stop(id, number(arg(rq, "n")), rs), true;
     if (what != "claim" && what != "release") return fail(rs, 404, "not found"), true;
@@ -274,15 +277,26 @@ class Hub {
     std::shared_ptr<Turn> turn;  // the last one
     bool saved = true;           // that turn is in the saved chat
   };
+  struct FolderLock {  // (another server on the same chats folder; after 3 s it goes on without the lock)
+    static std::filesystem::path file() {
+      const std::filesystem::path d = std::filesystem::path(app_dir()) / "chats";
+      std::error_code ec;
+      std::filesystem::create_directories(d, ec);
+      return d / ".lock";
+    }
+    plat::FileLock l{file(), 3000};
+    FolderLock() {
+      if (!l.held()) LOG_WRN("chats: %s is not to be had; saving without it\n", file().string().c_str());
+    }
+  };
   struct Page {
     clk::time_point until;
     int streams = 0;
   };
-  std::recursive_mutex mu_;
+  mutable std::recursive_mutex mu_;
   std::condition_variable_any cv_;
   std::map<std::string, Chat> chats_;
   std::map<std::string, Page> pages_;
-  std::map<std::string, int64_t> revs_;
   std::set<std::string> gone_;
   std::deque<std::string> events_;  // (the latest; seq_: the number of the newest)
   uint64_t seq_ = 0;
@@ -317,7 +331,6 @@ class Hub {
 
   void store(const std::string& id, const Json& c, const std::string& body, const std::string& page) {
     files::store().chat_put(id, body);  // (throws when it cannot write: the number stays)
-    revs_[id] = (int64_t)c["rev"].as_number();
     Json e = event("saved", id);
     e.set("page", page);
     for (const char* k : {"rev", "title", "at", "model", "snippet", "project"})
@@ -336,7 +349,8 @@ class Hub {
       buf = c.turn->buf;
     }
     Json msg, chat;
-    if (!answer_of(buf, msg) || !files::store().chat_get(id, text) || !Json::try_parse(text, chat)) return;
+    FolderLock lock;
+    if (!answer_of(buf, msg) || !files::store().chat_find(id, text) || !Json::try_parse(text, chat)) return;
     Json h = chat["history"];
     const std::string last = h.size() ? h[h.size() - 1]["role"].str() : "";
     if (last != "user" && last != "tool") return;
@@ -351,7 +365,7 @@ class Hub {
     }
     chat.set("history", h);
     chat.set("at", msg["at"]);
-    chat.set("rev", (double)(rev(id) + 1));
+    chat.set("rev", chat["rev"].as_number(0) + 1);
     store(id, chat, chat.dump(), "");
   }
 
@@ -422,7 +436,8 @@ class Hub {
 
   // the turn's stream to one page, from byte `at` on (this connection's thread: a page that does not read holds up
   // nobody else)
-  static void follow(Turn& t, size_t at, HttpResponse& rs) {
+  void follow(Turn& t, size_t at, bool remote, HttpResponse& rs) const {
+    const auto t0 = clk::now();
     {
       std::unique_lock<std::mutex> g(t.mu);
       while (!t.cv.wait_for(g, std::chrono::seconds(1), [&] { return t.started || t.done; })) {
@@ -450,18 +465,18 @@ class Hub {
       at += piece.size();
       if (!piece.empty()) rs.write(piece);
       else if (!end && rs.client_gone()) return;
-      if (end) return rs.sse_end();
+      if (end || (remote && clk::now() - t0 > remote_time)) return rs.sse_end();
     }
   }
 
-  void turn(const std::string& id, int64_t n, int64_t at, HttpResponse& rs) {
+  void turn(const std::string& id, int64_t n, int64_t at, bool remote, HttpResponse& rs) const {
     std::shared_ptr<Turn> t;
     {
       std::lock_guard<std::recursive_mutex> g(mu_);
       if (auto it = chats_.find(id); it != chats_.end()) t = it->second.turn;
     }
     if (!t || (n && t->n != n)) return fail(rs, 404, "this answer is over");
-    follow(*t, (size_t)at, rs);
+    follow(*t, (size_t)at, remote, rs);
   }
 
   void claim(const std::string& id, const std::string& page, int64_t have, HttpResponse& rs) {
@@ -471,7 +486,9 @@ class Hub {
       auto it = chats_.find(id);
       if (it != chats_.end() && it->second.page != page)
         return fail(rs, 409, "this chat is answering on another device", "chat_busy");
-      if (rev(id) > have) return fail(rs, 409, "this chat was changed on another device", "chat_newer");
+      const int64_t cur = rev(id);
+      if (cur < 0 && have > 0) return fail(rs, 410, "this chat was deleted", "chat_deleted");
+      if (cur > have) return fail(rs, 409, "this chat was changed on another device", "chat_newer");
       touch(page);
       Chat& c = chats_[id];
       c.page = page;
@@ -535,7 +552,7 @@ class Hub {
     return e.dump();
   }
 
-  void events(const std::string& page, HttpResponse& rs) {
+  void events(const std::string& page, bool remote, HttpResponse& rs) {
     struct Stream {  // (a page's streams counted: its old one, closed after a new one opened, does not end its lease)
       Hub& h;
       const std::string& page;
@@ -558,9 +575,11 @@ class Hub {
       first = hello();
     }
     rs.sse_begin();
+    rs.write("retry: 500\n\n");  // (how soon the browser connects again)
     rs.sse_event(first);
-    auto beat_at = clk::now() + beat_time;
-    while (rs.alive() && !rs.client_gone()) {
+    const auto t0 = clk::now();
+    auto beat_at = t0 + beat_time;
+    while (rs.alive() && !rs.client_gone() && !(remote && clk::now() - t0 > remote_time)) {
       std::vector<std::string> out;
       {
         std::unique_lock<std::recursive_mutex> g(mu_);

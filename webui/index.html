@@ -121,8 +121,10 @@ svg { width: 22px; height: 22px; fill: currentColor; display: block; }
 #drvwarn .iconbtn { flex: none; width: 28px; height: 28px; color: inherit; }
 .jobsbar { display: flex; align-items: center; gap: 10px; margin: 0 12px 6px; padding: 6px 10px; border-radius: 8px; background: var(--active); color: var(--accent); font-size: 13px; }
 .jobsbar span { flex: 1; }
-.goon { align-self: flex-start; margin: 4px 0 12px; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line);
-  color: var(--accent); }
+.goon {
+  align-self: flex-start; margin: 4px 0 12px; padding: 6px 14px; border-radius: 8px;
+  border: 1px solid var(--line); color: var(--accent);
+}
 .jobsbar button { color: var(--danger); font-size: 13px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); }
 .conv .snip { color: var(--muted); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv .del { position: absolute; right: 10px; bottom: 8px; width: 26px; height: 26px; border-radius: 50%; display: none; place-items: center; color: var(--muted); background: var(--side); }
@@ -2545,7 +2547,20 @@ function termDone(id, x, r) {
   saveTerm(id);
 }
 // (with the chat: its running answer's history, or the chat on screen)
-function saveTerm(id) { const job = jobs.get(id); if (job) saveConv(false, job); else if (id === convId) saveConv(true); }
+// (while another device answers in the chat, it is saved after that: openConv)
+const termOwed = new Set();
+function saveTerm(id) {
+  const job = jobs.get(id);
+  if (job) saveConv(false, job);
+  else if (elsewhere.has(id)) termOwed.add(id);
+  else if (id === convId) saveConv(true);
+}
+// the saved log with this page's own entries that it lacks
+function termMerge(saved, own) {
+  const key = (x) => x.at + "|" + (x.cmd || x.out || ""), have = new Set(saved.map(key));
+  const all = [...saved, ...own.filter((x) => x.running || !have.has(key(x)))];
+  return all.sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-TERM_LOG);
+}
 function renderTerm() {
   const t = convId ? terms.get(convId) : null, on = !!t?.open;
   $("termbtn").classList.toggle("on", on);
@@ -3002,17 +3017,47 @@ const lostChat = () => Object.assign(new Error("this chat went on on another dev
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body || {}) });
 const stopTurn = (id, n) => post("/v1/chats/" + id + "/stop" + (n ? "?n=" + n : "")).catch(() => {});
+// what waited to be sent in a chat, back into the message box
+function unsent(id) {
+  const q = queued.get(id) || [];
+  queued.delete(id);
+  if (!q.length) return;
+  input.value = [...q.map((x) => x.text), input.value].filter((x) => x.trim()).join("\n\n");
+  pending = [...q.flatMap((x) => x.media), ...pending];
+  renderAtts();
+  renderQueue();
+  grow();
+}
+function goneChat(id) {  // deleted on another device
+  convs = convs.filter((x) => x.id !== id);
+  elsewhere.delete(id);
+  chatRev.delete(id);
+  if (id === convId) {
+    const draft = pending;
+    newChat(true);
+    pending = draft;
+    unsent(id);
+    renderAtts();
+    const kept = input.value.trim() || pending.length;
+    note("this chat was deleted on another device" +
+      (kept ? ": your message is in the box, for a new chat" : ""), 10000);
+  } else queued.delete(id);
+  renderConvs();
+}
 function dropJob(job) { job.lost = true; job.controller.abort(); }
-// before a message: false when another device has the chat, or changed it since this page read it
+// before a message: "" to go on; "busy": another device has the chat; "newer": one changed it since this page read it;
+// "deleted"
+let newerTwice = null;  // (the chat whose last message got "newer")
 async function claimChat(job) {
   await saving;
   try {
     const r = await post("/v1/chats/" + job.id + "/claim?page=" + PAGE + "&rev=" + (chatRev.get(job.id) || 0));
-    if (r.status === 409 || r.status === 410) return false;
+    if (r.status === 410) return "deleted";
+    if (r.status === 409) return /"chat_newer"/.test(await r.text()) ? "newer" : "busy";
   } catch (e) {}  // (no connection: the request itself says so)
   told = "";
   beat();
-  return true;
+  return "";
 }
 function releaseChat(id) {
   saving = saving.then(() => jobs.has(id) ? 0 : post("/v1/chats/" + id + "/release?page=" + PAGE)).catch(() => {});
@@ -3048,9 +3093,10 @@ function liveEvent(m) {
     elsewhere.clear();
     for (const c of m.live || []) if (c.page !== PAGE) elsewhere.set(c.id, c);
     beat();
-    loadConvs().then(() => {
-      if (!convId || mine()) return;
+    loadConvs().then((ok) => {
+      if (!ok || !convId || mine()) return;
       const c = convs.find((x) => x.id === convId), far = elsewhere.get(convId);
+      if (!c && !far && chatRev.get(convId) > 0) return goneChat(convId);
       const newer = c && (c.rev || 0) > (chatRev.get(convId) || 0);
       if (newer || (far?.turn || 0) !== (watching?.turn || 0) || !!far !== !!watching) refreshChat();
       else setTimeout(drainQueue, 0);
@@ -3078,13 +3124,9 @@ function liveEvent(m) {
     if (shown && m.rev > (chatRev.get(id) || 0)) refreshChat();
   } else if (m.type === "deleted") {
     if (m.page === PAGE) return;
-    convs = convs.filter((x) => x.id !== id);
-    elsewhere.delete(id);
-    queued.delete(id);
     const job = jobs.get(id);
     if (job) { job.deleted = true; dropJob(job); }
-    if (id === convId) { newChat(true); note("this chat was deleted on another device"); }
-    renderConvs();
+    goneChat(id);
   } else if (m.type === "stop" && m.page === PAGE) jobs.get(id)?.controller.abort();
 }
 // the answer another page runs, under the chat's saved messages
@@ -3509,11 +3551,19 @@ async function send() {
   const switching = modelId !== loadedId;
   let st = { reasoning: "", answer: "", toolCalls: [], timings: null }, inHistory = false;
   try {
-    if (!await claimChat(job)) {  // (another device was faster: the message waits for its answer)
+    const why = await claimChat(job);
+    if (why) {  // (another device was faster: the message waits for its answer)
       queued.set(job.id, [{ text, media, steer: false }, ...(queued.get(job.id) || [])]);
       job.lost = true;
+      if (why === "deleted") { job.deleted = true; goneChat(job.id); }
+      else if (why === "newer" && newerTwice === job.id && onScreen(job)) {  // (read again, and still not the newest)
+        unsent(job.id);
+        note("not sent: this chat keeps changing on another device. Your message is in the box", 10000);
+      }
+      newerTwice = why === "newer" && newerTwice !== job.id ? job.id : null;
       throw lostChat();
     }
+    newerTwice = null;
     liveFeed();
     await askChats(job, el);
     await takeSlot(job, el.querySelector(".stats"));
@@ -3588,6 +3638,7 @@ async function send() {
           job.history.push({ role: "tool", tool_call_id: c.id, name: c.function.name,
             content: "started: #" + id + " runs in the background; its results will arrive in a later message [Results of #" + id + "]" });
         }
+        saveConv(false, job);  // (this round on disk before the next answer, which the server may have to add to it)
         el = bubble();
         st = { reasoning: "", answer: "", toolCalls: [], timings: null };
         inHistory = false;
@@ -3694,8 +3745,11 @@ async function loadConvs() {
   try {
     const j = await (await fetch("/v1/chats")).json();
     convs = (Array.isArray(j.data) ? j.data : []).filter((c) => c && c.id).sort((a, b) => (b.at || 0) - (a.at || 0));
-  } catch (e) { convs = []; }
+    renderConvs();
+    return true;
+  } catch (e) {}  // (the list stays as it was)
   renderConvs();
+  return false;
 }
 function titleOf(h) {
   const u = h.find((m) => m.role === "user" && !textOf(m.content).startsWith(SUMMARY_HEAD) && !textOf(m.content).startsWith("[Results of #"));
@@ -3744,22 +3798,23 @@ function saveConv(force, job) {
     c.project = projectOf(id);
     if (chatInstr.has(id)) c.instructions = chatInstr.get(id);
   }
-  c.rev = (chatRev.get(id) || 0) + 1;
-  chatRev.set(id, c.rev);
   const body = JSON.stringify(c);
   convs = [{ id: c.id, title: c.title, at: c.at, model: c.model, snippet: c.snippet, project: c.project }, ...convs.filter((x) => x.id !== c.id)];
   renderConvs();
   // (one save after another: the newest state wins)
-  saving = saving.then(() => fetch("/v1/chats/" + c.id + "?page=" + PAGE,
-    { method: "PUT", headers: { "Content-Type": "application/json" }, body }))
-    .then((r) => {
-      if (r.status === 409 || r.status === 410) {  // (changed or deleted on another device: that one stays)
-        chatRev.delete(id);
-        const j = jobs.get(id);
-        if (j) dropJob(j);
-        else if (id === convId) refreshChat();
-      } else if (!r.ok) note("saving the chat failed: HTTP " + r.status);
-    }).catch((e) => note("saving the chat failed: " + (e.message || e)));
+  saving = saving.then(async () => {
+    const rev = (chatRev.get(id) || 0) + 1;  // (counted when it goes: a save that failed leaves no gap)
+    const r = await fetch("/v1/chats/" + id + "?page=" + PAGE, { method: "PUT",
+      headers: { "Content-Type": "application/json" }, body: body.slice(0, -1) + ',"rev":' + rev + "}" });
+    if (r.ok) chatRev.set(id, rev);
+    else if (r.status === 409 || r.status === 410) {  // (changed or deleted on another device: that one stays)
+      const j = jobs.get(id);
+      if (terms.get(id)?.log.length) termOwed.add(id);
+      if (j) { j.deleted = r.status === 410; dropJob(j); }
+      if (r.status === 410) goneChat(id);
+      else if (!j && id === convId) refreshChat();
+    } else note("saving the chat failed: HTTP " + r.status);
+  }).catch((e) => note("saving the chat failed: " + (e.message || e)));
   return saving;
 }
 function renderConvs() {
@@ -3879,7 +3934,11 @@ async function openConv(id, again) {
       await saving;  // (a save still on its way, e.g. of an answer that just ended: read after it)
       const r = await fetch("/v1/chats/" + id);
       if (again && r.status === 404) {  // (not saved yet: its first message is on its way)
-        if (seq === openSeq && !elsewhere.has(id)) { unwatch(); controller = null; updateButtons(); }
+        if (seq !== openSeq || elsewhere.has(id)) return;
+        if (chatRev.get(id) > 0) return goneChat(id);
+        unwatch();
+        controller = null;
+        updateButtons();
         return;
       }
       if (!r.ok) throw new Error("HTTP " + r.status);
@@ -3900,7 +3959,8 @@ async function openConv(id, again) {
   convId = id;
   if (!job) chatRev.set(id, c.rev || 0);
   const tm = terms.get(id);  // (its terminal's newer log and folder, unless a command runs in it here)
-  if (newer && tm && c.terminal && !tm.log.some((x) => x.running))
+  if (tm && termOwed.has(id)) tm.log = termMerge(Array.isArray(c.terminal?.log) ? c.terminal.log : [], tm.log);
+  else if (newer && tm && c.terminal && !tm.log.some((x) => x.running))
     Object.assign(tm, { cwd: c.terminal.cwd || "", venv: c.terminal.venv || "",
       log: Array.isArray(c.terminal.log) ? c.terminal.log : [] });
   if (!job && !chatMem.has(id) && (typeof c.memory === "string" || (Array.isArray(c.history) && c.history.length)))
@@ -4015,7 +4075,10 @@ async function openConv(id, again) {
   }
   renderQueue();
   if (far) watchTurn(id, far);
-  else if (!job) setTimeout(drainQueue, 0);  // (its answer ended while another chat was on screen: the queue goes on)
+  else if (!job) {
+    if (termOwed.delete(id)) saveConv(true);
+    setTimeout(drainQueue, 0);
+  }  // (its answer ended while another chat was on screen: the queue goes on)
 }
 $("newchat").addEventListener("click", () => { if (slotsFull()) note(busyNote()); else newChat(); });
 $("backbtn").addEventListener("click", () => app.classList.remove("chatting"));

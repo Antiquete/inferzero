@@ -66,7 +66,9 @@ int main(int argc, char** argv) {
 
   // the stand-in model: "w0 w1 ..." 20 words, one every 50 ms; a body with "tool" ends with a call, "bad" is refused
   HttpServer srv;
-  srv.handler = [&](const HttpRequest& rq, HttpResponse& rs) {
+  srv.handler = [&](const HttpRequest& in, HttpResponse& rs) {
+    HttpRequest rq = in;
+    if (rq.headers.count("x-test-remote")) rq.remote = true;
     if (rq.path == "/v1/chat/completions" && rq.headers.count("x-chat-id")) {
       HttpRequest q = rq;
       q.headers.erase("x-chat-id");
@@ -82,7 +84,8 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(50ms);
       }
       if (rq.body.find("tool") != std::string::npos)
-        rs.sse_event(R"({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"f","arguments":"{}"}}]}}]})");
+        rs.sse_event(R"({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",)"
+                     R"("function":{"name":"f","arguments":"{}"}}]}}]})");
       rs.sse_event("[DONE]");
       return rs.sse_end();
     }
@@ -200,6 +203,55 @@ int main(int argc, char** argv) {
     ask("DELETE", "/v1/chats/e");
     check("deleted: its answer stops", again->until(": stopped"), again->out);
     check("deleted: a late save refused", has(ask("PUT", "/v1/chats/e?page=laptop", chat(2)), "chat_deleted"));
+  }
+  {  // two servers on one chats folder
+    livechat::Hub& other = *new livechat::Hub;
+    auto code = [](const std::function<void(HttpResponse&)>& f) {
+      HttpResponse r(plat::kNoSocket);
+      int st = 0;
+      r.on_send = [&](int s, const std::string&) { st = s; };
+      f(r);
+      return st;
+    };
+    auto save = [&](livechat::Hub& h, int64_t rev, const char* text) {
+      return code([&](HttpResponse& r) { h.save("two", chat(rev, text), "p", r); });
+    };
+    check("two servers: both save in turns", save(hub, 1, "one") == 200 && save(hub, 2, "two") == 200 &&
+                                                 save(other, 3, "three") == 200 && save(other, 4, "four") == 200);
+    check("two servers: a page that slept does not overwrite", save(hub, 3, "STALE") == 409);
+    HttpRequest q;
+    q.method = "POST", q.path = "/v1/chats/two/claim", q.query = "page=p&rev=4";
+    check("two servers: the newest copy is accepted", code([&](HttpResponse& r) { hub.api(q, r); }) == 200);
+    std::atomic<int> won{0};
+    std::vector<std::thread> v;
+    for (int i = 0; i < 8; ++i)
+      v.emplace_back([&, i] { won += save(i % 2 ? hub : other, 5, "race") == 200; });
+    for (auto& t : v) t.join();
+    check("two servers: of eight equal saves one wins", won == 1, std::to_string(won.load()));
+    other.remove("", [] {
+      files::store().chat_remove("two");
+      return std::vector<std::string>{"two"};
+    });
+    q.query = "page=p&rev=5";
+    check("two servers: deleted on the other one", save(hub, 6, "late") == 410 &&
+                                                       code([&](HttpResponse& r) { hub.api(q, r); }) == 410);
+  }
+  {  // a remote session's streams end, and go on where they stopped
+    hub.remote_time = 400ms;
+    const std::string away = "X-Test-Remote: 1\r\n";
+    Client e(port, "GET", "/v1/chats/live?page=far", "", away);
+    check("remote: the events end after a while", !e.until("\x01") && has(e.out, "hello"), e.out);
+    auto lap = run("r", "laptop");
+    lap->until("w1 ");
+    Client w(port, "GET", "/v1/chats/r/turn", "", away);
+    check("remote: an answer's stream ends too", !w.until(": end") && has(w.out, "w1 "), w.out);
+    const size_t at = w.out.size() - w.out.find(": turn");
+    Client next(port, "GET", "/v1/chats/r/turn?at=" + std::to_string(at));
+    check("remote: and goes on where it stopped", next.until(": end"), next.out);
+    lap->until(": end");
+    const std::string whole = lap->out.substr(lap->out.find(": turn"));
+    check("remote: nothing missing or twice",
+          w.out.substr(w.out.find(": turn")) + next.out.substr(next.out.find("\r\n\r\n") + 4) == whole);
   }
   check("the model's refusal passes with its status", has(run("f", "laptop", "bad")->all(), "400"));
   check("a crash in the answer ends only that answer", has(run("g", "laptop", "throw")->all(), "500"));
