@@ -1988,7 +1988,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // a snapshot restore() can use (Gemma: with its rings' copy; one of a loaded conversation has none)
   bool snapshot_usable(int slot) const {
     return snapshot_pos(slot) >= 0 && (!hp.swa_rings || snaps_[slot].ring_ok || snaps_[slot].ring_want) &&
-           (!att_rings() || snaps_[slot].att_ok || snaps_[slot].att_want);  // (engine_rings.h)
+           (!att_rings() || snaps_[slot].att_ok ||
+            (snaps_[slot].att_want && att_holds(snaps_[slot].pos)));  // (engine_rings.h)
   }
   size_t snapshot_host_bytes(int slot) const {  // (Gemma: the rings' copy in host memory)
     size_t n = 0;

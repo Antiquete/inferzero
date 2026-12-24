@@ -1039,6 +1039,14 @@ class Server {
   }
 
   static constexpr int kSnaps = 3;  // recurrent-state snapshot slots (see prepare_prefix)
+  // (prepare_prefix, a point the engine could not go back to: dropped, then the best of those left; a call drops one)
+  size_t prepare_without(int best, int bp, const std::vector<int>& P) {
+    LOG_WRN("inferzero: the kept state at token %d could not be used: an earlier one is taken\n", bp);
+    if (best < kSnaps) eng_.drop_snapshot(best);
+    else if (best == kSnaps) eng_.drop_host_snapshot();
+    else eng_.ckpt_drop_after(bp - 1);
+    return prepare_prefix(P);
+  }
   // Brings the engine to the state after `P[0..start)` reusing cached work; returns start.
   size_t prepare_prefix(const std::vector<int>& P) {
     if (P.empty()) return 0;  // (chat() refuses empty prompts; P.size() - 1 below would wrap)
@@ -1079,6 +1087,7 @@ class Server {
         cached_.resize(bp);
         return bp;
       }
+      if (best >= 0) return prepare_without(best, bp, P);
       eng_.reset();
       for (int s = 0; s < kSnaps; ++s) eng_.drop_snapshot(s);
       cached_.clear();
@@ -1100,7 +1109,7 @@ class Server {
     eng_.ckpt_drop_after((int)L);
     const int nc = eng_.ckpt_count();
     if (nc > 0 && eng_.ckpt_pos(nc - 1) > bp) { best = kSnaps + 1; bp = eng_.ckpt_pos(nc - 1); }
-    // (a restore the engine refuses: the conversation from the start, not the new tokens on the old position)
+    // (a restore the engine refuses: from the next point before it, not the new tokens on the old position)
     if (best >= 0 && (best > kSnaps    ? eng_.ckpt_restore(nc - 1)
                       : best == kSnaps ? eng_.restore_host()
                                        : eng_.restore(best))) {
@@ -1109,6 +1118,7 @@ class Server {
       cached_.resize(bp);
       return bp;
     }
+    if (best >= 0) return prepare_without(best, bp, P);
     eng_.reset();
     for (int s = 0; s < kSnaps; ++s) eng_.drop_snapshot(s);
     cached_.clear();
@@ -1151,12 +1161,40 @@ class Server {
     while (n < a.size() && n < b.size() && a[n] == b[n]) ++n;
     return n;
   }
+  // The log's line on why a long prompt is processed again although it was held (Andr010-lang, #239, 2026-12-24: a 200K
+  // conversation read again, now and then after every tool call, and nothing in the log said why). held: the slot's
+  // tokens when the request came; start: the tokens reused. Positions only, no text.
+  std::vector<int> displaced_;  // (the last long conversation another request took the place of: its tokens)
+  void say_reread(const std::string& id, const std::vector<int>& P, const std::vector<int>& held, size_t start,
+                  size_t sys) {
+    constexpr size_t kLong = 4096;  // (fewer tokens read again: not worth a line)
+    const size_t same = common_prefix(P, held), lost = common_prefix(P, displaced_);
+    // (the same turns behind another system prompt: a date in it, a changed tool list)
+    auto same_turns = [&] {
+      const size_t h = system_end(held), n = 32;
+      return same < sys && h > 0 && P.size() >= sys + n && held.size() >= h + n &&
+             std::equal(P.begin() + sys, P.begin() + sys + n, held.begin() + h);
+    };
+    if (same > sys + 8 && same >= start + kLong) {
+      LOG_WRN("[%s] %zu tokens are read again: the prompt is the same as the held conversation (%zu tokens) up to "
+              "token %zu, but the last point to go on from before it is token %zu\n",
+              id.c_str(), same - start, held.size(), same, start);
+    } else if (lost > sys + 8 && lost >= start + kLong) {
+      LOG_WRN("[%s] %zu tokens are read again: another request took this conversation's place in between%s\n",
+              id.c_str(), lost - start,
+              slots_.size() < 2 ? " (one is held at a time; --slots 2 holds two, for more GPU memory)" : "");
+    } else if (P.size() >= start + kLong && same_turns()) {
+      LOG_WRN("[%s] %zu tokens are read again: the system prompt or the tool list changed at token %zu\n", id.c_str(),
+              P.size() - start, same);
+    }
+    if (lost > sys + 8) displaced_.clear();
+    if (held.size() >= kLong && same <= sys + 8) displaced_ = held;
+  }
   // how much of P a state could keep: the largest resume point within the common prefix
   int usable(const std::vector<int>& P, const std::vector<int>& tokens, const std::vector<int>& resume, int floor) const {
     const int L = (int)std::min(common_prefix(P, tokens), P.size() - 1);
-    // (the shared attention's rings, Muse Glimmer: below the floor, the host snapshot, resume[0], carries its window)
-    if (rings_)
-      return L >= floor ? L : eng_.att_rings() && !resume.empty() && resume[0] >= 0 && resume[0] <= L ? resume[0] : 0;
+    // (the shared attention's rings, Muse Glimmer: below the floor, the snapshots, each with its window's copy)
+    if (rings_ && (L >= floor || !eng_.att_rings())) return L >= floor ? L : 0;
     int u = 0;
     for (int r : resume)
       if (r <= L) u = std::max(u, r);
@@ -1165,7 +1203,7 @@ class Server {
   std::vector<int> current_resume() const {
     // (the shared attention's rings: a host snapshot is saved only with its window's copy, Engine::hsnap_saved)
     std::vector<int> r = {eng_.hsnap_saved(true) ? eng_.host_snapshot_pos() : -1};
-    for (int s = 0; s < kSnaps; ++s) r.push_back(eng_.snapshot_pos(s));
+    for (int s = 0; s < kSnaps; ++s) r.push_back(eng_.snapshot_usable(s) ? eng_.snapshot_pos(s) : -1);
     if ((int)cached_.size() == eng_.pos) r.push_back(eng_.pos);
     return r;
   }
