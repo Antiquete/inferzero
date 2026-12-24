@@ -735,6 +735,15 @@ inline void decode32(const uchar* p, int ib, const uint* grid, const uint* aux, 
 #define XARGS_GU
 #define XARGS_D
 #endif
+#ifdef W8_TSTART
+#ifdef XCACHE
+#define TARGS_W8 , __global const int* tstart
+#else
+#define TARGS_W8 , __global const int* tstart, int xe0, int xn
+#endif
+#else
+#define TARGS_W8
+#endif
 // row n, superblock sb of an expert matrix starting at b (its address read once per work-item: XBASE)
 #define XR(b, n, sb) ((b) + ((size_t)(n) * nsb + (sb)) * BBP)
 // The decoding of one row's superblock p (its bytes in private memory) into the W8 layout, written once and opened
@@ -753,7 +762,12 @@ inline void w8_decode_sb(const uchar* p, const uint* grid, const uint* aux, W8_A
 // The conversion, one work-item per (row, superblock) with the codebooks staged in local memory once per
 // work-group. grid (N, K/256), local (LSZ, 1) with LSZ dividing N.
 __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
-                           __global uint* wh XARGS_W8) {
+                           __global uint* wh XARGS_W8 TARGS_W8) {
+#ifdef W8_TSTART
+  if (tstart[xe0 + (int)(get_group_id(0) * get_local_size(0)) / xn + 1] ==
+      tstart[xe0 + (int)(get_group_id(0) * get_local_size(0)) / xn])
+    return;
+#endif
 #ifdef GRID_OFF
   __local uint lgrid[GRID_N];
   for (int i = get_local_id(0); i < GRID_N; i += get_local_size(0)) lgrid[i] = tabs[GRID_OFF + i];
@@ -1091,8 +1105,166 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
 // work-item decodes one superblock from there (lane = row, so the W8 stores of a sub-group are contiguous).
 // Types without mins only. grid (N / 16 * 16 * SL_NSB), local (16 * SL_NSB).
 #ifdef SL_NSB
+#ifndef SL_NG
+#define SL_NG 1
+#endif
+#ifdef W8_SL_RQ
+__attribute__((intel_reqd_sub_group_size(16)))
+#endif
 __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
-                           __global uint* wh XARGS_W8) {
+                           __global uint* wh XARGS_W8 TARGS_W8) {
+#ifdef W8_TSTART
+  {
+    const int ex_id = xe0 + (get_group_id(0) * (16 * SL_NG)) / xn;
+    if (tstart[ex_id + 1] == tstart[ex_id]) return;
+  }
+#endif
+#ifdef W8_SL_RQ
+  // Coalesced SLM header-first decode for requantized Q4_K / Q5_K / Q2_K (ARC_W8_FAST bit 1): computes superblock
+  // range D from the 16-byte scale header first so uint wv[8][8] is never needed (0 spills at 128 GRF on every GPU),
+  // then decodes + requantizes directly from SLM in one pass. Bit for bit with decode_w8_sb.
+  __local uint sl[SL_NG * 16 * SL_NSB * BBP / 4];
+  const int lid = get_local_id(0), nsb = SL_NSB, g0 = get_group_id(0) * SL_NG, n0 = g0 * 16;
+  {
+#ifdef XCACHE
+    __global const uint* src = (__global const uint*)XROW(raw, xoff, xe0 + n0 / xn, 0, n0 % xn, 0);
+#else
+    __global const uint* src = (__global const uint*)(raw + (size_t)n0 * nsb * BBP);
+#endif
+    for (int i = lid; i < SL_NG * SL_NSB * BBP; i += SL_NG * 16 * SL_NSB) vstore4(vload4(i, src), i, sl);
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  const int lane = lid & 15, sg = lid >> 4;
+  const int lg = sg / nsb, s = sg % nsb, g = g0 + lg;
+  __local const uint* ps = sl + ((lg * 16 + lane) * nsb + s) * (BBP / 4);
+  __global uint* hd = wh + ((size_t)g * nsb + s) * HSTR * GL;
+#if QT == Q4_K || QT == Q5_K
+  const uint4 hv = vload4(0, ps);
+  const float d = f16(hv.s0 & 0xFFFFu), dmin = f16(hv.s0 >> 16);
+  uchar scb[12];
+  scb[0] = hv.s1 & 0xFFu; scb[1] = (hv.s1 >> 8) & 0xFFu;
+  scb[2] = (hv.s1 >> 16) & 0xFFu; scb[3] = (hv.s1 >> 24) & 0xFFu;
+  scb[4] = hv.s2 & 0xFFu; scb[5] = (hv.s2 >> 8) & 0xFFu;
+  scb[6] = (hv.s2 >> 16) & 0xFFu; scb[7] = (hv.s2 >> 24) & 0xFFu;
+  scb[8] = hv.s3 & 0xFFu; scb[9] = (hv.s3 >> 8) & 0xFFu;
+  scb[10] = (hv.s3 >> 16) & 0xFFu; scb[11] = (hv.s3 >> 24) & 0xFFu;
+  const float qmax = QT == Q5_K ? 31.0f : 15.0f;
+  float fs[8], fm[8], am[8];
+  float D = 0.0f;
+#pragma unroll
+  for (int ib = 0; ib < 8; ++ib) {
+    int sc, mn;
+    if (ib < 4) { sc = scb[ib] & 63; mn = scb[ib + 4] & 63; }
+    else { sc = (scb[ib + 4] & 0xF) | ((scb[ib - 4] >> 6) << 4); mn = (scb[ib + 4] >> 4) | ((scb[ib] >> 6) << 4); }
+    fs[ib] = d * sc;
+    fm[ib] = dmin * mn;
+    am[ib] = fmax(fabs(fm[ib]), fabs(fs[ib] * qmax - fm[ib]));
+    D = fmax(D, am[ib]);
+  }
+  D /= 127.0f * 127.0f;
+#if QT == Q5_K
+  const uint4 qh0 = vload4(0, ps + 4), qh1 = vload4(0, ps + 8);
+  const uint qhw[8] = {qh0.s0, qh0.s1, qh0.s2, qh0.s3, qh1.s0, qh1.s1, qh1.s2, qh1.s3};
+#endif
+  uint scw[4] = {0, 0, 0, 0};
+#pragma unroll
+  for (int j = 0; j < 4; ++j) {
+    const int ib0 = 2 * j, ib1 = 2 * j + 1;
+    const int sq0 = D > 0.0f ? clamp((int)ceil(am[ib0] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    const int sq1 = D > 0.0f ? clamp((int)ceil(am[ib1] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    scw[j] = (uint)sq0 | ((uint)sq0 << 8) | ((uint)sq1 << 16) | ((uint)sq1 << 24);
+    const float st0 = D * sq0, st1 = D * sq1;
+    const float inv0 = st0 > 0.0f ? 1.0f / st0 : 0.0f;
+    const float inv1 = st1 > 0.0f ? 1.0f / st1 : 0.0f;
+    const float fs0 = fs[ib0], fm0 = fm[ib0], fs1 = fs[ib1], fm1 = fm[ib1];
+    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + j) * 16 * GL + lane;
+    const int qoff = (QT == Q5_K ? 12 : 4) + 8 * j;
+    const uint4 q0 = vload4(0, ps + qoff), q1 = vload4(0, ps + qoff + 4);
+    const uint qw[8] = {q0.s0, q0.s1, q0.s2, q0.s3, q1.s0, q1.s1, q1.s2, q1.s3};
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const uint w = qw[k];
+#if QT == Q5_K
+      const uint h0 = ((qhw[k] >> ib0) & 0x01010101u) << 4;
+      const uint h1 = ((qhw[k] >> ib1) & 0x01010101u) << 4;
+#endif
+      uint o0 = 0, o1 = 0;
+#pragma unroll
+      for (int b = 0; b < 4; ++b) {
+        const uint by = (w >> (8 * b)) & 0xFFu;
+#if QT == Q5_K
+        const uint qv0 = (by & 0xFu) | ((h0 >> (8 * b)) & 0x10u);
+        const uint qv1 = (by >> 4) | ((h1 >> (8 * b)) & 0x10u);
+#else
+        const uint qv0 = by & 0xFu;
+        const uint qv1 = by >> 4;
+#endif
+        const float v0 = fs0 * (float)qv0 - fm0;
+        const float v1 = fs1 * (float)qv1 - fm1;
+        o0 |= (uint)(clamp(convert_int_rte(v0 * inv0), -127, 127) & 0xFF) << (8 * b);
+        o1 |= (uint)(clamp(convert_int_rte(v1 * inv1), -127, 127) & 0xFF) << (8 * b);
+      }
+      dst[k * GL] = o0;
+      dst[(8 + k) * GL] = o1;
+    }
+  }
+#elif QT == Q2_K
+  const uint4 hv = vload4(0, ps);
+  const uint dm_u = ps[20];
+  const float d = f16(dm_u & 0xFFFFu), dmin = f16(dm_u >> 16);
+  const uint sw[4] = {hv.s0, hv.s1, hv.s2, hv.s3};
+  float D = 0.0f;
+#pragma unroll
+  for (int h = 0; h < 16; ++h) {
+    const uint sb = (sw[h >> 2] >> (8 * (h & 3))) & 0xFFu;
+    const float fs = d * (int)(sb & 0xFu), fm = dmin * (int)(sb >> 4);
+    D = fmax(D, fmax(fabs(fm), fabs(fs * 3.0f - fm)));
+  }
+  D /= 127.0f * 127.0f;
+  uint scw[4] = {0, 0, 0, 0};
+#ifdef NO_SG8
+#pragma unroll
+#endif
+  for (int ib = 0; ib < 8; ++ib) {
+    const uint sb0 = (sw[ib >> 1] >> (16 * (ib & 1))) & 0xFFu;
+    const uint sb1 = (sw[ib >> 1] >> (16 * (ib & 1) + 8)) & 0xFFu;
+    const float fs0 = d * (int)(sb0 & 0xFu), fm0 = dmin * (int)(sb0 >> 4);
+    const float fs1 = d * (int)(sb1 & 0xFu), fm1 = dmin * (int)(sb1 >> 4);
+    const float am0 = fmax(fabs(fm0), fabs(fs0 * 3.0f - fm0));
+    const float am1 = fmax(fabs(fm1), fabs(fs1 * 3.0f - fm1));
+    const int sq0 = D > 0.0f ? clamp((int)ceil(am0 / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    const int sq1 = D > 0.0f ? clamp((int)ceil(am1 / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    scw[ib >> 1] |= ((uint)sq0 | ((uint)sq1 << 8)) << (16 * (ib & 1));
+    const float st0 = D * sq0, st1 = D * sq1;
+    const float inv0 = st0 > 0.0f ? 1.0f / st0 : 0.0f;
+    const float inv1 = st1 > 0.0f ? 1.0f / st1 : 0.0f;
+    const int sh = 2 * (ib & 3);
+    const int qoff = 4 + 8 * (ib >> 2);
+    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + (ib >> 1)) * 16 * GL + (ib & 1) * 8 * GL + lane;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const uint q = (ps[qoff + k] >> sh) & 0x03030303u;
+      const float fsk = k < 4 ? fs0 : fs1, fmk = k < 4 ? fm0 : fm1, invk = k < 4 ? inv0 : inv1;
+      uint o = 0;
+#pragma unroll
+      for (int b = 0; b < 4; ++b) {
+        const float v = fsk * (float)((q >> (8 * b)) & 0xFFu) - fmk;
+        o |= (uint)(clamp(convert_int_rte(v * invk), -127, 127) & 0xFF) << (8 * b);
+      }
+      dst[k * GL] = o;
+    }
+  }
+#else
+#error "W8_SL_RQ: only for Q4_K / Q5_K / Q2_K"
+#endif
+  hd[0 * GL + lane] = as_uint(D);
+  hd[1 * GL + lane] = 0u;
+#pragma unroll
+  for (int f = 0; f < 4; ++f) {
+    hd[(2 + f) * GL + lane] = scw[f];
+    hd[(6 + f) * GL + lane] = 0u;
+  }
+#else
 #ifdef GRID_OFF
   __local uint lgrid[GRID_N];
   for (int i = get_local_id(0); i < GRID_N; i += get_local_size(0)) lgrid[i] = tabs[GRID_OFF + i];
@@ -1159,6 +1331,7 @@ __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global con
     hd[(6 + f) * GL + lane] = 0u;
   }
 #endif
+#endif  // W8_SL_RQ
 }
 #endif
 
