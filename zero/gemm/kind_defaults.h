@@ -476,6 +476,10 @@ struct GpuDefaults {
   // owner's list that took the 27B's pp4096 1,831 -> 1,940 tok/s, their own part not measured; the third took Qwen4's
   // hc_mix 78.7 -> 68.7 ms precise, 74.6 -> 62.6 fast (#125)
   bool w8dec_grf256 = false, chunk_grf256 = false;
+  // ARC_MOE_W8_CACHE_GB=auto|<GB> (opt-in, off by default on every kind): keeps decoded W8 expert groups resident in
+  // free GPU memory after the model, context and expert cache are allocated (prioritizing requantized types like
+  // Q4_K/Q5_K/Q2_K, then others). Lazy-filled on first use; bit for bit with just-in-time decode_w8.
+  bool moe_w8_cache = false;
 
   // the per-tile expert kernels' (moe_gateup_q / moe_down_q) smaller forms at 256 registers where they spill at 128:
   // the 140T and Alchemist (32-byte registers; their owners' driver 26.40 spills these forms, an A770's logs #125). Not

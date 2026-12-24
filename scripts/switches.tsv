@@ -326,6 +326,7 @@ ARC_MOE_T1_AHEAD	the experts	yes	docs	the default on Xe-LPG since 2026-12-19 (bi
 ARC_MOE_TILE_AHEAD	the experts	yes	kind	the default on the B-series for the per-16 layout's gate / up since 2026-12-19 (bit for bit: the lean XMX expert tile reads the next step's activation rows before its DPAS; a B70's kit -5 / -4 %, the per-32 gate and the down slower, #122); =1 every lean tile, =0 off
 ARC_MOE_TM	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_TM_SMALL	the experts	yes	kind	catalog + tuner
+ARC_MOE_W8_CACHE_GB	the experts	yes	none	decide: named nowhere
 ARC_MOE_W8_INLINE	the experts	yes	kind	opt-in everywhere (bit for bit, kit C): =1 slower on the laptop and on a B70 at every width (+5 / +7 / +29 %, #122); =2 the slab form, deleted 2026-12-21 (the 140V -13 %, #128): =2 takes =1
 ARC_MOE_W8I_WY	the experts	yes	kind	stays hidden: test / log / profile
 ARC_MOE_WY	the experts	yes	sweep,kind	catalog + tuner
