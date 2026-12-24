@@ -592,6 +592,10 @@ details[open].think > div { animation: fade-up .2s var(--ease-out); }
             download files; each download asks you first
             (web_search / web_fetch / web_download on this server)</small></div>
             <label class="switch"><input type="checkbox" id="web"><span></span></label></div>
+          <div class="opt"><div class="lab">Your other chats, with web search on<small>A web page could trick the
+            model into sending their text out. On: each message asks first whether the model may read them until
+            its answer is done. Off: it reads none of them while web search is on</small></div>
+            <label class="switch"><input type="checkbox" id="chatsweb"><span></span></label></div>
         </div>
         <div class="sec">
           <h3>Voice (Talk)</h3>
@@ -779,6 +783,7 @@ if (prefs.think === undefined) prefs.think = prefs.thinking === false ? "off" : 
 function loadPrefs() {
   $("web").checked = !!prefs.web;
   $("ftools").checked = prefs.ftools !== false;  // (on unless turned off)
+  $("chatsweb").checked = !!prefs.chatsweb;
   $("memon").checked = prefs.memon !== false;
   // (term2: the model's access to the chat's terminal: "ask" (the first command of each session waits for Run, the
   //  default), "each" (every command), "off"; the earlier "ask" asked every time and "auto" once, so both are "ask")
@@ -795,6 +800,7 @@ function loadPrefs() {
   applyTheme();
 }
 function savePrefs() {
+  prefs = { ...prefs, chatsweb: $("chatsweb").checked };
   prefs = { ...prefs, web: $("web").checked, ftools: $("ftools").checked, memon: $("memon").checked, term2: $("term").value, ttsrate: $("ttsrate").value, tempon: $("tempon").checked,
     temp: $("temp").value, sys: $("sys").value, tts: $("tts").value, theme: $("theme").value, speech: $("speech").value };
   if ($("thinkmode").value) prefs.think = $("thinkmode").value;
@@ -806,6 +812,7 @@ function applyTheme() {
 }
 loadPrefs();
 ["web", "ftools", "memon", "term", "ttsrate", "temp", "sys", "tts", "thinkmode", "speech"].forEach((id) => $(id).addEventListener("change", savePrefs));
+$("chatsweb").addEventListener("change", savePrefs);
 // ---- memory (QUEUE F32.2, tools/server_memory.h): MEMORY.md in the inferzero folder, what the user asked the model
 // to remember. A chat takes the notes as they are when it starts and keeps that copy (saved with it): notes that
 // change later reach new chats only, so a chat's system text never changes and the server's prompt cache holds.
@@ -2671,7 +2678,52 @@ function toolLabel(name, args) {
   if (name === "forget") return name + " “" + (args.match || "") + "”";
   return name + " " + (args.query ?? args.url ?? "") + (args.offset ? " @" + args.offset : "");
 }
+// ---- other chats while web search is on: a web page can tell the model to read them and to put their text into an
+// address. So their text comes in only with the user's yes, asked before the answer begins (send) and good until it
+// ends; a user who has left is not waited for. The tools stay in the prompt either way (the prompt cache holds)
+const CHATS_ASK_MS = 60000;
+// the other chat a call reads ("*": all), "" for none; one the user attached here (@) is theirs to give
+function otherChat(name, args, job) {
+  if (name === "search_chats") return "*";
+  const id = String(args.file_id ?? "");
+  if (!id.startsWith("chat:") || id === "chat:" + (job?.id || convId)) return "";
+  const gave = (m) => m?.role === "user" && Array.isArray(m.content) && m.content.some((p) => p.file?.file_id === id);
+  return gave(job?.user) || (job?.history || history).some(gave) ? "" : id;
+}
+// asked in the answer's bubble; no answer in a minute, or in Talk: no
+async function askChats(job, el) {
+  if (!$("web").checked || !$("ftools").checked || !$("chatsweb").checked || job.voice) return;
+  const card = toolCard(el), ac = new AbortController(), stop = () => ac.abort();
+  let late = false;
+  card.head.textContent = "Your other chats";
+  const timer = setTimeout(() => { late = true; stop(); }, CHATS_ASK_MS);
+  job.controller.signal.addEventListener("abort", stop);
+  if (job.controller.signal.aborted) stop();
+  card.status.textContent = "· may the model read them for this answer, with web search on? No answer in a minute: no";
+  job.asking = true;
+  renderConvs();
+  try {
+    job.chatsOk = await askRun(card.el, ac.signal, "Allow", "Don't allow");
+  } catch (e) {
+    if (!late) throw e;  // (Stop)
+  } finally {
+    clearTimeout(timer);
+    job.controller.signal.removeEventListener("abort", stop);
+    job.asking = false;
+    renderConvs();
+  }
+  card.status.textContent = job.chatsOk ? "· allowed until this answer is done"
+    : late ? "· no answer: not read" : "· not allowed";
+}
 async function runFileTool(name, args, card, signal, job) {
+  if ($("web").checked && !job?.chatsOk && otherChat(name, args, job)) {
+    card.head.textContent = toolLabel(name, args);
+    card.status.textContent = "· not read: " + ($("chatsweb").checked ? "not allowed for this answer"
+      : "web search is on (Settings > Your other chats)");
+    return "error: the user has not allowed reading other chats in this answer. Go on without them and say so; " +
+      "do not try again." + ($("chatsweb").checked ? "" :
+        " The user can turn on 'Your other chats, with web search on' in Settings, or turn web search off");
+  }
   const body = { ...args }, chat = job?.id || convId;  // (the job's chat: another one may be on screen)
   // (the chat's own project only, never one the model names: the server reads only that project's files)
   delete body.project_id;
@@ -3279,6 +3331,7 @@ async function send() {
   const switching = modelId !== loadedId;
   let st = { reasoning: "", answer: "", toolCalls: [], timings: null }, inHistory = false;
   try {
+    await askChats(job, el);
     await takeSlot(job, el.querySelector(".stats"));
     // (the MCP servers switched on for this chat's scope: their tools read once, servers started on the way)
     if (!mcpCache.has(projectOf(job.id))) { el.querySelector(".stats").textContent = "starting MCP servers…"; await mcpTools(job.id); }
