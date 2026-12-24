@@ -96,9 +96,10 @@ That property is what every speed change is held to:
   - GPU memory: 10.95 GiB of buffers at both sizes. The larger chunk's buffers come out of the expert cache: 7.70 -> 7.09
     GiB (47 -> 44 % of the experts), its hits in generation 92.9-93.7 -> 91.8-92.0 % (fast mode).
   - Kept although generation is slower (the user: the prompt's gain is worth more). `--chunk 2048` is the old size.
-  - Both cards take 4,096 without a switch (`chunk 4096` in the start line). An A770's speed: being measured; an earlier
+  - Both cards take 4,096 without a switch (`chunk 4096` in the start line). An A770's speed is not measured; an earlier
     A770 with Flash Next lost 12-16 % of its generation at 4,096 (#57), which is why Flash Next keeps 2,048.
-  - Not measured: the logits at the two sizes against each other on these cards; UD-IQ2_XXS; long conversations.
+  - Not measured either: the server with drafting and images on a B580; the logits at the two sizes against each other;
+    UD-IQ2_XXS; long conversations.
 
 - **2026-12-24, a Pro B50's one-token experts at rows of its own** (`moe_hc_gr_gu_2p` 8, `moe_hc_rl_dn` 2 at exactly
   1,024 threads, `zero/gemm/kind_defaults.h`; catduckgnaf's PR #303, #262). Before, one row in both: the 4-row forms of
@@ -465,10 +466,13 @@ That property is what every speed change is held to:
   - Unchanged, bit for bit (`--dump-logits`): fast with `ARC_H8_DENSE=0`, precise mode, Qwen3.5 9B. No new spills.
   - Our A770 (the box, Linux, xe, 26.44; #280 and #282 together, main against the branch, A B B A), Qwen4 UD-IQ4_XS
     pp4096: fast 1,116.5 / 1,116.9 -> 1,193.3 / 1,193.2 tok/s (+6.9 %), precise 797.5 / 795.5 -> 814.3 / 813.5
-    (+2.2 %). Fast mode's KL there, main -> branch: prose 0.0238 -> 0.0230 at 480 positions and 0.0348 -> 0.0378 at
-    2,048, code 0.0405 -> 0.0423 and 0.0620 -> 0.0630. Code at 2,048 is over the ~0.05 on main already; H8 adds
-    0.001. `ARC_H8_DENSE=0` equals main bit for bit; precise mode, Qwen3.6 and Gemma 4 12B do too on the new
+    (+2.2 %). `ARC_H8_DENSE=0` equals main bit for bit; precise mode, Qwen3.6 and Gemma 4 12B do too on the new
     defaults.
+  - Fast mode's KL on our A770, `ARC_H8_DENSE=0` -> on, UD-IQ4_XS (measured again on 2026-12-24): prose 0.0175 -> 0.0201
+    at 480 positions and 0.0192 -> 0.0215 at 2,048, code 0.0333 -> 0.0377 and 0.0244 -> 0.0278. The same top token
+    without near-ties at 2,048: 95.0 -> 94.8 % and 94.9 -> 95.2 %. Inside fast mode's limit (~0.05). The figures first
+    given here (0.0230-0.0630) were against a wrong reference, made with 64 attention keys (`REF_TOPK=64`), not the
+    model's 2,048.
 - **2026-12-23, Alchemist: Qwen4's prompt mixers take the vector norm and the 8-token `hc_upmix` by default**
   (lact-lab, #280, #125; `zero/gemm/kind_defaults.h` `hc_cnorm_vec` and the new `hc_upmix_tm`,
   `zero/gemm/strategies/mixer.h` `plan_hc_upmix`). Before: on Alchemist `hc_norm_quant` ran its scalar loop and
