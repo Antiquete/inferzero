@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A GPU that hung no longer blocks the other ones (discrete cards, Linux).** A program started on another card with
+  `ZE_AFFINITY_MASK` was refused until a restart; it now runs, with a warning, and the marker stays for the card that
+  hung.
 - **More fixes from the second read through the code.** What a user can notice:
   - An answer or a tool call held to a list of numbers can be any of them: with 1, 10, 11 and 12 allowed, only 1 could
     be written.
