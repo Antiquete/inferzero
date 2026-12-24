@@ -63,6 +63,7 @@
     // the attention
     hp.head_dim = I("attention.key_length");
     hp.attn_plain = true;
+    kf16_ = true;  // (the float attention's K rows: float_attn_model)
     hp.n_rot = 0;
     hp.rope_norm = true;  // (the sized prep, for heads of other than 256 values; no rotation at n_rot 0)
     // the FFNs

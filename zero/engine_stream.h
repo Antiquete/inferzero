@@ -1664,7 +1664,7 @@
           L.q_norm = load_f32(p + "attn_q_norm.weight");
           L.k_norm = load_f32(p + "attn_k_norm.weight");
         }
-        if (hp.qwen3) {  // (float attention: f32 K / f16 V rows [kv head][ctx][hd], no int8 copy; see q2_init)
+        if (float_attn_model()) {  // (float attention: f16 K / V rows [kv head][ctx][hd], no int8 copy; see q2_init)
           const size_t kvb = (size_t)hp.n_head_kv * ctx * hp.head_dim;
           L.nkv = hp.n_head_kv;
           L.hd = hp.head_dim;

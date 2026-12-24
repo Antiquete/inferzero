@@ -859,6 +859,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     // (Qwen4's precise mode keeps the int8 KV cache, ARC_FN_PRECISE=2, its default since 2026-12-22 (fn_mode): half
     //  the KV memory (64K: 1.25 -> 0.64 GiB). Flash Next's precise mode and ARC_FN_PRECISE=1: the f16 cache)
     if (hp.streams() && ((fn_precise() && !kv8_q4()) || fn_kv16())) opt.attn_int8 = false;
+    if (hp.one_mixer) {
+      opt.attn_int8 = true;  // (its float attention is a form of its own: --attn-f32 asks for nothing more)
+      if ((opt.fn_precise >= 0 ? opt.fn_precise : fn_mode_env()) == 0 && !opt.dry && first_for_device("one-mixer-fast"))
+        LOG_WRN("inferzero: this model runs in precise mode only (the fast mode is too coarse for it): "
+                "--fast ignored\n");
+    }
     if (getenv("ARC_KV8_PRECISE") && !opt.dry) {
       static std::atomic<bool> said{false};
       if (!said.exchange(true))
@@ -2299,7 +2305,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (two_pass_model() && fn_precise()) q2_ = true;  // (Flash Next's precise mode: two passes, the experts too)
     // (Qwen3 dense: float attention as well, the int8 one is far off: f32 reference, 72-token prompt, q / K / V rounded
     //  to int8 per row KL 0.159, per 32 values 0.123; f16 K / V 0.0066 with the int8 matmul inputs)
-    frows_ = (q2_ && hp.gemma) || hp.qwen3;
+    frows_ = (q2_ && hp.gemma) || float_attn_model();
     // (Gemma 4 E2B / E4B (per-layer embeddings): one int8 pass for the matmuls, the float attention kept; the
     //  user's limit is KL 0.015 and the one-pass E4B measured 0.0010 with int8 attention as well (2026-10-23).
     //  ARC_G4_Q2MM=1: two passes there too, as before)
@@ -2326,6 +2332,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
                std::to_string(q2_ab_ / 2);
 
   }
+  // (models of one head size whose attention runs in float, f16 K / V rows without an int8 copy, layer_float_attn:
+  //  Qwen3 dense and Nemotron-H. Nemotron-H 30B IQ4_XS, 480 tokens of code: with int8 attention KL 0.0099 and 96.9 %
+  //  the same top token (the f32 reference with only q, K and V rounded per row: 0.0098, 97.5 %), in float 0.00045 and
+  //  100 %; 2026-12-24)
+  bool float_attn_model() const { return hp.qwen3 || hp.one_mixer; }
   // (the models whose precise mode, ARC_FN_PRECISE, gives every product a second pass on what int8 rounds off)
   bool two_pass_model() const { return hp.streams() || hp.one_mixer; }
   // the longest row written into aq_ (the shared expert's input, and the MTP head's 2 * n_embd, count too)

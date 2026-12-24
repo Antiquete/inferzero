@@ -877,7 +877,10 @@
   // one never checked in precise mode), so 2 is 1 there. ARC_KV8_PRECISE, the switch of before, where ARC_FN_PRECISE
   // is unset: =1 as 2, =0 as 1 (a line at load)
   // (fn_mode_env: the switches' value, in engine_slots.h with the other public ones the server reads)
+  // (Nemotron-H has the precise mode only: one int8 pass gave KL 0.0405 on 480 tokens of code, 92.2 % the same top
+  //  token, with its attention in float already; the two passes 0.00045 and 100 %. IQ4_XS, 2026-12-24)
   int fn_mode() const {
+    if (hp.one_mixer) return 1;
     const int m = opt.fn_precise >= 0 ? opt.fn_precise : fn_mode_env();  // (EngineOptions::fn_precise: a variant's)
     return m >= 0 ? m : hp.qwen4 ? 2 : 1;
   }

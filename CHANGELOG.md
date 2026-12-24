@@ -21,7 +21,10 @@
   2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and IQ2_XXS models
   are within KL 0.00001 of the f32 reference in precise mode. Not ready to use: the published files and the server are
   still being checked. On the small models (Q8_0, IQ4_NL) a generated token takes 75 kernel launches, from 83, with the
-  same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it 71.
+  same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it 71. The model has the precise mode only, with its
+  attention in float (the shared form of Qwen3 and Gemma 4, f16 K / V): the 30B IQ4_XS file on a B580 is within KL
+  0.001 of the f32 reference on four texts, where int8 attention gave up to 0.0099. `--fast` is ignored with a
+  message: one int8 pass gave KL 0.0405 on code.
 - **The server writes Nemotron-H's chat format** (thinking, tools, its text split, llama.cpp's `tekken`). Checked with
   the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
   scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's

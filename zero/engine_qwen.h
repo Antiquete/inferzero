@@ -544,12 +544,14 @@
     }
   }
 
-  // Qwen3 dense's (qwen3 / qwen3vl): NEOX RoPE over the whole 128-dim head, V as projected, q scaled by 1/sqrt(d)
+  // Qwen3 dense's (qwen3 / qwen3vl): NEOX RoPE over the whole 128-dim head, V as projected, q scaled by 1/sqrt(d);
+  // Nemotron-H's the same without positions and norms
   FloatAttnLayer qwen3_attn() const {
     FloatAttnLayer d;
     d.a = {hp.n_head, hp.n_head_kv, hp.head_dim, ctx, 0, kf16_};
     d.v_mode = 2;
-    d.rope_base = hp.rope_base;
+    d.plain = hp.attn_plain;
+    d.rope_base = d.plain ? 0.0f : hp.rope_base;
     d.q_scale = 1.0f / std::sqrt((float)hp.head_dim);
     return d;
   }
@@ -820,7 +822,7 @@
   }
   void layer_attn(Layer& L, int T, int Mp) {
     qsa_ix_for_ = nullptr;  // (no indexer rows carried in from another layer, qsa_prepare)
-    if (hp.qwen3 || hp.gemma) return layer_float_attn(L, T, Mp);
+    if (float_attn_model() || hp.gemma) return layer_float_attn(L, T, Mp);
     // (the attention plan's sized prep, AttnPrep::Sized: attn_prep built at the model's head size, zero/engine_load.h;
     //  a layer's window, ring and RoPE from Layer::att: lwin keys a query sees (0: all), K / V in lcap rows (a ring,
     //  att_cap, or the context's), n_rot 0 without RoPE. Every model but Muse Glimmer: 0, ctx and its n_rot, as before)
