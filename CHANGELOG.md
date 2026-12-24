@@ -2,6 +2,52 @@
 
 ## 2026-12-24: released as 2026.12.24.01
 
+- **First step of NemoChonk (Mistral 5 Nano) on the GPU: the text path, on one GPU or split over several.** The
+  shared layers gained what it needs: three linear residual streams, a DeltaNet with three updates a token, latent
+  experts without a gate, and the sparse attention without rotation. The real UD-IQ2_XXS file on a B580, 480 tokens
+  of prose / code against the f32 reference: KL 0.0003 / 0.0004 in the precise modes, 0.0031 / 0.0042 in fast mode.
+  `--gpus N` splits its experts (everything else whole on every GPU), `--split layer` its layers. Not ready to use:
+  images and the drafter are still to come, and its models are not in the catalog yet.
+- **The server and the web UI speak NemoChonk's chat format**: its text split (llama.cpp's `tekken-num3`), its
+  template, reasoning, tool calls held to their schemas, and thinking levels low / high / max. It has no way to turn
+  its reasoning off, so the web UI offers no "Off" for it and a request without thinking gets `low`.
+  Checked on the real UD-IQ2_XXS file: the prompts equal the file's own template's, and 4,608 tokens of prose and
+  code are llama.cpp's. Packages (`serverz --pack`) of it and of the two-part UD-Q4_K_XL give the GGUFs' logits bit
+  for bit; `--ctx auto` gives 131,072 tokens on an A770, and two slots give each chat's answer as alone.
+- **A layer split whose stage holds no expert layer loads.** That GPU's empty expert cache stopped the load, or
+  crashed it (found with NemoChonk's small test model over 4 GPUs).
+- **First step of Nemotron-H MoE on the GPU (#245): the text path, checked on small random models and on 30B files.**
+  Mamba-2 has kernels of its own (`ops_mamba.cl`); attention, the shared expert and the experts are the shared layers.
+  Its width of 2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and
+  IQ2_XXS models are within KL 0.00001 of the f32 reference in precise mode. The real 30B file has not run in the
+  server yet, nor split over several GPUs, and the model is not in the catalog. On the small models (Q8_0, IQ4_NL) a
+  generated token takes 75 kernel launches, from 83, with the same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it
+  71. The model has the precise mode only, with its attention in float (the shared form of Qwen3 and Gemma 4, f16 K /
+  V): the 30B IQ4_XS file on a B580 is within KL 0.001 of the f32 reference on four texts, where int8 attention gave
+  up to 0.0099. `--fast` is ignored with a message: one int8 pass gave KL 0.0405 on code.
+- **The server writes Nemotron-H's chat format** (thinking, tools, its text split, llama.cpp's `tekken`). Checked with
+  the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
+  scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's
+  results on the small models (`tests/test_split_sim`, every part on one GPU); not run on several GPUs yet.
+- **Q4_1 and Q5_1 weights are used exactly as the file has them** where every product takes two int8 passes
+  (Nemotron-H, and Qwen4, Flash Next and NemoChonk outside fast mode). They were requantized with one scale a block
+  before. The 30B Nemotron file in Q4_1 on 480 tokens of code: KL 0.0275 -> 0.0013 on a B580, 0.0270 -> 0.0022 on an
+  A770. No extra GPU memory; `ARC_W8_MINS=0` turns it off.
+- **`gemm_check` tests the experts of Nemotron-H and NemoChonk on real input.** Its expert stage called the experts
+  without the step that prepares their input and the router's rows, so it compared leftovers: "ok" with `--stage
+  experts`, "not ok" in the whole run. A form the plan does not take is "not taken" now, not an error.
+- **A DFlash2 drafter with BF16, F16 or F32 matrices in a GGUF file no longer ends the program on Nemotron-H.** The
+  loader's first pass, which only counts memory, read past the end of the file's rows while padding them. The drafter's
+  BF16 file now gives the same text as its safetensors file (30B IQ2_XXS, an A770, 128 tokens).
+- **`ref_forward` reads Nemotron-H MoE (Nemotron 3 Nano, Nemotron-Labs Cascade 3; #245).** The f32 CPU reference for
+  the engine's KL checks. On two small random f32 models (`tools/make_tiny_nemotron`) its log-probabilities are within
+  0.001 of llama.cpp's at seven prompt lengths from 1 to 150 tokens.
+- **`ref_forward` reads NemoChonk (Mistral 5 Nano).** The f32 CPU reference the engine's KL checks compare with. On
+  small random models with F32 weights (`tools/make_tiny_nemochonk`) it gives llama.cpp's log-probs to 0.00004, the
+  sparse attention included.
+- **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
+  only). A record is then the up rows and the down rows; other models' files keep their layout, so none is written
+  again.
 - **Experts in Q4_K, Q5_K and Q2_K are unpacked faster, opt-in** (`ARC_W8_FAST=3`, WitcherWanderer's PR #304), and those
   no token of a prompt chose are skipped. On a Pro B70 in Qwen4's fast mode, a 4K prompt is 2.6 % faster with UD-IQ4_XS
   and 4.4 % with UD-Q4_K_XL; on an A770 4 % with UD-IQ4_XS. The answers are the same, and it takes no extra GPU memory.

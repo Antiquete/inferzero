@@ -6,6 +6,10 @@ computed off the GPU (a CPU or NPU function, the file marked `(CPU)` / `(NPU)`).
 turn, destination and check, and a new kernel without a row fails `tests/test_route_table.ps1`. When a route moves,
 its row's status column changes (old default, both, new default, old deleted), with the commit.
 
+A build option of many kernels, no kernel of its own: `-DPMIN` (Q4_1 / Q5_1 with their mins, `Engine::kernel` adds it
+where `w8_mins_on`) in `decode.cl`'s `decode_w8_*` and `gemv*` and in `decode_moe.cl`; the prompt GEMMs read such rows as
+QTYPE 7 of `gemm.cl` (`kGemmQ8M`).
+
 | File | Kernel | Turn | Destination | Checked by | Status |
 |---|---|---|---|---|---|
 | `asr.cl` | `q3a_gather` | Phase 3: encoders | stays Qwen3-ASR's own kernel | contributor with Qwen3-ASR | old default |
@@ -84,6 +88,8 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops.cl` | `post_norm_add` | Muse Glimmer (2026-12-20) | an output norm at its own eps added to the residual (`Hparams::post_norms`, `block_out`); a GEMM epilogue with the next pre-norm later ((1b) of the Glimmer row) | KL against f32 (Glimmer, prompt and decode), golden | new default for models with post_norms |
 | `ops.cl` | `rmsnorm_h8r` | Phase 2 | GEMM prologue / epilogue (norm, quantization, rotation) | golden, gemm_check fused forms | old default |
 | `ops.cl` | `rmsnorm_quant` | Phase 2 | GEMM prologue / epilogue (norm, quantization, rotation) | golden, gemm_check fused forms | old default |
+| `ops.cl` | `stream_read` | NemoChonk | the linear residual streams' read: its own kernel, also the norm and quantization in front of the next GEMM | tiny NemoChonk against ref_forward | new default |
+| `ops.cl` | `stream_write` | NemoChonk | the linear residual streams' write: its own kernel | tiny NemoChonk against ref_forward | new default |
 | `ops.cl` | `swiglu_quant` | Phase 2 | GEMM prologue / epilogue (norm, quantization, rotation) | golden, gemm_check fused forms | old default |
 | `ops.cl` | `wcopy_w` | Phase 2 | GEMM prologue / epilogue (norm, quantization, rotation) | golden, gemm_check fused forms | old default |
 | `ops.cl` | `wh_gelu_quant` | Phase 3: encoders | stays Whisper's; moves to the encoder's file (names table) | contributor with Whisper | old default |
@@ -159,12 +165,17 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `ops_flashnext.cl` | `ple_hist_update` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_flashnext.cl` | `qsa_pool` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_flashnext.cl` | `qsa_q` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
+| `ops_flashnext.cl` | `layernorm_quant` | NemoChonk | GEMM prologue (LayerNorm and quantization in front of the sparse attention's query) | tiny NemoChonk against ref_forward | new default |
 | `ops_flashnext.cl` | `qsa_score` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_flashnext.cl` | `qsa_score_rt` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_flashnext.cl` | `qsa_select` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_flashnext.cl` | `qsa_tail` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_flashnext.cl` | `qsa_tq` | Phase 2 (the Qwen4 pilot, its blocks: design-qwen4.md section 2 items 5-6) | its own kernels (`hc_*` mixers, QSA, PLE) or prologue / epilogue; `hc_down1` / `hc_up1` as `f32_small` | golden Qwen4; contributor with Flash Next, tiny Flash Next model | old default |
 | `ops_gdn.cl` | `gdn_chunk` | Phase 2 | the DeltaNet chain, stays its own kernel | golden; XMX forms: contributors | old default |
+| `ops_mamba.cl` | `mamba_conv` | Phase 2 | Mamba-2's causal conv (Nemotron-H); stays its own kernel | tiny models against the f32 reference | none |
+| `ops_mamba.cl` | `mamba_conv_hist` | Phase 2 | the conv's last three rows; stays its own kernel | tiny models against the f32 reference | none |
+| `ops_mamba.cl` | `mamba_recur` | Phase 2 | the state update, a channel a lane; stays its own kernel | tiny models against the f32 reference | none |
+| `ops_mamba.cl` | `mamba_norm_quant` | Phase 2 | the gate, the group norm and the int8 rows; stays its own kernel | tiny models against the f32 reference | none |
 | `ops_inkling.cl` | `dsp_addb` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `dsp_attn` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |
 | `ops_inkling.cl` | `dsp_block_init` | item 7 (Inkling) | the DSpark drafter's own kernels; its products through the layer | golden dspark kind (to add) | old default |

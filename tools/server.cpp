@@ -22,6 +22,7 @@
 #include "../src/chat.h"
 #include "../src/chat_gemma4.h"
 #include "../src/chat_glimmer.h"  // (Muse Glimmer)
+#include "../src/chat_nemochonk.h"
 #include "../src/chat_inkling.h"  // (Inkling 2)
 #include "../src/chat_deepseek.h"  // (DeepSeek-V4.1)
 #include "../src/chat_jinja.h"
@@ -312,11 +313,16 @@ class Server {
     //  false drops it)
     q4_ = e.hp.qwen4;
     glim_ = e.hp.arch == "muse-glimmer";
-    q38_ = !q4_ && !glim_ && g.get_str("tokenizer.chat_template").find("reasoning_effort") != std::string::npos;
-    can_preserve_ = q4_ || (!q38_ && g.get_str("tokenizer.chat_template").find("preserve_thinking") != std::string::npos);
+    chonk_ = e.hp.arch == "nemochonk";
+    nemo_ = e.hp.arch == "nemotron_h_moe";
+    q38_ = !q4_ && !glim_ && !chonk_ &&
+           g.get_str("tokenizer.chat_template").find("reasoning_effort") != std::string::npos;
+    can_preserve_ = q4_ || nemo_ ||
+                    (!q38_ && g.get_str("tokenizer.chat_template").find("preserve_thinking") != std::string::npos);
     defaults_.temperature = (float)g.get_float("general.sampling.temp", 1.0);
     defaults_.top_p = (float)g.get_float("general.sampling.top_p", 0.95);
-    defaults_.top_k = (int)g.get_int("general.sampling.top_k", 20);
+    // (NemoChonk's file names a temperature, top_p and min_p and no top_k: none then, -1)
+    defaults_.top_k = (int)g.get_int("general.sampling.top_k", e.hp.arch == "nemochonk" ? -1 : 20);
     defaults_.min_p = (float)g.get_float("general.sampling.min_p", 0.0);
     ocr_ = ocr_model(g, model_id_);  // (tools/server_ocr.h)
     if (ocr_) zlog::eprintf("OCR mode: requests with an image get this model's own task prompts (tools/server_ocr.h)\n");
@@ -347,6 +353,10 @@ class Server {
       const int tid = tok_.token("<|eot|>");
       if (tid >= 0) stop_ids_.push_back(tid);
       think_close_ = "to=user<|message|>";
+    } else if (chonk_) {
+      // NemoChonk: its own format (src/chat_nemochonk.h); the turn ends with </s>, the end-of-generation token
+      im_start_ = tok_.token("[INST]");
+      think_close_ = nemochonk::kThinkEnd;
     } else if (e.hp.ds41) {
       // DeepSeek-V4.1: its own format (src/chat_deepseek.h); the answer ends with the end-of-sentence token
       ds41_ = true;
@@ -411,8 +421,10 @@ class Server {
     // (an OCR model: its own task prompt, tools/server_ocr.h; after the saved files became image parts: the web UI
     //  sends its images as files)
     if (ocr_) body = ocr_request(body);
+    const bool nemo_bos = nemo_ && eng_.gguf().get_int("tokenizer.ggml.add_bos_token", 0) != 0;
+    const std::string bos = (glim_ || chonk_ || nemo_bos) && tok_.bos >= 0 ? tok_.piece(tok_.bos) : std::string();
     return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .ds41 = ds41_, .glimmer = glim_,
-                                          .bos = glim_ && tok_.bos >= 0 ? tok_.piece(tok_.bos) : std::string(),
+                                          .chonk = chonk_, .nemotron = nemo_, .bos = bos,
                                           .qwen38 = q38_, .qwen4 = q4_,
                                           .can_preserve = can_preserve_, .default_preserve = default_preserve_});
   }
@@ -521,7 +533,7 @@ class Server {
         // (Muse Glimmer: its template has no enable_thinking but a reasoning strength, and its renderer
         //  (src/chat_glimmer.h) a switch of its own: shown with its four levels. Without it the web UI hid the row and
         //  sent every message with thinking off, so Glimmer never reasoned there (casteng, #239))
-        r.set("thinking", glim_ || tpl.empty() || tpl.find("enable_thinking") != std::string::npos);
+        r.set("thinking", glim_ || chonk_ || tpl.empty() || tpl.find("enable_thinking") != std::string::npos);
         Json eff = Json::array();
         if (q38_)
           for (const char* e : {"low", "medium", "xhigh"}) eff.push(e);
@@ -529,11 +541,17 @@ class Server {
           for (const char* e : {"low", "high", "xhigh"}) eff.push(e);
         if (glim_)
           for (const char* e : {"low", "medium", "high", "xhigh"}) eff.push(e);
+        if (chonk_)
+          for (const char* e : nemochonk::kEfforts) eff.push(e);
         r.set("reasoning_effort", eff);
+        if (chonk_) {  // (no way to turn its reasoning off: the web UI shows no "off", and the level it starts at)
+          r.set("thinking_always", true);
+          r.set("reasoning_effort_default", "high");
+        }
         Json smp = Json::object();
         smp.set("temperature", (double)defaults_.temperature);
         smp.set("top_p", (double)defaults_.top_p);
-        smp.set("top_k", (double)defaults_.top_k);
+        smp.set("top_k", (double)std::max(defaults_.top_k, 0));
         smp.set("min_p", (double)defaults_.min_p);
         r.set("sampling", smp);
         r.set("think_budget", default_think_budget_);
@@ -589,6 +607,7 @@ class Server {
   bool q38_ = false, gemma_ = false, ink_ = false;  // (ink_: Inkling 2, src/chat_inkling.h)
   bool ds41_ = false;  // (DeepSeek-V4.1, src/chat_deepseek.h)
   bool glim_ = false;  // (Muse Glimmer, src/chat_glimmer.h)
+  bool chonk_ = false;  // (NemoChonk, src/chat_nemochonk.h)
   // The reasoning's presence penalty when a request sends none, by model family (one table, 2026-12-22); the answer
   // and its tool calls keep the request's value (0 by default). -1: the request's value in the reasoning too.
   // - Qwen's recommendation for thinking, against endless reasoning: the 35B once circled "Let's run." for 7,000
@@ -598,11 +617,16 @@ class Server {
   // - Muse Glimmer 0 (the user, 2026-12-22): its drafts are the model's own top tokens, which the penalty turns down.
   //   DFlash2 on the laptop, greedy, 256 tokens: 151 of 226 drafts accepted (67 %) with 1.5, 169 of 208 (81 %)
   //   without, 6.6 -> 8.35 tok/s (#122).
-  // - Gemma 4 and DeepSeek-V4.1: none (nothing measured there that asks for it).
+  // - Gemma 4, DeepSeek-V4.1, NemoChonk and Nemotron-H: none (nothing measured there that asks for it).
   struct ThinkPenalty { const char* family; float pp; };
   static constexpr ThinkPenalty kThinkPenalty[] = {
-      {"gemma", -1.0f}, {"deepseek-v4.1", -1.0f}, {"muse-glimmer", 0.0f}, {"other", 1.5f}};
-  const char* family() const { return gemma_ ? "gemma" : ds41_ ? "deepseek-v4.1" : glim_ ? "muse-glimmer" : "other"; }
+      {"gemma", -1.0f}, {"deepseek-v4.1", -1.0f}, {"muse-glimmer", 0.0f}, {"nemochonk", -1.0f},
+      {"nemotron-h", -1.0f},
+      {"other", 1.5f}};
+  const char* family() const {
+    return gemma_ ? "gemma" : ds41_ ? "deepseek-v4.1" : glim_ ? "muse-glimmer" : chonk_ ? "nemochonk"
+           : nemo_ ? "nemotron-h" : "other";
+  }
   float think_penalty_default() const {
     for (const ThinkPenalty& t : kThinkPenalty)
       if (std::string(t.family) == family()) return t.pp;
@@ -1018,6 +1042,7 @@ class Server {
   int default_think_budget_ = -1;  // -1 = unlimited
   bool can_preserve_ = false;      // the template has Qwen3.6's preserve_thinking option
   bool default_preserve_ = false;  // --preserve-thinking (requests can override it: chat_template_kwargs)
+  bool nemo_ = false;              // Nemotron-H (src/chat_nemotron.h): the same default
   bool q4_ = false;                // Qwen4's template (src/chat.h render_qwen4): preserve_thinking on by default
  private:
 

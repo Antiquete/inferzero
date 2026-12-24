@@ -81,6 +81,50 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, Q4_1 and Q5_1 weights exact in the two-pass modes** (`-DPMIN` in `zero/kernels/decode.cl` and
+  `decode_moe.cl`, QTYPE 7 in `gemm.cl`; `Engine::w8_mins_on`, `ARC_W8_MINS=0` off). A block of 32 is w = d q + m;
+  it was requantized to int8 with one scale. Now q, d and m are kept and m times the block's activation sum is added.
+  For the models whose precise modes run every product twice: Nemotron-H, Qwen4, Flash Next, NemoChonk. Nemotron-Labs
+  Cascade 3 30B against the f32 reference of the same file, 480 tokens, average KL and the same top token without
+  near-ties, before -> after:
+
+  | File, text | B580 | A770 |
+  |---|---|---|
+  | Q4_1, code | 0.02752 -> 0.00131, 94.9 -> 99.8 % | 0.02700 -> 0.00219, 94.4 -> 100 % |
+  | Q4_1, prose | 0.01669 -> 0.00128, 94.8 -> 100 % | 0.01690 -> 0.00175, 95.0 -> 100 % |
+  | Q5_1, code | 0.01423 -> 0.00122, 95.0 -> 99.8 % | 0.01447 -> 0.00126, 94.5 -> 99.6 % |
+  | Q5_1, prose | 0.01057 -> 0.00127, 96.3 -> 99.8 % | 0.01064 -> 0.00128, 96.1 -> 99.6 % |
+
+  Token by token on code: Q4_1 0.00137 on both cards, Q5_1 0.00165 on the B580. No launch and no GPU memory more. Files
+  without these types give the same logits bit for bit (Qwen3.5 4B, Qwen4 UD-IQ4_XS and Nemotron IQ4_XS on a B580, an
+  A770 and a 245K's iGPU). One-pass models keep the requantized form: Qwen3.5 4B in Q4_1 on prose 0.0028.
+  Qwen4 with its gate and up experts in Q4_1, `ARC_FN_PRECISE=1`, 480 tokens of code: 0.02279 -> 0.01287 (B580) and
+  0.02276 -> 0.01209 (A770); the same top token without near-ties 93.4 -> 95.2 % and 94.5 -> 95.6 %.
+  It costs prompt speed: Cascade 3 in Q4_1 on the B580, pp2048 in turns (off, off, on, on, off), the second and third
+  pass of each run: 969.6 / 969.4, 969.9 / 969.5, 933.6 / 934.8, 937.3 / 937.2, 969.8 / 969.1 tok/s, -3.5 %.
+- **2026-12-24, Nemotron-H: attention in float, precise mode only** (`Engine::float_attn_model`, the shared form of
+  Qwen3 and Gemma 4 with f16 K / V; before: int8 attention). The 30B IQ4_XS file against the f32 reference, average KL
+  and the same top token without near-ties, on a B580:
+
+  | Text | 480 tokens | 2,048 tokens |
+  |---|---|---|
+  | code | 0.0099, 96.9 % -> 0.00045, 100 % | 0.0084, 97.3 % -> 0.00055, 100 % |
+  | prose | 0.0056, 98.9 % -> 0.00055, 100 % | 0.0064, 97.7 % -> 0.00096, 99.7 % |
+
+  An A770 and a 245K's iGPU: 0.00093 / 0.00094 at 480 tokens. It costs 1-3 % of the prompt's speed. The IQ2_XXS file,
+  2,048-token prompt and 128 tokens, tok/s, runs in turns:
+
+  | | prompt | generation |
+  |---|---|---|
+  | B580 | 1,167 / 1,168 -> 1,134 / 1,136 | 87.2 / 93.9 -> 92.4 / 86.7 / 92.4 |
+  | A770 | 702 / 712 -> 692 / 695 | 69.0 / 67.7 -> 66.6 |
+
+  The first run after a build gave 14.3 (B580) and 12.4 tok/s (A770): one token took 7.6 and 8.5 s. It did not come
+  back in later runs, with an empty kernel folder either; the cause is not known.
+- **2026-12-24, Nemotron-H: fewer launches a token** (d9786838: the Mamba-2 conv updates its history itself, and the
+  shared expert and the experts share one quantized input). The same file and runs: 473-478 -> 426-428 launches a
+  token on the B580, 472 -> 403 on the A770. Generation, tok/s, in turns: B580 81.6 / 87.6 -> 87.2 / 93.9, A770 65.1 /
+  65.3 -> 69.0 / 67.7; the prompt within 1 %. The same logits bit for bit on the small test models.
 - **2026-12-24, the prompt experts' W8 decode with its header first, and none for experts without tokens, opt-in**
   (`ARC_W8_FAST=1`: `decode_w8_sl -DW8_SL_RQ` for Q4_K / Q5_K / Q2_K, `=2`: `-DW8_TSTART`, `=3`: both;
   WitcherWanderer's PR #304, #302). Before, these types went through `decode_w8_sb`: strided reads, and 64 registers a
