@@ -1087,16 +1087,25 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
 #endif  // H8RDEC
 
 #ifdef W8_ONE
+// (the largest value of a type's codes: the row's scale then comes from the blocks' scales alone, without decoding them
+//  first. The other types' rows take their real largest value)
+#if QT == IQ4_XS
+#define ONE_TOPQ 127.0f
+#elif QT == IQ2_XXS || QT == IQ2_XS || QT == IQ2_S
+#define ONE_TOPQ 43.0f
+#elif QT == IQ3_XXS || QT == IQ3_S
+#define ONE_TOPQ 62.0f
+#endif
 #ifndef ONE_GL
 #define ONE_GL GL  // (columns a group: the tile's sub-group, 8 on 8-lane XMX)
 #endif
 // The rows as int8 with one scale a row (moe_one.cl, ARC_MOE_ONE): the W8 layout's words, and in wh a float a row
 // instead of the headers. Every type through decode32, its scales and mins folded in: w = fs * q - fm a 16-value half.
 // A work-group holds whole rows: each work-item decodes its superblock, the rows' largest values meet in local memory,
-// then every value is rounded once to its row's scale. The blocks are decoded again for that: their words kept over the
-// barrier (64 registers) spilled with 256 registers, ocloc 26.40 bmg-g21. grid (N, K / 256), local (LSZ, K / 256),
-// LSZ dividing N. -DWRES: what that rounding leaves out, in wr, 4 bits a value in
-// steps of 1/14 of the row's scale: a word holds 8 values in order (the DPAS's), -DWRES_DP4A: byte j values j and j + 4
+// then every value is rounded once to its row's scale. The blocks are decoded again for that (without ONE_TOPQ): their
+// words kept over the barrier (64 registers) spilled with 256 registers, ocloc 26.40 bmg-g21. grid (N, K / 256), local
+// (LSZ, K / 256), LSZ dividing N. -DWRES: what that rounding leaves out, in wr, 4 bits a value in steps of 1/14 of the
+// row's scale: a word holds 8 values in order (the DPAS's), -DWRES_DP4A: byte j values j and j + 4
 __kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
                             __global uint* wh, __global uint* wr XARGS_W8) {
   __local float tops[TOPS_N];  // (a work-group's superblocks)

@@ -1075,10 +1075,6 @@ void moe_one_act(cl_mem a, cl_mem as, int M, int K, int n, bool two, bool res, s
   launch_bytes((uint64_t)n * K * (two ? 4 : 2));
   run("moe_one_act", k, 2, gws, lws);
 }
-std::string one_topq(uint32_t t) {
-  if (!getenv("ARC_MOE_ONE_TOP")) return "";
-  return t == GGML_IQ4_XS ? " -DONE_TOPQ=127.0f" : t == GGML_IQ2_XXS || t == GGML_IQ2_XS || t == GGML_IQ2_S ? " -DONE_TOPQ=43.0f" : t == GGML_IQ3_S || t == GGML_IQ3_XXS ? " -DONE_TOPQ=62.0f" : "";
-}
 // experts [e0, e0 + G) of matrix i as int8 with one scale a row, into moe_wq_ / moe_wh_
 void decode_w8_one(Layer& L, int i, int e0, int G, int N, int K) {
   const uint32_t t = L.ex_type[i];
@@ -1091,7 +1087,8 @@ void decode_w8_one(Layer& L, int i, int e0, int G, int N, int K) {
   const bool cb = !w8_requant(t) && w8_variant(t) < 2;
   const std::string grf = std::string(cb ? "" : kGrf256) + (moe_one_8() ? "-DONE_GL=8 " : "");
   cl_kernel k = kernel("decode", grf + "-DW8_ONE -DQT=" + std::to_string(t) + " -DTOPS_N=" + std::to_string(lx * nsb) +
-                                     (xc_ ? " -DXCACHE" : "") + (res ? cl_.xmx ? " -DWRES" : " -DWRES -DWRES_DP4A" : "") + one_topq(t), "decode_w8_one");
+                                     (xc_ ? " -DXCACHE" : "") +
+                                     (res ? cl_.xmx ? " -DWRES" : " -DWRES -DWRES_DP4A" : ""), "decode_w8_one");
   if (xc_) {
     cl_mem tab = xc_->xtab[L.il];
     set_args(k, 0, tab, NN, KK, tabs_, moe_wq_, moe_wh_, wr, tab, e0, N, xoff(L, i));
