@@ -43,18 +43,6 @@
   and speed numbers decide whether it becomes the default.
 - **`tools/make_tiny_flashnext`** writes a small Flash Next with the real shapes and random weights, to check the engine
   against `ref_forward` without the real files.
-- **Flash Next: two conversations answered in one batch give the same logits as each alone again.** A batched step
-  rounded the mixers' norms a little differently from a single token's step, so an answer could change slightly when
-  another conversation ran beside it. The size of the difference was within rounding. A prompt's last logits change
-  by the same rounding, at the same accuracy. Qwen4 is not affected, its logits are the same bit for bit.
-- **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
-  mode: a B580 1,650 -> about 2,840 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
-  goes from 3,475 to 3,910. The
-  experts now use one scale a column and a token instead of one per 32 values, and in the default and precise modes the
-  larger dense products keep the weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change
-  slightly: on a B580 the KL on prose goes from 0.0108 to 0.0116, on code it stays at 0.0148. In fast mode generation is
-  about 4 % slower on a B580. The B60 has the same chip as the B580 and has not been measured. `ARC_MOE_ONE=0` with
-  `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes, `ARC_MOE_ONE=0` in fast mode.
 - **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
   run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
   faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.
