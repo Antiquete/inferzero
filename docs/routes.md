@@ -47,6 +47,7 @@ its row's status column changes (old default, both, new default, old deleted), w
 | `gemm_x16.cl` | `gemm_x16` | Phase 2 | `tile_f16` (or deleted if it never beats int8); `act_half` its prologue | contributors (140T) | old default |
 | `gemm_x8.cl` | `gemm_x8` | Phase 2 (8-lane XMX: the 140T, Alchemist) | `tile_xmx8` strategy | contributors (140T, A770), gemm_check | old default |
 | `gemm_xw.cl` | `gemm_xw` | Phase 2 (discrete / 140T) | `wide_h8r` strategy | contributors (B-series, 140T, A770), xw_peak | old default |
+| `gemm_xw.cl` | `gemm_xw_w2` | Phase 2 (16-lane XMX) | `wide_h8r` strategy: the two-plane H8 GEMM's three products in one launch (`ARC_H8_W2=2`) | its first-use check against the three `gemm_xw` launches, Qwen4's KL | old default |
 | `gemm_xw8.cl` | `gemm_xw8` | Phase 2 (discrete / 140T) | `wide_h8r` strategy | contributors (B-series, 140T, A770), xw_peak | old default |
 | `h8.cl` | `h8_act` | Phase 2 (the 4B / 9B take H8 on the iGPU; the 27B does not) | the H8 rotation as the GEMM prologue (activations) and the weight loader (weights) | golden 4B / 9B, gemm_check | old default |
 | `h8.cl` | `h8_unwgl` | Phase 2 (the 4B / 9B take H8 on the iGPU; the 27B does not) | the H8 rotation as the GEMM prologue (activations) and the weight loader (weights) | golden 4B / 9B, gemm_check | old default |
