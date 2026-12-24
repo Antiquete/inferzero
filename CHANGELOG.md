@@ -8,7 +8,7 @@
   Qwen4 UD-IQ4_XS reads a 4K prompt 26 % faster in that case (818 -> 1,029 tok/s), a B580 4 %. The answers are the same,
   and it uses no more RAM. Little changes when the RAM set aside is too small for the experts the GPU lacks.
 - **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
-  mode: a B580 1,650 -> about 2,840 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
+  mode: a B580 1,650 -> 2,860 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
   goes from 3,475 to 3,910. The
   experts now use one scale a column and a token instead of one per 32 values, and in the default and precise modes the
   larger dense products keep the weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change
