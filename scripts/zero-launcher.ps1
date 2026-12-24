@@ -22,10 +22,43 @@ public static class ArcWin {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
   [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr h, string app, string id);
   [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  // (uxtheme's call without a name, Windows 10 1809 and later: this program's scroll bars and menus may be dark)
+  [DllImport("uxtheme.dll", EntryPoint = "#135")] static extern int SetPreferredAppMode(int mode);
+  public static void AllowDark() { if (Environment.OSVersion.Version.Build >= 17763) { try { SetPreferredAppMode(1); } catch {} } }
   public static int Dwm(IntPtr h, int attr, int v) { try { return DwmSetWindowAttribute(h, attr, ref v, 4); } catch { return -1; } }
 }
 "@
+}
+# a combo box whose border and arrow are the window's colours: Windows draws a flat one's in white whatever its BackColor
+# (against the assemblies loaded: Windows PowerShell 5.1 and 7 name theirs differently; a plain one if it does not compile)
+if (-not ("ArcUi.ComboBox" -as [type])) {
+  try {
+    $asm = @([AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { -not $_.IsDynamic -and $_.Location } | ForEach-Object { $_.Location } | Select-Object -Unique)
+    Add-Type -ReferencedAssemblies $asm -TypeDefinition @"
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+namespace ArcUi {  // (its class named ComboBox: the fields are told apart by that name)
+public class ComboBox : System.Windows.Forms.ComboBox {
+  public Color Line = Color.Gray;
+  protected override void WndProc(ref Message m) {
+    base.WndProc(ref m);
+    if (m.Msg == 0x000F) { using (Graphics g = Graphics.FromHwnd(Handle)) Frame(g); }
+    else if ((m.Msg == 0x0317 || m.Msg == 0x0318) && m.WParam != IntPtr.Zero) { using (Graphics g = Graphics.FromHdc(m.WParam)) Frame(g); }
+  }
+  void Frame(Graphics g) {
+    int bw = SystemInformation.VerticalScrollBarWidth, w = Width, h = Height, cx = w - bw / 2 - 1, cy = h / 2, a = Math.Max(3, h / 9);
+    using (SolidBrush b = new SolidBrush(BackColor)) g.FillRectangle(b, w - bw - 2, 1, bw + 1, h - 2);
+    using (Pen p = new Pen(BackColor)) { g.DrawRectangle(p, 1, 1, w - 3, h - 3); g.DrawRectangle(p, 2, 2, w - 5, h - 5); }
+    using (Pen p = new Pen(Line)) g.DrawRectangle(p, 0, 0, w - 1, h - 1);
+    using (Pen p = new Pen(Enabled ? ForeColor : Line, Math.Max(1f, h / 18f))) g.DrawLines(p, new Point[] { new Point(cx - a, cy - a / 2), new Point(cx, cy + a / 2), new Point(cx + a, cy - a / 2) });
+  }
+}
+}
+"@
+  } catch {}
 }
 # (the window started by zero-launcher.cmd: its console is not needed; a terminal the user opened is left alone)
 if ($HideConsole) { try { $cw = [ArcWin]::GetConsoleWindow(); if ($cw -ne [IntPtr]::Zero) { [void][ArcWin]::ShowWindow($cw, 0) } } catch {} }
@@ -244,7 +277,7 @@ function New-Text($w = 80) {
   $t.BorderStyle = "FixedSingle"; $t.BackColor = $Pal.input; $t.ForeColor = $Pal.text; $t
 }
 function New-Combo($items, $w = 90) {
-  $c = New-Object System.Windows.Forms.ComboBox; $c.DropDownStyle = "DropDownList"; $c.Width = S $w
+  $c = $(if ("ArcUi.ComboBox" -as [type]) { New-Object ArcUi.ComboBox -Property @{ Line = $Pal.line } } else { New-Object System.Windows.Forms.ComboBox }); $c.DropDownStyle = "DropDownList"; $c.Width = S $w
   $c.Margin = New-Object System.Windows.Forms.Padding((S 3)); $c.FlatStyle = "Flat"; $c.BackColor = $Pal.input; $c.ForeColor = $Pal.text
   [void]$c.Items.AddRange($items); if ($c.Items.Count) { $c.SelectedIndex = 0 }; $c
 }
@@ -341,7 +374,7 @@ foreach ($c in @(
 # selected model; a field you change turns yellow and is passed on (the others are left to the server)
 $portBox = New-Num 1024 65535 $Port 0 70
 $ctxBox = New-EditCombo @("Automatic", "32768", "65536", "131072", "262144") 110
-$chunkBox = New-Combo @("Automatic", "512", "1024", "2048", "4096", "8192", "16384") 100  # (Automatic: the server's choice, the launcher spec A2)
+$chunkBox = New-EditCombo @("Automatic", "512", "1024", "2048", "4096", "8192", "16384") 110  # (Automatic: the server's choice, the launcher spec A2)
 $draftBox = New-Combo @("1", "2", "3", "4", "5", "6", "7") 60
 $thinkBox = New-Num -1 262144 8192 0 80  # (-1: no limit, serverz's own default)
 $imgMinBox = New-Num 0 16384 0 0 70
@@ -388,6 +421,8 @@ $noTermChk = New-Check "no terminal in the web UI"
 
 $opt = New-Object System.Windows.Forms.TableLayoutPanel
 $opt.Dock = "Fill"; $opt.ColumnCount = 2; $opt.AutoScroll = $true
+# (room kept for the scroll bar: without it the panel, once it had one, scrolled sideways too)
+$opt.Padding = New-Object System.Windows.Forms.Padding(0, 0, [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth, 0)
 [void]$opt.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle("AutoSize")))
 [void]$opt.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle("Percent", 100)))
 $script:wrapRows = New-Object System.Collections.ArrayList  # (@(control, spans both columns))
@@ -455,48 +490,6 @@ Add-Span $modelHead
 # ---- the context, the prompt chunk and the GPUs, in this order: the first two decide how much memory the model takes,
 # so the cards are judged for them (the user, 2026-12-25; docs/launcher-design.md "Choosing the GPUs from a list").
 # The cards and the split show with two GPUs or more
-$ctxRow = Add-Opt "Context" $ctxBox
-$chunkLbl = New-Label "Prompt chunk"; $chunkLbl.Margin = New-Object System.Windows.Forms.Padding((S 14), (S 6), (S 3), 0)
-[void]$ctxRow.Controls.Add($chunkLbl); [void]$ctxRow.Controls.Add($chunkBox)
-$ctxRow.WrapContents = $false
-$gpuBox = New-GpuPanel
-[void](Add-Opt "Run on" $gpuBox)
-$script:gpuParts = @($opt.Controls[$opt.Controls.Count - 2], $opt.Controls[$opt.Controls.Count - 1])
-$gpuNoteLbl = New-Label ""; $gpuNoteLbl.ForeColor = $Pal.warn; $gpuNoteLbl.Visible = $false
-Add-Span $gpuNoteLbl
-$splitBox = New-SplitPanel
-[void](Add-Opt "Split" $splitBox)
-$script:splitParts = @($opt.Controls[$opt.Controls.Count - 2], $opt.Controls[$opt.Controls.Count - 1])
-foreach ($c in $script:gpuParts + $script:splitParts) { $c.Visible = $false }
-# ---- two levels (the user, 2026-12-03, plan item 3): the main path asks only for the model and picks the rest; this
-# plain summary says what Start will do (the GPU, the context, the memory and the RAM kept for faster prompts), and
-# once the server runs, where to open the chat and the API's address. Every other choice is under Advanced, closed
-$sumLbl = New-Label ""; $sumLbl.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 2), (S 3), (S 4))
-$sumLbl.AccessibleName = "What Start will do"
-Add-Span $sumLbl
-$runLbl = New-Label ""; $runLbl.ForeColor = $Pal.ok; $runLbl.Visible = $false
-$runLbl.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 2), (S 3), (S 4))
-Add-Span $runLbl
-$script:gpuNames = @(); try { $script:gpuNames = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Intel" } | ForEach-Object { ("$($_.Name)" -replace '\((R|TM)\)', '').Trim() }) } catch {}
-$advChk = New-Check "Advanced: every other option"
-$tips.SetToolTip($advChk, "Drafting, images, speed and accuracy, the context and memory, decoded weights kept, port, network, API only, GPUs and split, presets, speech to text, logging")
-$advChk.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 10), (S 3), (S 4))
-Add-Span $advChk
-# the tip of the switch under the mouse or with the keyboard focus, under the switches (the tooltip has it too)
-# (a fixed three lines, cut with an ellipsis: a long tip pushed the rest of the panel down; the tooltip has it all)
-$tipLbl = New-Label ""; $tipLbl.ForeColor = $Pal.sub; $tipLbl.AutoSize = $false; $tipLbl.AutoEllipsis = $true
-$tipLbl.Height = [int]($tipLbl.Font.GetHeight() * 3.4 * $script:dpiK) + (S 4); $tipLbl.Width = S 420
-function Show-Tip([string]$t) { $tipLbl.Text = $t }
-# (the info mark: Windows' own Info glyph, a circled i (U+E946 in Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets
-#  on Windows 10), as Windows Settings draws it; "(i)" where neither font is there)
-$infoFont = if ($fams -contains "Segoe Fluent Icons") { "Segoe Fluent Icons" } elseif ($fams -contains "Segoe MDL2 Assets") { "Segoe MDL2 Assets" } else { "" }
-function New-InfoMark([string]$t) {
-  $i = New-Label $(if ($infoFont) { [string][char]0xE946 } else { "(i)" })
-  if ($infoFont) { $i.Font = New-Object System.Drawing.Font($infoFont, 10); $i.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 8), (S 3), 0) }
-  $i.ForeColor = $Pal.accent; $tips.SetToolTip($i, $t); $i.Tag = $t; $i.AccessibleName = "About this option"; $i.AccessibleDescription = $t
-  $i.Cursor = [System.Windows.Forms.Cursors]::Help
-  $i.Add_MouseEnter({ param($s) Show-Tip $s.Tag }); $i
-}
 function Hook-Tip($ctl, [string]$t) {
   $tips.SetToolTip($ctl, $t); $ctl.AccessibleDescription = $t
   $ctl.Add_MouseEnter({ param($s) Show-Tip $s.AccessibleDescription })
@@ -534,6 +527,54 @@ function Set-Choices($panel, $items, [string]$sel, [bool]$enabled, [string]$tip)
   } finally { $script:swFilling = $false }
 }
 function New-Reason { $r = New-Label ""; $r.ForeColor = $Pal.sub; $r }
+$topBox = New-GpuPanel 2  # (a table of its own: Advanced's long labels do not move or squeeze it)
+$ctxRow = New-GpuPanel 3
+$chunkLbl = New-Label "Prompt chunk"
+Add-GpuCell $ctxRow $ctxBox 0 0; Add-GpuCell $ctxRow $chunkLbl 1 0 14; Add-GpuCell $ctxRow $chunkBox 2 0
+$gpuBox = New-GpuPanel 4
+$gpuNoteLbl = New-Label ""; $gpuNoteLbl.ForeColor = $Pal.warn; $gpuNoteLbl.Visible = $false
+$splitPanel = New-Choice "Split"; $splitWhy = New-Reason
+$splitBox = New-GpuPanel 1
+Add-GpuCell $splitBox $splitPanel 0 0 0; Add-GpuCell $splitBox $splitWhy 0 1
+$gpuLbl = New-Label "Run on"; $splitLbl = New-Label "Split"
+$row = 0
+foreach ($x in @(@((New-Label "Context"), $ctxRow), @($gpuLbl, $gpuBox), @($null, $gpuNoteLbl), @($splitLbl, $splitBox))) {
+  if ($x[0]) { $x[0].Margin = New-Object System.Windows.Forms.Padding(0, (S $(if ($x[0] -eq $splitLbl) { 11 } else { 7 })), (S 10), 0); $topBox.Controls.Add($x[0], 0, $row) }
+  $x[1].Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, (S 6)); $topBox.Controls.Add($x[1], 1, $row); $row++
+}
+$script:gpuParts = @($gpuLbl, $gpuBox); $script:splitParts = @($splitLbl, $splitBox)
+foreach ($c in $script:gpuParts + $script:splitParts) { $c.Visible = $false }
+$topBox.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 3), 0, (S 2))
+$opt.Controls.Add($topBox); $opt.SetColumnSpan($topBox, 2)
+# ---- two levels (the user, 2026-12-03, plan item 3): the main path asks only for the model and picks the rest; this
+# plain summary says what Start will do (the GPU, the context, the memory and the RAM kept for faster prompts), and
+# once the server runs, where to open the chat and the API's address. Every other choice is under Advanced, closed
+$sumLbl = New-Label ""; $sumLbl.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 2), (S 3), (S 4))
+$sumLbl.AccessibleName = "What Start will do"
+Add-Span $sumLbl
+$runLbl = New-Label ""; $runLbl.ForeColor = $Pal.ok; $runLbl.Visible = $false
+$runLbl.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 2), (S 3), (S 4))
+Add-Span $runLbl
+$script:gpuNames = @(); try { $script:gpuNames = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Intel" } | ForEach-Object { ("$($_.Name)" -replace '\((R|TM)\)', '').Trim() }) } catch {}
+$advChk = New-Check "Advanced: every other option"
+$tips.SetToolTip($advChk, "Drafting, images, speed and accuracy, the context and memory, decoded weights kept, port, network, API only, GPUs and split, presets, speech to text, logging")
+$advChk.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 10), (S 3), (S 4))
+Add-Span $advChk
+# the tip of the switch under the mouse or with the keyboard focus, under the switches (the tooltip has it too)
+# (a fixed three lines, cut with an ellipsis: a long tip pushed the rest of the panel down; the tooltip has it all)
+$tipLbl = New-Label ""; $tipLbl.ForeColor = $Pal.sub; $tipLbl.AutoSize = $false; $tipLbl.AutoEllipsis = $true
+$tipLbl.Height = [int]($tipLbl.Font.GetHeight() * 3.4 * $script:dpiK) + (S 4); $tipLbl.Width = S 420
+function Show-Tip([string]$t) { $tipLbl.Text = $t }
+# (the info mark: Windows' own Info glyph, a circled i (U+E946 in Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets
+#  on Windows 10), as Windows Settings draws it; "(i)" where neither font is there)
+$infoFont = if ($fams -contains "Segoe Fluent Icons") { "Segoe Fluent Icons" } elseif ($fams -contains "Segoe MDL2 Assets") { "Segoe MDL2 Assets" } else { "" }
+function New-InfoMark([string]$t) {
+  $i = New-Label $(if ($infoFont) { [string][char]0xE946 } else { "(i)" })
+  if ($infoFont) { $i.Font = New-Object System.Drawing.Font($infoFont, 10); $i.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 8), (S 3), 0) }
+  $i.ForeColor = $Pal.accent; $tips.SetToolTip($i, $t); $i.Tag = $t; $i.AccessibleName = "About this option"; $i.AccessibleDescription = $t
+  $i.Cursor = [System.Windows.Forms.Cursors]::Help
+  $i.Add_MouseEnter({ param($s) Show-Tip $s.Tag }); $i
+}
 $draftPanel = New-Choice "Drafting"; $draftWhy = New-Reason
 $draftRow = Add-Opt "Drafting" $draftPanel -Advanced; [void]$draftRow.Controls.Add($draftWhy)
 [void]$draftRow.Controls.Add((New-InfoMark "Drafting: small, fast guesses of the next tokens, each checked by the model itself, so the text stays the same and comes faster. MTP: the model's own draft block (a Gemma drafter on Gemma). DFlash2: a separate drafter, found next to the model. MTP + DFlash2: both, picked per step. DSpark: Inkling 2's drafter (dspark-*.gguf, found next to the model), for answers at temperature 0."))
@@ -940,6 +981,7 @@ function Set-GroupChoice([string]$name, $value) {
   $g = Sel-Group
   switch ($name) {
     "Drafting" { if ($g) { $g.draft = $value; Refresh-Model; Show-Detail; Fill-Defaults } ; return }
+    "Split" { Set-GpuChoice $script:gpuSel $value; return }
     "Attention" { if ($value) { $script:optChoice["qsa"] = $value } else { $script:optChoice.Remove("qsa") } }
   }
   Update-Switches; Update-Fit
@@ -2273,6 +2315,7 @@ $stopBtn.Add_Click({
 
 # ---- Windows 11 styling: a dark or light title bar as the window, rounded corners, Mica behind the title bar
 # (DwmSetWindowAttribute; older Windows ignore what they do not know), dark scroll bars on a dark window
+if ($dark) { [ArcWin]::AllowDark() }
 function Set-WindowStyle($f) {
   $f.Add_HandleCreated({
       param($s)
@@ -2290,7 +2333,7 @@ function Set-DarkScroll($ctl) {
     if ($c -is [System.Windows.Forms.UpDownBase] -or $c -is [System.Windows.Forms.ComboBox]) { continue }
     if (($c -is [System.Windows.Forms.TextBox] -and $c.Multiline) -or $c -is [System.Windows.Forms.DataGridView] -or
       ($c -is [System.Windows.Forms.ScrollableControl] -and $c.AutoScroll)) {
-      try { [void][ArcWin]::SetWindowTheme($c.Handle, "DarkMode_Explorer", $null) } catch {}
+      try { [void][ArcWin]::SetWindowTheme($c.Handle, "DarkMode_Explorer", [NullString]::Value) } catch {}
     }
     if ($c.Controls.Count -and $c -isnot [System.Windows.Forms.DataGridView]) { Set-DarkScroll $c }
   }
@@ -2462,15 +2505,19 @@ if ($SelfTest) {
       if ($env:ARC_SELFTEST_GPUS) {
         if ($env:ARC_SELFTEST_GPU_SEL) { Set-GpuChoice @($env:ARC_SELFTEST_GPU_SEL -split ',' | Where-Object { $_ -ne "none" }) $(if ($env:ARC_SELFTEST_GPU_SPLIT) { $env:ARC_SELFTEST_GPU_SPLIT } else { "tensor" }) }
         foreach ($g in $script:gpus) { $r = $script:gpuRows[$g.pci]; [Console]::Out.WriteLine("selftest gpu: $($r.box.Checked) $($r.box.Enabled) $($r.box.AccessibleName)") }
-        [Console]::Out.WriteLine("selftest split: " + (@("tensor", "layer" | ForEach-Object { "$_=$($script:splitRows[$_].box.Checked) ($($script:splitRows[$_].why.Text))" }) -join " ") + "; start button '$($startBtn.Text)' $($startBtn.Enabled); note '$($script:gpuNote)'")
+        [Console]::Out.WriteLine("selftest split: " + (@("tensor", "layer" | ForEach-Object { $t = $_; $b = @($splitPanel.Controls | Where-Object { $_.Tag -eq $t })[0]; "$t=$($b.Checked)/$($b.Enabled)" }) -join " ") + " ($($splitWhy.Text)); the block $($topBox.PreferredSize.Width) of $($opt.ClientSize.Width) wide; start button '$($startBtn.Text)' $($startBtn.Enabled); note '$($script:gpuNote)'")
         [Console]::Out.WriteLine("selftest start: " + ((Get-StartArgs) -join " "))
       }
       # ($env:ARC_SELFTEST_ADVANCED = 1: Advanced opened for the picture; the summary of the main path printed either way)
       if ($env:ARC_SELFTEST_ADVANCED -eq "1") { $advChk.Checked = $true }
       [Console]::Out.WriteLine("selftest summary: " + ($modelHead.Text) + " | " + ($sumLbl.Text -replace "`r`n", " | ") + " | advanced " + $advChk.Checked + ", rows shown " + @($opt.Controls | Where-Object { $_.Visible }).Count + ", scroll max " + $opt.VerticalScroll.Maximum + " of " + $opt.ClientSize.Height + ", rows " + $opt.RowCount + " styles " + $opt.RowStyles.Count)
+      # (the window drawn by Windows into the picture, PrintWindow: its own scroll bars and frame, and only this window,
+      #  whatever lies over it; DrawToBitmap where that fails)
       $form.Refresh(); [System.Windows.Forms.Application]::DoEvents()
       $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-      $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+      $gr = [System.Drawing.Graphics]::FromImage($bmp); $hdc = $gr.GetHdc()
+      try { $drawn = [ArcWin]::PrintWindow($form.Handle, $hdc, 2) } finally { $gr.ReleaseHdc($hdc); $gr.Dispose() }
+      if (-not $drawn) { $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height))) }
       $bmp.Save($SelfTest, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
       # (the -f in its own parentheses: inside a method call its commas split the arguments, GitHub #5)
       [Console]::Out.WriteLine(("selftest: rows {0}, status '{1}', message '{2}', bar '{3}', errors: {4}" -f $grid.Rows.Count, $status.Text, $msg.Text, $(if ($bar.Visible) { $barText.Text } else { "" }), ($script:selfErrors -join " | ")))

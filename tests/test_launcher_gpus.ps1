@@ -28,8 +28,8 @@ Check "alike, slot 1" $l[$b60a.pci] "Arc Pro B60 (slot 1)"
 Check "alike, slot 2" $l[$b60b.pci] "Arc Pro B60 (slot 2)"
 Check "one GPU" (Get-GpuLabels @($igpu))[$igpu.pci] "Arc B390"
 Check "size as sold" ((@($b70, $b60a, $a770, $igpu) | ForEach-Object { Get-GpuSize $_ }) -join ",") "32 GB,24 GB,16 GB,20 GB"
-Check "free" (Get-GpuFree $b60b) "3 GB free"
-Check "free not known" (Get-GpuFree $a770) ""
+Check "free" (Get-GpuFree $b60b) "3 of 24 GB free"
+Check "free not known" (Get-GpuFree $a770) "16 GB"
 Check "links" ((@($b70, $b60a, $a770, $igpu) | ForEach-Object { Get-GpuLink $_ }) -join "|") "PCIe 5.0 x16|PCIe 4.0 x4|PCIe 6 GB/s|built in"
 $none = Card 0 "B580" "0000:04:00.0" "0xe20b" 11.7 11
 Check "no PCIe value" (Get-GpuLink $none) ""
@@ -64,11 +64,11 @@ Check "a count: alike cards first" (Get-GpuOrderText $four (Get-GpusByOrder $fou
 Check "a number not there" (Get-GpuOrderText $four (Get-GpusByOrder $four "9" 1 0)) ""
 
 # where the model would be
-Check "estimate: fits" (Get-WhereText (Get-GpuEstimate $b70 20GB $false 64GB)) "all on the GPU (estimate)"
-Check "estimate: RAM" (Get-WhereText (Get-GpuEstimate $b60b 20GB $false 64GB)) "18 GB in RAM, slower (estimate)"
-Check "estimate: SSD" (Get-WhereText (Get-GpuEstimate $b60b 60GB $true 32GB)) "part on the SSD, much slower (estimate)"
-Check "estimate: too big" (Get-WhereText (Get-GpuEstimate $igpu 20GB $false 32GB)) "cannot run: too little memory (estimate)"
-Check "plan: a reason" (Get-WhereText ([pscustomobject]@{ where = "no"; reason = "3 GB short" })) "cannot run: 3 GB short"
+Check "estimate: fits" (Get-WhereText (Get-GpuEstimate $b70 20GB $false 64GB)) "should fit on the GPU"
+Check "estimate: RAM" (Get-WhereText (Get-GpuEstimate $b60b 20GB $false 64GB)) "about 18 GB in RAM, slower"
+Check "estimate: SSD" (Get-WhereText (Get-GpuEstimate $b60b 60GB $true 32GB)) "part on the SSD, much slower"
+Check "estimate: too big" (Get-WhereText (Get-GpuEstimate $igpu 20GB $false 32GB) -Full) "cannot run: too little memory"
+Check "plan: a reason" (Get-WhereText ([pscustomobject]@{ where = "no"; reason = "3 GB short" }) -Full) "cannot run: 3 GB short"
 
 # saved per model by address: read back, another model kept, a card gone
 $f = Join-Path $env:TEMP "test-gpu-choice-$PID.tsv"

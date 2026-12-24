@@ -22,7 +22,8 @@ function Get-GpuSize($g) {
   if (-not $g.integrated) { foreach ($s in 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64, 96, 128) { if ($gb -le $s -and $gb -ge 0.87 * $s) { return "$s GB" } } }
   return "{0:N0} GB" -f $gb
 }
-function Get-GpuFree($g) { if ($g.free_bytes) { "{0:N0} GB free" -f [math]::Floor([double]$g.free_bytes / 1GB) } else { "" } }
+# "29 of 32 GB free"; the size alone where the driver does not say what is free
+function Get-GpuFree($g) { if ($g.free_bytes) { "{0:N0} of {1} free" -f [math]::Floor([double]$g.free_bytes / 1GB), (Get-GpuSize $g) } else { Get-GpuSize $g } }
 # the PCIe link: its generation and lanes where they can be read, else the speed an earlier start measured
 function Get-GpuLink($g) {
   if ($g.integrated) { return "built in" }
@@ -116,15 +117,18 @@ function Get-SavedGpus($gpus, $saved) {
 
 # where a card would hold the model, in words. $p: the plan's line (serverz --plan-for), or $null: $est from the
 # free memory against the model's size
-function Get-WhereText($p) {
+# (-Full: the reason too, for the tooltip and a screen reader)
+function Get-WhereText($p, [switch]$Full) {
   if (-not $p) { return "" }
+  $e = [bool]$p.estimate
+  $gb = "{0:N0} GB" -f [math]::Max(1, [double]$p.ram_bytes / 1GB)
   $t = switch ("$($p.where)") {
-    "gpu" { "all on the GPU" }
-    "ram" { "{0:N0} GB in RAM, slower" -f [math]::Max(1, [double]$p.ram_bytes / 1GB) }
+    "gpu" { $(if ($e) { "should fit on the GPU" } else { "all on the GPU" }) }
+    "ram" { $(if ($e) { "about " } else { "" }) + "$gb in RAM, slower" }
     "ssd" { "part on the SSD, much slower" }
-    default { "cannot run: " + $(if ($p.reason) { "$($p.reason)" } else { "too little memory" }) }
+    default { "cannot run" + $(if ($Full) { ": " + $(if ($p.reason) { "$($p.reason)" } else { "too little memory" }) } else { "" }) }
   }
-  return $t + $(if ($p.estimate) { " (estimate)" } else { "" })
+  return $t
 }
 function Get-GpuEstimate($g, [double]$modelBytes, [bool]$moe, [double]$ramBytes) {
   $free = $(if ($g.free_bytes) { [double]$g.free_bytes } else { [double]$g.total_bytes }) - 1.5GB  # (its buffers and context)
@@ -147,46 +151,44 @@ $script:gpuProc = $null; $script:gpuOut = Join-Path $env:TEMP "zero-launcher-gpu
 $gpuFile = Join-Path $env:USERPROFILE ".inferzero\gpu-choice.tsv"
 function Test-GpuList { return @($script:gpus).Count -ge 2 }
 
-function New-GpuPanel {
+function New-GpuPanel([int]$cols) {
   $t = New-Object System.Windows.Forms.TableLayoutPanel
-  $t.AutoSize = $true; $t.AutoSizeMode = "GrowAndShrink"; $t.ColumnCount = 6; $t.Margin = New-Object System.Windows.Forms.Padding(0)
-  for ($i = 0; $i -lt 6; $i++) { [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle("AutoSize"))) }
+  $t.AutoSize = $true; $t.AutoSizeMode = "GrowAndShrink"; $t.ColumnCount = $cols; $t.Margin = New-Object System.Windows.Forms.Padding(0)
+  for ($i = 0; $i -lt $cols; $i++) { [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle("AutoSize"))) }
   return $t
 }
-$script:splitRows = @{}
-function New-SplitPanel {
-  $t = New-GpuPanel; $t.ColumnCount = 2
-  foreach ($x in @(@("tensor", "Tensor split", "every card works on every token; for alike cards on fast links"),
-      @("layer", "Layer split", "each card holds some of the layers; for unlike cards or slow links"))) {
-    $rb = New-Object System.Windows.Forms.RadioButton; $rb.Text = $x[1]; $rb.AutoSize = $true; $rb.Tag = $x[0]
-    $rb.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 4), (S 3), 0)
-    $rb.Add_CheckedChanged({ param($s) if ($s.Checked -and -not $script:gpuFilling) { Set-GpuChoice $script:gpuSel $s.Tag } })
-    $w = New-Label $x[2]; $w.ForeColor = $Pal.sub
-    $t.Controls.Add($rb); $t.Controls.Add($w)
-    $script:splitRows[$x[0]] = @{ box = $rb; why = $w; text = $x[2] }
-  }
-  return $t
+# a control in its cell, in the middle of the row's height, so names, numbers and buttons stand on one line
+function Add-GpuCell($t, $c, [int]$col, [int]$row, [int]$left = 3) {
+  $c.Anchor = "Left"; $c.Margin = New-Object System.Windows.Forms.Padding((S $left), (S 3), (S 6), (S 3))
+  $t.Controls.Add($c, $col, $row)
 }
+$script:splitText = @{ tensor = "Every card works on every token: for alike cards on fast links."
+  layer = "Each card holds some of the layers: for unlike cards or slow links." }
 # the cards' rows, built once a list; Update-GpuRows then sets what they say
 function Build-GpuRows {
   $gpuBox.SuspendLayout()
   foreach ($c in @($gpuBox.Controls)) { $c.Dispose() }
-  $gpuBox.Controls.Clear(); $script:gpuRows = @{}
-  $labels = Get-GpuLabels $script:gpus
+  $gpuBox.Controls.Clear(); $gpuBox.RowStyles.Clear(); $script:gpuRows = @{}
+  $labels = Get-GpuLabels $script:gpus; $n = 0
   foreach ($g in $script:gpus) {
+    [void]$gpuBox.RowStyles.Add((New-Object System.Windows.Forms.RowStyle("Absolute", (S 30))))
     $cb = New-Check $labels[$g.pci]; $cb.Tag = $g.pci
     $cb.Add_CheckedChanged({ param($s) if (-not $script:gpuFilling) { Set-GpuChoice (Set-GpuTick $script:gpuSel $s.Tag $s.Checked) } })
-    $rb = New-Object System.Windows.Forms.RadioButton; $rb.Text = "main"; $rb.AutoSize = $true; $rb.Tag = $g.pci
-    $rb.Margin = New-Object System.Windows.Forms.Padding((S 8), (S 4), 0, 0)
-    $rb.Add_CheckedChanged({ param($s) if ($s.Checked -and -not $script:gpuFilling) { Set-GpuChoice (Set-GpuMain $script:gpuSel $s.Tag) } })
-    $ord = New-Label ""; $ord.ForeColor = $Pal.sub
+    Add-GpuCell $gpuBox $cb 0 $n
+    $k = 1
+    foreach ($x in (Get-GpuFree $g), (Get-GpuLink $g)) { $l = New-Label $x; $l.ForeColor = $Pal.sub; Add-GpuCell $gpuBox $l $k $n; $k++ }
+    # (the last column: where the model would be, or in a split the card's place: main, 2nd, 3rd)
+    $mb = New-Object System.Windows.Forms.CheckBox; $mb.Appearance = "Button"; $mb.AutoSize = $false; $mb.AutoCheck = $false
+    $mb.Size = New-Object System.Drawing.Size((S 56), (S 25)); $mb.FlatStyle = "Flat"; $mb.TextAlign = "MiddleCenter"; $mb.Tag = $g.pci
+    $mb.FlatAppearance.BorderColor = $Pal.line; $mb.FlatAppearance.CheckedBackColor = $Pal.accent
+    $mb.Add_Click({ param($s) Set-GpuChoice (Set-GpuMain $script:gpuSel $s.Tag) })
+    Hook-Tip $mb "The main card holds the parts that are not split and answers the requests: the fastest card on the fastest link. Click another card's button to make it the main one."
     $where = New-Label ""; $where.ForeColor = $Pal.sub
-    $where.Margin = New-Object System.Windows.Forms.Padding((S 21), 0, (S 3), (S 3))
-    $gpuBox.Controls.Add($cb)
-    foreach ($x in (Get-GpuSize $g), (Get-GpuFree $g), (Get-GpuLink $g)) { $l = New-Label $x; $l.ForeColor = $Pal.sub; $gpuBox.Controls.Add($l) }
-    $gpuBox.Controls.Add($rb); $gpuBox.Controls.Add($ord)
-    $gpuBox.Controls.Add($where); $gpuBox.SetColumnSpan($where, 6)
-    $script:gpuRows[$g.pci] = @{ box = $cb; main = $rb; ord = $ord; where = $where; gpu = $g; label = $labels[$g.pci] }
+    $st = New-GpuPanel 2; Add-GpuCell $st $mb 0 0 0; Add-GpuCell $st $where 1 0 0; Add-GpuCell $gpuBox $st 3 $n
+    $mb.Margin = New-Object System.Windows.Forms.Padding(0, 0, (S 6), 0); $where.Margin = New-Object System.Windows.Forms.Padding(0)
+    $st.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, 0, 0)
+    $script:gpuRows[$g.pci] = @{ box = $cb; main = $mb; where = $where; gpu = $g; label = $labels[$g.pci] }
+    $n++
   }
   $gpuBox.ResumeLayout()
 }
@@ -215,18 +217,16 @@ function Update-GpuRows {
       $r.box.Checked = $on
       $r.box.Enabled = $on -or $many -or -not $no  # (a card too small alone may still hold a part of the model)
       $r.main.Visible = $many -and $on; $r.main.Checked = $i -eq 1
-      $r.ord.Text = $(if ($many -and $i -gt 1) { Get-OrderWord $i } else { "" })
+      $r.main.Text = $(if ($i -gt 0) { Get-OrderWord $i } else { "" }); Paint-Choice $r.main
       $slow = $many -and $on -and $split -eq "tensor" -and (Test-GpuSlowLink $g)
-      $r.where.Text = $(if ($many -and $on) { $(if ($slow) { "slow link: a layer split may be faster" } else { "" }) } else { Get-WhereText $p })
-      $r.where.Visible = [bool]$r.where.Text
+      $r.where.Text = $(if ($many -and $on) { $(if ($slow) { "slow link" } else { "" }) } else { Get-WhereText $p })
+      $tips.SetToolTip($r.where, $(if ($slow) { "A tensor split passes data between the cards for every token: a layer split may be faster on this link." } else { Get-WhereText $p -Full }))
       $r.where.ForeColor = $(if ($slow) { $Pal.warn } elseif ($script:gpuPlanOld) { $Pal.line } else { $Pal.sub })
-      $r.box.AccessibleName = (@($r.label, (Get-GpuSize $g), (Get-GpuFree $g), (Get-GpuLink $g), $r.where.Text, $(if ($many -and $on) { Get-OrderWord $i } else { "" })) | Where-Object { $_ }) -join ", "
+      $r.box.AccessibleName = (@($r.label, (Get-GpuFree $g), (Get-GpuLink $g), $(if ($many -and $on) { $r.where.Text } else { Get-WhereText $p -Full }), $(if ($many -and $on) { Get-OrderWord $i } else { "" })) | Where-Object { $_ }) -join ", "
       $r.main.AccessibleName = "Main card: " + $r.label
     }
-    foreach ($s in "tensor", "layer") {
-      $rb = $script:splitRows[$s].box; $rb.Checked = $split -eq $s; $rb.Enabled = -not $why[$s]
-      $script:splitRows[$s].why.Text = $(if ($why[$s]) { $why[$s] } else { $script:splitRows[$s].text })
-    }
+    Update-Choices $splitPanel @([pscustomobject]@{ value = "tensor"; label = "Tensor split" }, [pscustomobject]@{ value = "layer"; label = "Layer split" }) $split { param($v) -not $why[$v] } ("Tensor split: " + $script:splitText.tensor + "`r`nLayer split: " + $script:splitText.layer)
+    $splitWhy.Text = (@($(if ($split) { $script:splitText[$split] }), $(if ($why.tensor) { "Tensor split $($why.tensor)." }), $(if ($why.layer) { "Layer split $($why.layer)." })) | Where-Object { $_ }) -join "`r`n"
   } finally { $script:gpuFilling = $false }
   Show-GpuParts
 }
