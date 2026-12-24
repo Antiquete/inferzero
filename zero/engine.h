@@ -344,7 +344,6 @@ __kernel void rd_strip(__global const uint* p, __global uint* out, int per_item)
           b = buf(bytes);
         } catch (...) {  // (no room for 1 GiB next to the model: 256 MB, as before)
           if (bytes == ((size_t)256 << 20)) throw;
-          gpu_bytes -= bytes;
           bytes = (size_t)256 << 20;
           b = buf(bytes);
         }
@@ -353,12 +352,7 @@ __kernel void rd_strip(__global const uint* p, __global uint* out, int per_item)
         zrt::oom_throws = was;
         clReleaseKernel(k);  // (before its module goes, in release_all, as below)
         clReleaseKernel(ks);
-        if (b) {
-          free_buf(b);
-          gpu_bytes -= 64;  // (buf counted o before it failed)
-        } else {
-          gpu_bytes -= bytes;
-        }
+        free_buf(b);
         throw;
       }
       zrt::oom_throws = was;

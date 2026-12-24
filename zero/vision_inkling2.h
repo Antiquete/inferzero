@@ -95,7 +95,8 @@ class VisionInkling2 : public ImageGridEncoder {
     const int K0 = 3 * patch * patch, Mp = (N + 127) / 128 * 128;
     e_.encoder_room((Mp > cap_ ? (size_t)(Mp - cap_) * row_bytes(f_) : 0) + (loaded_ ? 0 : weight_bytes(f_)), "image",
                     !loaded_);
-    load();
+    const zrt::OomThrows oom;  // (no GPU memory: this request's error; it ended the server before 2026-12-24)
+    load_whole([&] { load(); });
     const ImageRGB r = W == im.w && H == im.h ? im : img::resize_bicubic(im, W, H);
     reserve(Mp);
     // patches in the projector's order (2x2 groups side by side), each as (channel, row, column), and the class token
@@ -176,9 +177,12 @@ class VisionInkling2 : public ImageGridEncoder {
     for (size_t i = 0; i < E; ++i)
       o[i] = (1 - fy) * ((1 - fx) * a[i] + fx * b[i]) + fy * ((1 - fx) * c[i] + fx * d[i]);
   }
+  void drop_load() override {
+    drop_layers();
+    drop({&patch_w_, &mm1_, &mm2_}, {&pre_w_, &pre_b_, &zero_});
+  }
   void load() {
     if (loaded_) return;
-    drop_layers();
     patch_w_ = f16("v.patch_embd.weight");
     if (patch_w_.N != n_embd || patch_w_.K != 3 * patch * patch)
       throw std::runtime_error("mmproj: unexpected Inkling 2 patch embedding shape");

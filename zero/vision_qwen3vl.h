@@ -100,7 +100,8 @@ class VisionQwen3VL : public ImageGridEncoder {
     int W, H;
     n_tok = plan(im.w, im.h, W, H);
     e_.encoder_room(bytes_to_add((W / patch * (H / patch) + 127) / 128 * 128), "image", !loaded_);
-    load();
+    const zrt::OomThrows oom;  // (no GPU memory: this request's error; it ended the server before 2026-12-24)
+    load_whole([&] { load(); });
     const ImageRGB r = img::resize_bicubic(im, W, H);
     const int px = W / patch, py = H / patch, N = px * py, E = n_embd, K0 = 3 * patch * patch;
     gw = px / 2;
@@ -204,9 +205,12 @@ class VisionQwen3VL : public ImageGridEncoder {
     if (e_.q2mm_) return false;  // (two int8 passes of the engine's own: see load)
     return getenv("ARC_VIT_Q2") ? atoi(getenv("ARC_VIT_Q2")) != 0 : !e_.hp.moe && !e_.hp.hc;
   }
+  void drop_load() override {
+    drop_layers();
+    drop({&patch_w_, &mm0_, &mm2_}, {&post_w_, &post_b_, &mm0_b_, &mm2_b_});
+  }
   void load() {
     if (loaded_) return;
-    drop_layers();
     i8_ = int8();
     // (not where the engine runs two int8 passes of its own (q2mm_): its -DQ2_AQ comes after this encoder's in every
     //  ops build, so vit_quant_pad wrote the residual at the engine's offset, past vaq_, and the GEMM ran a third

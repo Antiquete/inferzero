@@ -81,7 +81,8 @@ class AudioQwen3A : public GemmaAudioEncoder, public Encoder {
   // 16 kHz samples -> n_tok x n_out embeddings.
   std::vector<float> encode(const std::vector<float>& s0, int& n_tok) override {
     if (!loaded_) e_.encoder_room(gpu_bytes(f_), "audio", true);
-    load();
+    const zrt::OomThrows oom;  // (no GPU memory: this request's error; it ended the server before 2026-12-24)
+    load_whole([&] { load(); });
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<float> s = s0;
     if (s.size() < 8000) s.resize(8000, 0.0f);  // (Qwen3-ASR: clips under 0.5 s zero-padded to it)
@@ -135,9 +136,13 @@ class AudioQwen3A : public GemmaAudioEncoder, public Encoder {
     e_.run("q3a_heads", k, 2, g, nullptr);
   }
 
+  void drop_load() override {
+    drop_layers();
+    drop({&c2_, &c3_, &cout_, &mm1_, &mm2_},
+         {&c2b_, &c3b_, &pos_, &post_w_, &post_b_, &mm1b_, &mm2b_, &a1_, &im_, &a2_, &a3_});
+  }
   void load() {
     if (loaded_) return;
-    drop_layers();
     i8_ = int8_on();
     c1w_ = host("a.conv2d.1.weight");
     c1b_ = host("a.conv2d.1.bias");

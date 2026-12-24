@@ -170,7 +170,12 @@
     }
     gpu_bytes += bytes;
     if (opt.dry) return nullptr;
-    mems_.push_back(cl_.buffer(CL_MEM_READ_WRITE, bytes, host));
+    try {
+      mems_.push_back(cl_.buffer(CL_MEM_READ_WRITE, bytes, host));
+    } catch (...) {  // (no memory, zrt::oom_throws: not counted)
+      gpu_bytes -= bytes;
+      throw;
+    }
     if (mems_.back()) mems_.back()->site_file = at.file_name(), mems_.back()->site_line = (unsigned)at.line();
     return mems_.back();
   }
@@ -1295,18 +1300,15 @@
     // (a drafter that cannot be read (a tensor or key missing, a shape, the GPU's memory): one line, and the model runs
     //  without it, its buffers released; it stopped the load before 2026-12-21)
     if (!opt.dflash.empty()) {
-      const size_t m0 = mems_.size(), bytes0 = gpu_bytes;
+      const size_t m0 = mems_.size();
       // (the GPU's memory too: an allocation that fails throws here, it ended the process on one GPU before 2026-12-24)
-      const bool was = zrt::oom_throws;
-      zrt::oom_throws = true;
+      const zrt::OomThrows oom;
       try {
         load_dflash(opt.dflash);
       } catch (const std::exception& e) {
         LOG_WRN("--dflash: %s; the model runs without the drafter\n", e.what());
         dfl_drop(m0);
-        gpu_bytes = bytes0;  // (the buffer that failed was counted before it was made)
       }
-      zrt::oom_throws = was;
     }
     // (--mtp with a DFlash2 drafter, an auto-found one too, on a file without the MTP block: the drafter drafts alone.
     //  The start-up line said "DFlash2 and the MTP block" and the stats showed 0 MTP steps; cjm801, #81, 2026-11-23)

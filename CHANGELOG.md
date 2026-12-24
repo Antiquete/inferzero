@@ -14,7 +14,9 @@
   - Mu-law, A-law and ADPCM WAV files are decoded, by Windows or ffmpeg; one broken sample in a float recording no
     longer spoils the transcript.
   - A DFlash2 drafter the GPU has no room for is left out with a warning on one GPU too; the program ended.
-  - After a picture or clip that failed for lack of GPU memory, the next one starts from new buffers.
+  - GPU memory running out while a picture or a voice clip is read no longer ends the server: that request gets the
+    error, what the encoder had loaded is released, and the next one works (checked on an A770 with Gemma 4 E4B, one
+    allocation made to fail at six places of each encoder).
   - `runz`: a check that a mode would leave out (`--dump-logits` with `--bench-pp`, `--perplexity` with `--gpus`) is
     refused, and a KL reference that does not fit the prompt ends with an error. Both ended with code 0 and nothing
     checked.

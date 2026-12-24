@@ -101,7 +101,8 @@ class VisionGemma4V : public GemmaImageEncoder, public Encoder {
     int W, H;
     n_tok = plan(im.w, im.h, W, H);
     e_.encoder_room(bytes_to_add((W / patch * (H / patch) + 127) / 128 * 128), "image", !loaded_);
-    load();
+    const zrt::OomThrows oom;  // (no GPU memory: this request's error; it ended the server before 2026-12-24)
+    load_whole([&] { load(); });
     const ImageRGB r = img::resize_bicubic(im, W, H);
     const int px = W / patch, py = H / patch, N = px * py, E = n_embd, K0 = 3 * patch * patch;
     if (px > pos_size || py > pos_size) throw std::runtime_error("image too large for the position table");
@@ -196,9 +197,12 @@ class VisionGemma4V : public GemmaImageEncoder, public Encoder {
     return b;
   }
   bool int8() const { return e_.q2mm_ && !(getenv("ARC_VIT_F32") && atoi(getenv("ARC_VIT_F32")) != 0); }
+  void drop_load() override {
+    drop_layers();
+    drop({&patch_w_, &proj_}, {&ones_, &std_bias_, &std_scale_});
+  }
   void load() {
     if (loaded_) return;
-    drop_layers();
     i8_ = int8();
     {  // conv weight [E][3][16][16] = rows of (channel, row, column)
       const GgufTensor& t = f_.get("v.patch_embd.weight");
