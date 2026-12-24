@@ -81,6 +81,10 @@ int main() {
   for (int k = 0; k < (int)K::Count; ++k) f32x_rest = f32x_rest || ((K)k != K::Xe2HPG && d((K)k, 0).f32_xmx);
   def("a prompt chunk's f32 products on XMX on the B-series only (2026-12-24)",
       d(K::Xe2HPG, 1024).f32_xmx && d(K::Xe2HPG, 2048).f32_xmx && !f32x_rest);
+  bool one_rest = gemm::defaults_for(K::Xe2HPG, false, 1280, true).moe_one_fast;
+  for (int k = 0; k < (int)K::Count; ++k) one_rest = one_rest || ((K)k != K::Xe2HPG && d((K)k, 0).moe_one_fast);
+  def("Qwen4's fast mode: the experts with one scale a column and a token on the B-series with XMX only (2026-12-24)",
+      d(K::Xe2HPG, 1280).moe_one_fast && !one_rest);
   bool others = false;
   for (int k = 0; k < (int)K::Count; ++k)
     if ((K)k != K::Xe2HPG)
