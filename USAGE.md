@@ -431,6 +431,12 @@ While the server is running:
       asks to merge old notes. `forget` removes at most 3 notes at a time; remove more in Settings.
     - Settings > Memory > Use memory turns it off. Chats from before memory existed keep their prompt without it.
     - Memory and projects work in the web UI on this computer only, not from another device (`--host 0.0.0.0`).
+  - **Several devices**: every device that opens the web UI shows the same chats, and an answer as it is written.
+    - Send a message on the laptop, open the chat on the phone, and go on there. A message typed while the other
+      device's answer runs waits for its end; Stop works from both.
+    - An answer goes on when its page closes. If it needed a tool at that moment, it waits: **Continue the answer**.
+    - Other devices reach the server when it was started with `--host 0.0.0.0` (everyone on that network can then read
+      the chats), or through remote access.
   - **Projects** (the project menu over the chat list): a project is a folder of yours.
     - New project… opens a folder picker on this computer. A Google Drive folder works too, through Google Drive for
       desktop (`G:\My Drive\…`), though Google Docs' own files there are only links.
