@@ -434,6 +434,14 @@ inline thread_local bool tp_guarded = false;
 //  can load the model on one GPU instead. ARC_TP_OOM=r (tests): the first allocation of 256 MB or more on shard r fails)
 inline thread_local bool oom_throws = false;
 inline thread_local bool oom_test = false;
+// (an allocation that fails throws while this lives: an encoder's work, engine buffers that have a fallback)
+struct OomThrows {
+  const bool was = oom_throws;
+  OomThrows() { oom_throws = true; }
+  ~OomThrows() { oom_throws = was; }
+  OomThrows(const OomThrows&) = delete;
+  OomThrows& operator=(const OomThrows&) = delete;
+};
 inline Dev& D() { return cur ? *cur : dev0; }
 // the context of a GPU's memory, modules, lists and events: its driver's (Dev::zctx), else the one shared ctx
 inline ze_context_handle_t ctx_of(const Dev& d) { return d.zctx ? d.zctx : ctx; }

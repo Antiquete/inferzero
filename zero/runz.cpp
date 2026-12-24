@@ -1673,6 +1673,45 @@ static int run_main(int argc, char** argv) {
     else if (!a.empty() && a[0] != '-' && text_prompt.empty()) text_prompt = a;  // PROMPT (special tokens parsed)
     else { zlog::eprintf("unknown option %s (--help: the options)\n", a.c_str()); return 1; }
   }
+  // (a check that a mode would leave out is refused before anything loads: each of these ended with code 0 and nothing
+  //  checked, 2026-12-24)
+  {
+    const bool layers = gpus > 1 && split_mode == "layer";
+    if (gpus > 1) {
+      const std::pair<bool, const char*> one[] = {
+          {!ppl_file.empty(), "--perplexity"}, {ckpt_check, "--ckpt-check"}, {sample_check, "--sample-check"},
+          {ring_snap_test, "--ring-snap-test"}, {feed_step > 0, "--feed-step"},
+          {layers && !kl_ref.empty(), "--kl-ref"}, {layers && kl_decode, "--kl-decode"},
+          {layers && slots_check, "--slots-check"}, {layers && bench_batch > 1, "--bench-batch"}};
+      for (const auto& [on, name] : one)
+        if (on) {
+          zlog::eprintf("%s does not run on a model split %s\n", name, layers ? "by layers" : "over GPUs");
+          return 1;
+        }
+    }
+    if (!dump_logits.empty()) {
+      // (a split model's --bench-pp and KL run write them; one GPU's do not)
+      const std::pair<bool, const char*> silent[] = {
+          {gpus == 1 && bench_pp > 0, "--bench-pp"}, {gpus == 1 && kl_decode, "--kl-decode"},
+          {bench_batch > 1, "--bench-batch"}, {!ppl_file.empty(), "--perplexity"}, {ckpt_check, "--ckpt-check"},
+          {sample_check, "--sample-check"}, {ring_snap_test, "--ring-snap-test"}, {snap_test, "--snap-test"},
+          {slots_check, "--slots-check"}};
+      for (const auto& [on, name] : silent)
+        if (on) {
+          zlog::eprintf("--dump-logits: %s writes no logits; give the prompt alone (--text-file)\n", name);
+          return 1;
+        }
+      // (an old file of that name is emptied first: a run that fails must not leave it to be compared)
+      FILE* fo = fopen(dump_logits.c_str(), "wb");
+      if (!fo) { zlog::eprintf("--dump-logits: cannot write %s\n", dump_logits.c_str()); return 1; }
+      fclose(fo);
+    }
+    for (const std::string& f : {kl_ref, ppl_kl})
+      if (!f.empty() && !std::ifstream(f, std::ios::binary)) {
+        zlog::eprintf("cannot read the reference %s\n", f.c_str());
+        return 1;
+      }
+  }
   std::vector<int> toks = parse_ids(tokens_arg);
   // (zero/kernels as serverz finds it (src/find_dir.h): the program's own folder first (bin/.., then bin), the current
   //  folder last. A runz started from another folder read zero/kernels of that folder, or found none; the drafting
@@ -2177,6 +2216,7 @@ static int run_main(int argc, char** argv) {
     if ((int)toks.size() < NS + 8) { zlog::eprintf("--bench-batch %d: the prompt needs at least %d tokens\n", NS, NS + 8); return 1; }
     eng.add_slots(NS);
     if (!eng.batch_ok()) { zlog::eprintf("--bench-batch: no batched decoding for this model\n"); return 1; }
+    bool tops_same = true;
     {  // (2026-11-19) the check the split model's form has: K greedy steps of every slot in one pass against each
        // slot alone, logits compared bit for bit; where they differ, the largest difference and the top tokens
       const int K = 8;
@@ -2219,6 +2259,7 @@ static int run_main(int argc, char** argv) {
           top_same += tk[s] == argmax(a, 0, V);
         }
       }
+      tops_same = top_same == NS * K;
       if (!diff_rows)
         printf("batched vs each slot alone, %d slots x %d steps: logits bit-identical\n", NS, K);
       else
@@ -2310,7 +2351,7 @@ static int run_main(int argc, char** argv) {
         printf("B %d with %d drafts each: %.1f ms per step of every slot in turn, %.1f ms batched: %.2fx\n", B, nd, alt, bat,
                alt / bat);
       }
-    return 0;
+    return tops_same ? 0 : 1;  // (another token than the slot alone: a failure; rounding in the logits is only said)
   }
   if (sample_check) {
     // docs/design-step-waits.md step 5: every generated row (n_gen one-token steps, then with --mtp n_gen verify
@@ -3059,9 +3100,13 @@ static int run_main(int argc, char** argv) {
         printf("\n--kl-ref: the reference starts at position %zu, but only positions %zu.. are left to read (the last "
                "%s); give ARC_KL_FROM=%zu and a reference of those positions (ref_forward with REF_ALL_FROM=%zu)",
                kl_from, kl_c0, feed_step > 0 ? "--feed-step piece's last chunk" : "prompt chunk", kl_c0, kl_c0);
+        printf("\n");
+        return 1;  // (nothing compared: it went on and ended with code 0)
       } else {
         printf("\n--kl-ref: %s holds %zu floats, not one position (%zu) or positions %zu..%zu (%zu)", kl_ref.c_str(),
                ref.size(), V, kl_from, toks.size() - 1, V * (toks.size() - kl_from));
+        printf("\n");
+        return 1;
       }
     }
     eng.profile = prof_gen;

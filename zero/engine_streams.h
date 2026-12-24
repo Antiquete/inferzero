@@ -145,7 +145,8 @@
     mroute_.armed = false;
   }
   // Up to 8 rows: the shared expert with its activations past the FFN input in the same buffers (views, as
-  // ARC_MOE_GU_SWQ's), so the experts read the input as rmsnorm_quant wrote it and quant_rows' launch is saved. False
+  // ARC_MOE_GU_SWQ's), so the experts read the input as rmsnorm_quant wrote it and quant_rows' launch is saved: only
+  // for a layer whose experts and shared expert read the same rows (layer_one_mixer; not NemoChonk's). False
   // where they do not fit before the two-pass residuals (or the buffers' ends), or with H8's float copy: nothing run
   bool shexp_beside(Layer& L, int T, int Mp) {
     const size_t E = hp.n_embd, F = L.up_sh.N, M = Mp;
@@ -171,10 +172,10 @@
   // input in aq_, the router's logits in rl_, the sum into lat_
   void layer_moe_latent(Layer& L, int T, int Mp) {
     const int E = hp.n_embd, EL = hp.n_embd_exp;
-    const bool kept = shexp_beside(L, T, Mp);
-    if (!kept) ffn_relu2(L.up_sh, L.down_sh, T, Mp, "gemm_up_sh", "gemm_down_sh");
+    ffn_relu2(L.up_sh, L.down_sh, T, Mp, "gemm_up_sh", "gemm_down_sh");
     router_f32(L, T, Mp);
-    if (!kept) quant_rows(hcm_, E, Mp, T, 1);
+    quant_rows(hcm_, E, Mp, T, 1);  // (not shexp_beside: hcm_ is a read of the streams of its own, not the shared
+                                    //  expert's input)
     linear("gemm_lat_down", L.lat_dn, Mp, lat_, EL, 0, 0, 1);
     quant_rows(lat_, EL, Mp, T, 1);
     layer_moe(L, T, Mp);
