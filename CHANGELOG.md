@@ -48,6 +48,10 @@
 - **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
   only). A record is then the up rows and the down rows; other models' files keep their layout, so none is written
   again.
+- **A MoE model in several GGUF files no longer runs on old experts after one of its files changed.** The expert file
+  was matched to the first part alone. When a later part, where the experts are, was replaced or finished downloading
+  after the first start, the old expert file stayed in use and the text could be garbage. It is written again now, with
+  a line that names the part.
 
 ## 2026-12-24: released as 2026.12.24.01
 
