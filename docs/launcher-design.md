@@ -88,6 +88,45 @@ PCs it fits) and `serverz --list-models` (each model's variants, each with its o
 The user's asks this follows: model options shown as part of a model, a tooltip on every option, which options need
 or exclude each other, options that can or can't be chosen, ease of use, Windows and Linux.
 
+## Choosing the GPUs from a list (design, 2026-12-25; not built)
+
+The user found today's way hard to use: a card is chosen by typing its number into Advanced > GPU order. In its place,
+on PCs with two or more GPUs, both launchers show this under the model:
+
+```
+Run on:   (•) Automatic: Arc Pro B70
+          ( ) Choose GPUs
+                [x] Arc Pro B70   32 GB   31 GB free     PCIe 5.0 x16
+                [ ] Arc Pro B60   24 GB   23 GB free     PCIe 4.0 x4 (slow link)
+                [ ] Arc Pro B60   24 GB   too small for this model
+          Fits on this GPU, 128K context
+```
+
+- **Automatic is selected at the start** and does what a start without a choice does today.
+- **With one GPU the choice is not shown.**
+- **A card is shown by its name, memory, free memory and PCIe speed** (the user: "PCIe speeds should appear beside GPU
+  selection"). "slow link" where it matters for a split. A card that cannot run the model is grey, with the reason.
+- **Two alike cards** get what tells them apart: "(slot 1)", "(slot 2)" in the order of their PCI addresses.
+- **With two or more ticked** the launcher picks the split: by tensors, as today, or by layers where the tensor split
+  does not take the model. Advanced > the split's switch still overrides it. The first ticked is the main card; "main"
+  is written beside it and a click on another card's "make main" moves it.
+- **One line says whether it fits,** from `serverz --list-models`' plan for the ticked cards, before the start.
+- **In Advanced stay:** the port, the split's kind, the layer shares, the order as text (`-GpuOrder`, `--gpu-order`).
+- **The choice is saved per model by PCI address,** as numbers change when a card is added. A saved card that is gone:
+  Automatic, and a line that says so.
+- **Linux:** the same list in the full-screen menu, arrow keys and Space. The plain prompt asks one question, with
+  Automatic as Enter.
+
+**Where the values come from:** `serverz --list-gpus --json`, to be written: number, name, PCI address, total and free
+memory, PCIe link. It also serves the launchers of a PC whose driver lists cards in another order.
+- **PCIe on Linux:** `/sys/bus/pci`, `current_link_speed` / `_width`. Not the GPU's own entry, nor the port just above
+  it: on a B580 and an A770 both say 2.5 GT/s x1, the card's inner link. Go up while the parent is an Intel bridge on
+  the card and read the last one's (checked on the test box, 2026-12-24). A card at rest may report a lower
+  generation: not checked; `max_link_*` beside it tells.
+- **PCIe on Windows:** not checked on a discrete card. Until it is, the measured GB/s of `time_host_links`
+  (`zero/clrt.h`, kept in `gpu_order.txt`) is shown in its place. Sysman gives -1 for the link on Linux.
+- An integrated GPU says "built in".
+
 ## What changes for the user
 
 1. **One row per model file.** Today the Windows list has up to six rows for one file (MTP + images, MTP, images,
