@@ -176,6 +176,9 @@ namespace chatinput {
     if (raw_prompt) co.enable_thinking = false;
     const Json no_tools;
     const Json& rendered_tools = p.render_tools ? tools : no_tools;
+    const std::string date = !model.glimmer                     ? ""
+                             : kw["current_date"].is_string() ? kw["current_date"].as_string()
+                                                              : glimmer::chat_dates().of(messages, glimmer::today());
     auto render_msgs = [&](const Json& msgs, const Json& gemma_msgs) -> std::string {
       if (model.inkling || model.ds41) {
         const Json& re = body["reasoning_effort"].is_null() ? kw["reasoning_effort"] : body["reasoning_effort"];
@@ -188,7 +191,7 @@ namespace chatinput {
         go.thinking = co.enable_thinking;
         go.effort = co.reasoning_effort;
         go.bos = model.bos;
-        if (kw["current_date"].is_string()) go.current_date = kw["current_date"].as_string();
+        go.current_date = date;
         if (kw["cutoff_date"].is_string()) go.cutoff_date = kw["cutoff_date"].as_string();
         return glimmer::render(msgs, rendered_tools, body["response_format"], go);
       }
