@@ -1597,14 +1597,14 @@ struct ModelVariant {
 static std::map<std::string, bool> model_words(const ModelInfo& m) {
   // (h8: the prompt GEMMs can run H8 on this model, as Engine::h8_auto_wanted's model half: a dense Qwen3.5 / 3.8,
   //  not MoE, Gemma, Flash Next or Qwen3; whether the GPU takes H8 is the launchers' PC words)
-  // (moe_std, 2026-11-22: a standard Qwen MoE (qwen35moe: the 35B-A3B), not Flash Next or Gemma 4's: the layer
-  //  split's model word, which Flash Next's "moe" would wrongly let in)
+  // (moe_std, 2026-11-22: a standard Qwen MoE (qwen35moe: the 35B-A3B), not Flash Next or Gemma 4's)
+  // (by_layers, 2026-12-25: the layer split takes it, Engine::load_weights' rule: every model but DeepSeek)
   // (dflash, 2026-12-21: drafts with a DFlash2 GGUF and has no MTP block (Muse Glimmer): the MTP block's switches are
   //  not its, and its Drafting is Off or DFlash2)
   const bool glim = m.arch == "muse-glimmer";
   return {{"dense", !m.moe}, {"moe", m.moe}, {"moe_std", m.moe && m.arch == "qwen35moe"}, {"qsa", m.qsa},
           {"flashnext", m.flashnext}, {"mtp", m.mtp && !glim}, {"dflash", m.mtp && glim},
-          {"h8", !m.moe && m.arch == "qwen35"}};
+          {"h8", !m.moe && m.arch == "qwen35"}, {"by_layers", m.supported && m.arch != "deepseek41"}};
 }
 static std::vector<ModelVariant> variants_of(const ModelInfo& m, const srvstart::OptionCatalog& cat) {
   std::vector<ModelVariant> out;

@@ -1243,6 +1243,7 @@ class Server {
 
 #include "server_load.h"  // (loading a model)
 #include "server_plan.h"  // (--plan-for: the load's plan for other GPUs)
+#include "server_gpus.h"  // (--list-gpus: this computer's GPUs, for the launchers)
 #include "server_whisper.h"  // (the speech service: Whisper, Qwen3-ASR, the transcript library)
 #include "server_speech.h"  // (starting it, Gemma 4 E4B for transcripts, /v1/audio/*)
 
@@ -1283,6 +1284,12 @@ static int server_main(int argc, char** argv) {
   crashlog::install();
   crashlog::extra = [] { zrt::print_last_launch(); };  // (a crash inside a launch: which kernel, with what)
   full_speed_process();
+  for (int i = 1; i < argc; ++i)
+    if (std::string(argv[i]) == "--list-gpus") {
+      bool json = false;
+      for (int j = 1; j < argc; ++j) json = json || std::string(argv[j]) == "--json";
+      return gpulist::run(json);
+    }
   for (int i = 1; i < argc; ++i)
     if (std::string(argv[i]) == "--list-models") {
       size_t speech = 0;  // (--speech-reserve N: bytes a running server keeps for speech to text, its /props)
@@ -1348,7 +1355,7 @@ static int server_main(int argc, char** argv) {
       {"--whisper", "auto (or on), off, or a faster-whisper folder with model.bin"},
       {"--asr", "auto (or on), off, or a Qwen3-ASR .gguf file"}, {"--asr-slots", "1..4"},
       {"--whisper-device", "gpu or npu"}, {"--whisper-max-minutes", "minutes, 1..600"}, {"--no-terminal", ""}, {"--no-webui", ""}, {"--trust-local-proxy", ""},
-      {"--no-prefix-cache", ""}, {"--prefix-cache-gb", "GiB"}, {"--list-models", ""}, {"--help", ""}, {"--help-all", ""},
+      {"--no-prefix-cache", ""}, {"--prefix-cache-gb", "GiB"}, {"--list-models", ""}, {"--list-gpus", ""}, {"--json", ""}, {"--help", ""}, {"--help-all", ""},
       {"--plan-for", "GiB sizes, e.g. 8,12,16,24"}, {"--kind", "b70, b60, b580, a770, 140t, 140v, b390 or xe-lpg"},
       {"--ram", "GiB of system RAM"}, {"--plan-ram", "GiB of RAM the GPUs may map"},
       {"--trace", "an expert trace (ARC_XTRACE)"},
@@ -1653,6 +1660,7 @@ static int server_main(int argc, char** argv) {
             "  --think-budget N      at most N reasoning tokens a reply\n"
             "  --alias NAME          the model's id in the API (default: the file name)\n"
             "  --list-models         the models it can load, as JSON, each with its automatic context\n"
+            "  --list-gpus [--json]  this computer's GPUs: number, name, memory, PCIe link; nothing loaded\n"
             "  --trust-local-proxy   accept a proxy on this machine (llama-swap: X-Forwarded-For); not with a tunnel\n"
             "\n"
             "examples:\n"
@@ -1674,6 +1682,8 @@ static int server_main(int argc, char** argv) {
             "                        (--speech-reserve BYTES: that much GPU memory kept for speech to text, a running server's\n"
             "                         /props speech_reserve_bytes, as its model switches keep it; --gpus N: as a split\n"
             "                         over N GPUs, shard 0's memory)\n"
+            "       inferzero-server --list-gpus [--json]      this computer's GPUs: the number --gpu-order uses, name,\n"
+            "                        PCI address, memory and what is free of it, PCIe link (docs/launcher-design.md)\n"
             "       inferzero-server -m FILE --plan-for 8,12,16,24 [--kind K] [--ram GB] [--plan-ram GB] [--trace F]\n"
             "                        what --ctx auto would load on GPUs of those sizes (GiB; an iGPU's: the\n"
             "                        RAM), nothing loaded: the context, the GPU's memory, the expert cache and its\n"

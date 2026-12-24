@@ -40,7 +40,7 @@ ROOT=$(cd "$(dirname "$SELF")" && pwd)
 SERVERZ="$ROOT/bin/serverz"
 
 # ---- the catalog: key|name|repo|GB|disk GB|RAM GB|mtp|files (space-separated)|drafter repo|drafter file|extra repo|extra file|extra into|words
-# (words: the model's, as serverz --list-models "opts" gives them (dense moe moe_std qsa flashnext mtp h8), vision and
+# (words: the model's, as serverz --list-models "opts" gives them (dense moe moe_std qsa flashnext mtp h8 by_layers), vision and
 #  dspark (Inkling 2's drafter), dflash (a DFlash2 GGUF in the model's repository and no MTP block: Muse Glimmer),
 #  for the switches; df=NAME: a DFlash2 drafter for it is a cache repository whose name holds NAME and DFlash)
 CATALOG=(
@@ -457,7 +457,7 @@ opt_menu() {  # the menu's options screen: a number to change, Enter to go back
 # ---- the switches (QUEUE row 15 step 3, docs/launcher-design.md): for a model and this PC, which options of the
 # catalog apply, the one-line reason when one does not, and each one's tip. The same rules as the Windows launcher's
 # scripts/launcher-switches.ps1; tests/test_zero_launcher.sh checks both against tests/launcher_switch_cases.tsv.
-# The state: SW_WORDS (the model's words: dense moe moe_std qsa flashnext mtp h8), SW_PC (this PC's: b-series alchemist
+# The state: SW_WORDS (the model's words: dense moe moe_std qsa flashnext mtp h8 by_layers), SW_PC (this PC's: b-series alchemist
 # igpu-140t igpu-xe2 igpu-xe-lpg igpu-xe-lp multi-gpu; empty: not known, nothing greyed for the PC), SW_GPUS, SW_DRAFTING (1 when
 # Drafting is on) and the choices in OPTC
 declare -A CT_title=() CT_applies=() CT_relates=() CT_default=() CT_on=() CT_off=() CT_variant=() CT_tip=() CT_output=() CT_cost=()
@@ -503,7 +503,7 @@ sw_or() {  # words joined "a, b or c"
   printf '%s' "$out"
 }
 sw_mword() { case "$1" in dense) printf 'dense models';; moe) printf 'MoE models';; moe_std) printf 'standard MoE models';; qsa) printf 'QSA models';; flashnext) printf 'Flash Next';;
-  mtp) printf 'models with MTP';; h8) printf 'dense Qwen3.5 / 3.8 models';; esac; }
+  mtp) printf 'models with MTP';; h8) printf 'dense Qwen3.5 / 3.8 models';; by_layers) printf 'models other than DeepSeek';; esac; }
 sw_pword() { case "$1" in b-series) printf 'Arc B-series';; alchemist) printf 'Arc A-series';; igpu-140t) printf 'Arc 140T';;
   igpu-xe2) printf 'Lunar Lake / Panther Lake';; igpu-xe-lpg) printf 'Meteor Lake / Arrow Lake-S';; igpu-xe-lp) printf 'Iris Xe / UHD';; esac; }
 sw_title() { case "$1" in mtp) printf 'Drafting';; gpus2) printf '2 or more GPUs';; *) printf '%s' "${CT_title[$1]:-$1}";; esac; }
@@ -543,7 +543,7 @@ sw_names_v() {  # KIND WORD...: the words' names joined "a, b or c" in SW_NAMES,
     i=$((i + 1))
     if [ "$kind" = m ]; then
       case "$w" in dense) nm='dense models';; moe) nm='MoE models';; moe_std) nm='standard MoE models';; qsa) nm='QSA models';; flashnext) nm='Flash Next';;
-        mtp) nm='models with MTP';; h8) nm='dense Qwen3.5 / 3.8 models';; *) nm=$w;; esac
+        mtp) nm='models with MTP';; h8) nm='dense Qwen3.5 / 3.8 models';; by_layers) nm='models other than DeepSeek';; *) nm=$w;; esac
     else
       case "$w" in b-series) nm='Arc B-series';; alchemist) nm='Arc A-series';; igpu-140t) nm='Arc 140T';;
         igpu-xe2) nm='Lunar Lake / Panther Lake';; igpu-xe-lpg) nm='Meteor Lake / Arrow Lake-S';; igpu-xe-lp) nm='Iris Xe / UHD';; *) nm=$w;; esac
@@ -558,7 +558,7 @@ sw_reason_v() {  # ID: sw_reason's reason in SW_WHY (empty: it applies) and its 
   SW_KIND=""; SW_WHY=""
   sw_list_a ap "${CT_applies[$id]}"
   for w in "${ap[@]}"; do
-    case "$w" in dense|moe|moe_std|qsa|flashnext|mtp|h8) mw+=("$w");; b-series|alchemist|igpu-140t|igpu-xe2|igpu-xe-lpg|igpu-xe-lp) pw+=("$w");; multi-gpu) multi=1;; esac
+    case "$w" in dense|moe|moe_std|qsa|flashnext|mtp|h8|by_layers) mw+=("$w");; b-series|alchemist|igpu-140t|igpu-xe2|igpu-xe-lpg|igpu-xe-lp) pw+=("$w");; multi-gpu) multi=1;; esac
   done
   if [ ${#mw[@]} -gt 0 ]; then
     any=0; for w in "${mw[@]}"; do sw_has "$SW_WORDS" "$w" && any=1; done

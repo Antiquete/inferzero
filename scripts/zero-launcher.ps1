@@ -340,8 +340,8 @@ foreach ($c in @(
 # ---- options (every server option zero-server.ps1 passes on). Each field shows what the server picks for the
 # selected model; a field you change turns yellow and is passed on (the others are left to the server)
 $portBox = New-Num 1024 65535 $Port 0 70
-$ctxBox = New-Text 80
-$chunkBox = New-Combo @("auto", "512", "1024", "2048", "4096", "8192", "16384")  # (auto: the server's choice, the launcher spec A2)
+$ctxBox = New-EditCombo @("Automatic", "32768", "65536", "131072", "262144") 110
+$chunkBox = New-Combo @("Automatic", "512", "1024", "2048", "4096", "8192", "16384") 100  # (Automatic: the server's choice, the launcher spec A2)
 $draftBox = New-Combo @("1", "2", "3", "4", "5", "6", "7") 60
 $thinkBox = New-Num -1 262144 8192 0 80  # (-1: no limit, serverz's own default)
 $imgMinBox = New-Num 0 16384 0 0 70
@@ -361,7 +361,7 @@ $f32Chk = New-Check "f32 attention (tests)"
 $noMtpChk = New-Check "no speculative decoding"
 $visionBox = New-Combo @("on", "off") 60
 $slotsBox = New-Num 1 8 1 0 60
-$gpusBox = New-Num 1 8 1 0 60
+$gpusBox = New-Num 1 64 1 0 60  # (no row of its own: the list of GPUs sets it, scripts\launcher-gpus.ps1)
 $gpuOrderBox = New-Text 90  # (-GpuOrder: ARC_GPU_ORDER, #120; empty: measured from the links)
 $tsplitBox = New-Text 90    # (-TensorSplit: each GPU's share of the layers, with Split by layers)
 $npuBox = New-Combo @("off", "on") 60
@@ -446,10 +446,28 @@ $script:bestRows = @(); try { $script:bestRows = @(Read-BestSetups (Join-Path $P
 $script:autoOn = $true; $script:autoSet = @(); $script:autoWhy = @{}
 $script:optChoice = Read-OptChoice  # (the switches' choices: options.json's, changed here; Start passes the difference)
 $script:swFilling = $false
+$script:optChoice0 = Read-OptChoice  # (as the window opened: the split a start used last)
+. (Join-Path $PSScriptRoot "launcher-gpus.ps1")
 
 $modelHead = New-Label "Select a model" $true
 $modelHead.Font = Font 11 "Regular" $uiHead; $modelHead.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 4), (S 3), (S 6))
 Add-Span $modelHead
+# ---- the context, the prompt chunk and the GPUs, in this order: the first two decide how much memory the model takes,
+# so the cards are judged for them (the user, 2026-12-25; docs/launcher-design.md "Choosing the GPUs from a list").
+# The cards and the split show with two GPUs or more
+$ctxRow = Add-Opt "Context" $ctxBox
+$chunkLbl = New-Label "Prompt chunk"; $chunkLbl.Margin = New-Object System.Windows.Forms.Padding((S 14), (S 6), (S 3), 0)
+[void]$ctxRow.Controls.Add($chunkLbl); [void]$ctxRow.Controls.Add($chunkBox)
+$ctxRow.WrapContents = $false
+$gpuBox = New-GpuPanel
+[void](Add-Opt "Run on" $gpuBox)
+$script:gpuParts = @($opt.Controls[$opt.Controls.Count - 2], $opt.Controls[$opt.Controls.Count - 1])
+$gpuNoteLbl = New-Label ""; $gpuNoteLbl.ForeColor = $Pal.warn; $gpuNoteLbl.Visible = $false
+Add-Span $gpuNoteLbl
+$splitBox = New-SplitPanel
+[void](Add-Opt "Split" $splitBox)
+$script:splitParts = @($opt.Controls[$opt.Controls.Count - 2], $opt.Controls[$opt.Controls.Count - 1])
+foreach ($c in $script:gpuParts + $script:splitParts) { $c.Visible = $false }
 # ---- two levels (the user, 2026-12-03, plan item 3): the main path asks only for the model and picks the rest; this
 # plain summary says what Start will do (the GPU, the context, the memory and the RAM kept for faster prompts), and
 # once the server runs, where to open the chat and the API's address. Every other choice is under Advanced, closed
@@ -524,9 +542,6 @@ $imgRow = Add-Opt "Images" $imgChk -Advanced; [void]$imgRow.Controls.Add($imgWhy
 [void]$imgRow.Controls.Add((New-InfoMark "Images (and audio on Gemma E4B): the model's image encoder is loaded, which takes GPU memory from the context. Off: a longer context."))
 $attnPanel = New-Choice "Attention"; $attnWhy = New-Reason
 $attnRow = Add-Opt "Attention" $attnPanel -Advanced; [void]$attnRow.Controls.Add($attnWhy)
-$mgPanel = New-Choice "Multi-GPU"; $mgWhy = New-Reason
-$mgRow = Add-Opt "Multi-GPU" $mgPanel -Advanced; [void]$mgRow.Controls.Add($mgWhy)
-[void]$mgRow.Controls.Add((New-InfoMark "Multi-GPU: one model over several cards. Split by tensors: each GPU holds a share of every layer (the default). Split by layers: each GPU holds a range of the layers, for cards of different kinds or slow links."))
 Add-Span (New-Head "Speed and accuracy") -Advanced
 # one row a switch: its check box (three states when the engine picks the default: the square is "automatic"),
 # the reason when it does not apply, and (i)
@@ -560,7 +575,7 @@ $naChk.Add_CheckedChanged({ Update-Switches })
 Add-Span $naChk
 Add-Span $tipLbl -Advanced
 $opt.Add_Resize({ Fit-Rows })
-[void](Add-Opt "Context (tokens)" $ctxBox "auto: the largest that fits; a larger number keeps the weights in RAM or decodes them just in time to make room (the start line says which)" -Advanced)
+Hook-Tip $ctxBox "How many tokens the model can read at once. Automatic: the largest that fits. A larger number keeps the weights in RAM or decodes them just in time to make room (the start line says which)"
 # the fit bar: weights, context and buffers against this GPU's memory (amber above 90 %, red when it will not fit),
 # with the parts or the reason under it
 $fitBar = New-Object System.Windows.Forms.Panel
@@ -625,17 +640,16 @@ $apiCopy.Add_Click({ Update-Api; [System.Windows.Forms.Clipboard]::SetText($apiB
 Update-Api
 [void](Add-Opt "API address" $apiPanel "for other apps; API key: anything; model: the id in the list" -Advanced)
 [void](Add-Opt "Conversations at once" $slotsBox "-Slots: each its own KV cache; the context is shared out (auto)" -Advanced)
-[void](Add-Opt "GPUs (one model split)" $gpusBox "-Gpus: the cards a split model uses (Multi-GPU above sets it)" -Advanced)
-[void](Add-Opt "GPU order" $gpuOrderBox ("one GPU: the card to use (e.g. 1); a split: its cards, the main one " +
-  "first (e.g. 1,0). Empty = the best-linked of alike cards") -Advanced)
-[void](Add-Opt "Layer shares" $tsplitBox "with Split by layers: each GPU's share of the layers, GPU 0 first (e.g. 3,1); empty = equal" -Advanced)
+[void](Add-Opt "GPU order" $gpuOrderBox ("the cards of Run on by number, the main one first (e.g. 1,0); typed here, " +
+  "it ticks them") -Advanced)
+[void](Add-Opt "Layer shares" $tsplitBox "with a layer split: each GPU's share of the layers, the main one first (e.g. 3,1); empty = equal" -Advanced)
 foreach ($id in $script:advSw) { $o = Get-SwRow $script:catalog $id; if ($o) { Add-SwRow $o -Advanced } }
 [void](Add-Opt "Decoded weights kept (GB)" $budgetBox "automatic: as much as fits beside the context; off: none kept (less RAM, slower prompts); or a number of GB" -Advanced)
 [void](Add-Opt "MTP drafts per step" $draftBox -Advanced)
 [void](Add-Opt "Thinking budget (tokens)" $thinkBox "-1 = no limit" -Advanced)
 [void](Add-Opt "Session cache (GB on disk)" $sessBox "whole conversations, kept when switching sessions; all models together (default 8); 0 = off" -Advanced)
 [void](Add-Opt "NPU" $npuBox "part of each prompt chunk on the NPU (27B, Gemma 12B); kept on a restart" -Advanced)
-[void](Add-Opt "Prompt chunk" $chunkBox "auto: the server's choice (Inkling 2 on an integrated GPU: 4,096, the start line says it; 512 = the old per-tile path); smaller = more context, slower prompts" -Advanced)
+Hook-Tip $chunkBox "How many tokens of a prompt are read at a time. Automatic: the server's choice (Inkling 2 on an integrated GPU: 4,096, the start line says it; 512 = the old per-tile path). Smaller: more context, slower prompts"
 [void](Add-Opt "Image tokens min / max" $imgMinBox -Advanced)
 [void](Add-Opt "" $imgMaxBox -Advanced)
 [void](Add-Opt "Session cache folder" $sessDirBox "empty = %USERPROFILE%\.inferzero\zero\sessions" -Advanced)
@@ -718,6 +732,7 @@ $fields = [ordered]@{
 }
 function Get-Field($k) {
   $c = $fields[$k]
+  if ($k -in "ctx", "chunk") { $t = "$($c.Text)".Trim(); return $(if ($t -in "", "auto", "automatic") { "auto" } else { $t }) }
   switch ($c.GetType().Name) {
     "TextBox" { return $c.Text.Trim() }
     "NumericUpDown" { return [double]$c.Value }
@@ -727,6 +742,7 @@ function Get-Field($k) {
 }
 function Put-Field($k, $v) {
   $c = $fields[$k]
+  if ($k -in "ctx", "chunk" -and "$v" -in "", "auto") { $v = "Automatic" }
   $script:filling = $true
   try {
     switch ($c.GetType().Name) {
@@ -862,6 +878,7 @@ function Refresh-Model {
   try { $imgChk.Checked = $imgHere -and $g.img; $imgChk.Enabled = $imgHere } finally { $script:swFilling = $false }
   $imgWhy.Text = $(if (-not $hasImg) { "this model reads no images" } elseif (-not $imgHere) { "not with " + (Get-DraftLabel $g.draft $e0) + " drafting for this model" } else { "" })
   $imgChk.AccessibleName = "Images, " + $(if ($imgChk.Checked) { "on" } else { "off" }) + $(if ($imgWhy.Text) { ", " + $imgWhy.Text } else { "" })
+  Load-GpuChoice
   Update-Switches
 }
 $imgChk.Add_CheckedChanged({
@@ -901,15 +918,7 @@ function Update-Switches {
     Update-Choices $attnPanel $items "$($script:optChoice['qsa'])" { param($v) -not $qwhy } ((Get-SwTip $script:catalog $qo) + "`r`nDefault: $($qo.default).")
     $attnWhy.Text = $qwhy
   }
-  # Multi-GPU: one GPU, or the model split over the cards by tensors or by layers (split_layer)
-  $lo = Get-SwRow $script:catalog "split_layer"
-  $mgSel = $(if ($st.gpus -lt 2) { "one" } elseif ($script:optChoice["split_layer"] -eq "on") { "layer" } else { "tensor" })
-  $st2 = Get-SwState; $st2.gpus = [math]::Max(2, $st.gpus)
-  $lwhy = $(if ($lo) { Get-SwReason $script:catalog $lo $st2 } else { "not in the catalog" })
-  $mgItems = @([pscustomobject]@{ value = "one"; label = "One GPU" }, [pscustomobject]@{ value = "tensor"; label = "Split by tensors" }, [pscustomobject]@{ value = "layer"; label = "Split by layers" })
-  $multi = $script:gpuCount -ge 2
-  Update-Choices $mgPanel $mgItems $mgSel { param($v) $multi -and ($v -ne "layer" -or -not $lwhy) } $(if ($lo) { (Get-SwTip $script:catalog $lo) } else { "" })
-  $mgWhy.Text = $(if (-not $multi) { "needs 2 or more GPUs" } elseif ($lwhy) { "Split by layers: $lwhy" } else { "" })
+  Update-GpuRows
   Update-Changed
 }
 # a switch clicked: on / off, or back to the default when that is what it shows now (three states: the square is
@@ -932,11 +941,6 @@ function Set-GroupChoice([string]$name, $value) {
   switch ($name) {
     "Drafting" { if ($g) { $g.draft = $value; Refresh-Model; Show-Detail; Fill-Defaults } ; return }
     "Attention" { if ($value) { $script:optChoice["qsa"] = $value } else { $script:optChoice.Remove("qsa") } }
-    "Multi-GPU" {
-      if ($value -eq "one") { $script:over["gpus"] = [double]1 } else { $script:over["gpus"] = [double][math]::Max(2, $script:gpuCount) }
-      if ($value -eq "layer") { $script:optChoice["split_layer"] = "on" } else { $script:optChoice.Remove("split_layer") }
-      Put-Field "gpus" $(if ($script:over.ContainsKey("gpus")) { $script:over["gpus"] } else { 1 }); Show-Mark "gpus"
-    }
   }
   Update-Switches; Update-Fit
 }
@@ -952,7 +956,7 @@ function Undo-Auto {
       "draft" { if ($a.group -and $a.group.draft -eq "off") { $a.group.draft = $a.group.draft0 } }
     }
   }
-  $script:autoSet = @(); $script:autoWhy = @{}
+  $script:autoSet = @(); $script:autoWhy = @{}; $script:gpuAuto = 1
 }
 function Apply-Auto {
   Undo-Auto
@@ -976,8 +980,10 @@ function Apply-Auto {
           $script:autoWhy["npu"] = $r.why
         }
         "Gpus" {
-          if ($script:over.ContainsKey("gpus") -or $script:gpuCount -lt 2) { continue }
+          if ($script:gpuCount -lt 2) { continue }
           $n = $(if ($s.value -eq "all") { [double]$script:gpuCount } else { [double]$s.value })
+          if (Test-GpuList) { $script:gpuAuto = [int]$n; continue }  # (the cards ticked the first time, Load-GpuChoice)
+          if ($script:over.ContainsKey("gpus")) { continue }
           $script:over["gpus"] = $n; $script:autoSet += @{ kind = "field"; key = "gpus"; value = $n }
           $script:autoWhy["gpus"] = $r.why
         }
@@ -998,8 +1004,8 @@ function Update-Changed {
     if ($g.img -ne $g.img0) { $x += "Images: " + $(if ($g.img) { "on" } else { "off" }) }
   }
   if (-not (Test-Precise)) { $x += "Fast mode" }
-  if ($script:over.ContainsKey("gpus") -and [int]$script:over["gpus"] -gt 1) { $x += "$([int]$script:over['gpus']) GPUs" }
-  $x += @(Get-SwChanged @($script:catalog | Where-Object { $_.id -ne "fn_precise" -and -not (Test-SwValue $_) }) $script:optChoice)
+  if (-not (Test-GpuList) -and $script:over.ContainsKey("gpus") -and [int]$script:over["gpus"] -gt 1) { $x += "$([int]$script:over['gpus']) GPUs" }
+  $x += @(Get-SwChanged @($script:catalog | Where-Object { $_.id -ne "fn_precise" -and -not ($_.id -eq "split_layer" -and (Test-GpuList)) -and -not (Test-SwValue $_) }) $script:optChoice)
   if ($script:autoWhy.Count) { $x += "(Automatic, best measured: " + (@($script:autoWhy.Values | Select-Object -Unique) -join "; ") + ")" }
   $chgLbl.Text = $(if ($x.Count) { $x -join "; " } else { "nothing" })
   $resetBtn.Enabled = $x.Count -gt 0
@@ -1018,6 +1024,7 @@ function Reset-Switches {
     Apply-Auto
     if (-not $script:over.ContainsKey("gpus")) { $script:over["gpus"] = [double]1 }
   }
+  Sync-GpuFields  # (the ticked cards stay: they are a choice, not a switch)
   Refresh-Model; Show-Detail; Fill-Defaults
 }
 $resetBtn.Add_Click({ Reset-Switches; $msg.Text = "The switches are back to the defaults (Start keeps it that way)." })
@@ -1027,9 +1034,8 @@ function Fill-Defaults {
   $m = Sel-Entry
   $d = $null
   if ($m) { $d = $m.defaults }
-  $actx = Get-AutoCtx $m
   $v = [ordered]@{
-    port = $Port; ctx = $(if ($m -and $actx) { "$actx" } else { "auto" })
+    port = $Port; ctx = "auto"
     chunk = "auto"; drafts = $(if ($d -and $d.mtp_drafts) { $d.mtp_drafts } else { 2 })
     think = 8192; img_min = $(if ($d) { $d.image_min } else { 0 }); img_max = $(if ($d) { $d.image_max } else { 0 })
     budget = "automatic"; prompt_cache = 8; prompt_cache_dir = ""; prefix_cache = 8; no_prefix = $false; no_swap = $false
@@ -1062,10 +1068,14 @@ function Update-Summary {
   $L = New-Object System.Collections.Generic.List[string]
   $gp = [math]::Max(1, [int](Get-Field "gpus"))
   $gn = $(if ($script:gpuNames.Count) { $script:gpuNames[0] } else { "Intel GPU" })
-  $L.Add("GPU: " + $(if ($gp -gt 1) { "the model split over $gp GPUs" } else { $gn }) + $(if ($mm -and $mm.integrated) { " (its memory is shared with the system RAM)" } else { "" }))
+  # (the list's cards: the memory figures below are the first card's a start uses, so they stay out for others)
+  $other = Test-GpuOther
+  if (Test-GpuList) { $L.Add((Get-GpuSumText)) }
+  else { $L.Add("GPU: " + $(if ($gp -gt 1) { "the model split over $gp GPUs" } else { $gn }) + $(if ($mm -and $mm.integrated) { " (its memory is shared with the system RAM)" } else { "" })) }
   $ctx = Get-Field "ctx"
-  if ($script:over.ContainsKey("ctx") -and $ctx -match '^\d+$') { $L.Add(("Context: {0:N0} tokens (set in Advanced)" -f [int]$ctx)) }
-  else { $ac = Get-AutoCtx $m; $L.Add($(if ($ac) { "Context: {0:N0} tokens, the largest that fits" -f $ac } else { "Context: the largest that fits" })) }
+  $gp0 = $(if ($script:gpuPlanOld) { $null } else { $script:gpuPlan["all"] })
+  if ($script:over.ContainsKey("ctx") -and $ctx -match '^\d+$') { $L.Add(("Context: {0:N0} tokens" -f [int]$ctx)) }
+  else { $ac = $(if ($gp0 -and $gp0.ctx) { [int]$gp0.ctx } elseif ($other) { 0 } else { Get-AutoCtx $m }); $L.Add($(if ($ac) { "Context: {0:N0} tokens, the largest that fits" -f $ac } else { "Context: the largest that fits" })) }
   $fp = $script:fitParts
   if ($fp -and $fp.free -gt 0) {
     $t = "Memory: {0:N1} of {1:N1} GiB" -f ($fp.need / 1GB), ($fp.free / 1GB)
@@ -1073,13 +1083,13 @@ function Update-Summary {
     elseif ($script:fitState -eq "tight") { $t += " - more than the GPU holds: the server tries part of the weights in RAM (slower), else refuses; a smaller context or auto is safer" }
     $L.Add($t)
   }
-  if ($mm) {
+  if ($mm -and -not $other) {
     $w8Off = "$(Get-Field 'budget')".Trim().ToLower() -in "off", "0"
     if ($w8Off) { $L.Add("Decoded weights kept: off (less memory, slower prompts; change in Advanced)") }
     elseif ($mm.w8_resident -and [double]$mm.w8_resident -gt 0 -and $script:fitState -eq "fits") { $L.Add(("Uses {0:N1} GiB of {1} to make prompts faster (change in Advanced)" -f ([double]$mm.w8_resident / 1GB), $(if ($mm.integrated) { "RAM" } else { "GPU memory" }))) }
     if ($mm.host_weights -and [double]$mm.host_weights -gt 0) { $L.Add(("{0:N1} GiB of the weights stay in RAM (slower answers)" -f ([double]$mm.host_weights / 1GB))) }
   }
-  if (Test-NeedsSsd $m) {
+  if (-not $other -and (Test-NeedsSsd $m)) {
     $L.Add("Slow on this PC: the model is larger than its memory, so a part is read from the SSD for every answer. " +
            "A smaller model is much faster (Get models)")
   }
@@ -1098,7 +1108,7 @@ function Update-Summary {
   $mine = @(); if ($chgLbl.Text -and $chgLbl.Text -ne "nothing") { $mine = @($chgLbl.Text -replace '\s*\(Automatic, best measured:.*\)$', '') | Where-Object { $_ } }
   # (the fields set by hand or by launcher.json, not by the automatic preset: counted, their names are Advanced's)
   $autoKeys = @($script:autoSet | Where-Object { $_.kind -eq "field" } | ForEach-Object { $_.key })
-  $ov = @($script:over.Keys | Where-Object { $_ -notin "gpus", "precise", "ctx" -and $autoKeys -notcontains $_ })
+  $ov = @($script:over.Keys | Where-Object { $_ -notin "gpus", "gpu_order", "precise", "ctx" -and $autoKeys -notcontains $_ })
   if ($ov.Count) { $mine += $(if ($ov.Count -eq 1) { "1 more option" } else { "$($ov.Count) more options" }) }
   if ($mine.Count) { $L.Add("Changed by you: " + ($mine -join "; ") + " (see Advanced; Reset there)") }
   $sumLbl.Text = $L -join "`r`n"
@@ -1109,6 +1119,7 @@ function Update-FitBar {
   $mm = if ($m) { $m.memory } else { $null }
   $script:fitParts = $null; $script:fitState = "fits"; $fitBar.Invalidate()
   if (-not $mm -or -not $mm.device) { $fitLbl.Text = $(if ($m) { "no estimate yet (Refresh list)" } else { "" }); $fitLbl.ForeColor = $Pal.sub; return }
+  if (Test-GpuOther) { $fitLbl.Text = "see the cards under Run on"; $fitLbl.ForeColor = $Pal.sub; return }
   $free = [double]$mm.device - $mm.keep_free
   $gp = [math]::Max(1, [int](Get-Field "gpus"))  # (split: about 1 / N of the weights, snapshots and context per GPU)
   $w = [double]$mm.weights / $gp
@@ -1368,7 +1379,7 @@ function Update-Status {
   if ($runLbl.Text -ne $runTxt) { $runLbl.Text = $runTxt; $runLbl.Visible = [bool]$id; Fit-Rows }
   $webBtn.Enabled = -not $apiOnlyRun
   $stopBtn.Enabled = [bool]$id -and -not $busyAct
-  $startBtn.Enabled = -not $busyAct -and $grid.SelectedRows.Count -gt 0
+  Update-StartButton
   $script:speechItem.Enabled = -not $busyAct
   Update-Tray $id $busyAct
   # monitoring text
@@ -1493,6 +1504,7 @@ function Show-NoExe {
   }
 }
 function Start-List {
+  Start-GpuList
   if ($script:listProc -and -not $script:listProc.HasExited) { return }
   $script:exe = Exe
   if (-not (Test-Path $script:exe)) { Show-NoExe; return }
@@ -1713,6 +1725,8 @@ function Get-StartArgs([switch]$Speech) {
     $m = $grid.SelectedRows[0].Tag
     if (-not $m.supported) { Show-Bar $(if ($m.note) { "$($m.file): $($m.note)" } else { "inferzero does not support this model yet (architecture $($m.arch))." }) "warn"; return $null }
   }
+  $gw = $(if ($Speech) { "" } else { Get-GpuStartReason })
+  if ($gw) { Show-Bar "$gw." "warn"; return $null }
   $a = @("start", "-Model", $m.alias)
   # (the file's Drafting and Images: the row Resolve-Entry picked, and when that row has images or another drafter
   #  than asked, -Vision off and -Drafter; zero-server takes the file's row without images then)
@@ -1832,6 +1846,7 @@ function Start-Selected([switch]$Speech) {
   }
   $a = Get-StartArgs -Speech:$Speech
   if ($null -eq $a) { return }
+  if (-not $Speech) { Save-CurrentGpus }
   $wh = if ((Get-Field "whisper") -notin "", "off") { " and Whisper" } else { "" }
   $msg.Text = if ($Speech) { "Starting speech to text only (Qwen3-ASR$wh)..." } else { "Starting $($a[2])... (loading takes 5-40 s; 35B up to 1-3 min)" }
   Start-Action $a
@@ -1930,6 +1945,7 @@ function Apply-Preset([string]$name) {
     elseif ($ink -and $ds -and @($g.entries | Where-Object { (Get-DraftMode $_) -eq "dspark" }).Count) { $g.draft = "dspark" }
   }
   $script:over.Remove("vision"); $script:over.Remove("no_mtp")
+  Use-GpuFields
   Refresh-Model
   Fill-Defaults
   $ex = if ($script:extraArgs.Count) { "; also " + (($script:extraArgs.Keys | ForEach-Object { "-$_ $($script:extraArgs[$_])" }) -join " ") } else { "" }
@@ -2009,9 +2025,14 @@ if (Test-Path $settingsFile) {
 # (Advanced stays collapsed, the user's choice of 2026-11-22 for docs/launcher-design.md; the old No MTP and Images
 #  fields are the Drafting and Images switches now, per model)
 $script:over.Remove("vision"); $script:over.Remove("no_mtp")
+# (the GPUs set there before the list, 2026-12-25: the cards ticked where a model has no choice of its own yet)
+$script:gpuText = @{ order = "$($script:over['gpu_order'])"; count = [int]$script:over["gpus"] }
+$script:over.Remove("gpus"); $script:over.Remove("gpu_order")
 function Set-AsDefault {
-  $script:over | ConvertTo-Json | Set-Content $settingsFile -Encoding utf8
-  $n = $script:over.Count
+  Save-CurrentGpus  # (the GPUs: kept per model, not here)
+  $keep = @{}; foreach ($k in @($script:over.Keys)) { if ($k -notin "gpus", "gpu_order") { $keep[$k] = $script:over[$k] } }
+  $keep | ConvertTo-Json | Set-Content $settingsFile -Encoding utf8
+  $n = $keep.Count
   $t = $(if ($n) { "$n changed option(s) saved as default." } else { "No changed options: every model uses its best values." })
   if ($grid.SelectedRows.Count -gt 0 -and $grid.SelectedRows[0].Tag.supported) {
     $m = $grid.SelectedRows[0].Tag
@@ -2242,7 +2263,7 @@ $updItem.Checked = [bool]$script:upd.enabled
 $startBtn.Add_Click({ Start-Selected })
 $webBtn.Add_Click({ Start-Process "$(Base)/" })
 $grid.Add_CellDoubleClick({ param($s, $e) if ($e.RowIndex -ge 0) { Start-Selected } })
-$grid.Add_SelectionChanged({ if ($script:listing) { return }; Apply-Auto; Refresh-Model; Show-Detail; Fill-Defaults; $startBtn.Enabled = -not ($script:actProc -and -not $script:actProc.HasExited) -and $grid.SelectedRows.Count -gt 0 })
+$grid.Add_SelectionChanged({ if ($script:listing) { return }; Apply-Auto; Refresh-Model; Show-Detail; Fill-Defaults; Request-GpuPlan; Update-StartButton })
 $stopBtn.Add_Click({
     if ([System.Windows.Forms.MessageBox]::Show("Stop the server ($($script:running))? Its GPU memory is freed.", "inferzero", "YesNo") -eq "Yes") {
       $msg.Text = "Stopping the server..."
@@ -2367,6 +2388,7 @@ $timer.Add_Tick({
           Update-Status
         }
       }
+      Check-GpuList
       Check-Jobs
       if (($script:tick++ % 2) -eq 0) { Update-Status }
       if (($script:tick % 4) -eq 0) { Update-Log }
@@ -2426,12 +2448,21 @@ if ($SelfTest) {
         foreach ($kv in @("$env:ARC_SELFTEST_OPTS" -split ',' | Where-Object { $_ })) {
           $id, $v = $kv -split '=', 2
           if ($script:swRows.Contains($id)) { $script:swRows[$id].box.CheckState = $(switch ($v) { "on" { "Checked" } "off" { "Unchecked" } default { "Indeterminate" } }) }
-          elseif ($id -in "Attention", "Multi-GPU") { Set-GroupChoice $id $v }
+          elseif ($id -eq "Attention") { Set-GroupChoice $id $v }
         }
         $sw = @(foreach ($id in $script:swRows.Keys) { $r = $script:swRows[$id]; "$id=$($r.box.CheckState)" + $(if ($r.why.Text) { "($($r.why.Text))" } else { "" }) })
         [Console]::Out.WriteLine("selftest model: " + $modelHead.Text + "; row " + (Sel-Entry).alias + "; drafting " + (Sel-Group).draft + "; images " + $imgChk.Checked + "; " + $draftWhy.Text + $imgWhy.Text)
-        [Console]::Out.WriteLine("selftest switches: pc " + ($script:pcKinds -join ",") + "; " + ($sw -join " ") + "; attention: " + $attnWhy.Text + "; multi-gpu: " + $mgWhy.Text)
+        [Console]::Out.WriteLine("selftest switches: pc " + ($script:pcKinds -join ",") + "; " + ($sw -join " ") + "; attention: " + $attnWhy.Text)
         [Console]::Out.WriteLine("selftest changed: " + $chgLbl.Text + "  |  fit: " + $fitLbl.Text)
+        [Console]::Out.WriteLine("selftest start: " + ((Get-StartArgs) -join " "))
+      }
+      # ($env:ARC_SELFTEST_GPUS = a file with what serverz --list-gpus --json would print; ARC_SELFTEST_GPU_SEL =
+      #  addresses, main first, "none" for nothing ticked; ARC_SELFTEST_GPU_SPLIT = tensor / layer; ARC_SELFTEST_PLAN = a
+      #  file with the cards' lines, {"<address>": {"where": "ram", "ram_bytes": 1}, "all": {...}})
+      if ($env:ARC_SELFTEST_GPUS) {
+        if ($env:ARC_SELFTEST_GPU_SEL) { Set-GpuChoice @($env:ARC_SELFTEST_GPU_SEL -split ',' | Where-Object { $_ -ne "none" }) $(if ($env:ARC_SELFTEST_GPU_SPLIT) { $env:ARC_SELFTEST_GPU_SPLIT } else { "tensor" }) }
+        foreach ($g in $script:gpus) { $r = $script:gpuRows[$g.pci]; [Console]::Out.WriteLine("selftest gpu: $($r.box.Checked) $($r.box.Enabled) $($r.box.AccessibleName)") }
+        [Console]::Out.WriteLine("selftest split: " + (@("tensor", "layer" | ForEach-Object { "$_=$($script:splitRows[$_].box.Checked) ($($script:splitRows[$_].why.Text))" }) -join " ") + "; start button '$($startBtn.Text)' $($startBtn.Enabled); note '$($script:gpuNote)'")
         [Console]::Out.WriteLine("selftest start: " + ((Get-StartArgs) -join " "))
       }
       # ($env:ARC_SELFTEST_ADVANCED = 1: Advanced opened for the picture; the summary of the main path printed either way)
