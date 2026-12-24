@@ -251,6 +251,7 @@
         stage_q_[r] = buf(stage_have_q_[r] = stage_need_q_[r]);
         stage_h_[r] = buf(stage_have_h_[r] = stage_need_h_[r]);
       }
+    h8_w2_reserve();  // (ARC_H8_W2's residual planes: zero/engine_h8.h)
     if (hp.ds41) alloc_ds41();
     if (hp.inkling) alloc_inkling();
     // (DeepSeek-V4.1: with ARC_DS_LM only, zero/engine_ds41.h; not Inkling; lm_late: once the cache's size is known)

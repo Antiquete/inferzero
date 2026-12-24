@@ -958,7 +958,11 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
 #define H8TP (HB / 4 + 1)
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
-                         __global const float* restrict col) {
+                         __global const float* restrict col
+#ifdef WRES  // (the rounding's residual in wq's layout, then its N column scales)
+                         , __global uint* wq2
+#endif
+                         ) {
 #ifdef GRID_OFF
   __local uint lgrid[GRID_N];
   for (int i = get_local_id(0); i < GRID_N; i += get_local_size(0)) lgrid[i] = tabs[GRID_OFF + i];
@@ -978,6 +982,9 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
   const uint* aux = tabs;
 #endif
   __local uint tout[16 * H8TP];
+#ifdef WRES
+  __local uint tout2[16 * H8TP];
+#endif
 #define H8SB (HB / 256)
 #define H8RU (H8SB * BBP / 4)  // (uints of one row's superblocks; BBP is a multiple of 8)
 #ifndef H8D_PRIV
@@ -1059,6 +1066,11 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
   const float iv = cs > 0.0f ? 1.0f / (cs * sqrt((float)HB)) : 0.0f;
 #pragma unroll
   for (int i = 0; i < H8WPL; ++i) tout[c * H8TP + H8WPL * l + i] = rot_pack(v + 4 * i, iv);
+#ifdef WRES
+#pragma unroll
+  for (int i = 0; i < H8WPL; ++i) tout2[c * H8TP + H8WPL * l + i] = rot_pack_res(v + 4 * i, iv);
+  if (blk == 0 && l == 0) ((__global float*)(wq2 + (size_t)N * (K / 4)))[n] = cs / 254.0f;
+#endif
   barrier(CLK_LOCAL_MEM_FENCE);
   // (as h8.cl h8r_weights writes them: the 16 rows' block is 4 HB uints from the first, lane lid writes words
   //  lid / 16 + 16 i of row lid % 16 at uint 256 i + lid, or in gemm_xw8's packed order (XW_PACKW_OUT) at 256 i + o)
@@ -1076,10 +1088,18 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
                         (size_t)blk * (4 * HB) * XW_WGLB;
 #pragma unroll
     for (int i = 0; i < H8WPL; ++i) wr[256 * XW_WGLB * i + o] = tout[cl * H8TP + w0 + 16 * i];
+#ifdef WRES
+#pragma unroll
+    for (int i = 0; i < H8WPL; ++i) (wq2 + (wr - wq))[256 * XW_WGLB * i + o] = tout2[cl * H8TP + w0 + 16 * i];
+#endif
 #else
     __global uint* wr = wq + (size_t)g * 4 * K + (size_t)blk * (4 * HB);
 #pragma unroll
     for (int i = 0; i < H8WPL; ++i) wr[256 * i + o] = tout[cl * H8TP + w0 + 16 * i];
+#ifdef WRES
+#pragma unroll
+    for (int i = 0; i < H8WPL; ++i) (wq2 + (wr - wq))[256 * i + o] = tout2[cl * H8TP + w0 + 16 * i];
+#endif
 #endif
   }
   }  // (jb)
