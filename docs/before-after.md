@@ -103,10 +103,11 @@ That property is what every speed change is held to:
   | 245K iGPU, Qwen4, fast | 512 / 1,024 | 212 / 225 | 255 / 277 |
 
   The A770's readings rose about 5 % over a series whatever the form (a drift: see the first row's pairs), so each gain
-  is read within its pair. Chunks of 4,096: no change. The spill stays (640 bytes a thread on the A770, 224 on the iGPU).
-  The XMX form 8 lanes wide (`ARC_MOE_RG_XMX=1`, forced on) is slower on the A770: Qwen3.6 35B 1,357 against 1,594 at 512,
-  1,647 against 1,987 at 1,024. An earlier reading the other way: zchef2k's A770 (#151, driver 26.05, Qwen4 Q4_K_M, chunk
-  4,096, a6630b07) had the halves 2.6 % faster.
+  is read within its pair. Chunks of 4,096: no change. The new default builds the whole tile on both GPUs and gives the
+  halves' logits, 480 tokens and 8 generated, for Qwen3.6 35B and Qwen4. The spill stays (640 bytes a thread on the
+  A770, 224 on the iGPU). The XMX form 8 lanes wide (`ARC_MOE_RG_XMX=1`, forced on) is slower on the A770: Qwen3.6 35B
+  1,357 against 1,594 at 512, 1,647 against 1,987 at 1,024. An earlier reading the other way: zchef2k's A770 (#151,
+  driver 26.05, Qwen4 Q4_K_M, chunk 4,096, a6630b07) had the halves 2.6 % faster.
 - **2026-12-25, a split's dry load no longer copies its weights** (`Engine::tp_slice` returns the part's size alone when
   `opt.dry`). Planning copied each matrix's part for GPU 0, four times over for `--ctx auto`. The plan of Qwen3.8 27B
   GSQ-RCO IQ3_S over two simulated B60s (`serverz --plan-gpus "1,2"`, the laptop, nothing loaded): 33 s -> 1.0 s, the
