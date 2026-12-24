@@ -403,6 +403,10 @@ struct GpuDefaults {
   // precise +2.2 %, bit for bit); off elsewhere
   bool hc_cnorm_vec = false;  // (set in defaults_for)
   int gdn_rows = 8;  // (gdn_state's state rows a sub-group, 8 or 4, ARC_GDN_ROWS; set in defaults_for)
+  // ARC_GDN_FAST (bitmask, opt-in, off on every kind): fast SLM-staged forms of gdn_ahead.cl's three kernels (bit 1:
+  // gdn_state cooperative SLM + kh-adjacent head order + 4 rows/SG; bit 2: gdn_kq coalesced SLM; bit 4: gdn_abt paired
+  // multi-SG work-group sharing K K^T and Q K^T). Bit for bit identical to ARC_GDN_FAST=0.
+  int gdn_fast = 0;
   // ... and the streams' values kept in local memory between its two loops, read once (-DHN_SLM, ARC_HC_CNORM_SLM; with
   // the vector form; HC x E floats a work-group, 40 KiB at most; bit for bit): off until a card measures it (the
   // laptop's 125H: slower, hc_cnorm 402.7 -> 637.5 ms, the prompt 487.8 against the old form's 493.2 tok/s)
