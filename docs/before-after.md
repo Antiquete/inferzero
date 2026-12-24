@@ -93,10 +93,11 @@ That property is what every speed change is held to:
   | generation, default mode | 59.47 / 59.44 / 59.10 | 60.12 / 59.72 / 60.00 / 59.96 | +1.0 % |
   | pp4096, fast (chunks of 2,048) | 1,633.2 / 1,633.6, 1,633.9 / 1,634.2 | 1,632.3 / 1,632.0, 1,630.8 / 1,631.0 | -0.1 % |
 
-  60 MiB less for the rows, which the expert cache takes: 7,499 -> 7,536 slots. The same logits bit for bit on 2,048
-  tokens in both modes. One `hc_up1` in the kit (`pp_kit hc`, PK_HC_FORMS=0,7,7,0): 11.8 -> 9.7-9.8 us. A 245K's iGPU:
-  36.8 -> 38.6 us, so it stays off there. int8 values with int8 scales (288 bytes) gave 11.0 us on the A770 and 41.3 on
-  the 245K; block reads of the streams gained nothing: neither was kept.
+  The prompt was not measured at the A770's present 4,096-token chunks. 60 MiB less for the rows, which the expert
+  cache takes: 7,499 -> 7,536 slots. The same logits bit for bit on 2,048 tokens in both modes. One `hc_up1` in the kit
+  (`pp_kit hc`, PK_HC_FORMS=0,7,7,0): 11.8 -> 9.7-9.8 us. A 245K's iGPU: 36.8 -> 38.6 us, so it stays off there. int8
+  values with int8 scales (288 bytes) gave 11.0 us on the A770 and 41.3 on the 245K; block reads of the streams gained
+  nothing: neither was kept.
 - **2026-12-24, both passes of a prompt's expert GEMMs in one launch, opt-in** (`ARC_MOE_TILE_TWO=1`, `gemm.cl
   -DTILE_TWO`; catduckgnaf's PR #301, #262). In the precise modes every expert GEMM ran twice, on the activations and on
   their residual, and each launch read the same decoded weights. Prompt chunks through decode + GEMM on the lean XMX
