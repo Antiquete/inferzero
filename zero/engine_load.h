@@ -902,6 +902,21 @@
     static const int env = getenv("ARC_W8_MINS") ? atoi(getenv("ARC_W8_MINS")) : -1;
     return env == 1 || (two_pass_model() && fn_precise() && env != 0);
   }
+  // whether this load has a Q4_1 / Q5_1 weight in that form, the model's or its GGUF drafter's: only then the start
+  // builds and checks its XMX tile (xmx_check; without the check these types run on DP4a)
+  bool w8_mins_held() const {
+    if (!w8_mins_on()) return false;
+    auto in = [](const GgufFile& f) {
+      return std::any_of(f.tensors.begin(), f.tensors.end(), [](const GgufTensor& t) { return per32_min_type(t.type); });
+    };
+    if (in(f_)) return true;
+    if (opt.dflash.size() < 5 || opt.dflash.compare(opt.dflash.size() - 5, 5, ".gguf") != 0) return false;
+    try {
+      return in(GgufFile(opt.dflash));
+    } catch (const std::exception&) {
+      return false;  // (load_dflash says what is wrong with the file)
+    }
+  }
   // ARC_FN_KV16=1 (a test, 2026-11-21, the user for manoreken2's stray words, #4): only precise mode's attention part,
   // the K / V cache in f16 and the scores in f32, the default mode otherwise (one pass, the default experts and H8):
   // whether the int8 keys carry the cross-language words

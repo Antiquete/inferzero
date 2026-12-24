@@ -1009,6 +1009,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       static std::mutex xmx_mu;
       static std::map<std::string, XmxKnown> xmx_by_dev;
       XmxKnown got;
+      q8m_held_ = w8_mins_held();
       {
         std::lock_guard<std::mutex> g(xmx_mu);
         // (keyed by the 140T preset too, 2026-12-02, table B finding 1: xmx_check skips its speed check when p140_ is on,
@@ -1016,7 +1017,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         // (and by whether the MoE tiles were checked, xmx_check_moe: a dense model's result does not vouch for them)
         XmxKnown& kn = xmx_by_dev[cl_.device_id + (p140_ ? "|p140" : "") + (xmx_check_moe() ? "|moe" : "") +
                                    (hp.inkling ? "|situ" : "") +  // (Inkling's own tile form)
-                                   (w8_mins_on() ? "|mins" : "")];  // (the Q4_1 / Q5_1 form, QTYPE 7)
+                                   (q8m_held_ ? "|mins" : "")];  // (the Q4_1 / Q5_1 form, QTYPE 7)
         if (kn.xmx < 0) {
           int& xmx_known = kn.xmx;
           int& x2d_known = kn.x2d;

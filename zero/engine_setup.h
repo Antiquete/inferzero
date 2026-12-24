@@ -816,6 +816,7 @@
     return on;
   }
   bool moe_x8_ok_ = true;
+  bool q8m_held_ = false;    // (this load has such weights: w8_mins_held, set before xmx_check)
   bool q8m_xmx_ok_ = false;  // (Q4_1 / Q5_1 with their mins, gemm.cl QTYPE 7: its XMX tile passed xmx_check)
   // ARC_MOE_XW8=1 (2026-12-08, opt-in until an A770 / a 140T measures it, #125 / #127): the MoE expert tiles on 8-lane
   // XMX with a wider tile (zero/kernels/moe_xw8.cl: a 16-slot tile x 32 columns a sub-group for per-32 scales, x 16 for
@@ -1048,7 +1049,7 @@
         }
       // (Q4_1 / Q5_1 with their mins, QTYPE 7, on 16 lanes: random codes 0..31 and f16 scales and mins of their own; a
       //  difference or a failed build keeps DP4a for these types alone, q8m_xmx_ok_)
-      if (!cl_.sg8 && mode == 0 && w8_mins_on()) {
+      if (!cl_.sg8 && mode == 0 && q8m_held_) {
         const std::string bad0 = bad;
         try {
           std::vector<uint32_t> w7(wq.size()), h7((size_t)ng * nsb * 8 * 16);
