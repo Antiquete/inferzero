@@ -419,7 +419,7 @@ struct GpuDefaults {
   // default mode, pp4096 1,527 -> 1,581 tok/s, +3.5 %). Alchemist stays off: an A770 at best 1,021 against 1,021
   bool f32_xmx = false;  // (set in defaults_for)
   // Qwen4's fast mode: the experts of prompt chunks with one scale a column and a token (ARC_MOE_ONE, expert.h;
-  // KL-checked, not bit for bit): on the B-series since 2026-12-24 (a B580, docs/before-after.md)
+  // KL-checked, not bit for bit): on a B580 and a B60 since 2026-12-24 (set in defaults_for)
   bool moe_one_fast = false;
   bool moe_lean = false, h8_dense = false, moe_lean_q8 = false;  // (KindEntry's)
   bool moe_w8_inline = false;  // moe_gemm's tiles decode their own weights, as ARC_MOE_W8_INLINE=1 (every kind off)
@@ -626,7 +626,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   d.gdn_ahead = e.gdn_ahead;
   d.vit_xmx = e.vit_xmx, d.vit_attn_xmx = e.vit_attn_xmx;
   d.f32_xmx = k == Kind::Xe2HPG;
-  d.moe_one_fast = k == Kind::Xe2HPG && dpas;
+  // (2026-12-24: at the 1,280 threads of the B580 it was timed on and of the B60; the B50, B570, B65 and B70 have
+  //  other thread counts and memory speeds: ARC_MOE_ONE=1 until an owner measures it)
+  d.moe_one_fast = k == Kind::Xe2HPG && dpas && threads == 1280;
   d.moe_lean = e.moe_lean && dpas;
   d.h8_dense = (e.h8_dense || k == Kind::XeHPG) && dpas;
   d.moe_gemm_q8 = dpas ? e.moe_gemm_q8 : 0;

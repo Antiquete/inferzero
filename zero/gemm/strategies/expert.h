@@ -1034,14 +1034,14 @@ void moe_rg(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     }
   }
 }
-// ARC_MOE_ONE (2026-12-24; unset: Qwen4's fast mode on the B-series, GpuDefaults::moe_one_fast): the prompt's experts
-// with one weight scale a column and one activation scale a token (zero/kernels/moe_one.cl), on XMX of 16 or 8 lanes,
-// or on DP4a without XMX, where decode + GEMM runs all three matrices. decode_w8_one writes the weights in that form,
-// moe_one_act the activation rows, and the tile keeps its sums in the DPAS accumulators over all of K. A two-pass
-// model's chunk runs both passes in one tile (-DQ2), on one read of the weights, with every down type (its mins
-// folded in). Not bit for bit with the other routes: KL-checked. The value: the columns a sub-group takes, 16, 32 or
-// 64; any other value but 0 the lanes' own (moe_one; DP4a: 16 always). Its scale a column is made at each decode, no
-// file or VRAM form
+// ARC_MOE_ONE (2026-12-24; unset: Qwen4's fast mode on a B580 and a B60, GpuDefaults::moe_one_fast): the prompt's
+// experts with one weight scale a column and one activation scale a token (zero/kernels/moe_one.cl), on XMX of 16 or
+// 8 lanes, or on DP4a without XMX, where decode + GEMM runs all three matrices. decode_w8_one writes the weights in
+// that form, moe_one_act the activation rows, and the tile keeps its sums in the DPAS accumulators over all of K. A
+// two-pass model's chunk runs both passes in one tile (-DQ2), on one read of the weights, with every down type (its
+// mins folded in). Not bit for bit with the other routes: KL-checked. The value: the columns a sub-group takes, 16,
+// 32 or 64; any other value but 0 the lanes' own (moe_one; DP4a: 16 always). Its scale a column is made at each
+// decode, no file or VRAM form
 int moe_one_cols() const {
   static const int v = getenv("ARC_MOE_ONE") ? std::max(0, atoi(getenv("ARC_MOE_ONE"))) : -1;
   return v >= 0 ? v : hp.qwen4 && !q2_ && gemm_defaults().moe_one_fast ? 1 : 0;
