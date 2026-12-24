@@ -373,13 +373,16 @@
     if (float_type(t.type)) {
       if (K % 32) throw std::runtime_error("DFlash: " + t.name + ": float rows not whole Q8_0 blocks");
       note_requant(t.type);
-      const std::vector<uint8_t> q = requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)N, N, K);
+      const HostRows q = host_rows(matrix_bytes(GGML_Q8_0, N, K), [&] {
+        return requant_rows_q8_0(t.type, t.data, t.nbytes / (size_t)N, N, K);
+      });
       return make_weight(GGML_Q8_0, q.data(), q.size(), N, K);
     }
     return make_weight(t.type, t.data, t.nbytes, N, K);
   }
   // a matrix of the GGUF drafter on a model of a padded width, by dfl_w's rules: the residual's width padded with zeros
-  // in its columns and its rows (groups: the rows are that many runs, one row a channel group, each run padded)
+  // in its columns and its rows (groups: the rows are that many runs, one row a channel group, each run padded).
+  // A load on paper (opt.dry) reads no rows: padded_tensor leaves r.data at the file's shorter rows then
   GpuWeight dfl_gw_pad(const GgufTensor& t, int groups = 0) {
     const int Ef = hp.n_embd_file;
     if (!Ef) return dfl_gw(t);
@@ -391,11 +394,13 @@
     GgufTensor r = K % 256 ? padded_tensor(t, cols) : t;
     if (runp != run) {
       const size_t rb = r.nbytes / (size_t)N, nr = (size_t)N / run;
-      rows.assign(nr * runp * rb, 0);
-      for (size_t i = 0; i < nr; ++i) memcpy(&rows[i * runp * rb], r.data + i * run * rb, (size_t)run * rb);
+      if (!opt.dry) {
+        rows.assign(nr * runp * rb, 0);
+        for (size_t i = 0; i < nr; ++i) memcpy(&rows[i * runp * rb], r.data + i * run * rb, (size_t)run * rb);
+        r.data = rows.data();
+      }
       r.dims[1] = nr * runp;
-      r.nbytes = rows.size();
-      r.data = rows.data();
+      r.nbytes = nr * runp * rb;
     }
     return dfl_gw(r);
   }

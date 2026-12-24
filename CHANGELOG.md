@@ -29,6 +29,9 @@
   the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
   scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's
   results on the small models (`tests/test_split_sim`, every part on one GPU); not run on several GPUs yet.
+- **A DFlash2 drafter with BF16, F16 or F32 matrices in a GGUF file no longer ends the program on Nemotron-H.** The
+  loader's first pass, which only counts memory, read past the end of the file's rows while padding them. The drafter's
+  BF16 file now gives the same text as its safetensors file (30B IQ2_XXS, an A770, 128 tokens).
 - **`ref_forward` reads Nemotron-H MoE (Nemotron 3 Nano, Nemotron-Labs Cascade 3; #245).** The f32 CPU reference for the
   engine's KL checks. On two small random f32 models (`tools/make_tiny_nemotron`) its log-probabilities are within 0.001
   of llama.cpp's at seven prompt lengths from 1 to 150 tokens. The engine does not run the model yet.
