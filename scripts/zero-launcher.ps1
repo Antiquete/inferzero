@@ -40,20 +40,63 @@ if (-not ("ArcUi.ComboBox" -as [type])) {
 using System;
 using System.Drawing;
 using System.Windows.Forms;
+using System.Runtime.InteropServices;
 namespace ArcUi {  // (its class named ComboBox: the fields are told apart by that name)
 public class ComboBox : System.Windows.Forms.ComboBox {
   public Color Line = Color.Gray;
+  [StructLayout(LayoutKind.Sequential)] struct Rect { public int l, t, r, b; }
+  [StructLayout(LayoutKind.Sequential)] struct PaintRc {
+    public IntPtr hdc; public int erase; public Rect rc; public int restore, update;
+    [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] rest;
+  }
+  [DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr h, out PaintRc p);
+  [DllImport("user32.dll")] static extern bool EndPaint(IntPtr h, ref PaintRc p);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
   protected override void WndProc(ref Message m) {
+    // (painted into a bitmap, Windows' own form first, then ours over it, and shown in one piece: drawn one after the
+    //  other on the window, Windows' white button could stay on the screen)
+    if (m.Msg == 0x000F && m.WParam == IntPtr.Zero && Width > 0 && Height > 0) {
+      PaintRc p;
+      IntPtr dc = BeginPaint(Handle, out p);
+      try {
+        using (Bitmap b = new Bitmap(Width, Height)) {
+          using (Graphics g = Graphics.FromImage(b)) {
+            g.Clear(BackColor);
+            IntPtr mem = g.GetHdc();
+            try { Message o = Message.Create(Handle, 0x000F, mem, IntPtr.Zero); DefWndProc(ref o); } finally { g.ReleaseHdc(mem); }
+            Frame(g);
+          }
+          using (Graphics g = Graphics.FromHdc(dc)) {
+            IntPtr edit = GetWindow(Handle, 5);  // (the text field of a box one can type in paints itself)
+            Rect e;
+            if (edit != IntPtr.Zero && GetWindowRect(edit, out e)) {
+              Point at = PointToClient(new Point(e.l, e.t));
+              g.ExcludeClip(new Rectangle(at.X, at.Y, e.r - e.l, e.b - e.t));
+            }
+            g.DrawImageUnscaled(b, 0, 0);
+          }
+        }
+      } finally { EndPaint(Handle, ref p); }
+      return;
+    }
     base.WndProc(ref m);
-    if (m.Msg == 0x000F) { using (Graphics g = Graphics.FromHwnd(Handle)) Frame(g); }
-    else if ((m.Msg == 0x0317 || m.Msg == 0x0318) && m.WParam != IntPtr.Zero) { using (Graphics g = Graphics.FromHdc(m.WParam)) Frame(g); }
+    if ((m.Msg == 0x0317 || m.Msg == 0x0318) && m.WParam != IntPtr.Zero) { using (Graphics g = Graphics.FromHdc(m.WParam)) Frame(g); }
   }
   void Frame(Graphics g) {
-    int bw = SystemInformation.VerticalScrollBarWidth, w = Width, h = Height, cx = w - bw / 2 - 1, cy = h / 2, a = Math.Max(3, h / 9);
-    using (SolidBrush b = new SolidBrush(BackColor)) g.FillRectangle(b, w - bw - 2, 1, bw + 1, h - 2);
+    int bw = SystemInformation.VerticalScrollBarWidth + 4, w = Width, h = Height, cx = bw / 2 + 1, cy = h / 2 - 1, a = Math.Max(3, h / 9);
     using (Pen p = new Pen(BackColor)) { g.DrawRectangle(p, 1, 1, w - 3, h - 3); g.DrawRectangle(p, 2, 2, w - 5, h - 5); }
     using (Pen p = new Pen(Line)) g.DrawRectangle(p, 0, 0, w - 1, h - 1);
-    using (Pen p = new Pen(Enabled ? ForeColor : Line, Math.Max(1f, h / 18f))) g.DrawLines(p, new Point[] { new Point(cx - a, cy - a / 2), new Point(cx, cy + a / 2), new Point(cx + a, cy - a / 2) });
+    if (h < 5) return;
+    // (the button in one piece: cleared and then drawn on the window itself, the screen could show it without its arrow)
+    using (Bitmap b = new Bitmap(bw, h - 2)) {
+      using (Graphics o = Graphics.FromImage(b))
+      using (Pen p = new Pen(Enabled ? ForeColor : Line, Math.Max(1f, h / 18f))) {
+        o.Clear(BackColor);
+        o.DrawLines(p, new Point[] { new Point(cx - a, cy - a / 2), new Point(cx, cy + a / 2), new Point(cx + a, cy - a / 2) });
+      }
+      g.DrawImageUnscaled(b, w - bw - 1, 1);
+    }
   }
 }
 }
