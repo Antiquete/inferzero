@@ -1074,10 +1074,10 @@
   // prompt chunks of standard-type experts: a group of moe_group_ experts at a time decoded into W8 (moe_wq_ /
   // moe_wh_), then the int8 GEMM over that group's slot tiles (gemm.cl MOE_TILES)
   cl_mem moe_wq_ = nullptr, moe_wh_ = nullptr;
-  // (ARC_MOE_ONE: the activation rows with one scale each, the residual's rows moe1_r2_ bytes and scales moe1_s2_
-  //  floats further on; zero/gemm/strategies/expert.h moe_one)
-  cl_mem moe1_aq_ = nullptr, moe1_sc_ = nullptr;
-  size_t moe1_r2_ = 0, moe1_s2_ = 0;
+  // (ARC_MOE_ONE: the activation rows with one scale each, the residual's rows moe1_r2_ bytes further on;
+  //  zero/gemm/strategies/expert.h moe_one)
+  cl_mem moe1_aq_ = nullptr, moe1_sc_ = nullptr, moe1_wr_ = nullptr;  // (wr: the weights' residual plane)
+  size_t moe1_r2_ = 0;
   bool one_said_ = false;
   // one token, streamed experts: the tiles of its cached and of its missing experts (layer_moe, ARC_XSPLIT)
   cl_mem xt_hit_ = nullptr, xt_miss_ = nullptr;

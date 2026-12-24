@@ -1045,8 +1045,13 @@ static int moe_one_cols() {
   static const int v = getenv("ARC_MOE_ONE") ? atoi(getenv("ARC_MOE_ONE")) : 0;
   return v;
 }
-// (its buffers, moe1_aq_ / moe1_sc_, made in alloc_buffers where this holds: before the XMX check, so xmx_ is not
-//  known there yet)
+// (ARC_MOE_ONE_RES=0: without the weights' residual plane, whose products join the residual pass's sums)
+static bool moe_one_res() {
+  static const bool v = !getenv("ARC_MOE_ONE_RES") || atoi(getenv("ARC_MOE_ONE_RES")) != 0;
+  return v;
+}
+// (its buffers, moe1_aq_ / moe1_sc_ / moe1_wr_, made in alloc_buffers where this holds: before the XMX
+//  check, so xmx_ is not known there yet)
 bool moe_one_asked() const {
   return moe_one_cols() > 0 && !xmx_emulated() && !moe_seg_env() && hp.moe_std && !hp.inkling && !hp.gemma && !tp_moe();
 }
@@ -1062,8 +1067,8 @@ const char* moe_one_form() const { return moe_one_8() ? " -DSG8" : cl_.xmx ? "" 
 void moe_one_act(cl_mem a, cl_mem as, int M, int K, int n, bool two, size_t r2, size_t s2) {
   cl_kernel k = kernel("one", "-DNC=1 -DKMAX=" + std::to_string(K) + (two ? " -DQ2" : "") + moe_one_form(),
                        "moe_one_act");
-  cl_ulong ar2 = r2, as2 = s2 / 4, or2 = moe1_r2_, os2 = moe1_s2_;
-  set_args(k, 0, a, as, moe1_aq_, moe1_sc_, M, K, ar2, as2, or2, os2);
+  cl_ulong ar2 = r2, as2 = s2 / 4, or2 = moe1_r2_;
+  set_args(k, 0, a, as, moe1_aq_, moe1_sc_, M, K, ar2, as2, or2);
   size_t gws[2] = {16, (size_t)n}, lws[2] = {16, 1};
   launch_bytes((uint64_t)n * K * (two ? 4 : 2));
   run("moe_one_act", k, 2, gws, lws);
@@ -1072,18 +1077,19 @@ void moe_one_act(cl_mem a, cl_mem as, int M, int K, int n, bool two, size_t r2, 
 void decode_w8_one(Layer& L, int i, int e0, int G, int N, int K) {
   const uint32_t t = L.ex_type[i];
   int NN = G * N, KK = K, nsb = K / 256;
+  cl_mem wr = moe_one_res() ? moe1_wr_ : moe_wq_;
   size_t lx = 512 / nsb;  // (whole rows a work-group: 512 superblocks, or fewer)
   while (lx > 1 && NN % lx) lx /= 2;
   // (ocloc 26.40 bmg-g21: the codebook types spill nothing at 128 registers, those with mins 173 there, 47 at 256)
   const bool cb = !w8_requant(t) && w8_variant(t) < 2;
   const std::string grf = std::string(cb ? "" : kGrf256) + (moe_one_8() ? "-DONE_GL=8 " : "");
   cl_kernel k = kernel("decode", grf + "-DW8_ONE -DQT=" + std::to_string(t) + " -DTOPS_N=" + std::to_string(lx * nsb) +
-                                     (xc_ ? " -DXCACHE" : ""), "decode_w8_one");
+                                     (xc_ ? " -DXCACHE" : "") + (moe_one_res() ? " -DWRES" : ""), "decode_w8_one");
   if (xc_) {
     cl_mem tab = xc_->xtab[L.il];
-    set_args(k, 0, tab, NN, KK, tabs_, moe_wq_, moe_wh_, tab, e0, N, xoff(L, i));
+    set_args(k, 0, tab, NN, KK, tabs_, moe_wq_, moe_wh_, wr, tab, e0, N, xoff(L, i));
   } else {
-    set_args(k, 0, L.ex_sub[i][e0 / G], NN, KK, tabs_, moe_wq_, moe_wh_);
+    set_args(k, 0, L.ex_sub[i][e0 / G], NN, KK, tabs_, moe_wq_, moe_wh_, wr);
   }
   size_t gws[2] = {(size_t)NN, (size_t)nsb}, lws[2] = {lx, (size_t)nsb};
   launch_tag(t, i == 2 ? "down" : i == 1 ? "up" : "gate");
@@ -1092,31 +1098,32 @@ void decode_w8_one(Layer& L, int i, int e0, int G, int N, int K) {
 // gate then up (part 0) or the down projection (2) of a prompt chunk
 void moe_one(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
   const int E = hp.exp_embd(), F = hp.n_ff_exp, NE = hp.n_expert, G = moe_group_;
-  const bool gate = hp.expert_gate(), dn = part == 2, two = x.q2gemm;
+  const bool gate = hp.expert_gate(), dn = part == 2, two = x.q2gemm, res = moe_one_res();
+  cl_mem wr = res ? moe1_wr_ : moe_wq_;
   const int n = dn ? cur_T_ * hp.n_expert_used : cur_T_;
   if (dn) moe_one_act(mhq_, mhsc_, slots_, F, n, two, q2m_hq_, q2m_sc_);
   else moe_one_act(aq_, asc_, Mp, E, n, two, q2_aq_, q2_sc_);
   for (int i = dn ? 2 : gate ? 0 : 1; i < (dn ? 3 : 2); ++i) {
     int N = dn ? E : F, K = dn ? F : E, ldc = N, acc = i == 1 && gate ? 2 : 0, um = dn ? 0 : 1, us = dn ? 1 : 0;
     const int sg = moe_one_8() ? 8 : 16, ask = moe_one_cols();
-    int cols = ask == 16 || ask == 32 || ask == 64 ? ask : sg == 8 ? (two ? 16 : 32) : 64;
+    int cols = ask == 16 || ask == 32 || ask == 64 ? ask : sg == 8 ? (two || res ? 16 : 32) : 64;
     if (!cl_.xmx) cols = 16;
     while (N % cols) cols /= 2;
     const int nc = cols / sg;
     moe_ex_sub(L, i);
     // (the register file: 64 columns spill at 128, a B580's kit 0.61 against 1.28 ms; 16 and 32 are faster there)
-    const std::string grf = sg == 8 || cols == 64 || (two && (cols == 32 || !cl_.xmx)) ? kGrf256 : "";
+    const std::string grf = sg == 8 || cols == 64 || ((two || res) && (cols == 32 || !cl_.xmx)) ? kGrf256 : "";
     cl_kernel k = kernel("one", grf + "-DKMAX=" + std::to_string(K) + " -DNC=" + std::to_string(nc) +
-                                    (two ? " -DQ2" : "") + moe_one_form(), "moe_one");
+                                    (two ? " -DQ2" : "") + (res ? " -DWRES" : "") + moe_one_form(), "moe_one");
     const size_t ny = std::max<size_t>(64, (size_t)cur_T_ * hp.n_expert_used / 16 / (NE / G) + G);
-    cl_ulong or2 = moe1_r2_, os2 = moe1_s2_;
+    cl_ulong or2 = moe1_r2_;
     for (int e0 = 0; e0 < NE; e0 += G) {
       int e1 = e0 + G;
       decode_w8_one(L, i, e0, G, N, K);
       set_args(k, 0, moe_wq_, moe_wh_, moe1_aq_, moe1_sc_, dn ? my_ : mh_, N, K, ldc, acc, mtiles_, mtstart_, e0, e1,
-               stok_, um, swt_, us, or2, os2);
+               stok_, um, swt_, us, or2, wr);
       const ProfX p = prof_x(x.tm, e0, e1);
-      if (p.known) launch_bytes(prof_x_bytes(p, N, K, (uint64_t)K, acc), prof_x_ops(p, N, K) * (two ? 2 : 1), true);
+      if (p.known) launch_bytes(prof_x_bytes(p, N, K, (uint64_t)K, acc), prof_x_ops(p, N, K) * (1 + two + res), true);
       launch_tag(L.ex_type[i], dn ? "down" : i == 1 ? "up" : "gate");
       size_t gws[2] = {(size_t)N / nc, ny}, lws[2] = {(size_t)sg, 1};
       run(dn ? "moe_down" : "moe_gateup", k, 2, gws, lws);

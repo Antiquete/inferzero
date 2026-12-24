@@ -1095,9 +1095,9 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
 // A work-group holds whole rows: each work-item decodes its superblock, the rows' largest values meet in local memory,
 // then every value is rounded once to its row's scale. The blocks are decoded again for that: their words kept over the
 // barrier (64 registers) spilled with 256 registers, ocloc 26.40 bmg-g21. grid (N, K / 256), local (LSZ, K / 256),
-// LSZ dividing N
+// LSZ dividing N. -DWRES: what that rounding leaves out, in wr in the same layout, a step of 1/254 of the row's scale
 __kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
-                            __global uint* wh XARGS_W8) {
+                            __global uint* wh, __global uint* wr XARGS_W8) {
   __local float tops[TOPS_N];  // (a work-group's superblocks)
   const int wgs = get_local_size(0) * get_local_size(1);
 #ifdef GRID_OFF
@@ -1153,7 +1153,8 @@ __kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global co
   const float inv = top > 0.0f ? 127.0f / top : 0.0f;
   const int g = n / ONE_GL, lane = n % ONE_GL;
   if (s == 0) wh[n] = as_uint(top / 127.0f);
-  __global uint* dst = wq + ((size_t)g * nsb + s) * 64 * ONE_GL + lane;
+  const size_t at = ((size_t)g * nsb + s) * 64 * ONE_GL + lane;
+  __global uint* dst = wq + at;
 #pragma unroll
   for (int ib = 0; ib < 8; ++ib) {
     uint wv[8];
@@ -1164,7 +1165,12 @@ __kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global co
     for (int k = 0; k < 8; ++k) {
       const float a = d * (k < 4 ? sc0 : sc1) * inv, b = dmin * (k < 4 ? mn0 : mn1) * inv;
       const float4 v = convert_float4(as_char4(wv[k])) * a - b;
-      dst[(8 * ib + k) * ONE_GL] = as_uint(convert_char4(clamp(convert_int4_rte(v), -127, 127)));
+      const int4 q = clamp(convert_int4_rte(v), -127, 127);
+      dst[(8 * ib + k) * ONE_GL] = as_uint(convert_char4(q));
+#ifdef WRES
+      wr[at + (8 * ib + k) * ONE_GL] =
+          as_uint(convert_char4(clamp(convert_int4_rte((v - convert_float4(q)) * 254.0f), -127, 127)));
+#endif
     }
   }
 }
