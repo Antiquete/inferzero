@@ -5,6 +5,10 @@
 - **Experts in Q4_K, Q5_K and Q2_K are unpacked faster, opt-in** (`ARC_W8_FAST=3`, WitcherWanderer's PR #304), and those
   no token of a prompt chose are skipped. On a Pro B70 in Qwen4's fast mode, a 4K prompt is 2.6 % faster with UD-IQ4_XS
   and 4.4 % with UD-Q4_K_XL. The answers are the same, and it takes no extra GPU memory.
+- **Qwen4 reads prompts about 1 % faster.** Each token's input goes to the GPU once, not in four copies. A 4K prompt of
+  UD-IQ4_XS is 1.2 % faster in the fast mode on a B580 and an A770, and 0.6 % and 0.8 % in the default mode, measured at
+  2,048 tokens a step (both cards read 4,096 a step now). The answers are the same bit for bit. Flash Next and
+  DeepSeek-V4.1 take the same path; they were not measured.
 - **MoE models read long prompts faster when neither the GPU nor the free RAM holds every expert** (`ARC_XTIER_KEEP`,
   `=0` for the old way). The RAM then holds only what the GPU lacks, and each expert copied to the GPU pushed another
   one back to RAM. Now a prompt's experts keep their place in RAM, so most of those copies back are gone. An A770 with

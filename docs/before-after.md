@@ -95,6 +95,21 @@ That property is what every speed change is held to:
     on are equal on Qwen3.5 9B UD-Q4_K_XL too. Speed on these two cards: not measured.
   - The one-scale experts (`ARC_MOE_ONE`: a B580, a B60, an A770 16 GB) unpack through `decode_w8_one`, which this does
     not change.
+- **2026-12-24, a prompt chunk's token rows go to the GPU once** (`Engine::write_streams`, kernel `hc_streams`; Qwen4,
+  Flash Next, DeepSeek-V4.1). These models hold hc_n copies of every row (the streams). The host made the copies and
+  uploaded them all, 134 MB for 4,096 rows of Qwen4; now it uploads one and the GPU copies it. Up to 8 rows are laid out
+  on the host as before, with no launch. Qwen4 UD-IQ4_XS, pp4096 in chunks of 2,048 (both cards take 4,096 by
+  default since the same day: not measured there), before / after / after / before, passes 2 and 3 of each run, tok/s:
+
+  | | before | after | |
+  |---|---|---|---|
+  | B580, fast | 3,044.3 *, 3,043.4 / 3,046.7 | 3,081.1 / 3,081.6, 3,082.7 / 3,081.7 | +1.2 % |
+  | B580, default mode | 1,571.9 / 1,572.0, 1,573.5 / 1,574.2 | 1,583.1 / 1,582.5, 1,582.3 / 1,582.8 | +0.6 % |
+  | A770, fast | 1,631.9 / 1,632.1, 1,635.0 / 1,635.3 | 1,652.8 / 1,653.0, 1,654.2 / 1,653.2 | +1.2 % |
+  | A770, default mode | 1,018.8 / 1,018.3, 1,017.6 / 1,017.2 | 1,026.4 / 1,025.5, 1,027.0 / 1,025.5 | +0.8 % |
+
+  \* pass 3 only; pass 2 was the run's slow one, 2,430.3. The same logits bit for bit on 2,048 tokens of code in both
+  modes on both cards. No more GPU memory. Flash Next and DeepSeek-V4.1 take the same code and were not run.
 - **2026-12-24, a prompt's experts keep their record in the RAM tier** (`ARC_XTIER_KEEP`, on by default, `=0` off;
   `zero/xcache.h` `tier_keep`). Where the tier holds only what the GPU cache lacks (`ARC_XTIER_COMP`), an expert copied
   in left the tier, and the slot's old expert was copied out in its place: as many bytes out as in. An expert whose
