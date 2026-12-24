@@ -118,6 +118,17 @@ struct Hparams {
   // mixture of experts (qwen35moe): routed experts (2-bit, zero/kernels/moe.cl) + a sigmoid-gated shared expert
   bool moe = false, moe_std = false;  // moe_std: standard GGUF expert tensors (not GSQ)
   int n_expert = 0, n_expert_used = 0, n_ff_exp = 0, n_ff_shexp = 0;
+  // Experts without a gate matrix: up and down alone, their activation a squared ReLU taken where the down product's
+  // input is quantized (ffn_relu2; with a soft clamp, max(16 tanh(x / 16), 0)^2, or relu2_plain: max(x, 0)^2). In a
+  // latent space: n_embd_exp values in and out (0: n_embd); a sigmoid router's weights times expert_scale
+  bool ffn_relu2 = false, relu2_plain = false;
+  int n_embd_exp = 0;
+  float expert_scale = 1.0f;
+  int exp_embd() const { return n_embd_exp > 0 ? n_embd_exp : n_embd; }  // (the experts' input and output width)
+  bool expert_gate() const { return !ffn_relu2; }
+  // (each layer's FFN where they differ: 0 none, 1 dense, 2 experts. Empty: every layer the model's one kind)
+  std::vector<uint8_t> ffn_kind;
+  bool moe_layer(int il) const { return ffn_kind.empty() ? moe : il < (int)ffn_kind.size() && ffn_kind[il] == 2; }
   int n_ff_exp_pad = 0;  // expert FFN width as the down projection reads it (Flash Next: 640 padded to 768)
   int router_rows() const { return (n_expert + 1 + 15) / 16 * 16; }  // router + shared-expert gate, padded
   // Qwen3.8 Flash Next (qwen4exp): hyper-connections (hc_n residual streams of n_embd, low rank hc_lr) and the PLE

@@ -160,6 +160,20 @@ inline void moe_route1_sg(MR_LOGITS logits, __global float* sgate, __global int*
 #undef NU
 #endif
 // ---- mroute end
+// (-DMOE_RELU2: experts without a gate matrix, h the up projection alone and their activation, ops.cl's
+//  relu2, taken where moe_quant reads it)
+#ifdef MOE_RELU2
+inline float MOE_ACT(float x) {
+#if MOE_RELU2 == 2  // (without the clamp)
+  const float r = fmax(x, 0.0f);
+#else
+  const float r = fmax(16.0f * tanh(x * 0.0625f), 0.0f);
+#endif
+  return r * r;
+}
+#else
+#define MOE_ACT(x) (x)
+#endif
 
 // One sub-group per token: softmax over the NE router logits, top NU (ties: lower expert), weights renormalized
 // over the selection; counts the tokens of every expert. Row t of `logits` holds the shared-expert gate logit at
@@ -376,7 +390,7 @@ __kernel void moe_quant(__global const float* h, int F, int S, __global char* hq
   const int base = s * 256 + 16 * lane;
   float v[16];
 #pragma unroll
-  for (int i = 0; i < 16; ++i) v[i] = base + i < FV ? h[(size_t)r * F + base + i] : 0.0f;
+  for (int i = 0; i < 16; ++i) v[i] = base + i < FV ? MOE_ACT(h[(size_t)r * F + base + i]) : 0.0f;
   float amax = 0.0f;
 #pragma unroll
   for (int i = 0; i < 16; ++i) amax = fmax(amax, fabs(v[i]));

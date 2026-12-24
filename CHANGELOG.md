@@ -35,6 +35,13 @@
   - A model split into several files loads when a fused matrix is in a later file.
   - `ARC_ATTN_DEC_SMAX` takes powers of two only (others are rounded up), and small values are safe in long contexts.
   - A drafter that uses Muse Glimmer's output head builds its own kernel for it.
+- **The shared expert code takes experts without a gate matrix.** Up and down alone, their activation a squared ReLU
+  (with or without a soft clamp), in the expert file, the packages, the streamed kernels and the expert GEMM; also
+  experts in a narrower space of their own, and layers without experts between the ones with them. For NemoChonk and
+  Nemotron-H, whose own code follows. The models that run today build the same kernels. `tests/test_expert_nogate`
+  checks the expert file and a package, on small files it writes itself.
+  The prompt's decoded experts take memory by the experts' own width (antiquete, #294: on NemoChonk 0.6 GiB more for
+  the expert cache).
 - **MoE models write 7-9 % faster on Alchemist (measured on an A770).** The router's launch now also picks each
   token's experts, and the experts' down projection prepares its own input, so a layer needs two kernel launches fewer.
   Qwen4 UD-IQ4_XS went from 55.7 to 59.4 tok/s, Qwen3.6 UD-IQ4_XS from 68.6 to 74.5, with the same results bit for
