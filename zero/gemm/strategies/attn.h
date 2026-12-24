@@ -82,9 +82,8 @@ void attn_wg_drop(const char* key, const char* kern, int lsz, uint32_t limit) co
   }
 }
 // A cache with several scales a row (the precise KV8 one) runs attn_q8 at 2 q heads a sub-group (Flash Next 3,
-// attn_hs) and then
-// at 32 / nsp tokens a work-group (attn_tpw): an hs or tpw set by hand that it does not take is said, once a
-// process (2026-12-23: tpw= without hs=1 or hs=2 was dropped without a word)
+// attn_hs) and then at 32 / nsp tokens a work-group (attn_tpw): an hs or tpw set by hand that it does not take is
+// said, once a process (2026-12-23: tpw= without hs=1 or hs=2 was dropped without a word)
 void attn_sb_note() const {
   const gemm::AttnPlan& ap = attn_plan();
   if (kv8_sb(hp.head_dim) <= 1 || ap.hs <= 2 || !(ap.hs_set || ap.tpw_set)) return;
