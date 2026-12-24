@@ -461,6 +461,10 @@ While the server is running:
   ("what did we decide in the chat about the budget?": it searches them and reads the exchange it needs) and
   into the recordings and meetings of the Transcripts menu. `@` in the message box lists them next to
   the saved files: picking one attaches it like a document (a long one as its outline, read in parts).
+  With **Web search** on too, the model reads other chats only with your yes, as a web page could trick it into sending
+  their text out. Turn on **Your other chats, with web search on** in Settings: each message then asks before the answer
+  begins. Allow holds until that answer is done, with all its tool calls. No reply within a minute counts as no, and
+  the answer goes on without them. A chat you attach with `@` needs no question.
 - **OCR models** (Xiaomi-OCR-0 and others whose name says "OCR"; convert one to GGUF with model + mmproj, and put
   both files directly in `%USERPROFILE%\.inferzero\models`, not in a subfolder of it, so the launcher and the
   model menu list it; `.inferzero\zero\models` holds only MoE packages made with `--pack`): add an image and send. The server asks the model with its own task prompt, so just name the task, in Indonesian or

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Web UI: with web search on, the model asks before it reads your other chats.** A web page could trick it into
+  sending their text out. A new setting, off at first, makes each message ask before its answer begins. The yes holds
+  until that answer is done. With the setting off, the model reads no other chat while web search is on. With web search
+  off nothing changes.
 - **The Windows launcher says when a model needs the SSD (#298).** The "Fits" column said "RAM" for every
   mixture-of-experts model larger than the GPU memory, also when it is larger than the GPU memory and the RAM together
   (Qwen4 on an 8 GB card with 16 GB of RAM: 3 tokens/s). It now says "SSD (slow)" there, and the summary beside the list
