@@ -302,7 +302,9 @@
       need(hp.ssm_nk > 0 && hp.ssm_nk % 2 == 0 && hp.ssm_nk / 2 >= N && hp.ssm_nv % hp.ssm_nk == 0, "DeltaNet heads");
     // (MoE: fewer kv-heads than GPUs keeps the attention whole on every shard, it is a small part of the weights; or
     //  divides it by q-head where that splits evenly, see tp_att_qsplit_)
-    tp_att_whole_ = moe && hp.n_head_kv < N;
+    // (latent experts: always whole, as tp_dense_whole_ says: tp_out adds nothing up for them. Nemotron-H's 2 kv-heads
+    //  were divided over 2 GPUs and their halves never summed, until 2026-12-24)
+    tp_att_whole_ = moe && (hp.n_head_kv < N || lat);
     {
       const int nkv = hp.n_head_kv, hpg_g = nkv > 0 ? hp.n_head / nkv : 0;
       // (opt-in until B60s measure it: it adds a sum per attention layer, which costs more than it saves at short
