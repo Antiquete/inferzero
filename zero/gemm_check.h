@@ -855,7 +855,8 @@
   cl_mem gc_moe_step(Layer& L, const std::vector<float>& xs, int T, int Mp) {
     const bool streams = hp.n_embd_exp > 0 && !hp.one_mixer;
     const cl_mem in = streams ? hcm_ : x_;
-    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, in, CL_TRUE, 0, (size_t)T * hp.n_embd * 4, xs.data(), 0, nullptr, nullptr));
+    const size_t bytes = (size_t)T * hp.n_embd * 4;
+    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, in, CL_TRUE, 0, bytes, xs.data(), 0, nullptr, nullptr));
     cur_T_ = T;
     if (streams) {
       quant_rows(hcm_, hp.n_embd, Mp, T, 1);
