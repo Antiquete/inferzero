@@ -404,14 +404,18 @@ static void narrow_row(uint32_t type, float* w, int K) {
   const float lim = (float)((1 << (bits - 1)) - 1);
   auto code = [lim](float x) { return std::min(std::max((float)(int)(x + (x < 0 ? -0.5f : 0.5f)), -lim), lim); };
   float hi = 0;
+#if defined(_OPENMP) && !defined(_MSC_VER)
 #pragma omp simd reduction(max : hi)
+#endif
   for (int i = 0; i < K; ++i) hi = std::max(hi, std::fabs(w[i]));
   if (hi == 0) return;
   float best = INFINITY, bs = hi / lim;
   for (int c = 0; c < (bits <= 4 ? 40 : 1); ++c) {  // (few bits: a smaller scale that clips the largest values)
     const float sc = hi / lim * (1.0f - 0.02f * (float)c), inv = 1.0f / sc;
     float err = 0;
+#if defined(_OPENMP) && !defined(_MSC_VER)
 #pragma omp simd reduction(+ : err)
+#endif
     for (int i = 0; i < K; ++i) {
       const float d = w[i] - sc * code(w[i] * inv);
       err += d * d;
@@ -419,7 +423,9 @@ static void narrow_row(uint32_t type, float* w, int K) {
     if (err < best) best = err, bs = sc;
   }
   const float inv = 1.0f / bs;
+#if defined(_OPENMP) && !defined(_MSC_VER)
 #pragma omp simd
+#endif
   for (int i = 0; i < K; ++i) w[i] = bs * code(w[i] * inv);
 }
 
