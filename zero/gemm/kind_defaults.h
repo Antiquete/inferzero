@@ -395,6 +395,7 @@ struct GpuDefaults {
   bool w8min_tp_keep = false;
   bool moe_rg_kq = false;  // (KindEntry::moe_rg_kq)
   int moe_rg_th = 16;      // (KindEntry::moe_rg_th)
+  bool moe_rg_whole = false;  // (the DP4a tile kept whole though the driver spills it, expert.h moe_rg_whole)
   int moe_rg_tm = 16;      // (KindEntry::moe_rg_tm)
   bool moe_rg_xmx = false, moe_rg_fold = false, hc_w8 = false, hc_upmix = false, hc_cnorm = false;  // (KindEntry's)
   // hc_norm_quant's second loop (hc_cnorm / hc_norm, a prompt chunk's mixer norms) with a lane's 16 values read and
@@ -672,6 +673,11 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  whose rows use fewer experts, so fewer were decoded. The same results bit for bit but for Q2_K / Q4_K /
   //  Q5_K parts, which the GEMM requantizes and moe_rg reads as they are. Not measured on other kinds)
   if (k == Kind::XeLPG) d.moe_rg_max = 2048;
+  // (the DP4a tile whole although the driver spills it, 2026-12-25: the box's 245K iGPU, Linux 26.44, spills 224 bytes a
+  //  thread in IQ4_XS's form; whole against halves, A B B A, bit for bit: Qwen3.6 35B UD-IQ4_XS pp512 296 -> 329,
+  //  pp1024 326 -> 370 tok/s; Qwen4 UD-IQ4_XS precise int8 pp512 113 -> 138, pp1024 119 -> 149, fast pp1024 225 -> 277.
+  //  The laptop's driver spills nothing there and runs the tile whole already)
+  if (k == Kind::XeLPG) d.moe_rg_whole = true;
   // (Xe-LPG, 2026-12-19: the laptop's 125H, Qwen4 UD-IQ4_XS fast, --mtp, the code prompt, 256 tokens, the 2-8 rows'
   //  down 8 rows a sub-group instead of 4, in the order 4 8 2 8 2 4: Q4_K moe_down 850 / 720 / 1,052 / 723 / 1,051 /
   //  852 ms, 28.90 / 29.59 / 28.12 / 29.40 / 27.84 / 28.79 tok/s, the same logits. Not the precise mode's two-pass
