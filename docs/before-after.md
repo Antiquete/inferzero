@@ -96,9 +96,10 @@ That property is what every speed change is held to:
   - GPU memory: 10.95 GiB of buffers at both sizes. The larger chunk's buffers come out of the expert cache: 7.70 -> 7.09
     GiB (47 -> 44 % of the experts), its hits in generation 92.9-93.7 -> 91.8-92.0 % (fast mode).
   - Kept although generation is slower (the user: the prompt's gain is worth more). `--chunk 2048` is the old size.
-  - Both cards take 4,096 without a switch (`chunk 4096` in the start line). An A770's speed: being measured; an earlier
+  - Both cards take 4,096 without a switch (`chunk 4096` in the start line). An A770's speed is not measured; an earlier
     A770 with Flash Next lost 12-16 % of its generation at 4,096 (#57), which is why Flash Next keeps 2,048.
-  - Not measured: the logits at the two sizes against each other on these cards; UD-IQ2_XXS; long conversations.
+  - Not measured either: the server with drafting and images on a B580; the logits at the two sizes against each other;
+    UD-IQ2_XXS; long conversations.
 
 - **2026-12-24, a Pro B50's one-token experts at rows of its own** (`moe_hc_gr_gu_2p` 8, `moe_hc_rl_dn` 2 at exactly
   1,024 threads, `zero/gemm/kind_defaults.h`; catduckgnaf's PR #303, #262). Before, one row in both: the 4-row forms of
