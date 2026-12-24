@@ -907,7 +907,9 @@
   bool w8_mins_held() const {
     if (!w8_mins_on()) return false;
     auto in = [](const GgufFile& f) {
-      return std::any_of(f.tensors.begin(), f.tensors.end(), [](const GgufTensor& t) { return per32_min_type(t.type); });
+      for (const GgufTensor& t : f.tensors)
+        if (per32_min_type(t.type)) return true;
+      return false;
     };
     if (in(f_)) return true;
     if (opt.dflash.size() < 5 || opt.dflash.compare(opt.dflash.size() - 5, 5, ".gguf") != 0) return false;
