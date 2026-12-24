@@ -94,13 +94,27 @@ The user found today's way hard to use: a card is chosen by typing its number in
 on PCs with two or more GPUs, both launchers show this under the model:
 
 ```
-Run on:   (•) Automatic: Arc Pro B70
-          ( ) Choose GPUs
-                [x] Arc Pro B70   32 GB   31 GB free     PCIe 5.0 x16
-                [ ] Arc Pro B60   24 GB   23 GB free     PCIe 4.0 x4 (slow link)
-                [ ] Arc Pro B60   24 GB   too small for this model
-          Fits on this GPU, 128K context
+Context:       [ Automatic v ]      Prompt chunk: [ Automatic v ]
+
+Run on:   ( ) Automatic
+          (•) Choose GPUs
+                [x] Arc Pro B70   32 GB   31 GB free   PCIe 5.0 x16   all on the GPU
+                [ ] Arc Pro B60   24 GB   23 GB free   PCIe 4.0 x4    5 GB in RAM, slower
+                [ ] Arc Pro B60   24 GB    3 GB free   PCIe 5.0 x8    too little free memory
+          128K context, chunks of 4,096: all on the GPU
 ```
+
+(The numbers are examples.)
+
+- **Context and prompt chunk stand above the GPUs** (the user, 2026-12-25: they come first "because it affects how much
+  VRAM splits to memory tier"). They are chosen first; the GPUs are then judged for those values.
+- **Both start on Automatic:** each card is then shown with the context and chunk it would get by itself. With a value
+  set, that value holds, and the card's line says what no longer fits on it.
+- **Each card says where the model would be:** "all on the GPU", "N GB in RAM, slower", "part on the SSD, much slower",
+  or that it cannot run. A change of context, chunk, slots, drafting or images works the lines out again.
+- **The same calculation as the load's,** not one of the launcher's own: `serverz --plan-for` (docs/plan-for.md) takes
+  `--ctx` already. To be added: the prompt chunk, several sizes and kinds of card in one call, a layer split, and the
+  output as JSON. It runs in the background: the last lines stay, greyed, until the new ones are there.
 
 - **Automatic is selected at the start** and does what a start without a choice does today.
 - **With one GPU the choice is not shown.**
@@ -110,7 +124,7 @@ Run on:   (•) Automatic: Arc Pro B70
 - **With two or more ticked** the launcher picks the split: by tensors, as today, or by layers where the tensor split
   does not take the model. Advanced > the split's switch still overrides it. The first ticked is the main card; "main"
   is written beside it and a click on another card's "make main" moves it.
-- **One line says whether it fits,** from `serverz --list-models`' plan for the ticked cards, before the start.
+- **The last line sums it up** for the ticked cards together, before the start.
 - **In Advanced stay:** the port, the split's kind, the layer shares, the order as text (`-GpuOrder`, `--gpu-order`).
 - **The choice is saved per model by PCI address,** as numbers change when a card is added. A saved card that is gone:
   Automatic, and a line that says so.
