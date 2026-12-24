@@ -401,10 +401,14 @@ ARC_SELF_CHECK	tests	no	docs	stays: the failsafe
 ARC_SELFTEST_ADVANCED	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_DRAFT	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_FIELDS	tests	no	none	stays hidden: test / log / profile
+ARC_SELFTEST_GPU_SEL	tests	no	none	stays hidden: test / log / profile
+ARC_SELFTEST_GPU_SPLIT	tests	no	none	stays hidden: test / log / profile
+ARC_SELFTEST_GPUS	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_IMAGES	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_KEEP	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_MODEL	tests	no	docs	stays hidden: test / log / profile
 ARC_SELFTEST_OPTS	tests	no	none	stays hidden: test / log / profile
+ARC_SELFTEST_PLAN	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_PRESET	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_START	tests	no	docs	stays hidden: test / log / profile
 ARC_SLOT_BYTES	memory and the memory plan	no	docs	stays hidden: test / log / profile
