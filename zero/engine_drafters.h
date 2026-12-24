@@ -395,11 +395,10 @@
     dfl_eps_ = (float)d.get_float("dflash.attention.layer_norm_rms_epsilon", 1e-6);
     dfl_theta_ = (float)d.get_float("dflash.rope.freq_base", 1e7);
     const auto* pat = d.get_ints("dflash.attention.sliding_window_pattern");
-    // (every layer windowed, as z-lab's graph has them: a pattern with a full-attention layer is another graph. A
-    //  file without the pattern is taken as windowed)
-    bool ok = nl >= 1 && nl <= 64 && (!pat || (int)pat->size() >= nl);
-    for (int l = 0; ok && pat && l < nl; ++l) ok = (*pat)[l] != 0;
-    if (!ok) throw std::runtime_error("DFlash: unsupported drafter configuration");
+    // (a layer the pattern gives full attention, the last one of oneiron-dev's Qwen3.5 9B drafter: over the window's
+    //  positions too, all the context ring holds. The same up to that length; past it only the drafts can differ, which
+    //  the model checks. A file without the pattern is taken as windowed)
+    if (nl < 1 || nl > 64 || (pat && (int)pat->size() < nl)) throw std::runtime_error("DFlash: unsupported drafter configuration");
     dfl_check_config();
     if (opt.tp_rank > 0) {  // (a tensor split's other shards: the drafts' final norm, then the head over their rows)
       dfl_norm_ = f32_from(d, "output_norm.weight");
