@@ -73,10 +73,20 @@ the arithmetic itself. A large step is what we are after, so an unusual idea is 
 
 So a form wins if it **moves fewer bytes**, or needs **fewer instructions around each DPAS**, or needs **fewer DPAS**.
 
-**Ideas to start from** (none measured; better ones of your own come first):
-1. **Weights kept narrow up to the DPAS.** The weights are 2 to 4 bits, but we widen them to int8 first. The hardware's
-   DPAS also has 2-bit and 4-bit operands, and as we understand it does twice the products an instruction when both
-   sides are 4 bits or fewer. First find out whether the driver lets a kernel use them, and at what speed.
+**Ideas to start from** (none measured on a GPU; better ones of your own come first):
+1. **Weights kept narrow up to the DPAS.** The weights are 2 to 4 bits, but we widen them to int8 first. OpenCL C can pass
+   4-bit operands: ocloc 26.40 makes one `dpas.8x8` of each form below, for the B-series and the 140V at 16 lanes and
+   Alchemist at 8 (compiled on 2026-12-24, **not run**: the speed is the first thing to measure).
+
+   | Builtin | Operands | Products a lane |
+   |---|---|---|
+   | `intel_sub_group_i8_u8_matrix_mad_k32` (today's) | int8 x uint8 | 32 |
+   | `intel_sub_group_i8_u4_matrix_mad_k32` | int8 x uint4 | 32: no more products, but half the weight bytes and no widening |
+   | `intel_sub_group_i4_i4_matrix_mad_k64` | int4 x int4 | 64 |
+
+   The middle one suits weights whose codes are plain 4-bit numbers (Q4_K), with a repack at load, and gives the same
+   sums bit for bit. IQ4's 16 values are a table and NVFP4's reach +/-12, so those need decoding first; the rotated form
+   (`ARC_H8`) has no 4-bit codes left.
 2. **Activations in 4-bit digits.** An int8 activation is two 4-bit digits. If idea 1 holds, 4-bit weights times two
    digits cost the same DPAS time as int8 today, with half the weight bytes in the registers. The default mode's two int8
    passes could become three digits (12 bits): about 1.5 passes instead of 2. That one changes the logits, so its KL

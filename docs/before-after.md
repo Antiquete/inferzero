@@ -93,6 +93,14 @@ That property is what every speed change is held to:
   | KL, prose | 0.01171 -> 0.01077 | 0.01306 -> 0.01125 |
   | KL, code | 0.01437 -> 0.01482 | 0.01525 -> 0.01460 |
 
+  Inkling 2's router and sink products take the same route on the B-series. Inkling 2 Mini UD-IQ4_XS on a B580 against
+  the f32 reference, average KL, and the same top token without near-ties, off -> on:
+
+  | Positions | KL, prose | same top token | KL, code | same top token |
+  |---|---|---|---|---|
+  | 480 | 0.00394 -> 0.00450 | 98.2 -> 98.7 % | 0.01087 -> 0.01006 | 97.4 -> 98.7 % |
+  | 2,048 | 0.00569 -> 0.00586 | 98.3 -> 98.5 % | 0.01071 -> 0.01022 | 97.4 -> 97.8 % |
+
 - **2026-12-24, Gemma 4 on the layer split** (`--gpus N --split layer`; `zero/mgpu/pp_cut.h`, `Engine::pp_enter`;
   catduckgnaf, #285). Each GPU loads its layers. E2B / E4B's last layers and the drafter read the K / V of two layers
   before them, so those stay together on the last GPU. Up to 8 rows, a layer's last norm and the next one's input norm

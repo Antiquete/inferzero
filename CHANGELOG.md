@@ -9,6 +9,24 @@
   products now run on XMX, each value as two halves: a 4K prompt of UD-IQ4_XS went from 1,527 to 1,581 tok/s. The
   accuracy is the same within the limit (average KL 0.0108 on prose and 0.0148 on code, 0.0117 and 0.0144 before).
   `ARC_F32_XMX=0` turns it off. An A770 gained nothing, so Alchemist stays as it was.
+- **More fixes from the second read through the code.** What a user can notice:
+  - An answer or a tool call held to a list of numbers can be any of them: with 1, 10, 11 and 12 allowed, only 1 could
+    be written.
+  - A tool parameter described by a `$ref` (what pydantic makes for nested models) is held to its schema; it took any
+    text. A `$ref` to a property works, and one that names nothing allows any value.
+  - A schema whose `$ref`s branch at every level no longer holds the server up.
+  - Damaged or hostile PDFs (a character range repeated, a text string without its end) and web pages of very many
+    tags no longer keep a request busy for hours or fail the whole file.
+  - A Word template with empty paragraphs is read and filled right.
+  - Mu-law, A-law and ADPCM WAV files are decoded, by Windows or ffmpeg; one broken sample in a float recording no
+    longer spoils the transcript.
+  - A DFlash2 drafter the GPU has no room for is left out with a warning on one GPU too; the program ended.
+  - GPU memory running out while a picture or a voice clip is read no longer ends the server: that request gets the
+    error, what the encoder had loaded is released, and the next one works (checked on an A770 with Gemma 4 E4B, one
+    allocation made to fail at six places of each encoder).
+  - `runz`: a check that a mode would leave out (`--dump-logits` with `--bench-pp`, `--perplexity` with `--gpus`) is
+    refused, and a KL reference that does not fit the prompt ends with an error. Both ended with code 0 and nothing
+    checked.
 - **Eleven fixes from a read through the code.** What a user can notice:
   - A kernel file missing from the folder no longer ends a running server: the request fails with its name in the log.
   - Text in several parts (a tool result, for example) can no longer put a chat template's control tokens together
@@ -24,6 +42,13 @@
   - A model split into several files loads when a fused matrix is in a later file.
   - `ARC_ATTN_DEC_SMAX` takes powers of two only (others are rounded up), and small values are safe in long contexts.
   - A drafter that uses Muse Glimmer's output head builds its own kernel for it.
+- **The shared expert code takes experts without a gate matrix.** Up and down alone, their activation a squared ReLU
+  (with or without a soft clamp), in the expert file, the packages, the streamed kernels and the expert GEMM; also
+  experts in a narrower space of their own, and layers without experts between the ones with them. For NemoChonk and
+  Nemotron-H, whose own code follows. The models that run today build the same kernels. `tests/test_expert_nogate`
+  checks the expert file and a package, on small files it writes itself.
+  The prompt's decoded experts take memory by the experts' own width (antiquete, #294: on NemoChonk 0.6 GiB more for
+  the expert cache).
 - **MoE models write 7-9 % faster on Alchemist (measured on an A770).** The router's launch now also picks each
   token's experts, and the experts' down projection prepares its own input, so a layer needs two kernel launches fewer.
   Qwen4 UD-IQ4_XS went from 55.7 to 59.4 tok/s, Qwen3.6 UD-IQ4_XS from 68.6 to 74.5, with the same results bit for
