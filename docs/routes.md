@@ -6,6 +6,10 @@ computed off the GPU (a CPU or NPU function, the file marked `(CPU)` / `(NPU)`).
 turn, destination and check, and a new kernel without a row fails `tests/test_route_table.ps1`. When a route moves,
 its row's status column changes (old default, both, new default, old deleted), with the commit.
 
+A build option of many kernels, no kernel of its own: `-DPMIN` (Q4_1 / Q5_1 with their mins, `Engine::kernel` adds it
+where `w8_mins_on`) in `decode.cl`'s `decode_w8_*` and `gemv*` and in `decode_moe.cl`; the prompt GEMMs read such rows as
+QTYPE 7 of `gemm.cl` (`kGemmQ8M`).
+
 | File | Kernel | Turn | Destination | Checked by | Status |
 |---|---|---|---|---|---|
 | `asr.cl` | `q3a_gather` | Phase 3: encoders | stays Qwen3-ASR's own kernel | contributor with Qwen3-ASR | old default |

@@ -30,8 +30,8 @@
   scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's
   results on the small models (`tests/test_split_sim`, every part on one GPU); not run on several GPUs yet.
 - **Q4_1 and Q5_1 weights are used exactly as the file has them** where every product takes two int8 passes (Nemotron-H,
-  and Qwen4 and Flash Next outside fast mode). They were requantized with one scale a block before. The 30B Nemotron
-  file in Q4_1 on 480 tokens of code: KL 0.0275 -> 0.0013 on a B580, 0.0270 -> 0.0022 on an A770. No extra GPU memory;
+  and Qwen4, Flash Next and NemoChonk outside fast mode). They were requantized with one scale a block before. The 30B
+  Nemotron file in Q4_1 on 480 tokens of code: KL 0.0275 -> 0.0013 on a B580, 0.0270 -> 0.0022 on an A770. No extra GPU memory;
   `ARC_W8_MINS=0` turns it off.
 - **A DFlash2 drafter with BF16, F16 or F32 matrices in a GGUF file no longer ends the program on Nemotron-H.** The
   loader's first pass, which only counts memory, read past the end of the file's rows while padding them. The drafter's
