@@ -353,11 +353,11 @@
     const int hpg = hp.n_head / hp.n_head_kv;
     if (hp.gemma) return attn_hs_for(hpg);
     const int hs = attn_plan().hs;
-    // (Qwen4 KV8's SB=4 path spills attn_q8 at HS=4 even at 256 registers (1,408-1,664 B a thread on the A750);
-    //  two q heads a sub-group has no spill and keeps the 512 work-item group with tpw 32 / nsp)
-    // (only where 2 leaves a power of two of sub-groups a token: Flash Next's 12 q heads a kv head stay at 3, four
-    //  sub-groups, not six, whose work-group would not divide the K / V tile)
-    return kv8_sb(hp.head_dim) > 1 && hs > 2 && hpg % 2 == 0 && gemm::attn_pow2(hpg / 2) ? 2 : hs;
+    // (the precise KV8 cache's SB=4 path spills attn_q8 at HS=4 even at 256 registers (1,408-1,664 B a thread on the
+    //  A750); two q heads a sub-group has no spill and keeps the 512 work-item group with tpw 32 / nsp. Flash Next has
+    //  12 q heads a kv head: two a sub-group make 6 sub-groups, not a power of two (check_dims), so three)
+    if (kv8_sb(hp.head_dim) <= 1 || hs <= 2) return hs;
+    return gemm::attn_pow2(hpg / 2) && hpg % 2 == 0 ? 2 : attn_hs_for(hpg);
   }
   static int attn_hs_for(int hpg) { return gemm::attn_hs_for(hpg); }
   int attn_nsp() const { return hp.n_head / hp.n_head_kv / attn_hs(); }
@@ -368,16 +368,16 @@
   int attn_tpw() const {
     return hp.gemma || (kv8_sb(hp.head_dim) > 1 && attn_plan().hs > 2) ? 32 / attn_nsp() : attn_plan().tpw;
   }
-  // int8 attention scale blocks per row: Gemma 4 and Qwen4 KV8 one per 64 dims, other Qwen caches one per row
+  // int8 attention scale blocks per row: Gemma 4 and the precise KV8 cache one per 64 dims, other Qwen caches one a row
   std::string sb_opt(int hd) const { return " -DSB=" + std::to_string(kv8_sb(hd)); }
   std::string kv8_ring_opt() const { return kv8_ring() > 0 ? " -DKV8_RING=" + std::to_string(kv8_ring()) : ""; }
   // ARC_KV_V4R=1 (opt-in, KL-checked): the int8 cache's V rotated per head (a fixed sign per dim, then Walsh-Hadamard)
   // and stored in 4 bits, half its bytes (kernels/ops_attn.cl -DV4R): K / V 520 -> 392 bytes a position and kv head.
   // Only where V is the int8 cache of the Qwen attention with one scale a row and 256-dim heads: Qwen3.5 / 3.6 / 3.8
-  // and Qwen4's fast mode (not its precise mode's int8 cache, four scale blocks a row); not Qwen3 dense, Gemma 4,
-  // DeepSeek-V4.1 or Inkling 2, whose caches are their own. Every program builds the same choice (the switch read
-  // once, the rest from the model), the shards of a split model included. With it unset every build option and buffer
-  // is as before
+  // and Qwen4's / Flash Next's fast mode (not the precise mode's int8 cache, four scale blocks a row); not Qwen3
+  // dense, Gemma 4, DeepSeek-V4.1 or Inkling 2, whose caches are their own. Every program builds the same choice (the
+  // switch read once, the rest from the model), the shards of a split model included. With it unset every build option
+  // and buffer is as before
   bool kv_v4r() const {
     static const bool on = getenv("ARC_KV_V4R") && atoi(getenv("ARC_KV_V4R")) != 0;
     return on && opt.attn_int8 && !hp.gemma && !hp.swa_rings && !hp.qwen3 && !hp.ds41 && !hp.inkling &&

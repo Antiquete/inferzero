@@ -2,12 +2,16 @@
 
 ## Unreleased
 
-- **Flash Next can run with Qwen4's newer settings, opt-in** (`ARC_FN_QWEN4=1`). The two models share their code, but
-  several changes were kept to Qwen4 because nobody had measured Flash Next's accuracy with them. With the switch, the
-  precise mode keeps its keys and values in int8 (about half the memory of f16, and saved chats work), and prompts take
-  Qwen4's faster steps on each GPU kind. `ARC_FN_PRECISE=0` / `1` / `2` choose the mode, as on Qwen4. Without the
-  switch nothing changes. Nothing of it was measured on the real model, only run on a small synthetic one: owners' accuracy and speed numbers decide whether
-  it becomes the default.
+- **Flash Next takes the same mode switches as Qwen4.** `--faster-precise` (`-FasterPrecise`, `ARC_FN_PRECISE=2`) now
+  gives Flash Next the precise mode with an int8 KV cache too: less GPU memory, more room for the expert cache, and
+  saved conversations. Before, the switch was accepted there and did nothing. Its accuracy on Flash Next has not been
+  measured, so the default stays the f16 cache (`--precise-f16`), and `--precise` still means each model's own default.
+  `ARC_MOE_BIG_CHUNK=1` also works in Flash Next's fast mode. The defaults of both models are unchanged.
+- **Flash Next can run with the rest of Qwen4's newer settings, opt-in** (`ARC_FN_QWEN4=1`). The two models share their
+  code, but several changes were kept to Qwen4 because nobody had measured Flash Next's accuracy with them. With the
+  switch, prompts take Qwen4's faster steps on each GPU kind, and the int8 KV cache becomes the default mode. Without
+  it nothing changes. Nothing of it was measured on the real model, only run on a small synthetic one: owners' accuracy
+  and speed numbers decide whether it becomes the default.
 - **`tools/make_tiny_flashnext`** writes a small Flash Next with the real shapes and random weights, to check the engine
   against `ref_forward` without the real files.
 - **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
