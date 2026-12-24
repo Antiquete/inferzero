@@ -2038,8 +2038,8 @@ struct XCache {
       //  hang or lost device in that wait is not swallowed: it is the error that goes on, the original one dropped, so
       //  the run stops as a device error, PR #165 review)
       std::exception_ptr wait_err;
-      if (use_copy) {
-        try { zrt::list_wait(copy_cl); } catch (...) { wait_err = std::current_exception(); }
+      if (use_copy || tc_kept_) {  // (copies from records that stay in the tier: no event was appended for them yet)
+        try { zrt::list_wait(use_copy ? copy_cl : zrt::imm()); } catch (...) { wait_err = std::current_exception(); }
       }
       // (a failed read, sync or copy: the misses whose copies are not queued yet leave the cache, as drop_prefetch
       // does, else they would stay cached with whatever their slots held; their xaddr entries keep pointing at
@@ -2056,6 +2056,7 @@ struct XCache {
       stage_layer[h] = -1;
       // (complement mode: this call's demotions and freed records are left unused, as their copies may not have run)
       tc_dem_.clear(), tc_free_.clear();
+      tc_kept_ = false;
       if (wait_err) std::rethrow_exception(wait_err);
       throw;
     }
