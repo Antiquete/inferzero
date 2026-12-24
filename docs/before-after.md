@@ -86,8 +86,11 @@ That property is what every speed change is held to:
   catduckgnaf's PR #300, its three products in one launch). On by default at 1,280 threads of Xe2 (the B580, the B60) in
   every mode, and at 4,096 threads of Alchemist (the A770) in the default and precise modes; opt-in elsewhere. Qwen4
   UD-IQ4_XS, code prompt of 4,096 tokens, 4,096-token chunks, Linux, 26.44, warm passes.
-  - B580, default mode: 1,650 -> 2,834-2,850 tok/s. A770, default mode: 819-820 -> 1,298-1,300. Each side from its own
-    A B B A run, not from one run of both.
+  - B580, default mode, every expert in the RAM: 1,650 -> 2,834-2,850 tok/s, each side from its own A B B A run, not from
+    one run of both.
+  - A770, default mode, little free RAM (the RAM tier holds only what the GPU lacks), A B B A: 819-820 -> 957-958 tok/s
+    (+17 %), the two planes in three launches. With every expert in the RAM and one launch it reads 1,298-1,300; the
+    build before was not timed so. (An earlier version of this row set 819 against 1,298: two different RAM settings.)
   - B580, fast mode, A B B A: 3,475 -> 3,896-3,926 tok/s (+13 %); tg128 after it 67.2 -> 64.6 tok/s (-4 %).
   - KL against f32, default mode, 2,048 positions, before -> after: B580 code 0.0148 -> 0.0148, prose 0.0108 -> 0.0116
     (+0.0009 +- 0.0004, spread over many positions; the same top token 1,943 -> 1,959); A770 code 0.0153 -> 0.0154,
