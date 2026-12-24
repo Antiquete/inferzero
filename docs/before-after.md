@@ -150,6 +150,8 @@ That property is what every speed change is held to:
     1,296-1,301 tok/s (+25 %). tg128 after it 46.3 -> 42.6-49.6 tok/s (the very first run, 7.7, left out: 309 tok/s on
     its first pass too, the files read from the SSD).
   - B580, fast mode, A B B A: 3,475 -> 3,896-3,926 tok/s (+13 %); tg128 after it 67.2 -> 64.6 tok/s (-4 %).
+  - The precise mode with the f16 KV cache (`ARC_FN_PRECISE=1`), every expert in the RAM, A B B A: a B580 1,602-1,604 ->
+    2,714-2,723 tok/s (+70 %), an A770 919-928 -> 1,123-1,126 (+22 %).
   - KL against f32, default mode, 2,048 positions, before -> after: B580 code 0.0148 -> 0.0148, prose 0.0108 -> 0.0116
     (+0.0009 +- 0.0004, spread over many positions; the same top token 1,943 -> 1,959); A770 code 0.0153 -> 0.0154,
     prose 0.0131 -> 0.0113. Code over 480 positions on the B580: 0.0221 -> 0.0244 (+0.0023 +- 0.0022, nearly all of it
