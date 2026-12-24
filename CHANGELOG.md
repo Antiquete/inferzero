@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Two servers with the same model file can share the conversation cache.** A conversation saved by both in the same
+  second could get one file name, and coming back to it then went on from the other conversation. File names now carry
+  the process, a file is checked against its conversation before it is loaded, and a starting server no longer deletes
+  a file the other one is writing.
 - **A GPU that hung no longer blocks the other ones (discrete cards, Linux).** A program started on another card with
   `ZE_AFFINITY_MASK` was refused until a restart; it now runs, with a warning, and the marker stays for the card that
   hung.
