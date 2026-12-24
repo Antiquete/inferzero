@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-24: released as 2026.12.24.01
 
 - **Experts in Q4_K, Q5_K and Q2_K are unpacked faster, opt-in** (`ARC_W8_FAST=3`, WitcherWanderer's PR #304), and those
   no token of a prompt chose are skipped. On a Pro B70 in Qwen4's fast mode, a 4K prompt is 2.6 % faster with UD-IQ4_XS
