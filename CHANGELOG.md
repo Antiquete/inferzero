@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Web UI: switching a tool on while an answer is written no longer makes the model read the whole chat again (#298).**
+  An answer that works in several steps keeps the tools it began with. A tool switched on counts from your next
+  message; one switched off stops at once.
 - **Web UI: a message is saved the moment it is sent.** Before, it was saved only once its answer could begin. A page
   closed while it asked about your other chats, waited for its turn, started MCP servers or shortened a long chat
   lost the message.
