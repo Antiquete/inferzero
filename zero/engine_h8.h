@@ -60,14 +60,15 @@
   // ARC_H8_W2=1 (opt-in, with ARC_H8_DENSE=1 in the precise mode): the weights in two int8 planes too. The rotated
   // weight's rounding, 8 bits a value at one scale a column, is most of that mode's KL; its residual is a second plane
   // made in the same decode, and a third GEMM adds activations x residual (residual x residual is left out)
-  // ARC_H8_W2=2: the same three products in one launch where the GPU has 16-lane XMX (engine_xw.h xw_w2_matmul)
-  static int h8_w2_env() {
-    static const int v = getenv("ARC_H8_W2") ? atoi(getenv("ARC_H8_W2")) : 0;
-    return v;
+  // ARC_H8_W2=2: the same three products in one launch on XMX (engine_xw.h xw_w2_matmul)
+  // Unset: =2 in Qwen4's precise mode where the kind has it (GpuDefaults::precise_one)
+  int h8_w2_env() const {
+    static const int v = getenv("ARC_H8_W2") ? std::max(0, atoi(getenv("ARC_H8_W2"))) : -1;
+    return v >= 0 ? v : hp.qwen4 && gemm_defaults().precise_one ? 2 : 0;
   }
   bool h8_w2() const { return h8_w2_env() != 0 && h8p_ && q2mm_ && h8_row(); }
-  // (the one launch on 8 lanes adds both residuals' products in one sum: the activations' residual in 1/254 of its code's
-  //  step then too, h8.cl -DQ2_FIX; for every GEMM of such a run, as they share their input)
+  // (the one launch on 8 lanes adds both residuals' products in one sum: the activations' residual in 1/254 of its
+  //  code's step then too, h8.cl -DQ2_FIX; for every GEMM of such a run, as they share their input)
   bool h8_w2_fix() const { return h8_w2_env() == 2 && h8_w2() && xw_lanes() == 8; }
   bool h8_w2_pass_ = false;  // (that third GEMM is running)
   cl_mem stage_r_[kRoles] = {};  // (a role's residual plane, N x K bytes, then its N column scales)

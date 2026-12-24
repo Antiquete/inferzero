@@ -138,11 +138,11 @@ inline int8 xw8_mad(int8 a, int8 b, int8 c) {
 
 #ifdef XW_W2
 // -DXW_W2 (ARC_H8_W2=2 on 8 lanes, zero/xe2/engine_xw.h xw_w2_run8): the three products of the two-plane H8 GEMM in one
-// launch, as gemm_xw.cl's XW_W2 on 16 lanes: the activations (aq, asc) x the weights (wq, wh), the activations' residual
-// (aq2) x the weights, and the activations x the weights' residual (wq2). Both residuals are in 1/254 of their value's
-// step (h8.cl -DQ2_FIX, rot_pack_res), so their two products have one scale and share one sum: two sets of accumulators,
-// not three. |sum| <= 2 x 127 x 127 x K: the host keeps a piece of K below 66,000 values.
-// The operands in the packed orders (XW_PACKA, XW_PACKW), a work-group's chunk of all four copied to local memory once
+// launch, as gemm_xw.cl's XW_W2 on 16 lanes: the activations (aq, asc) x the weights (wq, wh), the activations'
+// residual (aq2) x the weights, and the activations x the weights' residual (wq2). Both residuals are in 1/254 of
+// their value's step (h8.cl -DQ2_FIX, rot_pack_res), so their two products have one scale and share one sum: two sets
+// of accumulators, not three. |sum| <= 2 x 127 x 127 x K: the host keeps a piece of K below 66,000 values. The
+// operands in the packed orders (XW_PACKA, XW_PACKW), a work-group's chunk of all four copied to local memory once
 // and double-buffered, as the big tile below: a sub-group copies its unit of each plane (XW_WGX x XW_WGY divides the
 // units of a plane), reads what its tile needs, and runs a half (32 values) at a time, so only half of B is held.
 #if !defined(XW_WGY) || XW_WGX * XW_WGY > 32
@@ -199,8 +199,8 @@ __attribute__((intel_reqd_sub_group_size(SG)))
 __kernel void gemm_xw8_w2(__global const uint* restrict wq, __global const uint* restrict wh,
                           __global const uint* restrict wq2, __global const uint* restrict aq,
                           __global const float* restrict asc, __global const uint* restrict aq2,
-                          __global float* restrict C, int M, int N, int K, int ldc, int c_off, int accumulate, int rgroup,
-                          int s_begin, int s_end) {
+                          __global float* restrict C, int M, int N, int K, int ldc, int c_off, int accumulate,
+                          int rgroup, int s_begin, int s_end) {
   __local uint xs[2][2 * W2_AW + 2 * W2_BW];  // (A, A's residual, B, B's residual)
   const int sx = (int)get_local_id(0) / SG, sy = (int)get_local_id(1), sid = sy * XW_WGX + sx;
   const int NB = N / (LS * XW_NC * XW_WGX), rows = M / (XW_TM * XW_WGY);
@@ -244,9 +244,7 @@ __kernel void gemm_xw8_w2(__global const uint* restrict wq, __global const uint*
   for (int ch = ch0; ch < ch1; ++ch) {
     const int cur = (ch - ch0) & 1;
     const bool more = ch + 1 < ch1;
-#ifndef XS_LATE
     if (more) { W2_LOAD() }
-#endif
     W2_WAIT();  // (this chunk's stores and the other buffer's reads done)
     __local const uint* xa = xs[cur] + sy * XW_TG * 128;
     __local const uint* xb = xs[cur] + 2 * W2_AW + sx * XW_NC * 256;
@@ -269,9 +267,6 @@ __kernel void gemm_xw8_w2(__global const uint* restrict wq, __global const uint*
         for (int h = 0; h < XW_NH; ++h) x1[t][h] = W2_MAD(q, b[h], x1[t][h]);
       }
     }
-#ifdef XS_LATE  // (the next chunk read after this one's DPAS: its registers are not held through them)
-    if (more) { W2_LOAD() }
-#endif
     if (more) { W2_STORE(cur ^ 1) }
     W2_ARRIVE();
   }
@@ -280,7 +275,8 @@ __kernel void gemm_xw8_w2(__global const uint* restrict wq, __global const uint*
   // ---- C: a row at a time, its columns in one block message; the products added in the three launches' order
   float av[XW_TG], dc[XW_NH];
 #pragma unroll
-  for (int t = 0; t < XW_TG; ++t) av[t] = as_float(intel_sub_group_block_read((__global const uint*)(asc + m0 + 8 * t)));
+  for (int t = 0; t < XW_TG; ++t)
+    av[t] = as_float(intel_sub_group_block_read((__global const uint*)(asc + m0 + 8 * t)));
 #pragma unroll
   for (int h = 0; h < XW_NH; ++h)
     dc[h] = as_float(intel_sub_group_block_read(wh + (size_t)(g0 + h / 2) * LS + (h & 1) * SG));

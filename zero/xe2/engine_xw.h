@@ -1024,25 +1024,19 @@
     run(name, k, 2, gws, lws);
   }
   // ... on 8 lanes (gemm_xw8.cl -DXW_W2, the operands in the packed orders, through local memory): the tile, and the
-  // work-group's column x token sub-groups. ocloc dg2-g10 / arl-h at 256 registers: 0 spills
-  struct W2Tile { int tm = 32, nc = 1, x = 8, y = 4, late = 0; };
-  static const W2Tile& xw_w2_tile() {  // (ARC_H8_W2_TILE="TM,NC,X,Y,LATE": tests)
-    static const W2Tile t = [] {
-      W2Tile v;
-      if (const char* e = getenv("ARC_H8_W2_TILE")) sscanf(e, "%d,%d,%d,%d,%d", &v.tm, &v.nc, &v.x, &v.y, &v.late);
-      return v;
-    }();
-    return t;
-  }
-  void xw_w2_run8(const char* name, const W2In& in, int M, int N, int K, cl_mem C, int ldc, int c_off, int a, int rgroup,
-                  int s0, int s1) {
-    const W2Tile& t = xw_w2_tile();
+  // work-group's column x token sub-groups. ocloc dg2-g10 / arl-h at 256 registers: 0 spills. An A770's 4K prompt:
+  // 1,297 tok/s, 16 x 32 tiles (2, 4 x 8) 1,294, the next chunk read after the DPAS 1,282, three launches 1,272
+  struct W2Tile { int tm = 32, nc = 1, x = 8, y = 4; };
+  void xw_w2_run8(const char* name, const W2In& in, int M, int N, int K, cl_mem C, int ldc, int c_off, int a,
+                  int rgroup, int s0, int s1) {
+    const W2Tile t;
     cl_kernel k = kernel("xw8", std::string(kGrf256) + "-DXW_W2 -DXW_SLM -DXW_PACKA -DXW_PACKW -DXW_TM=" +
                                     std::to_string(t.tm) + " -DXW_NC=" + std::to_string(t.nc) + " -DXW_WGX=" +
-                                    std::to_string(t.x) + " -DXW_WGY=" + std::to_string(t.y) + (t.late ? " -DXS_LATE" : "") +
+                                    std::to_string(t.x) + " -DXW_WGY=" + std::to_string(t.y) +
                                     (xw_emu_ ? " -DXW_EMU" : "") + xw_dpasw_opt(t.x), "gemm_xw8_w2");
     set_args(k, 0, in.wq, in.wh, in.wq2, in.aq, in.asc, in.aq2, C, M, N, K, ldc, c_off, a, rgroup, s0, s1);
-    size_t gws[2] = {(size_t)8 * (N / (16 * t.nc)) * (M / t.tm / t.y), (size_t)t.y}, lws[2] = {(size_t)8 * t.x, (size_t)t.y};
+    size_t gws[2] = {(size_t)8 * (N / (16 * t.nc)) * (M / t.tm / t.y), (size_t)t.y};
+    size_t lws[2] = {(size_t)8 * t.x, (size_t)t.y};
     const uint64_t kp = (uint64_t)(s1 - s0) * 256;
     launch_bytes(2 * (uint64_t)N * (kp + 4) + 2 * (uint64_t)M * (kp + 4) + (uint64_t)M * N * 4 * (a ? 2 : 1),
                  6ull * M * N * kp, true);
@@ -1050,9 +1044,9 @@
   }
   // (a shape it takes: whole work-groups, both operands in the packed order, a piece's sum of two products in an int32)
   bool xw_w2_fits8(const GpuWeight& w, int Mp, int a) const {
-    const W2Tile& t = xw_w2_tile();
-    return xw_pack_a(Mp, w.K) && xw_pack_w(w, Mp) && !xw_wgl_on() && Mp % (t.tm * t.y) == 0 && w.N % (16 * t.nc * t.x) == 0 &&
-           w.K / h8_splits(w.K, a) < 65000;
+    const W2Tile t;
+    return xw_pack_a(Mp, w.K) && xw_pack_w(w, Mp) && !xw_wgl_on() && Mp % (t.tm * t.y) == 0 &&
+           w.N % (16 * t.nc * t.x) == 0 && w.K / h8_splits(w.K, a) < 65000;
   }
   // h8_matmul's two-plane GEMM in one launch: true when taken; false: the caller runs the three
   bool xw_w2_matmul(const char* name, const GpuWeight& w, int Mp, cl_mem C, int ldc, int c_off, int a, bool act32) {
@@ -1069,7 +1063,7 @@
     }
     if (!xw_w2_ok_) return false;
     W2In in{};
-    if (h8_prepare(w, in.wq, in.wh, l8 ? 1 : 0) != (l8 ? 1 : 0)) throw std::logic_error("ARC_H8_W2=2: the weight's order");
+    if (h8_prepare(w, in.wq, in.wh, l8 ? 1 : 0) != (l8 ? 1 : 0)) return false;  // (not in this order: the three)
     in.wq2 = stage_r_[w.role], in.wh2 = from(stage_r_[w.role], (size_t)w.N * w.K);
     const uint64_t act0 = h8_act_calls_;
     h8_act(Mp, w.K, act32);
@@ -1090,7 +1084,7 @@
   bool xw_w2_check() {
     zrt::LaunchReal real_;  // (run for real under runz --spill-dry: zero/clrt.h)
     const bool l8 = xw_lanes() == 8;
-    const W2Tile& t8 = xw_w2_tile();
+    const W2Tile t8;
     const int K = 2048, nsb = K / 256, tm = std::max(xw_tm(), kW2Tm), M = l8 ? std::max(256, 2 * t8.tm * t8.y) : 2 * tm;
     const int N = l8 ? std::max(256, 32 * t8.nc * t8.x) : 16 * xw_nc() * 4, ldc = N + 32, pack = l8 ? 3 : 0;
     uint32_t seed = 9191;

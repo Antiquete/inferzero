@@ -369,7 +369,7 @@ __kernel void h8r_act(__global const uint* restrict aq, __global const float* re
   const float st = amax / 127.0f;
 #pragma unroll
   for (int j = 0; j < ROT_NV; ++j) v[j] -= (float)clamp((int)rint(v[j] * iv), -127, 127) * st;
-#ifdef Q2_FIX  // (the residual in 1/254 of the code's step, as the weights' one: gemm_xw8.cl XW_W2 adds the two products)
+#ifdef Q2_FIX  // (the residual in 1/254 of the code's step, as the weights' one: gemm_xw8.cl XW_W2 adds the products)
   if (bk == 0 && l == 0) asch2[m] = rot_scale(amax) / 254.0f;
   const float iv2 = iv * 254.0f;
 #else

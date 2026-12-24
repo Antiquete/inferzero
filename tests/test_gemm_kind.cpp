@@ -86,6 +86,13 @@ int main() {
   for (int th : {0, 1024, 1152, 2048}) one_rest = one_rest || d(K::Xe2HPG, th).moe_one_fast;
   def("Qwen4's fast mode: the experts with one scale a column and a token on a B580 and a B60 only (2026-12-24)",
       d(K::Xe2HPG, 1280).moe_one_fast && !one_rest);
+  bool prec_rest = gemm::defaults_for(K::Xe2HPG, false, 1280, true).precise_one ||
+                   gemm::defaults_for(K::XeHPG, false, 4096, true).precise_one;
+  for (int k = 0; k < (int)K::Count; ++k)
+    prec_rest = prec_rest || ((K)k != K::Xe2HPG && (K)k != K::XeHPG && d((K)k, 1280).precise_one);
+  for (int th : {0, 1024, 1152, 2048}) prec_rest = prec_rest || d(K::Xe2HPG, th).precise_one;
+  def("Qwen4's precise mode with one-scale experts and two weight planes: a B580, a B60 and Alchemist, on XMX",
+        d(K::Xe2HPG, 1280).precise_one && d(K::XeHPG, 4096).precise_one && !prec_rest);
   bool others = false;
   for (int k = 0; k < (int)K::Count; ++k)
     if ((K)k != K::Xe2HPG)
