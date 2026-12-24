@@ -95,6 +95,9 @@ That property is what every speed change is held to:
   - No speed claim for the 35B: the old build gave 74.7 and 82.9 tok/s on the code, 109.4 and 60.4 on the story, so
     the runs differ by more than the builds. What the two fixes change is the drafts accepted, a little here.
   - The author's A770, Qwen3.5 9B Q4_K_XL with a Q4_K_M GGUF drafter, code: 54.1 plain, 56.9 with it (71.9 % accepted).
+  - The server finds the 9B's GGUF drafter in the model's folder (`--mtp`): 200 tokens of code, 57.8 tok/s without
+    drafting, 113.8 with DFlash2 alone (153 of 185 accepted), 104.4 with DFlash2 and MTP picked per step; the same
+    answer.
   - Not measured: Muse Glimmer with its own drafter, whose target layers were read one layer late before.
 - **2026-12-24, the RAM tier filled while the model loads, now the default** (`ARC_XTIER_FILL=0`: off;
   `zero/xcache.h` tier_fill_on). For a tier too small to hold every expert, which keeps those the GPU's cache lacks
