@@ -1337,7 +1337,7 @@
     const bool skip_e = (wf & 2) != 0 && tstart != nullptr;
     const bool sl = (!w8_requant(type) && nsb <= 16 && N % 16 == 0 && 16 * nsb * sb_b <= 32768 &&
                      type != GGML_IQ1_M && type != GGML_IQ1_S) || sl_rq;
-    if (wf > 0) w8_fast_log(wf, sl_rq, skip_e);
+    if (wf > 0) w8_fast_log(wf);
     cl_mem tab = xc_->xtab[L.il];
     int NN = G * N, xo = xoff(L, i);
     if (sl) {

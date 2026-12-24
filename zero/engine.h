@@ -2161,14 +2161,13 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }();
     return e >= 0 ? e : gemm_defaults().w8_fast;
   }
-  void w8_fast_log(int mode, bool sl_rq, bool skip_e) const {
+  void w8_fast_log(int mode) const {
     if (mode <= 0) return;
     static std::once_flag once;
     std::call_once(once, [&] {
       zlog::eprintf("inferzero: fast W8 decode (ARC_W8_FAST=%d):%s%s\n", mode,
                     (mode & 1) ? " coalesced header-first SLM (Q4_K/Q5_K/Q2_K)" : "",
                     (mode & 2) ? " skip empty MoE experts (-DW8_TSTART)" : "");
-      (void)sl_rq, (void)skip_e;
     });
   }
   void decode_w8(const GpuWeight& w, cl_mem dq, cl_mem dh) { decode_w8(w.raw, w.type, w.N, w.K, dq, dh, w.iq3t, w.w8_mins); }
@@ -2210,7 +2209,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     const bool sl_rq = (wf & 1) != 0 && rq_t && nsb <= 16 && N % 16 == 0 && 16 * nsb * sb_b <= 32768;
     const bool sl = (!w8_requant(type) && nsb <= 16 && N % 16 == 0 && 16 * nsb * sb_b <= 32768 &&
                      type != GGML_IQ1_M && type != GGML_IQ1_S) || sl_rq;
-    if (wf > 0) w8_fast_log(wf, sl_rq, skip_e);
+    if (wf > 0) w8_fast_log(wf);
     if (sl) {
       const int row_align = skip_e ? tn : N;
       const int sl_ng = sl_rq && nsb <= 4 && row_align % 32 == 0 && 32 * nsb * sb_b <= 32768 ? 2 : 1;
