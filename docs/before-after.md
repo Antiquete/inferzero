@@ -96,8 +96,9 @@ That property is what every speed change is held to:
   - Speed on these two cards in that build, UD-IQ4_XS, `--bench-pp 4096` on code, passes 2 and 3, off on on off, tok/s:
     fast mode, a B580 2,954-2,957 -> 3,071-3,072 (+3.9 %; one pass of 2,376, off, left out), an A770 1,562-1,565 ->
     1,617-1,636 (+4.3 %); default mode 1,541-1,542 -> 1,544-1,546 and 997-1,000 -> 1,000-1,002 (+0.2 %).
-  - The one-scale experts (`ARC_MOE_ONE`: a B580, a B60, an A770 16 GB) unpack through `decode_w8_one`, which this does
-    not change.
+  - The one-scale experts (`ARC_MOE_ONE`: a B580 and a B60 in every mode, an A770 16 GB in the default and precise
+    modes) unpack through `decode_w8_one`, which this does not change: what it can still speed up in Qwen4 on these
+    cards is the A770's fast mode.
 - **2026-12-24, a prompt chunk's token rows go to the GPU once** (`Engine::write_streams`, kernel `hc_streams`; Qwen4,
   Flash Next, DeepSeek-V4.1). These models hold hc_n copies of every row (the streams). The host made the copies and
   uploaded them all, 134 MB for 4,096 rows of Qwen4; now it uploads one and the GPU copies it. Up to 8 rows are laid out
