@@ -118,9 +118,9 @@ That property is what every speed change is held to:
   The first run after a build gave 14.3 (B580) and 12.4 tok/s (A770): one token took 7.6 and 8.5 s. It did not come
   back in later runs, with an empty kernel folder either; the cause is not known.
 - **2026-12-24, Nemotron-H: fewer launches a token** (d9786838: the Mamba-2 conv updates its history itself, and the
-  shared expert and the experts share one quantized input). The same file and runs: 473-478 -> 426-428 launches a token on the B580, 472 -> 403 on the A770. Generation, tok/s, in turns:
-  B580 81.6 / 87.6 -> 87.2 / 93.9, A770 65.1 / 65.3 -> 69.0 / 67.7; the prompt within 1 %. The same logits bit for bit
-  on the small test models.
+  shared expert and the experts share one quantized input). The same file and runs: 473-478 -> 426-428 launches a
+  token on the B580, 472 -> 403 on the A770. Generation, tok/s, in turns: B580 81.6 / 87.6 -> 87.2 / 93.9, A770 65.1 /
+  65.3 -> 69.0 / 67.7; the prompt within 1 %. The same logits bit for bit on the small test models.
 - **2026-12-24, the RAM tier filled while the model loads, now the default** (`ARC_XTIER_FILL=0`: off;
   `zero/xcache.h` tier_fill_on). For a tier too small to hold every expert, which keeps those the GPU's cache lacks
   (`ARC_XTIER_COMP`). Before, it started empty, and the first requests read these experts from the SSD.
