@@ -398,7 +398,8 @@
     // (a layer the pattern gives full attention, the last one of oneiron-dev's Qwen3.5 9B drafter: over the window's
     //  positions too, all the context ring holds. The same up to that length; past it only the drafts can differ, which
     //  the model checks. A file without the pattern is taken as windowed)
-    if (nl < 1 || nl > 64 || (pat && (int)pat->size() < nl)) throw std::runtime_error("DFlash: unsupported drafter configuration");
+    if (nl < 1 || nl > 64 || (pat && (int)pat->size() < nl))
+      throw std::runtime_error("DFlash: unsupported drafter configuration");
     dfl_check_config();
     if (opt.tp_rank > 0) {  // (a tensor split's other shards: the drafts' final norm, then the head over their rows)
       dfl_norm_ = f32_from(d, "output_norm.weight");
