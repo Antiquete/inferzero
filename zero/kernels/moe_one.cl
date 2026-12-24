@@ -4,9 +4,9 @@
 // the DPAS accumulators over all of K, and one float step a value ends them. Not bit for bit with that tile: weights
 // and activations are rounded once more, to the coarser scales (KL-checked).
 // -DQ2: two int8 passes (Qwen4's precise mode), the value's codes and their residual's, on one read of the weights.
-// -DWRES: the weights' rounding too, a second int8 plane wr (a step of 1/254 of the column's scale, decode_w8_one):
-// its products with the values' codes on the activation rows already read. With -DQ2 they go into the residual pass's
-// sums: both residuals have the same step, 1/254 of theirs, which holds any rounding error (half a step at most).
+// -DWRES: the weights' rounding too, a 4-bit plane wr (decode_w8_one): its products with the values' codes on the
+// activation rows already read. With -DQ2 they go into the residual pass's sums, so both residuals have the same step,
+// 1/14 of their codes' (4 bits hold any rounding error, half a step at most); without -DWRES the passes' is 1/254.
 // -DSG8: 8-lane XMX (Alchemist, the 140T): a sub-group of 8 lanes, its weights in groups of 8 columns (decode_w8_one
 // -DONE_GL=8)
 // -DDP4A: GPUs without XMX, the same integer sums from the dot products of 4, 16 lanes, the weights as for 16-lane XMX
@@ -36,11 +36,17 @@ typedef short2 AV2;
 #else
 #define PA 1
 #endif
+#ifdef WRES
+#define RSTEP 14.0f  // (residual steps in a code's)
+#else
+#define RSTEP 254.0f
+#endif
 #define UNPACK(v, c) \
   { c[0] = v.s0; c[1] = v.s1; c[2] = v.s2; c[3] = v.s3; c[4] = v.s4; c[5] = v.s5; c[6] = v.s6; c[7] = v.s7; }
 
 // The activation rows with a scale per 32 values (aq [M][K], asc [K / 32][M], the residual's rows r2 bytes and s2
-// floats further on) as rows of one scale: out [row][K], osc [row], with -DQ2 their residual or2 bytes on, a step of 1/254.
+// floats further on) as rows of one scale: out [row][K], osc [row], with -DQ2 their residual
+// or2 bytes on, a step of 1 / RSTEP.
 // The largest value of a block is 127 times its scale, so the row's comes from the scales alone. grid (16, rows)
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void moe_one_act(__global const char* restrict aq, __global const float* restrict asc,
@@ -59,7 +65,7 @@ __kernel void moe_one_act(__global const char* restrict aq, __global const float
   top = sub_group_reduce_max(top);
   const float inv = top > 0.0f ? 1.0f / top : 0.0f;
 #ifdef Q2
-  const float inv2 = inv * 254.0f;  // (at most half a step is left)
+  const float inv2 = inv * RSTEP;  // (at most half a step is left)
 #endif
   __global const uint* ap = (__global const uint*)(aq + (size_t)r * K);
   __global uint* op = (__global uint*)(out + (size_t)r * K);
@@ -116,7 +122,7 @@ __kernel void moe_one(__global const uint* restrict wq, __global const uint* res
     for (int c = 0; c < K / 64; ++c) {
       int8 lo[NC], hi[NC];
 #ifdef WRES
-      int8 rlo[NC], rhi[NC];
+      int4 rlo[NC], rhi[NC];
 #endif
 #pragma unroll
       for (int n = 0; n < NC; ++n) {
@@ -124,8 +130,8 @@ __kernel void moe_one(__global const uint* restrict wq, __global const uint* res
         __global const uint* dp = wq + at;
         lo[n] = as_int8(intel_sub_group_block_read8(dp)), hi[n] = as_int8(intel_sub_group_block_read8(dp + 8 * SG));
 #ifdef WRES
-        dp = wr + at;
-        rlo[n] = as_int8(intel_sub_group_block_read8(dp)), rhi[n] = as_int8(intel_sub_group_block_read8(dp + 8 * SG));
+        const int8 rw = as_int8(intel_sub_group_block_read8(wr + at / 2));
+        rlo[n] = rw.lo, rhi[n] = rw.hi;
 #endif
       }
 #pragma unroll
@@ -152,13 +158,15 @@ __kernel void moe_one(__global const uint* restrict wq, __global const uint* res
             for (int d = 0; d < 8; ++d)
               s[p] += dot_4x8packed_ss_int(as_uint(intel_sub_group_shuffle(a, 8 + d)), as_uint(((int*)&hi[0])[d]));
 #ifdef WRES
-            if (q == 0) {
+            if (q == 0) {  // (a byte holds values j and j + 4: each dot product is 16 times the sum)
+              int u = 0;
 #pragma unroll
-              for (int d = 0; d < 8; ++d)
-                sr[p] += dot_4x8packed_ss_int(as_uint(intel_sub_group_shuffle(a, d)), as_uint(((int*)&rlo[0])[d]));
-#pragma unroll
-              for (int d = 0; d < 8; ++d)
-                sr[p] += dot_4x8packed_ss_int(as_uint(intel_sub_group_shuffle(a, 8 + d)), as_uint(((int*)&rhi[0])[d]));
+              for (int d = 0; d < 8; ++d) {
+                const uint w = as_uint(d < 4 ? ((int*)&rlo[0])[d] : ((int*)&rhi[0])[d - 4]);
+                u += dot_4x8packed_ss_int(as_uint(intel_sub_group_shuffle(a, 2 * d)), (w << 4) & 0xF0F0F0F0u);
+                u += dot_4x8packed_ss_int(as_uint(intel_sub_group_shuffle(a, 2 * d + 1)), w & 0xF0F0F0F0u);
+              }
+              sr[p] += u >> 4;
             }
 #endif
           }
@@ -184,8 +192,8 @@ __kernel void moe_one(__global const uint* restrict wq, __global const uint* res
           if (q == 0)
 #pragma unroll
             for (int n = 0; n < NC; ++n)
-              acc[1][n][v] = intel_sub_group_i8_i8_matrix_mad_k32(
-                  ah, rhi[n], intel_sub_group_i8_i8_matrix_mad_k32(al, rlo[n], acc[1][n][v]));
+              acc[1][n][v] = intel_sub_group_i8_i4_matrix_mad_k32(
+                  ah, rhi[n], intel_sub_group_i8_i4_matrix_mad_k32(al, rlo[n], acc[1][n][v]));
 #endif
 #endif
         }
@@ -212,7 +220,7 @@ __kernel void moe_one(__global const uint* restrict wq, __global const uint* res
         if (m >= nr) break;
         float r = SLOT(ta, m) * (float)is[0][m];
 #if PA == 2
-        r = fma(SLOT(ta, m) * (1.0f / 254.0f), (float)is[1][m], r);
+        r = fma(SLOT(ta, m) * (1.0f / RSTEP), (float)is[1][m], r);
 #endif
         r *= dcol;
         __global uint* cp = (__global uint*)(C + (size_t)(r0 + m) * ldc + (gc + n) * SG);

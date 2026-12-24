@@ -1045,11 +1045,13 @@ static int moe_one_cols() {
   static const int v = getenv("ARC_MOE_ONE") ? atoi(getenv("ARC_MOE_ONE")) : 0;
   return v;
 }
-// (ARC_MOE_ONE_RES=0: without the weights' residual plane, whose products join the residual pass's sums)
-static bool moe_one_res() {
-  static const bool v = !getenv("ARC_MOE_ONE_RES") || atoi(getenv("ARC_MOE_ONE_RES")) != 0;
+// (ARC_MOE_ONE_RES: the matrices with the weights' residual plane, whose products join the residual pass's sums: 1 the
+//  gate and up, 2 the down, 3 all, 0 none)
+static int moe_one_res() {
+  static const int v = getenv("ARC_MOE_ONE_RES") ? atoi(getenv("ARC_MOE_ONE_RES")) & 3 : 3;
   return v;
 }
+static bool moe_one_res(int i) { return moe_one_res() & (i == 2 ? 2 : 1); }
 // (its buffers, moe1_aq_ / moe1_sc_ / moe1_wr_, made in alloc_buffers where this holds: before the XMX
 //  check, so xmx_ is not known there yet)
 bool moe_one_asked() const {
@@ -1064,27 +1066,32 @@ bool moe_one_on() const { return moe_one_asked() && (!cl_.xmx || cl_.sg8 || xmx_
 const char* moe_one_form() const { return moe_one_8() ? " -DSG8" : cl_.xmx ? "" : " -DDP4A"; }
 // n rows of K values, a scale per 32 (a / as, M the scales' stride; r2 / s2 the residual's offsets in bytes, two
 // passes) into moe1_aq_ / moe1_sc_
-void moe_one_act(cl_mem a, cl_mem as, int M, int K, int n, bool two, size_t r2, size_t s2) {
-  cl_kernel k = kernel("one", "-DNC=1 -DKMAX=" + std::to_string(K) + (two ? " -DQ2" : "") + moe_one_form(),
-                       "moe_one_act");
+void moe_one_act(cl_mem a, cl_mem as, int M, int K, int n, bool two, bool res, size_t r2, size_t s2) {
+  cl_kernel k = kernel("one", "-DNC=1 -DKMAX=" + std::to_string(K) + (two ? " -DQ2" : "") +
+                                  (two && res ? " -DWRES" : "") + moe_one_form(), "moe_one_act");
   cl_ulong ar2 = r2, as2 = s2 / 4, or2 = moe1_r2_;
   set_args(k, 0, a, as, moe1_aq_, moe1_sc_, M, K, ar2, as2, or2);
   size_t gws[2] = {16, (size_t)n}, lws[2] = {16, 1};
   launch_bytes((uint64_t)n * K * (two ? 4 : 2));
   run("moe_one_act", k, 2, gws, lws);
 }
+std::string one_topq(uint32_t t) {
+  if (!getenv("ARC_MOE_ONE_TOP")) return "";
+  return t == GGML_IQ4_XS ? " -DONE_TOPQ=127.0f" : t == GGML_IQ2_XXS || t == GGML_IQ2_XS || t == GGML_IQ2_S ? " -DONE_TOPQ=43.0f" : t == GGML_IQ3_S || t == GGML_IQ3_XXS ? " -DONE_TOPQ=62.0f" : "";
+}
 // experts [e0, e0 + G) of matrix i as int8 with one scale a row, into moe_wq_ / moe_wh_
 void decode_w8_one(Layer& L, int i, int e0, int G, int N, int K) {
   const uint32_t t = L.ex_type[i];
   int NN = G * N, KK = K, nsb = K / 256;
-  cl_mem wr = moe_one_res() ? moe1_wr_ : moe_wq_;
+  const bool res = moe_one_res(i);
+  cl_mem wr = res ? moe1_wr_ : moe_wq_;
   size_t lx = 512 / nsb;  // (whole rows a work-group: 512 superblocks, or fewer)
   while (lx > 1 && NN % lx) lx /= 2;
   // (ocloc 26.40 bmg-g21: the codebook types spill nothing at 128 registers, those with mins 173 there, 47 at 256)
   const bool cb = !w8_requant(t) && w8_variant(t) < 2;
   const std::string grf = std::string(cb ? "" : kGrf256) + (moe_one_8() ? "-DONE_GL=8 " : "");
   cl_kernel k = kernel("decode", grf + "-DW8_ONE -DQT=" + std::to_string(t) + " -DTOPS_N=" + std::to_string(lx * nsb) +
-                                     (xc_ ? " -DXCACHE" : "") + (moe_one_res() ? " -DWRES" : ""), "decode_w8_one");
+                                     (xc_ ? " -DXCACHE" : "") + (res ? cl_.xmx ? " -DWRES" : " -DWRES -DWRES_DP4A" : "") + one_topq(t), "decode_w8_one");
   if (xc_) {
     cl_mem tab = xc_->xtab[L.il];
     set_args(k, 0, tab, NN, KK, tabs_, moe_wq_, moe_wh_, wr, tab, e0, N, xoff(L, i));
@@ -1098,11 +1105,11 @@ void decode_w8_one(Layer& L, int i, int e0, int G, int N, int K) {
 // gate then up (part 0) or the down projection (2) of a prompt chunk
 void moe_one(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
   const int E = hp.exp_embd(), F = hp.n_ff_exp, NE = hp.n_expert, G = moe_group_;
-  const bool gate = hp.expert_gate(), dn = part == 2, two = x.q2gemm, res = moe_one_res();
+  const bool gate = hp.expert_gate(), dn = part == 2, two = x.q2gemm, res = moe_one_res(part);
   cl_mem wr = res ? moe1_wr_ : moe_wq_;
   const int n = dn ? cur_T_ * hp.n_expert_used : cur_T_;
-  if (dn) moe_one_act(mhq_, mhsc_, slots_, F, n, two, q2m_hq_, q2m_sc_);
-  else moe_one_act(aq_, asc_, Mp, E, n, two, q2_aq_, q2_sc_);
+  if (dn) moe_one_act(mhq_, mhsc_, slots_, F, n, two, res, q2m_hq_, q2m_sc_);
+  else moe_one_act(aq_, asc_, Mp, E, n, two, res, q2_aq_, q2_sc_);
   for (int i = dn ? 2 : gate ? 0 : 1; i < (dn ? 3 : 2); ++i) {
     int N = dn ? E : F, K = dn ? F : E, ldc = N, acc = i == 1 && gate ? 2 : 0, um = dn ? 0 : 1, us = dn ? 1 : 0;
     const int sg = moe_one_8() ? 8 : 16, ask = moe_one_cols();

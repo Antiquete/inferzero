@@ -197,7 +197,7 @@
           moe1_r2_ = bytes1;
           moe1_aq_ = buf(bytes1 * (q2_ ? 2 : 1));
           moe1_sc_ = buf(rows1 * 4);
-          if (moe_one_res()) moe1_wr_ = buf(G * F * E_exp);
+          if (moe_one_res()) moe1_wr_ = buf(G * F * E_exp / 2);  // (4 bits a value)
         }
         if (moe_gemm_pad_on() && !opt.dry) {
           static std::once_flag said;

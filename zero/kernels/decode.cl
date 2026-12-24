@@ -1095,7 +1095,8 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
 // A work-group holds whole rows: each work-item decodes its superblock, the rows' largest values meet in local memory,
 // then every value is rounded once to its row's scale. The blocks are decoded again for that: their words kept over the
 // barrier (64 registers) spilled with 256 registers, ocloc 26.40 bmg-g21. grid (N, K / 256), local (LSZ, K / 256),
-// LSZ dividing N. -DWRES: what that rounding leaves out, in wr in the same layout, a step of 1/254 of the row's scale
+// LSZ dividing N. -DWRES: what that rounding leaves out, in wr, 4 bits a value in
+// steps of 1/14 of the row's scale: a word holds 8 values in order (the DPAS's), -DWRES_DP4A: byte j values j and j + 4
 __kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global const uint* tabs, __global uint* wq,
                             __global uint* wh, __global uint* wr XARGS_W8) {
   __local float tops[TOPS_N];  // (a work-group's superblocks)
@@ -1144,7 +1145,11 @@ __kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global co
       for (int k = 1; k < 4; ++k) hi = max(hi, as_char4(wv[4 * h + k])), lo = min(lo, as_char4(wv[4 * h + k]));
       const char2 h2 = max(hi.xy, hi.zw), l2 = min(lo.xy, lo.zw);
       const float a = d * (h ? sc1 : sc0), b = dmin * (h ? mn1 : mn0);
+#ifdef ONE_TOPQ
+      top = fmax(top, fabs(a) * ONE_TOPQ);
+#else
       top = fmax(top, fmax(fabs(a * (float)max(h2.x, h2.y) - b), fabs(a * (float)min(l2.x, l2.y) - b)));
+#endif
     }
   }
   tops[s * LX + lx] = top;
@@ -1161,6 +1166,9 @@ __kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global co
     int sc0, sc1, mn0, mn1;
     float d, dmin;
     decode32((const uchar*)sbu, ib, grid, aux, wv, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+#ifdef WRES
+    uint res = 0;
+#endif
 #pragma unroll
     for (int k = 0; k < 8; ++k) {
       const float a = d * (k < 4 ? sc0 : sc1) * inv, b = dmin * (k < 4 ? mn0 : mn1) * inv;
@@ -1168,8 +1176,14 @@ __kernel void decode_w8_one(__global const uchar* raw, int N, int K, __global co
       const int4 q = clamp(convert_int4_rte(v), -127, 127);
       dst[(8 * ib + k) * ONE_GL] = as_uint(convert_char4(q));
 #ifdef WRES
-      wr[at + (8 * ib + k) * ONE_GL] =
-          as_uint(convert_char4(clamp(convert_int4_rte((v - convert_float4(q)) * 254.0f), -127, 127)));
+      const uint4 r = as_uint4(clamp(convert_int4_rte((v - convert_float4(q)) * 14.0f), -7, 7)) & 15u;
+#ifdef WRES_DP4A
+      const uint r4 = (r.x | (r.y << 8) | (r.z << 16) | (r.w << 24)) << (4 * (k & 1));
+#else
+      const uint r4 = (r.x | (r.y << 4) | (r.z << 8) | (r.w << 12)) << (16 * (k & 1));
+#endif
+      res = k & 1 ? res | r4 : r4;
+      if (k & 1) wr[((size_t)g * nsb + s) * 32 * ONE_GL + lane + (4 * ib + k / 2) * ONE_GL] = res;
 #endif
     }
   }
