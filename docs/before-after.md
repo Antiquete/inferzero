@@ -104,7 +104,9 @@ That property is what every speed change is held to:
     | A770, Qwen3.5 9B Q4_K_XL | 55.6 / 57.0 (+2.4 %) | |
 
   - Switched off, the logits are main's bit for bit on all three.
-@@KL296@@
+  - KL against f32 token by token, Qwen3.5 4B Q4_K_XL, off -> on: 480 positions 0.00065 -> 0.00060 on the B580 and the
+    A770, 0.00067 on the iGPU (464 / 464 -> 462 / 464 same top tokens without near-ties on all three); 2,048 positions
+    0.00076 (99.8 %) -> 0.00071 (99.7 %, max 0.016) on the A770, 0.00073 (99.7 %, max 0.02340) on the iGPU.
 - **2026-12-24, MTP drafts from the full head where a text is not in ASCII, opt-in** (`ARC_MTP_VOCAB_TIER=1`,
   `zero/mtp_vocab_tier.h`; lact-lab's PR #281, #272). Two tokens outside both ASCII and the reduced head, close
   together, switch a slot to the full head for 32 rounds. No extra VRAM, no kernel changed.
