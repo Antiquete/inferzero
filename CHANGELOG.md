@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Web UI: a message is saved the moment it is sent.** Before, it was saved only once its answer could begin. A page
+  closed while it asked about your other chats, waited for its turn, started MCP servers or shortened a long chat
+  lost the message.
 - **The first answers are faster when the RAM cannot hold every expert.** The experts the GPU lacks are now read into the
   RAM while the model loads, not during the first requests. On a B580 with Qwen3.6 35B and 7 GiB of RAM for them, the
   first prompt took 1.2 s instead of 2.7 s. Loading takes a few seconds longer. `ARC_XTIER_FILL=0` turns it off.

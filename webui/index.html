@@ -2710,10 +2710,6 @@ function otherChat(name, args, job) {
 // asked in the answer's bubble; no answer in a minute, or in Talk: no; an OCR model reads pages only: not asked
 async function askChats(job, el) {
   if (!$("web").checked || !$("ftools").checked || !$("chatsweb").checked || job.voice || caps.ocr) return;
-  // (the message on disk while it asks: a closed page keeps it, and another device shows it; in the history after that)
-  job.history.push(job.user);
-  saveConv(false, job);
-  job.history.pop();
   const card = toolCard(el), ac = new AbortController(), stop = () => ac.abort();
   let late = false;
   card.head.textContent = "Your other chats";
@@ -3569,6 +3565,11 @@ async function send() {
     }
     newerTwice = null;
     liveFeed();
+    // (on disk before anything it may wait for, the question, a slot, MCP servers, a compaction: a closed page keeps
+    //  the message, and another device shows it; it enters the history after them)
+    job.history.push(userMsg);
+    saveConv(false, job);
+    job.history.pop();
     await askChats(job, el);
     await takeSlot(job, el.querySelector(".stats"));
     // (the MCP servers switched on for this chat's scope: their tools read once, servers started on the way)
@@ -3580,7 +3581,7 @@ async function send() {
     // (not for an OCR model: it reads only the last turn, tools/server_ocr.h, and a summary of its pages would lose them)
     if (ctxOf && need > 0.9 * ctxOf && !(caps.ocr && !switching)) await compact(2, signal, el.querySelector(".stats"), job);
     job.history.push(userMsg);
-    saveConv(false, job);  // (on disk at once: its files belong to a saved chat, a closed page keeps the question)
+    saveConv(false, job);  // (again: the chat may have been compacted)
     // the server says it does not fit: compact everything before this message and try again (once a round); and the
     // answer's own earlier tool rounds shortened too (trimTools deep), which a compaction keeps: a few long reads in
     // a small context ended the answer with "does not fit even after compacting", its tool work lost
