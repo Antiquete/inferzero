@@ -109,6 +109,14 @@ That property is what every speed change is held to:
   Q5_1 there, eight runs in turns: off 796.9-800.1, on 802.4-804.6 tok/s.
   Q4_1 on the A770 is faster, off 538.0-538.5 (one run 514), on 837.2-846.4 tok/s in eight runs in turns: the
   requantized form spills registers there and the engine takes its expert tile in two halves, the exact one does not.
+  The mixed Qwen4 file, pp4096 off, on, on, off, the second and third pass of each run, tok/s:
+
+  | | default mode | `ARC_FN_PRECISE=1` |
+  |---|---|---|
+  | B580, off | 1,554 / 1,577, 1,578 / 1,577 | 1,488 / 1,487, 1,488 / 1,488 |
+  | B580, on | 1,505 / 1,511, 1,509 / 1,510 (-4 %) | 1,410 / 1,409, 1,408 / 1,409 (-5 %) |
+  | A770, off | 599 / 600, 599 / 599 | 556 / 557, 648 / 666 |
+  | A770, on | 716 / 717, 716 / 716 (+20 %) | 805 / 818, 796 / 818 (+23 % at least) |
 - **2026-12-24, Nemotron-H: attention in float, precise mode only** (`Engine::float_attn_model`, the shared form of
   Qwen3 and Gemma 4 with f16 K / V; before: int8 attention). The 30B IQ4_XS file against the f32 reference, average KL
   and the same top token without near-ties, on a B580:

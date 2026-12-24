@@ -19,12 +19,15 @@
 - **First step of Nemotron-H MoE on the GPU (#245): the text path, checked on small random models and on 30B files.**
   Mamba-2 has kernels of its own (`ops_mamba.cl`); attention, the shared expert and the experts are the shared layers.
   Its width of 2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and
-  IQ2_XXS models are within KL 0.00001 of the f32 reference in precise mode. The real 30B file has not run in the
-  server yet, nor split over several GPUs, and the model is not in the catalog. On the small models (Q8_0, IQ4_NL) a
+  IQ2_XXS models are within KL 0.00001 of the f32 reference in precise mode. Not split over several GPUs yet with the
+  real 30B file. On the small models (Q8_0, IQ4_NL) a
   generated token takes 75 kernel launches, from 83, with the same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it
   71. The model has the precise mode only, with its attention in float (the shared form of Qwen3 and Gemma 4, f16 K /
   V): the 30B IQ4_XS file on a B580 is within KL 0.001 of the f32 reference on four texts, where int8 attention gave
   up to 0.0099. `--fast` is ignored with a message: one int8 pass gave KL 0.0405 on code.
+- **Nemotron-Labs Cascade 3 30B-A3B is in the catalog and both launchers** (`nemotron`: mradermacher's i1-IQ4_XS, 18 GB,
+  text only; #245). The real file ran in the server on a B580 and an A770: thinking on and off, tool calls, a
+  conversation loaded from disk after a restart, two conversations at once.
 - **The server writes Nemotron-H's chat format** (thinking, tools, its text split, llama.cpp's `tekken`). Checked with
   the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
   scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's

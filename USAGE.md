@@ -44,6 +44,7 @@ Flash Next (`flash`, 141 GB of disk) is downloaded only when named, and the DFla
 | `zero-pi qwen4` | Qwen4 35B-A3B (experimental): newer than the 35B, about as fast on a laptop, reads images |
 | `zero-pi inkling` | Inkling 2 Mini: a mixture of experts, ~13 tokens/s (the launchers' download is text only; with its `mmproj` next to it, it reads images) |
 | `zero-pi glimmer` | Muse Glimmer 1.5 30B: a dense 28B, new (checked on the laptop, not yet on every card); drafts with its DFlash2 drafter, reads images |
+| `zero-pi nemotron` | Nemotron-Labs Cascade 3 30B-A3B: NVIDIA's mixture of experts for code and tools, new; text only |
 | `zero-pi g12` | Gemma 4 12B: reads images (attach an image in Pi or the web UI) |
 | `zero-pi e4b` | Gemma 4 E4B: small and fast (~32 tokens/s with its drafter); hears audio: the voice model for Talk in the web UI |
 | `zero-pi g26` | Gemma 4 26B-A4B (Google QAT Q4_0): mixture of experts (~4B active), ~25 tokens/s with its drafter, reads images; 90K context with images, 118K with `--vision off` |
@@ -163,7 +164,7 @@ in the inferzero folder, which setup offers to put on your PATH.
 
 ```powershell
 zero-server list                # the models on this PC: id, shortcut, size, auto context, MTP, images
-zero-server pull 4b             # download a model of the catalog (pull alone lists them: 4b 9b 35b 27b qwen4 inkling glimmer flash g12 g31 e4b asr whisper)
+zero-server pull 4b             # download a model of the catalog (pull alone lists them: 4b 9b 35b 27b qwen4 inkling glimmer nemotron flash g12 g31 e4b asr whisper)
 zero-server status              # whether the server is running, which model is loaded, size of the conversation cache
 zero-server status -Json        # the same as JSON, for scripts (also list, presets, doctor, version)
 zero-server logs -Follow        # the server's log, new lines as they come (Ctrl+C ends it)
