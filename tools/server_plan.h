@@ -210,7 +210,8 @@ static void measure(const std::string& model, const EngineOptions& eo, const Ser
   Line& l = *line;
   uint64_t experts = 0, held = 0, cached = 0, host = 0;
   l.cards.assign(std::max(1, so.gpus), 0);
-  auto add = [&](const EngineOptions& o, int copies, int gpu) {  // (gpu: whose stage; -1: every card alike)
+  // (gpu: whose stage; -1: every card alike. Returns the RAM it keeps: its tier and the prompt checkpoints')
+  auto add = [&](const EngineOptions& o, int copies, int gpu) -> uint64_t {
     EngineOptions pe = o;
     pe.dry = true, pe.plan = true;
     if (copies > 1) pe.tp_size = copies, pe.tp_rank = 0;
@@ -232,19 +233,28 @@ static void measure(const std::string& model, const EngineOptions& eo, const Ser
                        (double)Engine::driver_slack();
     if (all > 1.02 * (double)p.device_mem() && l.reason.empty()) {
       char b[96];
-      snprintf(b, sizeof b, "%.1f GB more than %s has", (all - (double)p.device_mem()) / G,
+      snprintf(b, sizeof b, "%.1f GB more than %s has free", (all - (double)p.device_mem()) / G,
                so.gpus > 1 ? "a card" : "the card");
       l.reason = b;
     }
+    return R.experts ? R.ram_tier + p.ckpt_reserve() : 0;
   };
   if (so.gpus > 1 && so.split_layer) {
     const std::vector<int> c = PpEngine::cut(model, so.gpus, so.shares);
+    // (one RAM budget for all the stages, offered by their layers, as PpEngine's load does)
+    const bool auto_ram = eo.expert_ram_gb < 0 && !getenv("ARC_XRAM_GB");
+    const PpEngine::RamBudget rb = PpEngine::ram_budget(so.gpus, eo, stage_host_gb, false);
+    uint64_t rem = rb.total;
     for (int r = 0; r < so.gpus; ++r) {
       zrt::plan_card(PpEngine::gpu_of(r, so.gpus));
       EngineOptions o = PpEngine::stage_options(eo, c, r);
       if (r + 1 < so.gpus) o.stream_reserve = 0;  // (the encoders are on the last stage, GPU 0)
       if (r < (int)stage_host_gb.size() && stage_host_gb[r] >= 0) o.host_weights_gb = stage_host_gb[r];
-      add(o, 1, PpEngine::gpu_of(r, so.gpus));
+      if (auto_ram && !zrt::integrated()) {
+        o.expert_ram_gb = xram::pp_stage_offer(rem, c[r + 1] - c[r], c[so.gpus] - c[r], rb.stage_cap) / G;
+        o.expert_ram_auto = true;
+      }
+      rem = xram::pp_stage_remaining(rem, add(o, 1, PpEngine::gpu_of(r, so.gpus)));
     }
     zrt::plan_card(0);
   } else {
@@ -284,7 +294,9 @@ static int run_gpus(const std::string& model, const std::string& alias, ServeOpt
   if (!rt.init(false)) throw std::runtime_error("--plan-gpus: no GPU runtime");
   const uint64_t real_mem = zrt::D().global_mem, ram = plat::ram_total();
   const uint64_t calm = ram - std::min<uint64_t>(4ull << 30, ram / 4);
-  plat::ram_planned().total = ram, plat::ram_planned().avail = o.whole ? calm : std::min(calm, plat::ram_available());
+  // (read before the plan's RAM is set: from then on ram_available() gives the plan's)
+  const uint64_t avail = o.whole ? calm : std::min(calm, plat::ram_available());
+  plat::ram_planned().total = ram, plat::ram_planned().avail = avail;
   Json out = Json::object();
   std::stringstream ss(o.choices);
   for (std::string text; std::getline(ss, text, ';');) {
