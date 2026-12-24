@@ -192,7 +192,8 @@ function Build-GpuRows {
   $labels = Get-GpuLabels $script:gpus; $n = 0
   foreach ($g in $script:gpus) {
     # (two rows a card: the second one, for the last column, is there in a narrow window only, Fit-GpuBox)
-    foreach ($h in 30, 0) { [void]$gpuBox.RowStyles.Add((New-Object System.Windows.Forms.RowStyle("Absolute", (S $h)))) }
+    foreach ($h in 30, 0) {
+      [void]$gpuBox.RowStyles.Add((New-Object System.Windows.Forms.RowStyle("Absolute", (S $h)))) }
     $cb = New-Check $labels[$g.pci]; $cb.Tag = $g.pci
     $cb.Add_CheckedChanged({ param($s) if (-not $script:gpuFilling) {
       Set-GpuChoice (Set-GpuTick $script:gpuSel $s.Tag $s.Checked) } })
