@@ -303,6 +303,8 @@ $overrides["HC_DEC"] = "opt-in everywhere (bit for bit, hc_down1 with one stream
   "where it wins"
 $overrides["GEMV_PAIR64"] = "opt-in everywhere (not bit for bit, a lane of gemv takes 64 values of Q4_K / Q5_K; a " +
   "165U +11-16 % generation, #296): the other kinds to measure, then the default where it wins"
+$overrides["MOE_TILE_TWO"] = "opt-in everywhere (KL-checked: a two-pass model's prompt experts, both passes in one " +
+  "launch; a Pro B50 +7.4 %, a B580 +4.6 % pp4096, #301): the other kinds to measure, then the default where it wins"
 $overrides["HC_DOWN2"] = "the default on Alchemist since 2026-12-23 (#284, 8-lane XMX, bit for bit; =0 off), " +
   "opt-in elsewhere (=2 16-lane XMX emulated, =3 8-lane XMX emulated, tests; the 140T DP4a was slower, #127)"
 $overrides["GDN_ROWS"] = "opt-in everywhere (bit for bit, 4 rows a sub-group): the B70 / B60 to measure at 4K / 16K, " +

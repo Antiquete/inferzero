@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
+  run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
+  faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.
 - **Qwen4 reads prompts faster on a B580 and an A770 16 GB**: 4,096 tokens a step instead of 2,048. A B580 with
   UD-IQ4_XS reads a 4K prompt 18 % faster in fast mode (2,945 -> 3,470 tok/s) and 7 % faster in the default mode (1,542
   -> 1,650). Generation after it is 5 % and 3 % slower, as the expert cache gets 0.6 GiB less. `--chunk 2048` gives the
