@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A faster one-token GEMV for Q4_K and Q5_K, opt-in** (`ARC_GEMV_PAIR64=1`, iluebbe's PR #296). On a Core Ultra 7
+  165U, Qwen3.5 2B Q4_K_S generates 11-16 % faster with it at the same rows a sub-group (`ARC_GEMV_ROWS=4`), 25-27 %
+  faster than the defaults with both. Off on every GPU kind until it is measured on each.
+- **MTP drafting keeps up in Japanese and other non-ASCII text, opt-in** (`ARC_MTP_VOCAB_TIER=1`, lact-lab's PR #281).
+  With `ARC_MTP_VOCAB`, the drafts come from the most common tokens only, which leaves out most of these scripts. A
+  chat that uses such tokens now drafts from the full output head for a while. No extra GPU memory, and the text stays
+  exactly the same. On A770s: Japanese +1.5 % to +59 %, English the same.
+- **Qwen4's one-token mixers have faster forms, opt-in** (`ARC_HC_DEC=3`, WitcherWanderer's PR #299). On a Pro B70 with
+  Qwen4 UD-IQ4_XS, generation is 2.0-2.7 % faster, with and without the drafter, with the same logits bit for bit. Off
+  on every GPU kind until it is measured on each.
 - **Web UI: a message is saved the moment it is sent.** Before, it was saved only once its answer could begin. A page
   closed while it asked about your other chats, waited for its turn, started MCP servers or shortened a long chat
   lost the message.

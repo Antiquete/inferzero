@@ -98,7 +98,8 @@ static void pair64_left_out(const GpuWeight& w, const char* why) {
   static const bool asked = getenv("ARC_GEMV_PAIR64") != nullptr;
   static std::atomic<bool> said{false};
   if (asked && !said.load(std::memory_order_relaxed) && !said.exchange(true))
-    LOG_INF("ARC_GEMV_PAIR64: left out for some matrices (the first: %s, %s)\n", ggml_type_name(w.type), why);
+    LOG_INF("inferzero: ARC_GEMV_PAIR64: left out for some matrices (the first: %s, %s)\n",
+            ggml_type_name(w.type), why);
 }
 void plan_pair64(const GpuWeight& w, gemm::GemvParams& g) const {
   if (!gemv_pair64_on(w)) return;
@@ -654,7 +655,8 @@ std::string gemv1_defs(const GpuWeight& w, const gemm::GemvParams& g) {
   if (wide == 2 && grows > 2 && (gemm_kind() == gemm::Kind::XeLPG || gemm_kind() == gemm::Kind::XeLPGPlus)) wide = 1;
   static std::atomic<bool> p64_said{false};
   if (g.pair64 && !p64_said.exchange(true))
-    LOG_INF("one-token GEMVs of Q4_K / Q5_K: 64 values a lane (ARC_GEMV_PAIR64; the first: %s, %d rows a sub-group)\n",
+    LOG_INF("inferzero: one-token GEMVs of Q4_K / Q5_K: 64 values a lane (ARC_GEMV_PAIR64; the first: %s, "
+            "%d rows a sub-group)\n",
             ggml_type_name(w.type), grows);
   const std::string defs = std::string(g.grf256 ? "-cl-intel-256-GRF-per-thread " : "") + "-DQT=" +
                            std::to_string(w.type) + " -DGROWS=" + std::to_string(grows) + head_defs(g.head) + am_def +

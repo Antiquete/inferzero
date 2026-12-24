@@ -1197,7 +1197,7 @@
     const int want = mtp_vocab_env();
     if (want <= 0) {  // (the full head drafts)
       if (!opt.dry && mtp_vocab_tier_env() > 0)
-        LOG_INF("ARC_MTP_VOCAB_TIER=%d: ignored (full head already active)\n", mtp_vocab_tier_env());
+        LOG_INF("inferzero: ARC_MTP_VOCAB_TIER=%d: ignored (full head already active)\n", mtp_vocab_tier_env());
       return;
     }
     const int N = std::min(V, (want + 63) / 64 * 64);  // (whole groups of 64 rows: the GEMV's row groups)
@@ -1239,8 +1239,8 @@
       int n_trig = 0;
       const bool spm = f_.get_str("tokenizer.ggml.model") == "gemma4";
       draft_trig_ = build_mtp_vocab_triggers(V, in, f_.get_strs("tokenizer.ggml.tokens"), spm, &n_trig);
-      LOG_INF("ARC_MTP_VOCAB_TIER=%d: full-head fallback on non-ASCII (%d trigger tokens, hold %d rounds)\n", raw,
-              n_trig, mtp_vocab_tier_hold(raw));
+      LOG_INF("inferzero: ARC_MTP_VOCAB_TIER=%d: full-head fallback on non-ASCII (%d trigger tokens, "
+              "hold %d rounds)\n", raw, n_trig, mtp_vocab_tier_hold(raw));
     }
     zlog::eprintf("inferzero: drafts from %d of the %d tokens (ARC_MTP_VOCAB; %d listed, %.0f MB of the head), "
                   "verification from all\n", N, V, (int)ranked.size(), sub.size() / 1e6);
