@@ -106,8 +106,9 @@ That property is what every speed change is held to:
   - B580, default mode, every expert in the RAM, A B B A: 1,650-1,652 -> 2,862-2,864 tok/s (+73 %); the first pass after
     the load 1,006-1,073 -> 1,067-1,076. tg128 after it 52.5-54.1 -> 57.6-59.5 tok/s, on another text: not a gain.
   - A770, default mode, little free RAM (the RAM tier holds only what the GPU lacks), A B B A: 819-820 -> 957-958 tok/s
-    (+17 %), the two planes in three launches. With every expert in the RAM and one launch it reads 1,298-1,300; the
-    build before was not timed so. (An earlier version of this row set 819 against 1,298: two different RAM settings.)
+    (+17 %), the two planes in three launches. With every expert in the RAM and one launch, A B B A: 1,038-1,042 ->
+    1,296-1,301 tok/s (+25 %). tg128 after it 46.3 -> 42.6-49.6 tok/s (the very first run, 7.7, left out: 309 tok/s on
+    its first pass too, the files read from the SSD).
   - B580, fast mode, A B B A: 3,475 -> 3,896-3,926 tok/s (+13 %); tg128 after it 67.2 -> 64.6 tok/s (-4 %).
   - KL against f32, default mode, 2,048 positions, before -> after: B580 code 0.0148 -> 0.0148, prose 0.0108 -> 0.0116
     (+0.0009 +- 0.0004, spread over many positions; the same top token 1,943 -> 1,959); A770 code 0.0153 -> 0.0154,
