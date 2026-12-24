@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
   double want_ms = 300;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--ms") && i + 1 < argc) want_ms = std::max(1.0, atof(argv[++i]));
-    else { fprintf(stderr, "usage: dpas_narrow [--ms 300]\n"); return 2; }
+    else { printf("usage: dpas_narrow [--ms 300]\n"); return 2; }
   }
   ClRt cl;
   if (!cl.init()) return 1;
@@ -212,7 +212,7 @@ int main(int argc, char** argv) {
     for (auto& x : xb) x = rnd() & 0x1F1F1F1F;
     const size_t groups = std::max(256u, eus * 16);
     cl_mem ba = cl.buffer(CL_MEM_READ_ONLY, xa.size() * 4, xa.data());
-      cl_mem bb = cl.buffer(CL_MEM_READ_ONLY, xb.size() * 4, xb.data());
+    cl_mem bb = cl.buffer(CL_MEM_READ_ONLY, xb.size() * 4, xb.data());
     cl_mem bo = cl.buffer(CL_MEM_READ_WRITE, groups * 64 * 4);
     int iters = 4096;
     set_args(k, 0, ba, bb, iters, bo);

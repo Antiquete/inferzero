@@ -380,11 +380,22 @@ static float bf16f(uint16_t h) {
 
 // (REF_EXPW, the experts' weights in the forms of bench/pp_kit_narrow.h, queue_catduckgnaf.md item 1b: snap = IQ2_XXS /
 //  IQ2_XS / IQ2_S codebook values 8, 25, 43 as 8.5 x (1, 3, 5), which fit 4 bits, every scale kept; oneN = N bits and
-//  one scale for the whole row, the scale of the least squared error)
+//  one scale for the whole row, the scale of the least squared error, N from 2 to 8)
+// 0: unset; -1: snap; 2..8: oneN's bits; -2: any other value, which main() refuses before the model is read
+static int narrow_mode() {
+  static const int m = [] {
+    const char* f = getenv("REF_EXPW");
+    if (!f || !*f) return 0;
+    if (!strcmp(f, "snap")) return -1;
+    return !strncmp(f, "one", 3) && f[3] >= '2' && f[3] <= '8' && !f[4] ? f[3] - '0' : -2;
+  }();
+  return m;
+}
+// (plain loops, no "omp simd": MSVC's /openmp refuses it, and one order of the sums gives Windows and Linux one scale)
 static void narrow_row(uint32_t type, float* w, int K) {
-  static const char* f = getenv("REF_EXPW");
-  if (!f) return;
-  if (!strcmp(f, "snap")) {
+  const int bits = narrow_mode();
+  if (bits == 0 || bits == -2) return;
+  if (bits == -1) {
     if (type != GGML_IQ2_XXS && type != GGML_IQ2_XS && type != GGML_IQ2_S) return;
     for (int b = 0; b < K; b += 16) {  // (a scale's values: |w| = u x 8, 25 or 43; u from the ratios present)
       float hi = 0, lo = INFINITY;
@@ -400,22 +411,15 @@ static void narrow_row(uint32_t type, float* w, int K) {
     }
     return;
   }
-  const int bits = atoi(f + 3);
   const float lim = (float)((1 << (bits - 1)) - 1);
   auto code = [lim](float x) { return std::min(std::max((float)(int)(x + (x < 0 ? -0.5f : 0.5f)), -lim), lim); };
   float hi = 0;
-#if defined(_OPENMP) && !defined(_MSC_VER)
-#pragma omp simd reduction(max : hi)
-#endif
   for (int i = 0; i < K; ++i) hi = std::max(hi, std::fabs(w[i]));
   if (hi == 0) return;
   float best = INFINITY, bs = hi / lim;
   for (int c = 0; c < (bits <= 4 ? 40 : 1); ++c) {  // (few bits: a smaller scale that clips the largest values)
     const float sc = hi / lim * (1.0f - 0.02f * (float)c), inv = 1.0f / sc;
     float err = 0;
-#if defined(_OPENMP) && !defined(_MSC_VER)
-#pragma omp simd reduction(+ : err)
-#endif
     for (int i = 0; i < K; ++i) {
       const float d = w[i] - sc * code(w[i] * inv);
       err += d * d;
@@ -423,9 +427,6 @@ static void narrow_row(uint32_t type, float* w, int K) {
     if (err < best) best = err, bs = sc;
   }
   const float inv = 1.0f / bs;
-#if defined(_OPENMP) && !defined(_MSC_VER)
-#pragma omp simd
-#endif
   for (int i = 0; i < K; ++i) w[i] = bs * code(w[i] * inv);
 }
 
@@ -1678,6 +1679,10 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (argc < 3) { zlog::eprintf("%s", usage); return 1; }
+  if (narrow_mode() == -2) {
+    zlog::eprintf("ref_forward: REF_EXPW=%s is not a form: snap, or one2 to one8\n", getenv("REF_EXPW"));
+    return 1;
+  }
   std::unique_ptr<GgufFile> fp;
   try { fp = std::make_unique<GgufFile>(argv[1]); }  // (a file that cannot be read: its reason, not an abort)
   catch (const std::exception& e) { zlog::eprintf("ref_forward: %s\n", e.what()); return 1; }

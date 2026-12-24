@@ -134,9 +134,10 @@ static bool narrow_part(ClRt& cl) {
       };
       const std::vector<float> ref = output(engine(true), N);
       // (one scale a column and token: the exact integer sums on the CPU, then the kernel's own float steps)
-      std::vector<float> ref1((size_t)slots * N);
+      //  (not for the exact codebook values, wb 6: they run with a scale per 32 only)
+      std::vector<float> ref1(wb == 6 ? 0 : (size_t)slots * N);
 #pragma omp parallel for schedule(dynamic)
-      for (int e = 0; e < G; ++e)
+      for (int e = 0; e < (wb == 6 ? 0 : G); ++e)
         for (int r = off[e]; r < off[e + 1]; ++r) {
           const int tok = dn ? r : rowmap[r];
           for (int n = 0; n < N; ++n) {
@@ -179,10 +180,10 @@ static bool narrow_part(ClRt& cl) {
       for (auto& v : a) v = (uint8_t)rng();
       cl_mem ba = ro(a);
       for (const bool g256 : {true, false}) {
-        cl_kernel k = cl.kernel(cl.build(mine, std::string(g256 ? kBase : "-cl-std=CL3.0 -cl-mad-enable") +
-                                                   " -DWB=4 -DNC=1 -DONE -DDIG=" + std::to_string(dig)), "wide");
-        set_args(k, 0, bw, ba, bi, N, K, bt);
-        const Launch x{"wide", k, 2, {(size_t)N, (size_t)nt}, {16, 1}};
+        cl_kernel kw = cl.kernel(cl.build(mine, std::string(g256 ? kBase : "-cl-std=CL3.0 -cl-mad-enable") +
+                                                    " -DWB=4 -DNC=1 -DONE -DDIG=" + std::to_string(dig)), "wide");
+        set_args(kw, 0, bw, ba, bi, N, K, bt);
+        const Launch x{"wide", kw, 2, {(size_t)N, (size_t)nt}, {16, 1}};
         clReleaseEvent(enqueue(cl, x));
         std::vector<int> o((size_t)slots * N);
         CL_CHECK(clEnqueueReadBuffer(cl.queue, bi, CL_TRUE, 0, o.size() * 4, o.data(), 0, nullptr, nullptr));
@@ -205,7 +206,7 @@ static bool narrow_part(ClRt& cl) {
         ok = ok && !bad;
         const double t = timed(x);
         printf("  %-26s %3d registers %8.3f ms  spill %zu B  %s (%zu sums checked)\n",
-               dig == 2 ? "two int8 passes" : "three 4-bit digits", g256 ? 256 : 128, t, cl.spill_bytes(k),
+               dig == 2 ? "two int8 passes" : "three 4-bit digits", g256 ? 256 : 128, t, cl.spill_bytes(kw),
                bad ? "WRONG" : "exact", seen);
         fflush(stdout);
       }
