@@ -91,7 +91,8 @@ int main() {
   for (int k = 0; k < (int)K::Count; ++k)
     prec_rest = prec_rest || ((K)k != K::Xe2HPG && (K)k != K::XeHPG && d((K)k, 1280).precise_one);
   for (int th : {0, 1024, 1152, 2048}) prec_rest = prec_rest || d(K::Xe2HPG, th).precise_one;
-  def("Qwen4's precise mode with one-scale experts and two weight planes: a B580, a B60 and Alchemist, on XMX",
+  for (int th : {0, 1024, 1280, 3584}) prec_rest = prec_rest || d(K::XeHPG, th).precise_one;
+  def("Qwen4's precise mode with one-scale experts and two weight planes: a B580, a B60 and an A770, on XMX",
         d(K::Xe2HPG, 1280).precise_one && d(K::XeHPG, 4096).precise_one && !prec_rest);
   bool others = false;
   for (int k = 0; k < (int)K::Count; ++k)

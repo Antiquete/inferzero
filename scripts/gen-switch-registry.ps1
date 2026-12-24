@@ -333,7 +333,7 @@ $overrides["MOE_W8I_WY"] = $hid
 # (2026-12-15: the residual's outlier channel kept exact, zero/engine_outch.h; accuracy only, at a cost)
 # (feat/moe-one-scale: the experts with one scale a column and a token)
 $overrides["MOE_ONE"] = "on in Qwen4's fast mode on a B580 and a B60, in its precise modes " +
-  "there and on Alchemist, else opt-in (KL-checked): the speed and KL on " +
+  "there and on an A770, else opt-in (KL-checked): the speed and KL on " +
   "each GPU kind decide"
 $overrides["MOE_ONE_RES"] = "with ARC_MOE_ONE: the experts' matrices that keep their weights' residual"
 $overrides["OUTCH"] = "opt-in (accuracy only, at a cost; the 27B's KL): the owners' coding task tests decide"
