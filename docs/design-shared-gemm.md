@@ -615,6 +615,10 @@ before), so the token becomes one launch, plus the head and the sampling where t
   rule 1 means: the cooperative launch where the card's group has the flag, the driver's count as the grid, and the
   route off where the flag or the count is missing. Whether the cooperative group is the one our lists use, or needs
   a list of its own (and a wait between the lists), is to check per kind.
+  **Asked with `bench/coop_probe.cpp --list` on 2026-12-24 (Linux, compute runtime 26.44):** the engine's own queue
+  group has the flag on a B580, an A770 and a 245K's iGPU, so no second list is needed. The count is the difference: a
+  B580 keeps 640 work-groups of 16 at once (80 of 256; 640 and 40 with 256 registers), the A770 and the iGPU **one**.
+  So under rule 1 the route exists on the B-series only, and the A770 can not be its first card.
 - **Host steps inside a token end the kernel.** A Qwen4 token isn't GPU-only today:
   - **The experts:** unless every expert is in the GPU's cache (`ExpertCache::all_in_ok`), the host reads each MoE
     layer's expert ids and `ensure()` places the misses before that layer's expert kernels. A B580 holds not all of
