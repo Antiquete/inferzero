@@ -97,7 +97,8 @@ That property is what every speed change is held to:
   - A B580 with a tier of 7.0 GiB, too small for the 8.8 GiB the GPU lacks: 10,823 experts are still copied out in a 4K
     prompt. A B B A of =1 and =0: 1,571-1,594 against 1,590-1,593 tok/s, 27.9-29.2 against 27.8-28.0 GB from the SSD. The
     first run (=1) had more generation misses: 38.0 tok/s against 48.8, 52.8 and, =1 again, 52.8.
-  - These were taken before the one-scale experts (`ARC_MOE_ONE`) were the default; the two were not timed together.
+  - These speeds were taken before the one-scale experts (`ARC_MOE_ONE`) were the default; the two were not timed
+    together. With both on, the logits of =1 and =0 are equal on the A770 (6.1 GiB) and the B580 (10.2 GiB), 0 slots wrong.
 - **2026-12-24, Flash Next's batched rows equal to one token's again** (`hc_combine_rms`, `-DHC_CRE`; `ARC_HC_RINV`).
   The kernel divided a stream's sum of squares by its width as an argument, `hc_down1` by the same width as a build
   constant, which the compiler rounds differently. Qwen4's 2,048 is a power of two and hides it; Flash Next's 2,560 does
