@@ -198,7 +198,8 @@ struct EngineOptions {
   int qsa = -2;        // ARC_QSA: -1 the model's own attention, 0 full, 1 sparse; -2: ARC_QSA / ARC_QSA_DENSE
   int mtp_vocab = -1;  // ARC_MTP_VOCAB: the drafts' head rows (0: the full head); -1: ARC_MTP_VOCAB
   int h8_q2 = -1;      // ARC_H8_Q2: 0 / 1; -1: ARC_H8_Q2
-  int fn_precise = -1;  // Qwen4 / Flash Next's mode: 0 fast, 1 precise f16 KV, 2 precise int8 KV; -1: ARC_FN_PRECISE
+  int fn_precise = -1;  // Qwen4 / Flash Next's mode: 0 fast, 1 precise f16 KV, 2 precise int8 KV,
+                        // Engine::kFnPreciseOwn precise with the model's own KV; -1: ARC_FN_PRECISE
   int ctx = 8192;
   int chunk = 0;              // prompt tokens per forward step; 0 = auto
   int min_chunk = 0;          // at least this many (Gemma 4 images: one non-causal block of up to the image limit)
@@ -862,9 +863,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     batch_for_model();
     if (opt.no_weights && (hp.moe || hp.n_expert > 0)) opt.no_weights = false;  // (gemm_check's expert checks read the layers' own router and shared expert)
     // Flash Next precision includes attention: per-row int8 Q/K/V can amplify small errors through routing.
-    // (Qwen4's precise mode keeps the int8 KV cache, ARC_FN_PRECISE=2, its default since 2026-12-22 (fn_mode): half
-    //  the KV memory (64K: 1.25 -> 0.64 GiB). Flash Next's precise mode and ARC_FN_PRECISE=1: the f16 cache)
-    if (hp.streams() && ((fn_precise() && !kv8_q4()) || fn_kv16())) opt.attn_int8 = false;
+    // (ARC_FN_PRECISE=2, Qwen4's default since 2026-12-22 (fn_mode), keeps the int8 KV cache in precise mode: half the
+    //  KV memory (Qwen4 at 64K: 1.25 -> 0.64 GiB). =1, Flash Next's default: the f16 cache)
+    if (hp.streams() && ((fn_precise() && !kv8_hc()) || fn_kv16())) opt.attn_int8 = false;
     if (hp.one_mixer) {
       opt.attn_int8 = true;  // (its float attention is a form of its own: --attn-f32 asks for nothing more)
       if ((opt.fn_precise >= 0 ? opt.fn_precise : fn_mode_env()) == 0 && !opt.dry && first_for_device("one-mixer-fast"))
@@ -1695,12 +1696,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       // Flash Next: each row as hc_n copies, its residual streams (as embed lays out a token's), and the PLE n-gram
       // rows of <|image_pad|> (ple.image_token_id) for its id; a row of n_embd laid out as one stream put four image
       // rows into one row's streams, and the PLE block read the last text chunk's rows
-      const int W = hp.hce(), E = hp.n_embd;
-      std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * W, 0.0f);
-      for (int t = 0; t < n; ++t)
-        for (int c = 0; c < hp.hc_n; ++c)
-          std::copy(embd + (size_t)t * E, embd + (size_t)(t + 1) * E, x_host_.begin() + (size_t)t * W + (size_t)c * E);
-      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, (size_t)Mp * W * 4, x_host_.data(), 0, nullptr, nullptr));
+      std::copy(embd, embd + (size_t)n * hp.n_embd, x_host_.begin());
+      write_streams(n, Mp);
       if (has_ple()) {
         const std::vector<int> ids(n, hp.ple_img >= 0 ? hp.ple_img : (int)hp.ple_eos);
         ple_embed(ids.data(), n);
@@ -2590,31 +2587,24 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     attn_in_ready_ = ffn_in_ready_ = false;
     const size_t row_bytes = tok_embd_->nbytes / hp.n_vocab;
     if (hp.streams() || hp.ds41) {  // Flash Next, DeepSeek-V4.1, NemoChonk: hc_n copies of the embedding per row
-      const int W = hp.hce(), E = hp.n_embd;
-      std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * W, 0.0f);
+      const int E = hp.n_embd;
+      const float* const* med = media_rows(tokens, T);
 #pragma omp parallel for if (T > 64)
       for (int t = 0; t < T; ++t) {
-        if (tokens[t] < 0 || tokens[t] >= hp.n_vocab) continue;
-        float* r = &x_host_[(size_t)t * W];
-        dequant_row(tok_embd_->type, tok_embd_->data + (size_t)tokens[t] * row_bytes, E, r);
-        for (int c = 1; c < hp.hc_n; ++c) memcpy(r + (size_t)c * E, r, (size_t)E * 4);
+        float* r = &x_host_[(size_t)t * E];
+        if (med && med[t])
+          std::copy(med[t], med[t] + E, r);
+        else if (tokens[t] < 0 || tokens[t] >= hp.n_vocab)
+          std::fill(r, r + E, 0.0f);
+        else
+          dequant_row(tok_embd_->type, tok_embd_->data + (size_t)tokens[t] * row_bytes, E, r);
       }
-      const float* const* med = media_rows(tokens, T);
-      if (med)
-        for (int t = 0; t < T; ++t)
-          if (med[t])
-            for (int c = 0; c < hp.hc_n; ++c) std::copy(med[t], med[t] + E, &x_host_[(size_t)t * W + (size_t)c * E]);
-      // (Flash Next's one-token step: from staging, no round trip, as below (design-step-waits.md step 2). Not
-      //  DeepSeek-V4.1's yet: its ds_prepare writes wait anyway, and it is not on the laptop to check bit for bit)
-      if (T == 1 && !hp.ds41)
-        write_nowait(nw_x_, x_, 0, x_host_.data(), (size_t)Mp * W * 4);
-      else
-        CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, (size_t)Mp * W * 4, x_host_.data(), 0, nullptr, nullptr));
+      write_streams(T, Mp);
       if (hp.ds41) ds_prepare(tokens, T);
       if (has_ple()) ple_embed_tokens(tokens, T, med);
       return;
     }
-    std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * hp.n_embd, 0.0f);
+    std::fill(x_host_.begin() + (size_t)T * hp.n_embd, x_host_.begin() + (size_t)Mp * hp.n_embd, 0.0f);
     const float* const* med = media_rows(tokens, T);
     raw_rows_.clear();
     if (med && hp.inkling)
@@ -2626,7 +2616,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         if (hp.embd_norm) embd_norm_row(&x_host_[(size_t)t * hp.n_embd]);
         continue;
       }
-      if (tokens[t] < 0 || tokens[t] >= hp.n_vocab) continue;
+      if (tokens[t] < 0 || tokens[t] >= hp.n_vocab) {
+        std::fill_n(&x_host_[(size_t)t * hp.n_embd], hp.n_embd, 0.0f);
+        continue;
+      }
       // (n_embd_file: the row's values, the rest of n_embd zeros)
       dequant_row(tok_embd_->type, tok_embd_->data + (size_t)tokens[t] * row_bytes,
                   hp.n_embd_file ? hp.n_embd_file : hp.n_embd,

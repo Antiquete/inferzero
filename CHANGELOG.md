@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-24: released as 2026.12.24.01
 
 - **First step of NemoChonk (Mistral 5 Nano) on the GPU: the text path, on one GPU or split over several.** The
   shared layers gained what it needs: three linear residual streams, a DeltaNet with three updates a token, latent
@@ -49,7 +49,11 @@
   again.
 - **Experts in Q4_K, Q5_K and Q2_K are unpacked faster, opt-in** (`ARC_W8_FAST=3`, WitcherWanderer's PR #304), and those
   no token of a prompt chose are skipped. On a Pro B70 in Qwen4's fast mode, a 4K prompt is 2.6 % faster with UD-IQ4_XS
-  and 4.4 % with UD-Q4_K_XL. The answers are the same, and it takes no extra GPU memory.
+  and 4.4 % with UD-Q4_K_XL; on an A770 4 % with UD-IQ4_XS. The answers are the same, and it takes no extra GPU memory.
+- **Qwen4 reads prompts about 1 % faster.** Each token's input goes to the GPU once, not in four copies. A 4K prompt of
+  UD-IQ4_XS is 1.2 % faster in the fast mode on a B580 and an A770, and 0.6 % and 0.8 % in the default mode, measured at
+  2,048 tokens a step (both cards read 4,096 a step now). The answers are the same bit for bit. Flash Next and
+  DeepSeek-V4.1 take the same path; they were not measured.
 - **MoE models read long prompts faster when neither the GPU nor the free RAM holds every expert** (`ARC_XTIER_KEEP`,
   `=0` for the old way). The RAM then holds only what the GPU lacks, and each expert copied to the GPU pushed another
   one back to RAM. Now a prompt's experts keep their place in RAM, so most of those copies back are gone. An A770 with
@@ -71,6 +75,19 @@
   B580, and prompts under 1,152 tokens are read as before. The B60 has the same chip as the B580 and has not been
   measured. `ARC_MOE_ONE=0` with `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes,
   `ARC_MOE_ONE=0` in fast mode.
+- **Flash Next takes the same mode switches as Qwen4.** `--faster-precise` (`-FasterPrecise`, `ARC_FN_PRECISE=2`) now
+  gives Flash Next the precise mode with an int8 KV cache too: less GPU memory, more room for the expert cache, and
+  saved conversations. Before, it ran the precise mode with the f16 cache there. The old switch `ARC_KV8_PRECISE=1` now
+  turns the int8 cache on for Flash Next too. Its accuracy on Flash Next has not been measured, so the default stays the
+  f16 cache (`--precise-f16`), and `--precise` still means each model's own default.
+  `ARC_MOE_BIG_CHUNK=1` also works in Flash Next's fast mode. The defaults of both models are unchanged.
+- **Flash Next can run with the rest of Qwen4's newer settings, opt-in** (`ARC_FN_QWEN4=1`). The two models share their
+  code, but several changes were kept to Qwen4 because nobody had measured Flash Next's accuracy with them. With the
+  switch, prompts take Qwen4's faster steps on each GPU kind, and the int8 KV cache becomes the default mode. Without
+  it nothing changes. Nothing of it was measured on the real model, only run on a small synthetic one: owners' accuracy
+  and speed numbers decide whether it becomes the default.
+- **`tools/make_tiny_flashnext`** writes a small Flash Next with the real shapes and random weights, to check the engine
+  against `ref_forward` without the real files.
 - **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
   run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
   faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.

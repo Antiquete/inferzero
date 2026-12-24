@@ -654,7 +654,7 @@
   // mix 3.77 / 2.47 (2026-12-13). The model's last layer has no next one: its mean
   bool dfl_mixed(int il) const {
     static const char* const e = getenv("ARC_DFL_MIX");
-    return (e ? atoi(e) != 0 : hp.qwen4) && hp.hc && il + 1 < hp.n_layer;
+    return (e ? atoi(e) != 0 : q4_forms()) && hp.hc && il + 1 < hp.n_layer;
   }
   // after target layer il: its rows' contribution to fc (the chunk at `pos`, when it overlaps the window).
   // mixed: hco_ holds the next layer's attention input, else the layer's output is read

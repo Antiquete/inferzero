@@ -46,7 +46,7 @@
     return hc_cfuse_on() && hc_flat_env() != 0 && !hc_flat_failed_ && T == 1 && hc_shape_ok() &&
            hp.hce() <= 10240 && hc_lr_pad() <= 1024;
   }
-  // ARC_HC_CNORM=1 / 0, else the kind's on Qwen4 (gemm::GpuDefaults::hc_cnorm; Flash Next only with =1: not run
+  // ARC_HC_CNORM=1 / 0, else the kind's on Qwen4 (gemm::GpuDefaults::hc_cnorm; Flash Next only with =1: not compared
   // there yet, and the fused norm has no check at run time; 2026-12-15): a prompt chunk's combine done inside the next
   // mixer's norm (hc_norm_quant -DHN_ADD). Where hc_upmix runs, xn is not stored: hc_upmix computes it from the
   // streams and their 1 / rms (-DHN_RINV, -DHX_RES), and without the two-pass layout the norm writes the rows' rounding
@@ -59,7 +59,7 @@
   }
   bool hc_cnorm_ok(int T) const {
     const int env = hc_cnorm_env();
-    return (env >= 0 ? env == 1 : hp.qwen4 && gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
+    return (env >= 0 ? env == 1 : q4_forms() && gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
   }
   // ARC_HC_CNORM_VEC=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_vec): the norm's vector form, -DHN_VEC
   static int hc_cnorm_vec_env() {
@@ -514,6 +514,37 @@
     }
     gate_mean(false);
   }
+  // The input rows of the models with streams: rows 0 .. T - 1 of x_host_ (n_embd floats each) into x_ as hc_n copies
+  // a row, the rows T .. Mp - 1 zero. A prompt chunk uploads the rows once and hc_streams copies them on the GPU
+  // (hco_ holds them: the first mixer writes it only after this), where the host filled, copied and uploaded all the
+  // streams: 134 MB for 4,096 rows of Qwen4. Up to 8 rows are laid out on the host, no launch.
+  void write_streams(int T, int Mp) {
+    const int E = hp.n_embd, HC = hp.hc_n;
+    const size_t W = (size_t)hp.hce();
+    if (T > 8 && hco_ && E % 16 == 0) {
+      // (blocking: x_host_ is refilled by the next chunk; in order, so hco_'s readers of before are done)
+      const size_t bytes = (size_t)T * E * 4;
+      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, hco_, CL_TRUE, 0, bytes, x_host_.data(), 0, nullptr, nullptr));
+      cl_kernel k = kernel("ops", "", "hc_streams");
+      set_args(k, 0, hco_, x_, E, HC, T);
+      size_t gws[2] = {16, (size_t)Mp}, lws[2] = {16, 1};
+      launch_bytes((uint64_t)T * E * 4 + (uint64_t)Mp * W * 4);
+      run("hc_streams", k, 2, gws, lws);
+      return;
+    }
+    // (in place, from the last row back: a row's streams start at or after the end of the rows before it)
+    float* const h = x_host_.data();
+    for (int t = T - 1; t >= 0; --t)
+      for (int c = HC - 1; c >= 0; --c) memmove(h + t * W + (size_t)c * E, h + (size_t)t * E, (size_t)E * 4);
+    std::fill(h + T * W, h + Mp * W, 0.0f);
+    // (Flash Next's one-token step: from staging, no round trip (design-step-waits.md step 2). Not DeepSeek-V4.1's
+    //  yet: its ds_prepare writes wait anyway, and it is not on the laptop to check bit for bit)
+    if (T == 1 && !hp.ds41)
+      write_nowait(nw_x_, x_, 0, h, Mp * W * 4);
+    else
+      CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, Mp * W * 4, h, 0, nullptr, nullptr));
+  }
+
   // x_ streams += 2 sigmoid(inject / hc_n) * block output (hco_), inject = columns hc_lr.. of hc_lo_ (row stride ld)
   // tag: 2 il + block, for the mixer after it (ARC_HC_RINV); -1 none
   void hc_combine(int ld, int T, int tag = -1) {
