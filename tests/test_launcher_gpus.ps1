@@ -77,6 +77,18 @@ Check "estimate: too big" (Get-WhereText (Get-GpuEstimate $igpu 20GB $false 32GB
 Check "plan: a reason" (Get-WhereText ([pscustomobject]@{
   where = "no"; reason = "3 GB short" }) -Full) "cannot run: 3 GB short"
 
+# the window's own classes compile: the launcher takes Windows' plain boxes without a word when they do not
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$t = $null; $e = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "..\scripts\zero-launcher.ps1"),
+  [ref]$t, [ref]$e)
+foreach ($c in "ArcWin", "ArcUi.ComboBox") {
+  $if = $ast.Find({ param($x) $x -is [Management.Automation.Language.IfStatementAst] -and
+    "$($x.Clauses[0].Item1)" -like "*`"$c`" -as*" }, $true)
+  if ($if) { . ([scriptblock]::Create($if.Extent.Text)) }
+  Check "compiles: $c" ([bool]($c -as [type])) $true
+}
+
 # saved per model by address: read back, another model kept, a card gone
 $f = Join-Path $env:TEMP "test-gpu-choice-$PID.tsv"
 try {

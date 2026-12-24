@@ -161,7 +161,7 @@ function Get-GpuEstimate($g, [double]$modelBytes, [bool]$moe, [double]$ramBytes)
 $script:gpus = @(); $script:gpuStart = 0; $script:gpuSel = @(); $script:gpuSplit = "tensor"; $script:gpuNote = ""
 $script:gpuPlan = @{}  # (the plan's line of each card by address; "all": the ticked ones together)
 $script:gpuPlanOld = $false  # (the lines are for other choices: greyed until the new ones are there)
-$script:gpuRows = @{}; $script:gpuFilling = $false
+$script:gpuRows = @{}; $script:gpuFilling = $false; $script:gpuNarrow = $null
 $script:gpuModel = ""
 $script:gpuAuto = 1  # (how many cards the automatic preset splits this model over: Apply-Auto)
 $script:gpuText = @{ order = ""; count = 0 }  # (the order and count launcher.json had before the list)
@@ -191,7 +191,8 @@ function Build-GpuRows {
   $gpuBox.Controls.Clear(); $gpuBox.RowStyles.Clear(); $script:gpuRows = @{}
   $labels = Get-GpuLabels $script:gpus; $n = 0
   foreach ($g in $script:gpus) {
-    [void]$gpuBox.RowStyles.Add((New-Object System.Windows.Forms.RowStyle("Absolute", (S 30))))
+    # (two rows a card: the second one, for the last column, is there in a narrow window only, Fit-GpuBox)
+    foreach ($h in 30, 0) { [void]$gpuBox.RowStyles.Add((New-Object System.Windows.Forms.RowStyle("Absolute", (S $h)))) }
     $cb = New-Check $labels[$g.pci]; $cb.Tag = $g.pci
     $cb.Add_CheckedChanged({ param($s) if (-not $script:gpuFilling) {
       Set-GpuChoice (Set-GpuTick $script:gpuSel $s.Tag $s.Checked) } })
@@ -213,8 +214,33 @@ function Build-GpuRows {
     $mb.Margin = New-Object System.Windows.Forms.Padding(0, 0, (S 6), 0)
     $where.Margin = New-Object System.Windows.Forms.Padding(0)
     $st.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, 0, 0)
-    $script:gpuRows[$g.pci] = @{ box = $cb; main = $mb; where = $where; gpu = $g; label = $labels[$g.pci] }
-    $n++
+    $script:gpuRows[$g.pci] = @{ box = $cb; main = $mb; where = $where; gpu = $g; label = $labels[$g.pci]
+      state = $st; row = $n }
+    $n += 2
+  }
+  $script:gpuNarrow = $null
+  $gpuBox.ResumeLayout()
+  Fit-Rows
+}
+# the block in $width pixels: too narrow for a card's whole line, its last column (where the model would be, or the main
+# button) stands below its name, so the main card can be chosen at every width
+function Fit-GpuBox([int]$width) {
+  $splitWhy.MaximumSize = New-Object System.Drawing.Size([math]::Max((S 120), $width - $gpuLbl.Width - (S 24)), 0)
+  $narrow = $width -lt (S 495)
+  if ($script:gpuNarrow -eq $narrow) { return }
+  $script:gpuNarrow = $narrow
+  $chunkLbl.Text = $(if ($narrow) { "Chunk" } else { "Prompt chunk" })
+  $gpuBox.SuspendLayout()
+  foreach ($r in $script:gpuRows.Values) {
+    $gpuBox.RowStyles[$r.row + 1].Height = $(if ($narrow) { S 28 } else { 0 })
+    if ($narrow) {
+      $gpuBox.SetCellPosition($r.state, (New-Object System.Windows.Forms.TableLayoutPanelCellPosition(0, ($r.row + 1))))
+      $gpuBox.SetColumnSpan($r.state, 3)
+    } else {
+      $gpuBox.SetColumnSpan($r.state, 1)
+      $gpuBox.SetCellPosition($r.state, (New-Object System.Windows.Forms.TableLayoutPanelCellPosition(3, $r.row)))
+    }
+    $r.state.Margin = New-Object System.Windows.Forms.Padding((S $(if ($narrow) { 18 } else { 3 })), 0, 0, 0)
   }
   $gpuBox.ResumeLayout()
 }

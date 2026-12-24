@@ -27,7 +27,8 @@ public static class ArcWin {
   // (uxtheme's call without a name, Windows 10 1809 and later: this program's scroll bars and menus may be dark)
   [DllImport("uxtheme.dll", EntryPoint = "#135")] static extern int SetPreferredAppMode(int mode);
   public static void AllowDark() {
-    if (Environment.OSVersion.Version.Build >= 17763) { try { SetPreferredAppMode(1); } catch {} } }
+    if (Environment.OSVersion.Version.Build >= 17763) { try { SetPreferredAppMode(1); } catch {} }
+  }
   public static int Dwm(IntPtr h, int attr, int v) { try { return DwmSetWindowAttribute(h, attr, ref v, 4); } catch { return -1; } }
 }
 "@
@@ -67,8 +68,8 @@ public class ComboBox : System.Windows.Forms.ComboBox {
           using (Graphics g = Graphics.FromImage(b)) {
             g.Clear(BackColor);
             IntPtr mem = g.GetHdc();
-            try { Message o = Message.Create(Handle, 0x000F, mem, IntPtr.Zero); DefWndProc(ref o); } finally {
-              g.ReleaseHdc(mem); }
+            try { Message o = Message.Create(Handle, 0x000F, mem, IntPtr.Zero); DefWndProc(ref o); }
+            finally { g.ReleaseHdc(mem); }
             Frame(g);
           }
           using (Graphics g = Graphics.FromHdc(dc)) {
@@ -85,18 +86,19 @@ public class ComboBox : System.Windows.Forms.ComboBox {
       return;
     }
     base.WndProc(ref m);
-    if ((m.Msg == 0x0317 || m.Msg == 0x0318) && m.WParam != IntPtr.Zero) {
-      using (Graphics g = Graphics.FromHdc(m.WParam)) Frame(g); }
+    if ((m.Msg == 0x0317 || m.Msg == 0x0318) && m.WParam != IntPtr.Zero)
+      using (Graphics g = Graphics.FromHdc(m.WParam)) Frame(g);
   }
   void Frame(Graphics g) {
-    int bw = SystemInformation.VerticalScrollBarWidth + 4, w = Width, h = Height, cx = bw / 2 + 1, cy = h / 2 - 1,
-      a = Math.Max(3, h / 9);
-    using (Pen p = new Pen(BackColor)) { g.DrawRectangle(p, 1, 1, w - 3, h - 3); g.DrawRectangle(p, 2, 2, w - 5, h - 5)
-      }
+    int bw = SystemInformation.VerticalScrollBarWidth + 4, w = Width, h = Height, cx = bw / 2 + 1, cy = h / 2 - 1;
+    int a = Math.Max(3, h / 9);
+    using (Pen p = new Pen(BackColor)) {
+      g.DrawRectangle(p, 1, 1, w - 3, h - 3); g.DrawRectangle(p, 2, 2, w - 5, h - 5);
+    }
     using (Pen p = new Pen(Line)) g.DrawRectangle(p, 0, 0, w - 1, h - 1);
     if (h < 5) return;
-    // (the button in one piece: cleared and then drawn on the window itself,
-      the screen could show it without its arrow)
+    // (the button in one piece: cleared and then drawn on the window itself, the screen could show it
+    //  without its arrow)
     using (Bitmap b = new Bitmap(bw, h - 2)) {
       using (Graphics o = Graphics.FromImage(b))
       using (Pen p = new Pen(Enabled ? ForeColor : Line, Math.Max(1f, h / 18f))) {
@@ -490,6 +492,7 @@ function Fit-Rows {
     $r[0].MaximumSize = New-Object System.Drawing.Size($w, 0)
     if (-not $r[0].AutoSize) { $r[0].Width = $w }  # (the tip box: a fixed height, the column's width)
   }
+  Fit-GpuBox $cw
 }
 function Add-Opt($label, $ctl, $hint = "", [switch]$Advanced) {
   $p = New-Object System.Windows.Forms.FlowLayoutPanel; $p.AutoSize = $true; $p.WrapContents = $true
@@ -2408,6 +2411,10 @@ function Set-DarkScroll($ctl) {
     if (($c -is [System.Windows.Forms.TextBox] -and $c.Multiline) -or $c -is [System.Windows.Forms.DataGridView] -or
       ($c -is [System.Windows.Forms.ScrollableControl] -and $c.AutoScroll)) {
       try { [void][ArcWin]::SetWindowTheme($c.Handle, "DarkMode_Explorer", [NullString]::Value) } catch {}
+    }
+    # (a grid's scroll bars are controls of their own)
+    foreach ($b in @($c.Controls | Where-Object { $_ -is [System.Windows.Forms.ScrollBar] })) {
+      try { [void][ArcWin]::SetWindowTheme($b.Handle, "DarkMode_Explorer", [NullString]::Value) } catch {}
     }
     if ($c.Controls.Count -and $c -isnot [System.Windows.Forms.DataGridView]) { Set-DarkScroll $c }
   }

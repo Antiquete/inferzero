@@ -2,6 +2,7 @@
 // folders in a temporary place, an AMD computer, a card without a bridge, a card at rest, and missing files.
 // Build: .\build.ps1 tests\test_pcie_link.cpp   Run: .\bin\test_pcie_link.exe   (prints ALL OK)
 #include "../src/pcie_link.h"
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -14,7 +15,9 @@ namespace fs = std::filesystem;
 static void put(const fs::path& d, const char* name, const std::string& s) { std::ofstream(d / name) << s << "\n"; }
 static fs::path dev(const fs::path& up, const char* name, const char* vendor, const char* cls, const char* gt,
                     const char* w, const char* max_gt, const char* max_w) {
-  const fs::path d = up / name;
+  std::string n = name;
+  std::replace(n.begin(), n.end(), ':', '-');  // (Windows allows no ':' in a folder's name)
+  const fs::path d = up / n;
   fs::create_directories(d);
   put(d, "vendor", vendor), put(d, "class", cls), put(d, "current_link_speed", gt), put(d, "current_link_width", w);
   put(d, "max_link_speed", max_gt), put(d, "max_link_width", max_w);
