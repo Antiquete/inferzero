@@ -170,7 +170,12 @@
     }
     gpu_bytes += bytes;
     if (opt.dry) return nullptr;
-    mems_.push_back(cl_.buffer(CL_MEM_READ_WRITE, bytes, host));
+    try {
+      mems_.push_back(cl_.buffer(CL_MEM_READ_WRITE, bytes, host));
+    } catch (...) {  // (no memory, zrt::oom_throws: not counted)
+      gpu_bytes -= bytes;
+      throw;
+    }
     if (mems_.back()) mems_.back()->site_file = at.file_name(), mems_.back()->site_line = (unsigned)at.line();
     return mems_.back();
   }
@@ -1296,6 +1301,8 @@
     //  without it, its buffers released; it stopped the load before 2026-12-21)
     if (!opt.dflash.empty()) {
       const size_t m0 = mems_.size();
+      // (the GPU's memory too: an allocation that fails throws here, it ended the process on one GPU before 2026-12-24)
+      const zrt::OomThrows oom;
       try {
         load_dflash(opt.dflash);
       } catch (const std::exception& e) {
