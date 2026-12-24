@@ -9,9 +9,9 @@
 // Every step reads values other work-groups wrote in the step before (a shift that changes a step), so a barrier that
 // lets a work-group see old memory shows in the results, which are compared bit for bit with the launches'.
 // Safety (3.7b's rules): only a cooperative launch, only with the driver's own count, and a barrier waits at most
-// --rounds reads: past them it raises a flag, every work-group leaves, and the probe says so. --abort tests that: the
-// barriers wait for one work-group more than the grid has. The first grid that gives up, or whose values differ, ends
-// the probe (exit code 2).
+// --rounds reads, all of a chain's barriers together four times that: past them it raises a flag, every work-group leaves, and the probe says so. --abort tests that: the
+// barriers wait for one work-group more than the grid has, at every size, and each must give up. Without it the first
+// grid that gives up, or whose values differ, ends the probe (exit code 2).
 #include "../zero/clrt.h"
 #include <algorithm>
 #include <chrono>
@@ -37,6 +37,7 @@ __kernel void mega(__global float* a, __global float* b, __global const float* x
   __local int stop;
   const bool lead = get_local_id(0) == 0;
   if (lead) stop = 0;
+  uint all = 4u * rounds;  // (the reads left to the whole chain, not to one barrier)
   for (int s = 0; s < steps; ++s) {
     const int shift = shift_of(s, n);
     __global float* d = s & 1 ? a : b;
@@ -52,9 +53,11 @@ __kernel void mega(__global float* a, __global float* b, __global const float* x
       } else {
         uint left = rounds;
         while ((int)(atomic_load_explicit(c + 64, memory_order_acquire, memory_scope_device) - open) < 0) {
-          if (--left == 0u) atomic_store_explicit(c + 128, 1u, memory_order_release, memory_scope_device);
-          if (left == 0u || ((left & 63u) == 0u &&
-                             atomic_load_explicit(c + 128, memory_order_acquire, memory_scope_device) != 0u)) {
+          --left, --all;
+          const bool out = left == 0u || all == 0u;
+          if (out) atomic_store_explicit(c + 128, 1u, memory_order_release, memory_scope_device);
+          if (out || ((left & 63u) == 0u &&
+                      atomic_load_explicit(c + 128, memory_order_acquire, memory_scope_device) != 0u)) {
             stop = 1;
             break;
           }
@@ -176,12 +179,12 @@ int main(int argc, char** argv) {
 
   // 2. one cooperative launch a chain
   uint32_t first = 0;
-  bool aborted = false, differ = false;
+  bool aborted = false, differ = false, missed = false;  // (missed: --abort, and no barrier gave up)
   for (const char* grf : {"", "-cl-intel-256-GRF-per-thread "}) {
     cl_program pm = cl.build(kSrc, (std::string(grf) + "-cl-std=CL3.0").c_str());
     cl_kernel km = cl.kernel(pm, "mega");
     for (uint32_t lws : {16u, 64u, 128u, 256u}) {
-      if (aborted || differ) break;
+      if ((aborted && !abort_test) || differ || missed) break;
       ZE_CHECK(zeKernelSetGroupSize(km->k, lws, 1, 1));
       uint32_t most = 0;
       const ze_result_t cr = coop_count(km->k, &most);
@@ -200,6 +203,7 @@ int main(int argc, char** argv) {
       clear(a, bytes), clear(b, bytes), clear(c, 1024);
       clFinish(cl.queue);
       first = 0;
+      aborted = false;
       std::vector<double> t;
       cl_uint cs[256] = {0};
       for (int r = 0; r < reps && !aborted; ++r) {
@@ -209,15 +213,19 @@ int main(int argc, char** argv) {
         zrt::sync();
         t.push_back(ms_since(t0));
         first += (uint32_t)steps;
-        if (abort_test || r == reps - 1 || t.back() > 100.0) {
-          CL_CHECK(clEnqueueReadBuffer(cl.queue, c, CL_TRUE, 0, sizeof cs, cs, 0, nullptr, nullptr));
-          aborted = cs[128] != 0;
-        }
+        // (after every chain, outside its time: no other one after a barrier gave up)
+        CL_CHECK(clEnqueueReadBuffer(cl.queue, c, CL_TRUE, 0, sizeof cs, cs, 0, nullptr, nullptr));
+        aborted = cs[128] != 0;
       }
       if (aborted) {
         printf("%-44s a barrier gave up after %d reads, every work-group left (%.1f ms)%s\n", what, rounds, t.back(),
                abort_test ? ": as asked with --abort" : ": please report");
-        break;
+        continue;
+      }
+      if (abort_test) {
+        printf("%-44s no barrier gave up, though a work-group was missing: please report\n", what);
+        missed = true;
+        continue;
       }
       CL_CHECK(clEnqueueReadBuffer(cl.queue, last, CL_TRUE, 0, bytes, got.data(), 0, nullptr, nullptr));
       const bool same = memcmp(got.data(), ref.data(), bytes) == 0;
@@ -227,9 +235,5 @@ int main(int argc, char** argv) {
              m * 1000 / steps, G, most, (m / base - 1) * 100, same ? "the same" : "DIFFER: please report");
     }
   }
-  if (abort_test && !list && flagged && !aborted) {
-    printf("--abort: no barrier gave up, though a work-group was missing: please report\n");
-    return 2;
-  }
-  return differ || (aborted && !abort_test) ? 2 : 0;
+  return differ || missed || (aborted && !abort_test) ? 2 : 0;
 }
