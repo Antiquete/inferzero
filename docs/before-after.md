@@ -81,6 +81,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, the prompt experts' W8 decode with its header first, and none for experts without tokens, opt-in**
+  (`ARC_W8_FAST=1`: `decode_w8_sl -DW8_SL_RQ` for Q4_K / Q5_K / Q2_K, `=2`: `-DW8_TSTART`, `=3`: both;
+  WitcherWanderer's PR #304, #302). Before, these types went through `decode_w8_sb`: strided reads, and 64 registers a
+  thread for the unpacked values. After, the scale header gives the range first, and the rows are staged in local memory
+  with whole reads, at 128 registers.
+  - The author's Pro B70, Windows 11, driver 32.0.101.9261, Qwen4 fast, `--bench-pp 4096` on code, tok/s, off on on off:
+    UD-IQ4_XS 4,913 -> 5,040 (+2.6 %), UD-Q4_K_XL 4,882 -> 5,095 (+4.4 %); a 2K prompt, UD-IQ4_XS, 4,088 -> 4,273
+    (+4.5 %). `decode_w8` over the 4K prompt 110.3 -> 91.0 ms and 139.1 -> 101.2 ms.
+  - The logits are the same bit for bit: his B70, fast mode, both files.
+  - Switched off or on (`=3`), the logits are main's, bit for bit, on 2,048 tokens of code: a B580 and an A770, Linux,
+    26.44, Qwen4 UD-IQ4_XS and UD-IQ2_XXS, fast and default mode, before the one-scale experts were the default. Off and
+    on are equal on Qwen3.5 9B UD-Q4_K_XL too. Speed on these two cards: not measured.
+  - The one-scale experts (`ARC_MOE_ONE`: a B580, a B60, an A770 16 GB) unpack through `decode_w8_one`, which this does
+    not change.
 - **2026-12-24, a prompt's experts keep their record in the RAM tier** (`ARC_XTIER_KEEP`, on by default, `=0` off;
   `zero/xcache.h` `tier_keep`). Where the tier holds only what the GPU cache lacks (`ARC_XTIER_COMP`), an expert copied
   in left the tier, and the slot's old expert was copied out in its place: as many bytes out as in. An expert whose

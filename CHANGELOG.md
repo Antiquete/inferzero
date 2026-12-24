@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Experts in Q4_K, Q5_K and Q2_K are unpacked faster, opt-in** (`ARC_W8_FAST=3`, WitcherWanderer's PR #304), and those
+  no token of a prompt chose are skipped. On a Pro B70 in Qwen4's fast mode, a 4K prompt is 2.6 % faster with UD-IQ4_XS
+  and 4.4 % with UD-Q4_K_XL. The answers are the same, and it takes no extra GPU memory.
 - **MoE models read long prompts faster when neither the GPU nor the free RAM holds every expert** (`ARC_XTIER_KEEP`,
   `=0` for the old way). The RAM then holds only what the GPU lacks, and each expert copied to the GPU pushed another
   one back to RAM. Now a prompt's experts keep their place in RAM, so most of those copies back are gone. An A770 with
@@ -14,14 +17,15 @@
 - **Qwen4 writes about 1 % faster on an Arc A770, with 60 MiB less GPU memory.** Part of its weights stay in the file's
   6 bits on the GPU. With UD-IQ4_XS: +0.7 % in the fast mode, +1.0 % in the default mode, the prompt 0.1 % slower
   (at 2,048 tokens a step; the A770 reads 4,096 now). The answers are the same bit for bit. `ARC_HC_Q6S=0` turns it off.
-- **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
-  mode, with room in the RAM for every expert: a B580 1,650 -> 2,860 tok/s, an A770 1,040 -> 1,300 (with little free
-  RAM 819 -> 957). In fast mode a B580 goes from 3,475 to 3,910. The
-  experts now use one scale a column and a token instead of one per 32 values, and in the default and precise modes the
-  larger dense products keep the weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change
-  slightly: on a B580 the KL on prose goes from 0.0108 to 0.0116, on code it stays at 0.0148. In fast mode generation is
-  about 4 % slower on a B580. The B60 has the same chip as the B580 and has not been measured. `ARC_MOE_ONE=0` with
-  `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes, `ARC_MOE_ONE=0` in fast mode.
+- **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the
+  default mode, with room in the RAM for every expert: a B580 1,650 -> 2,860 tok/s, an A770 1,040 -> 1,300 (with
+  little free RAM 819 -> 957). In fast mode a B580 goes from 3,475 to 3,910. The experts now use one scale a column
+  and a token instead of one per 32 values, and in the default and precise modes the larger dense products keep the
+  weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change slightly: on a B580 the KL
+  on prose goes from 0.0108 to 0.0116, on code it stays at 0.0148. In fast mode generation is about 4 % slower on a
+  B580, and prompts under 1,152 tokens are read as before. The B60 has the same chip as the B580 and has not been
+  measured. `ARC_MOE_ONE=0` with `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes,
+  `ARC_MOE_ONE=0` in fast mode.
 - **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
   run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
   faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.
