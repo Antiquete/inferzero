@@ -8661,6 +8661,10 @@ That property is what every speed change is held to:
 
 ### What did not pay off (kept out on purpose)
 
+- **IQ4_XS expert values computed in registers instead of read from the table** (2026-12-24, one token's expert
+  GEMVs, gate + up, down or both; UD-IQ4_XS files; same bits). Median ms a token, off -> on: B580 Qwen4 12.5 ->
+  12.4-12.6, Qwen3.6 10.0 -> 10.0; A770 Qwen4 16.5-16.7 -> 16.4-16.5, Qwen3.6 13.1-13.2 -> 13.1-13.2. The A770's
+  kernels got 2 % faster, about 0.3 % of a token.
 - The RAM tier's prompt rule per request ("epoch", 2026-12-09, #123): a full tier on a prompt chunk would evict its
   oldest record demoted by an earlier request and drop the demotion only when every record is this request's, so a
   repeated or new prompt could refresh the tier. `bench/xtrace_sim --tier` (`--repeat N`, `--relabel` added for it), the
