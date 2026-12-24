@@ -81,6 +81,19 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, a prompt's experts keep their record in the RAM tier** (`ARC_XTIER_KEEP`, on by default, `=0` off;
+  `zero/xcache.h` `tier_keep`). Where the tier holds only what the GPU cache lacks (`ARC_XTIER_COMP`), an expert copied
+  in left the tier, and the slot's old expert was copied out in its place: as many bytes out as in. An expert whose
+  record is still there needs no copy out. The room is what the tier has beyond that set; it is no larger than before.
+  - An A770 on PCIe 4.0 x4, Linux, Qwen4 UD-IQ4_XS, default mode, a tier of 6.1 GiB, a 4K code prompt, A B B A of =0
+    and =1, repeat passes: 817-819 -> 1,028-1,030 tok/s (+26 %). The first pass 812-813 -> 1,004.
+  - Generation after it, 64 tokens: 45.6 tok/s in both. The very first run read 4.2: it built its kernels in the first
+    step (13.3 s) while the PLE table was being read, and the later run of the same setting gave 45.6.
+  - Experts copied out over the run: 15,882 -> 299-807 on the A770 (4 passes).
+  - The logits, =1 against =0: bit for bit on the A770 (6.1 GiB) and on a B580 (10.2 GiB); on the A770 also every slot
+    checked against the file (`ARC_XVERIFY=1`), 0 wrong.
+  - A B580 with a tier of 7.0 GiB, too small for the 8.8 GiB the GPU lacks: 10,823 experts are still copied out, so
+    little is gained there. The B580's speeds are not timed yet.
 - **2026-12-24, both passes of a prompt's expert GEMMs in one launch, opt-in** (`ARC_MOE_TILE_TWO=1`, `gemm.cl
   -DTILE_TWO`; catduckgnaf's PR #301, #262). In the precise modes every expert GEMM ran twice, on the activations and on
   their residual, and each launch read the same decoded weights. Prompt chunks through decode + GEMM on the lean XMX
