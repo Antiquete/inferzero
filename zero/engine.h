@@ -21,6 +21,7 @@
 #include "gemm/accuracy.h"  // (the int8 passes a model needs, and the routes refused below them)
 #include "gemm/catalog.h"  // (the shared GEMM layer's types and per-GPU-kind catalogs, zero/gemm/: Phase 1)
 #include "hc_rows.h"  // (the HC mixer rows' form on the GPU: engine_load.h hc_mixer_weight)
+#include "mtp_vocab_tier.h"  // (ARC_MTP_VOCAB_TIER's non-ASCII fallback state: engine_sessions.h, engine_drafters.h)
 #include "mgpu/tp_rules.h"  // (the tensor split's rules by block kind: Engine::T, zero/mgpu/engine_tp_shard.h)
 #include "xram_plan.h"  // (the RAM tier's room and its runtime guard, pure functions: engine_stream.h, tests/test_xram_plan.cpp)
 #include "../src/json.h"
@@ -893,7 +894,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     // (discrete cards from 20 GiB since 2026-11-20, the user: "keep the faster one". An A770 16 GB (skipzx-lab, #57,
     //  Linux, 150 W): 4096 against 2048 the prompt only +3-6 % (16K 517 -> 535 tok/s) but generation after it 15.1 / 15.2
     //  -> 13.3 / 12.8 tok/s at 16K / 32K (-12-16 %), its expert cache 16 -> 14 %; a B60 24 GB: prompt +10 %, generation
-    //  -2 %. So 16 GB cards (A770, Pro B50, the B580's 12) keep 2048; iGPUs keep the 15 GiB line, as measured on the
+    //  -2 %. So 16 GB cards (A770, Pro B50, the B580's 12) keep 2048 (Qwen4: below); iGPUs keep the 15 GiB line, as measured on the
     //  laptop above)
     // (a split model keeps 4096 on any card, since 2026-11-20: hansong80's two A770s 16 GB (#45, .20.03), Flash Next
     //  IQ3_S at 2048 / 4096, prompt 465.9 / 466.3 -> 527.0 / 528.3 tok/s (+13 %), generation 12.17 / 12.76 -> 13.13 /
@@ -1233,6 +1234,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     att_hi_ = att_lo_ = 0;  // (the shared attention's rings, engine_rings.h)
     pend_toks_.clear();
     last_drafts_.clear();  // (a verification pass never settled, a batch that threw: nothing left of them)
+    mtp_tier_.reset();
     vrows_ = dfl_used_ = spec_ = false;
     batch_.clear();
     ckpts_.clear();  // (the prompt checkpoints: their KV cache rows are gone)
@@ -2052,6 +2054,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (has_mtp) {
       CL_CHECK(clEnqueueCopyBuffer(cl_.queue, s.h, hlast_, 0, 0, mtp_hw() * 4, 0, nullptr, nullptr));
       pend_toks_.clear();
+      mtp_tier_.reset();
     }
     pos = s.pos;
     kv8_ring_from_ = pos;  // (the f16 ring is not snapshotted: restored keys read from int8)
