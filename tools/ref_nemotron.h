@@ -77,6 +77,9 @@ inline void attention(const std::string& p, int il, const std::vector<float>& h,
   matmul(p + "attn_q.weight", h, T, q);
   matmul(p + "attn_k.weight", h, T, k);
   matmul(p + "attn_v.weight", h, T, v);
+  // (REF_ATTQ, ref_forward.cpp fq_row: q, K and V rounded to int8 as the engine's int8 attention stores them)
+  for (size_t i = 0; i < q.size(); i += hd) fq_row(&q[i], hd);
+  for (size_t i = 0; i < k.size(); i += hd) fq_row(&k[i], hd), fq_row(&v[i], hd, true);
 #pragma omp parallel for schedule(dynamic, 4)
   for (int t = 0; t < T; ++t) {
     std::vector<double> w(t + 1), acc(hd);

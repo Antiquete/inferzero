@@ -626,6 +626,10 @@
       if (hcx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/hc_x.cl");
       hcx_src_ = tile_src() + hcx_src_;
     }
+    if (which == "f32x" && f32x_src_.empty()) {  // (the f32 products of a prompt chunk on XMX, gemm/strategies/f32.h)
+      f32x_src_ = read_file(opt.kernel_dir + "/f32_x.cl");
+      if (f32x_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/f32_x.cl");
+    }
     if (which == "vitx" && vitx_src_.empty()) {  // (the encoders' f16 product on XMX, gemm/strategies/f16.h)
       vitx_src_ = read_file(opt.kernel_dir + "/vit_x.cl");
       if (vitx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/vit_x.cl");
@@ -672,6 +676,7 @@
                              : which == "inkx" ? inkx_src_ : which == "inkx8" ? inkx8_src_
                              : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
                              : which == "mxw8" ? mxw8_src_ : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
+                             : which == "f32x" ? f32x_src_
                              : ops_.for_kernel(name);
     // (the H8 rotation, kernels/rot.cl, in front of the kernels that use it: h8.cl's, decode.cl's h8r_decode and
     //  ops.cl's rmsnorm_h8r)

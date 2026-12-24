@@ -2992,8 +2992,10 @@ struct ClRt {
     // (a marker check_marker left to a probe, #114: tested on its card now, before any other GPU work)
     if (!gpufail::pending_probe.empty()) {
       const char* why = "did not run correctly";
-      const bool ok = hang_probe(gpufail::pending_probe["pci"], why);
-      gpufail::probe_done(ok, why);  // (false: the start refused, the process ends here)
+      bool found = false;
+      const bool ok = hang_probe(gpufail::pending_probe["pci"], why, found);
+      if (gpufail::marker_elsewhere(found, getenv("ZE_AFFINITY_MASK"))) gpufail::probe_skipped();
+      else gpufail::probe_done(ok, why);  // (false: the start refused, the process ends here)
       probe_watchdog(false);
     }
     return true;
@@ -3029,7 +3031,8 @@ struct ClRt {
   // and compared, the whole waited for at most 10 s. The caller's watchdog (probe_watchdog, 30 s from ze_start's
   // start) ends the process with code 3 if a call itself blocks. True when every word came back right; else false and
   // why. Nothing is freed after a failure (the driver's cleanup of a stuck GPU can hang): the caller exits
-  static bool hang_probe(const std::string& pci, const char*& why) {
+  // (found: that GPU is among this process's)
+  static bool hang_probe(const std::string& pci, const char*& why, bool& found) {
     why = "did not run correctly";
     ze_driver_handle_t drv = nullptr;
     ze_device_handle_t dev = nullptr;
@@ -3049,6 +3052,7 @@ struct ClRt {
       }
       if (dev) break;
     }
+    found = dev != nullptr;
     if (!dev) { why = "could not be run: no GPU at that PCI address now"; return false; }
     ze_context_handle_t c = nullptr;
     ze_context_desc_t cd{ZE_STYPE_CONTEXT_DESC, nullptr, 0};
