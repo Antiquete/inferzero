@@ -20,8 +20,6 @@
 #include <cctype>
 #include <cstdio>
 #include <ctime>
-#include <functional>
-#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -233,43 +231,32 @@ inline std::string today() {
 
 // The date a chat began with, kept while it goes on. The system message comes first and holds the date, so with the
 // clock's date on every request the first one after midnight shared nothing with the held conversation: 248,158 tokens
-// were read again (Andr010-lang's log, #239, 2026-12-24). A request without an answer in it begins a chat: today's
-// date. A chat is known by its first user message; one not known (the server was restarted) gets today's
-class ChatDates {
- public:
-  std::string of(const Json& messages, const std::string& now) {
-    size_t key = 0;
-    bool user = false, goes_on = false;
-    for (size_t i = 0; i < messages.size() && !goes_on; ++i) {
-      const std::string r = messages[i]["role"].str();
-      if (r == "user" && !user) {
-        key = std::hash<std::string>{}(messages[i]["content"].dump());
-        user = true;
-      }
-      goes_on = r == "assistant";
-    }
-    if (!user) return now;
-    std::lock_guard<std::mutex> lk(mu_);
-    std::string date = now;
-    for (size_t i = 0; i < chats_.size(); ++i)
-      if (chats_[i].first == key) {
-        if (goes_on) date = chats_[i].second;
-        chats_.erase(chats_.begin() + i);
-        break;
-      }
-    if (chats_.size() >= kChats) chats_.erase(chats_.begin());
-    chats_.push_back({key, date});  // (the one used last at the end)
-    return date;
+// were read again (Andr010-lang's log, #239, 2026-12-24).
+// date_end: the tokens up to the date's end ("Current date: 2026-12-24."), 0 where there is none near the start; text:
+// theirs with the date blanked. piece(id): a token's text
+template <class Piece>
+size_t date_end(const std::vector<int>& ids, Piece&& piece, std::string& text) {
+  static const std::string kDate = "Current date: ";
+  text.clear();
+  for (size_t i = 0; i < ids.size() && i < 128; ++i) {
+    text += piece(ids[i]);
+    const size_t p = text.find(kDate);
+    if (p == std::string::npos || text.size() < p + kDate.size() + 11) continue;
+    text.replace(p + kDate.size(), 10, "YYYY-MM-DD");
+    return i + 1;
   }
-
- private:
-  static constexpr size_t kChats = 256;
-  std::mutex mu_;
-  std::vector<std::pair<size_t, std::string>> chats_;
-};
-inline ChatDates& chat_dates() {  // (the server's: one for all requests, kept over a model switch)
-  static ChatDates d;
-  return d;
+  return 0;
+}
+// how many tokens prompt P shares with a held or saved conversation when P takes that one's date (0: they differ in
+// more than the date before its end); head: the tokens P then begins with, in place of as many of its own
+template <class Piece>
+size_t shared_but_date(const std::vector<int>& P, const std::vector<int>& held, Piece&& piece, size_t& head) {
+  std::string a, b;
+  head = date_end(P, piece, a);
+  if (!head || date_end(held, piece, b) != head || a != b) return 0;
+  size_t n = head;
+  while (n < P.size() && n < held.size() && P[n] == held[n]) ++n;
+  return n;
 }
 
 struct Options {

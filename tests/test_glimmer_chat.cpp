@@ -235,22 +235,27 @@ int main(int argc, char** argv) {
     check(glimmer::past_reasoning(" to=self<|message|>a<|eom|><|start|>assistant to=get_weather<|message|>"),
           "past_reasoning: call");
   }
-  // the date a chat began with stays while it goes on (#239: a chat read again at midnight)
+  // the date a chat began with stays while it goes on (#239: a chat read again at midnight); a token a character here
   {
-    glimmer::ChatDates d;
-    const Json q = Json::parse(R"([{"role":"system","content":"S"},{"role":"user","content":"Hi"}])");
-    const Json on = Json::parse(R"([{"role":"system","content":"S"},{"role":"user","content":"Hi"},
-      {"role":"assistant","content":"Hello"},{"role":"user","content":"More"}])");
-    const Json other = Json::parse(R"([{"role":"user","content":"Else"},{"role":"assistant","content":"A"}])");
-    same(d.of(q, "2026-12-23"), "2026-12-23", "chat dates: a new chat");
-    same(d.of(on, "2026-12-24"), "2026-12-23", "chat dates: it goes on after midnight");
-    same(d.of(on, "2026-12-25"), "2026-12-23", "chat dates: and a day later");
-    same(d.of(other, "2026-12-24"), "2026-12-24", "chat dates: a chat not known");
-    same(d.of(q, "2026-12-24"), "2026-12-24", "chat dates: the same first message begins a new chat");
-    same(d.of(on, "2026-12-25"), "2026-12-24", "chat dates: which keeps its own");
-    for (int i = 0; i < 300; ++i)
-      d.of(Json::parse("[{\"role\":\"user\",\"content\":\"" + std::to_string(i) + "\"}]"), "2026-12-25");
-    same(d.of(on, "2026-12-26"), "2026-12-26", "chat dates: 256 kept, the one used longest ago dropped");
+    auto ids = [](const std::string& s) { return std::vector<int>(s.begin(), s.end()); };
+    auto piece = [](int t) { return std::string(1, (char)t); };
+    auto chat = [&](const char* date, const std::string& rest) {
+      return ids("You are a model.\n\nCurrent date: " + std::string(date) + ".\n\n" + rest);
+    };
+    const std::string turns = "S<user>Hi<assistant>Hello";
+    const std::vector<int> held = chat("2026-12-23", turns), now = chat("2026-12-24", turns + "<user>More");
+    size_t head = 0;
+    check(glimmer::shared_but_date(now, held, piece, head) == held.size(), "date: the chat of the day before goes on");
+    std::vector<int> P = now;
+    std::copy(held.begin(), held.begin() + head, P.begin());
+    check(P == chat("2026-12-23", turns + "<user>More"), "date: the prompt with the held chat's date");
+    check(glimmer::shared_but_date(now, chat("2026-12-24", turns), piece, head) == held.size(), "date: the same day");
+    check(glimmer::shared_but_date(now, chat("2026-12-23", "T<user>Hi"), piece, head) == head + 2,
+          "date: another system prompt parts after the date");
+    const std::vector<int> another = ids("You are another.\n\nCurrent date: 2026-12-23.\n\n" + turns);
+    check(glimmer::shared_but_date(now, another, piece, head) == 0,
+          "date: text before the date differs");
+    check(glimmer::shared_but_date(now, ids("no date"), piece, head) == 0, "date: none in the held one");
   }
   // attribute escapes read back
   same(glimmer::unescape_attr("a&amp;b&quot;c&#39;d&lt;e&gt;"), "a&b\"c'd<e>", "unescape_attr");
