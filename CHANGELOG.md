@@ -4,8 +4,9 @@
 
 - **Flash Next takes the same mode switches as Qwen4.** `--faster-precise` (`-FasterPrecise`, `ARC_FN_PRECISE=2`) now
   gives Flash Next the precise mode with an int8 KV cache too: less GPU memory, more room for the expert cache, and
-  saved conversations. Before, the switch was accepted there and did nothing. Its accuracy on Flash Next has not been
-  measured, so the default stays the f16 cache (`--precise-f16`), and `--precise` still means each model's own default.
+  saved conversations. Before, it ran the precise mode with the f16 cache there. The old switch `ARC_KV8_PRECISE=1` now
+  turns the int8 cache on for Flash Next too. Its accuracy on Flash Next has not been measured, so the default stays the
+  f16 cache (`--precise-f16`), and `--precise` still means each model's own default.
   `ARC_MOE_BIG_CHUNK=1` also works in Flash Next's fast mode. The defaults of both models are unchanged.
 - **Flash Next can run with the rest of Qwen4's newer settings, opt-in** (`ARC_FN_QWEN4=1`). The two models share their
   code, but several changes were kept to Qwen4 because nobody had measured Flash Next's accuracy with them. With the
