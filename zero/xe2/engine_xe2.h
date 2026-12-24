@@ -190,11 +190,11 @@
   int h8p_env() const {
     const int e = h8p_set();
     const gemm::GpuDefaults& d = gemm_defaults();
-    return e >= 0 ? e : (d.h8_dense && hp.qwen4) || (d.h8_dense_ink && hp.inkling) ? 1 : 0;
+    return e >= 0 ? e : (d.h8_dense && q4_forms()) || (d.h8_dense_ink && hp.inkling) ? 1 : 0;
   }
   // (the precise mode's two int8 passes in H8: asked for, or Qwen4's default there, with the weights in two planes)
   bool h8p_precise() const {
-    return hp.hc && (h8p_set() > 0 || (h8p_set() < 0 && hp.qwen4 && gemm_defaults().precise_one && h8_w2_env() != 0));
+    return hp.hc && (h8p_set() > 0 || (h8p_set() < 0 && q4_forms() && gemm_defaults().precise_one && h8_w2_env() != 0));
   }
   // (what plan_weights asks, before the rest is set up: this model and GPU take the switch, so the dense weights are
   //  planned just in time, without their W8 copies)
@@ -797,7 +797,7 @@
   int gdn_ahead() const {
     const int env = gdn_ahead_env();
     if (env >= 0) return env;
-    const bool checked = hp.arch == "qwen35" || hp.arch == "qwen35moe" || hp.qwen4;
+    const bool checked = hp.arch == "qwen35" || hp.arch == "qwen35moe" || q4_forms();
     return checked && !gdn_chunk_on() ? gemm_defaults().gdn_ahead : 0;
   }
   std::string gdna_defs() const {

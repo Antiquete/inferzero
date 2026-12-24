@@ -1278,10 +1278,11 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
     for (int e0 = 0; e0 < NE; e0 += G) {
       if (only_e0 >= 0 && e0 != only_e0) continue;
       if ((!w8i || chk) && (what & 1)) {  // (the decoding tile has no decode_w8 before it; its check's reference has)
+        cl_mem ts = only_e0 < 0 ? mtstart_ : nullptr;
         if (xc_)
-          decode_w8_x(L, i, e0, G, N, K, nv16g ? " -DW8_NV16" : dmin ? " -DW8_MINS" : "");
+          decode_w8_x(L, i, e0, G, N, K, nv16g ? " -DW8_NV16" : dmin ? " -DW8_MINS" : "", ts);
         else
-          decode_w8(L.ex_sub[i][e0 / G], L.ex_type[i], G * N, K, moe_wq_, moe_wh_, false, dmin);
+          decode_w8(L.ex_sub[i][e0 / G], L.ex_type[i], G * N, K, moe_wq_, moe_wh_, false, dmin, ts, e0, N);
       }
       if (!(what & 2)) continue;
       // (gate / up: h rows of Fp, as the per-tile kernels and moe_rg write them; Fp = F unless the experts are padded)

@@ -46,7 +46,7 @@ ARC_DFL_ATTN	drafting	no	docs	the default since 2026-12-21 (the DFlash2 drafter'
 ARC_DFL_GAPMAX	drafting	no	none	registry row
 ARC_DFL_GEMV	drafting	no	docs	the default since 2026-12-21 (the DFlash2 drafter's 16-row products, where its weights have no resident W8 form, as one pass of the 9-16-row many-row GEMV, each weight read once; the drafts only, the answers unchanged); =2 two passes of 8 rows; =0 the prompt tile
 ARC_DFL_MIN	drafting	no	docs	registry row
-ARC_DFL_MIX	drafting	no	docs	registry row
+ARC_DFL_MIX	drafting	no	kind	registry row
 ARC_DFL_P	drafting	no	docs	registry row
 ARC_DIST_KEEP	packaging and setup	no	docs	stays hidden: packaging
 ARC_DRIVER_RESERVE_GB	memory and the memory plan	no	kind,userdoc	stays: a user option
@@ -89,6 +89,7 @@ ARC_FN_HCBF16	a model's own path: Flash Next	yes	docs	registry row
 ARC_FN_KV16	a model's own path: Flash Next	yes	docs	stays hidden: test / log / profile
 ARC_FN_PRECISE	a model's own path: Flash Next	yes	user,sweep,kind,userdoc,test	stays: a user option
 ARC_FN_Q2	a model's own path: Flash Next	yes	docs	retire
+ARC_FN_QWEN4	a model's own path: Flash Next	yes	kind	opt-in since 2026-12-24 (Flash Next with the settings held to Qwen4: the int8 KV cache in precise mode, hc_cnorm, gdn_ahead, h8_dense, qfx, the DFlash2 mix); the default once owners' KL passes
 ARC_FN_RT32	a model's own path: Flash Next	yes	docs	registry row
 ARC_G4_ATT8	a model's own path: Gemma 4	yes	docs	registry row
 ARC_G4_KF16	a model's own path: Gemma 4	yes	docs	registry row
@@ -220,6 +221,7 @@ ARC_HC_DOWN2	a model's own path: Flash Next	yes	docs	the default on Alchemist si
 ARC_HC_F32	a model's own path: Flash Next	yes	docs	registry row
 ARC_HC_FLAT	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit): the B60 to measure (hc_down1 / hc_up1 per launch), then the default where it wins
 ARC_HC_LFUSE	a model's own path: Flash Next	yes	kind	the default since 2026-12-09, and for a layer-major prompt's chunks since 2026-12-24 (bit for bit: the FFN combine inside the next layer's mixer, one launch fewer a layer); =1 one token only, =0 off
+ARC_HC_Q6S	a model's own path: Flash Next	yes	kind	the default on Alchemist since 2026-12-24 (bit for bit, the HC mixers' Q6_K rows kept as 6-bit steps, 224 bytes a superblock against 320; an A770's Qwen4 +0.7-1.0 % tg), =0 off; opt-in elsewhere (slower on Xe-LPG)
 ARC_HC_Q8EXACT	a model's own path: Flash Next	yes	kind	registry row
 ARC_HC_RINV	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_UPN (bit for bit; Xe-LPG, a B580 and a B390 faster); =0 off
 ARC_HC_UP_RT	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit): a verification pass's 2-8-row hc_up1 in one token's forms, =1 HC_UPN, =2 also HC_SHAPE; the owners to measure, then the default where it wins
@@ -452,6 +454,7 @@ ARC_VIT_F32	the encoders (vision, audio, speech)	yes	docs	registry row
 ARC_VIT_Q2	the encoders (vision, audio, speech)	yes	kind	registry row
 ARC_VIT_XMX	the encoders (vision, audio, speech)	yes	kind	B-series on (Qwen images, 2026-12-18), the 140T and Alchemist since 2026-12-22 (the encoder -27 % / -15 %, #127 / #125); others to measure (KindEntry::vit_xmx)
 ARC_VIT_XMX_LANES	the encoders (vision, audio, speech)	yes	kind	stays hidden: test / log / profile
+ARC_W8_FAST	the prompt GEMMs	yes	kind	opt-in everywhere (bit for bit, the W8 decode of Q4_K / Q5_K / Q2_K with its header first, none for experts without tokens; a Pro B70 +2.6-4.5 %, #304): the other kinds to measure, then the default where it wins
 ARC_W8_MINS	the prompt GEMMs	yes	docs	registry row
 ARC_W8_PARTIAL_GB	the prompt GEMMs	yes	sweep,kind	registry row
 ARC_W8_RESIDENT	the prompt GEMMs	yes	kind	registry row
@@ -511,6 +514,7 @@ ARC_XSTAGE	the expert cache and its file	no	docs	registry row
 ARC_XSTAGE_VRAM	the expert cache and its file	no	docs	registry row
 ARC_XTIER_COMP	the expert cache and its file	no	kind	the default since 2026-12-04 (three owners: the SSD's reads 815 -> 215, 62.3 -> 20.7, 196.5 -> 132.3 GB); =0 the old tier
 ARC_XTIER_FILL	the expert cache and its file	no	kind	registry row
+ARC_XTIER_KEEP	the expert cache and its file	no	kind	registry row
 ARC_XTIER_SCAN	the expert cache and its file	no	kind	the default since 2026-12-09 with XTIER_COMP (#123: a full tier evicts nothing on prompt chunks; bench/xtrace_sim -41 % SSD reads at 85 % cache + tier); =0 evicts on prompts too: a B580 owner's run to confirm
 ARC_XTMP_DAYS	the expert cache and its file	no	docs	registry row
 ARC_XTRACE	logs, profiles and the KL tools	no	docs	stays hidden: test / log / profile

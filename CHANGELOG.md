@@ -1,15 +1,48 @@
 # Changelog
 
-## Unreleased
+## 2026-12-24: released as 2026.12.24.01
 
-- **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
-  mode: a B580 1,650 -> about 2,840 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
-  goes from 3,475 to 3,910. The
-  experts now use one scale a column and a token instead of one per 32 values, and in the default and precise modes the
-  larger dense products keep the weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change
-  slightly: on a B580 the KL on prose goes from 0.0108 to 0.0116, on code it stays at 0.0148. In fast mode generation is
-  about 4 % slower on a B580. The B60 has the same chip as the B580 and has not been measured. `ARC_MOE_ONE=0` with
-  `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes, `ARC_MOE_ONE=0` in fast mode.
+- **Experts in Q4_K, Q5_K and Q2_K are unpacked faster, opt-in** (`ARC_W8_FAST=3`, WitcherWanderer's PR #304), and those
+  no token of a prompt chose are skipped. On a Pro B70 in Qwen4's fast mode, a 4K prompt is 2.6 % faster with UD-IQ4_XS
+  and 4.4 % with UD-Q4_K_XL; on an A770 4 % with UD-IQ4_XS. The answers are the same, and it takes no extra GPU memory.
+- **Qwen4 reads prompts about 1 % faster.** Each token's input goes to the GPU once, not in four copies. A 4K prompt of
+  UD-IQ4_XS is 1.2 % faster in the fast mode on a B580 and an A770, and 0.6 % and 0.8 % in the default mode, measured at
+  2,048 tokens a step (both cards read 4,096 a step now). The answers are the same bit for bit. Flash Next and
+  DeepSeek-V4.1 take the same path; they were not measured.
+- **MoE models read long prompts faster when neither the GPU nor the free RAM holds every expert** (`ARC_XTIER_KEEP`,
+  `=0` for the old way). The RAM then holds only what the GPU lacks, and each expert copied to the GPU pushed another
+  one back to RAM. Now a prompt's experts keep their place in RAM, so most of those copies back are gone. An A770 with
+  Qwen4 UD-IQ4_XS reads a 4K prompt 26 % faster in that case (818 -> 1,029 tok/s), a B580 4 %. The answers are the same,
+  and it uses no more RAM. Little changes when the RAM set aside is too small for the experts the GPU lacks.
+- **Flash Next: two conversations answered in one batch give the same logits as each alone again.** A batched step
+  rounded the mixers' norms a little differently from a single token's step, so an answer could change slightly when
+  another conversation ran beside it. The size of the difference was within rounding. A prompt's last logits change
+  by the same rounding, at the same accuracy. Qwen4 is not affected, its logits are the same bit for bit.
+- **Qwen4 writes about 1 % faster on an Arc A770, with 60 MiB less GPU memory.** Part of its weights stay in the file's
+  6 bits on the GPU. With UD-IQ4_XS: +0.7 % in the fast mode, +1.0 % in the default mode, the prompt 0.1 % slower
+  (at 2,048 tokens a step; the A770 reads 4,096 now). The answers are the same bit for bit. `ARC_HC_Q6S=0` turns it off.
+- **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the
+  default mode, with room in the RAM for every expert: a B580 1,650 -> 2,860 tok/s, an A770 1,040 -> 1,300 (with
+  little free RAM 819 -> 957). In fast mode a B580 goes from 3,475 to 3,910. The experts now use one scale a column
+  and a token instead of one per 32 values, and in the default and precise modes the larger dense products keep the
+  weights' rounding error in a second plane (catduckgnaf's PR #300). The answers change slightly: on a B580 the KL
+  on prose goes from 0.0108 to 0.0116, on code it stays at 0.0148. In fast mode generation is about 4 % slower on a
+  B580, and prompts under 1,152 tokens are read as before. The B60 has the same chip as the B580 and has not been
+  measured. `ARC_MOE_ONE=0` with `ARC_H8_DENSE=0` gives the old behaviour in the default and precise modes,
+  `ARC_MOE_ONE=0` in fast mode.
+- **Flash Next takes the same mode switches as Qwen4.** `--faster-precise` (`-FasterPrecise`, `ARC_FN_PRECISE=2`) now
+  gives Flash Next the precise mode with an int8 KV cache too: less GPU memory, more room for the expert cache, and
+  saved conversations. Before, it ran the precise mode with the f16 cache there. The old switch `ARC_KV8_PRECISE=1` now
+  turns the int8 cache on for Flash Next too. Its accuracy on Flash Next has not been measured, so the default stays the
+  f16 cache (`--precise-f16`), and `--precise` still means each model's own default.
+  `ARC_MOE_BIG_CHUNK=1` also works in Flash Next's fast mode. The defaults of both models are unchanged.
+- **Flash Next can run with the rest of Qwen4's newer settings, opt-in** (`ARC_FN_QWEN4=1`). The two models share their
+  code, but several changes were kept to Qwen4 because nobody had measured Flash Next's accuracy with them. With the
+  switch, prompts take Qwen4's faster steps on each GPU kind, and the int8 KV cache becomes the default mode. Without
+  it nothing changes. Nothing of it was measured on the real model, only run on a small synthetic one: owners' accuracy
+  and speed numbers decide whether it becomes the default.
+- **`tools/make_tiny_flashnext`** writes a small Flash Next with the real shapes and random weights, to check the engine
+  against `ref_forward` without the real files.
 - **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
   run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
   faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.
