@@ -66,7 +66,7 @@ Check "a number not there" (Get-GpuOrderText $four (Get-GpusByOrder $four "9" 1 
 # where the model would be
 Check "estimate: fits" (Get-WhereText (Get-GpuEstimate $b70 20GB $false 64GB)) "should fit on the GPU"
 Check "estimate: RAM" (Get-WhereText (Get-GpuEstimate $b60b 20GB $false 64GB)) "about 18 GB in RAM, slower"
-Check "estimate: SSD" (Get-WhereText (Get-GpuEstimate $b60b 60GB $true 32GB)) "part on the SSD, much slower"
+Check "estimate: SSD" (Get-WhereText (Get-GpuEstimate $b60b 60GB $true 32GB)) "part on SSD, much slower"
 Check "estimate: too big" (Get-WhereText (Get-GpuEstimate $igpu 20GB $false 32GB) -Full) "cannot run: too little memory"
 Check "plan: a reason" (Get-WhereText ([pscustomobject]@{ where = "no"; reason = "3 GB short" }) -Full) "cannot run: 3 GB short"
 

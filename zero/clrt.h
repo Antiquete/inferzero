@@ -1309,6 +1309,12 @@ struct PlanAs {
   std::string name;
 };
 inline PlanAs plan_as;
+inline std::vector<PlanAs> plan_cards;  // (--plan-gpus: the cards of the choice planned, the main one first)
+// plan as card g of plan_cards from here on (a layer split's stages, each on its own card)
+inline void plan_card(int g) {
+  plan_as = plan_cards.at((size_t)g);
+  D().global_mem = plan_as.mem;
+}
 // this thread's GPU shares the system RAM (an iGPU: ZE_DEVICE_PROPERTY_FLAG_INTEGRATED)
 inline bool integrated() {
   if (plan_as.on) return plan_as.integrated;

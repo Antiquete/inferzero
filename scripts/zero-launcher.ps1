@@ -332,6 +332,7 @@ $bar.Controls.Add($barText, 0, 0); $bar.Controls.Add($barAct, 1, 0); $bar.Contro
 $script:barDetails = ""; $script:barAction = $null
 # Show-Bar "text" error|warn|info [-Details "..."] [-Action "Button text" { ... }]
 function Show-Bar([string]$text, [string]$kind = "info", [string]$Details = "", [string]$ActionText = "", [scriptblock]$Action = $null) {
+  if ($script:planning) { return }  # (a plan in the background: an option half typed is Start's to refuse)
   $bar.BackColor = switch ($kind) { "error" { $Pal.barErr } "warn" { $Pal.barWarn } default { $Pal.barInfo } }
   $barText.ForeColor = $Pal.text
   $barText.Text = ($text -replace "\s*`r?`n\s*", "  ")
@@ -1100,7 +1101,7 @@ function Fill-Defaults {
 # snapshots, encoders) + the KV cache of the context asked (per slot) + speech to text, against the GPU memory less
 # the driver's share. The same estimate as zero-server start -DryRun; with auto the server makes it fit itself.
 # Drawn as the fit bar (weights | context | buffers) with the parts under it; then the plain summary from it.
-function Update-Fit { Update-FitBar; Update-Summary }
+function Update-Fit { Update-FitBar; Update-Summary; $script:planDue = $true }
 # the main path's summary (two levels, 2026-12-03): the GPU, the context, the memory with the RAM kept for faster
 # prompts, what was picked, and what was changed by hand, in plain words; every figure is the fit bar's
 function Update-Summary {
@@ -1546,7 +1547,7 @@ function Show-NoExe {
   }
 }
 function Start-List {
-  Start-GpuList
+  Start-GpuList; $script:planLines = @{}
   if ($script:listProc -and -not $script:listProc.HasExited) { return }
   $script:exe = Exe
   if (-not (Test-Path $script:exe)) { Show-NoExe; return }
@@ -1759,7 +1760,8 @@ function Find-Row([string]$v) {
   return $null
 }
 # zero-server's arguments for the selected model and the options as set (without -Port; $null when an option is wrong)
-function Get-StartArgs([switch]$Speech) {
+# (-ForPlan: without the choice of the cards, for the GPU list's plans, and without messages)
+function Get-StartArgs([switch]$Speech, [switch]$ForPlan) {
   if ($Speech) {
     $m = [pscustomobject]@{ alias = "none" }  # (no model's own options apply)
   } else {
@@ -1767,7 +1769,7 @@ function Get-StartArgs([switch]$Speech) {
     $m = $grid.SelectedRows[0].Tag
     if (-not $m.supported) { Show-Bar $(if ($m.note) { "$($m.file): $($m.note)" } else { "inferzero does not support this model yet (architecture $($m.arch))." }) "warn"; return $null }
   }
-  $gw = $(if ($Speech) { "" } else { Get-GpuStartReason })
+  $gw = $(if ($Speech -or $ForPlan) { "" } else { Get-GpuStartReason })
   if ($gw) { Show-Bar "$gw." "warn"; return $null }
   $a = @("start", "-Model", $m.alias)
   # (the file's Drafting and Images: the row Resolve-Entry picked, and when that row has images or another drafter
@@ -1785,6 +1787,7 @@ function Get-StartArgs([switch]$Speech) {
     elseif ($g.draft -ne "off" -and -not $g.img -and $m.vision -and $g.draft -ne "both") { $a += @("-Drafter", $g.draft) }
   }
   foreach ($k in @($script:over.Keys)) {
+    if ($ForPlan -and $k -in "gpus", "gpu_order") { continue }
     $v = $script:over[$k]
     switch ($k) {
       "ctx" {
@@ -1838,6 +1841,7 @@ function Get-StartArgs([switch]$Speech) {
         if ("$v".Trim() -and $script:optChoice["split_layer"] -eq "on") {
           if ("$v".Trim() -notmatch '^[0-9.]+(,[0-9.]+)+$') { Show-Bar "Layer shares: one number per GPU, GPU 0 first (e.g. 3,1), or empty." "warn"; return $null }
           $a += @("-TensorSplit", "$v".Trim())
+          if ($ForPlan) { $a += "-SplitLayer" }
         }
       }
       "npu" { $a += @("-Npu", $v) }  # (off too: a running server's on is kept otherwise)
@@ -1853,7 +1857,7 @@ function Get-StartArgs([switch]$Speech) {
   foreach ($k in $script:extraArgs.Keys) {
     # (one already given by a field above, -ListenHost by Network or -Drafter by Drafting: the field's, once;
     #  PowerShell refuses a parameter given twice, the launcher spec A5)
-    if ($a -contains "-$k") { continue }
+    if ($a -contains "-$k" -or ($ForPlan -and $k -in "Gpus", "GpuOrder", "MainGpu")) { continue }
     if ($k -eq "DSpark" -and $g -and $g.draft -eq "off") { continue }  # (a preset's drafter file, Drafting switched off)
     $v = $script:extraArgs[$k]
     if ($v -is [bool]) { if ($v) { $a += "-$k" } } else { $a += @("-$k", $(if ("$v" -match '[\s\\/]') { "`"$v`"" } else { "$v" })) }
@@ -1867,7 +1871,7 @@ function Get-StartArgs([switch]$Speech) {
   $st = $(if ($Speech) { $null } else { Get-SwState })
   foreach ($o in $script:catalog) {
     $id = $o.id
-    if ($id -eq "fn_precise" -or (Test-SwValue $o)) { continue }
+    if ($id -eq "fn_precise" -or (Test-SwValue $o) -or ($ForPlan -and $id -eq "split_layer")) { continue }
     if ($st -and (Get-SwReason $script:catalog $o $st)) { continue }
     $want = $(if ($script:optChoice.ContainsKey($id)) { "$($script:optChoice[$id])" } else { "default" })
     $have = $(if ($saved.ContainsKey($id)) { "$($saved[$id])" } else { "default" })
@@ -2431,7 +2435,7 @@ $timer.Add_Tick({
           Update-Status
         }
       }
-      Check-GpuList
+      Check-GpuList; Check-GpuPlan
       Check-Jobs
       if (($script:tick++ % 2) -eq 0) { Update-Status }
       if (($script:tick % 4) -eq 0) { Update-Log }
@@ -2504,6 +2508,14 @@ if ($SelfTest) {
       #  file with the cards' lines, {"<address>": {"where": "ram", "ram_bytes": 1}, "all": {...}})
       if ($env:ARC_SELFTEST_GPUS) {
         if ($env:ARC_SELFTEST_GPU_SEL) { Set-GpuChoice @($env:ARC_SELFTEST_GPU_SEL -split ',' | Where-Object { $_ -ne "none" }) $(if ($env:ARC_SELFTEST_GPU_SPLIT) { $env:ARC_SELFTEST_GPU_SPLIT } else { "tensor" }) }
+        # (without ARC_SELFTEST_PLAN: the plans themselves, for the simulated cards)
+        $t0 = Get-Date
+        while ((Test-GpuList) -and -not $env:ARC_SELFTEST_PLAN -and ((Get-Date) - $t0).TotalSeconds -lt 90) {
+          Check-GpuPlan
+          if (-not $script:planProc -and -not $script:planDue) { break }
+          Start-Sleep -Milliseconds 100; [System.Windows.Forms.Application]::DoEvents()
+        }
+        if (-not $env:ARC_SELFTEST_PLAN) { [Console]::Out.WriteLine(("selftest plan: {0:N1} s" -f ((Get-Date) - $t0).TotalSeconds)) }
         foreach ($g in $script:gpus) { $r = $script:gpuRows[$g.pci]; [Console]::Out.WriteLine("selftest gpu: $($r.box.Checked) $($r.box.Enabled) $($r.box.AccessibleName)") }
         [Console]::Out.WriteLine("selftest split: " + (@("tensor", "layer" | ForEach-Object { $t = $_; $b = @($splitPanel.Controls | Where-Object { $_.Tag -eq $t })[0]; "$t=$($b.Checked)/$($b.Enabled)" }) -join " ") + " ($($splitWhy.Text)); the block $($topBox.PreferredSize.Width) of $($opt.ClientSize.Width) wide; start button '$($startBtn.Text)' $($startBtn.Enabled); note '$($script:gpuNote)'")
         [Console]::Out.WriteLine("selftest start: " + ((Get-StartArgs) -join " "))

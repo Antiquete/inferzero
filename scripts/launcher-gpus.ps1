@@ -125,7 +125,7 @@ function Get-WhereText($p, [switch]$Full) {
   $t = switch ("$($p.where)") {
     "gpu" { $(if ($e) { "should fit on the GPU" } else { "all on the GPU" }) }
     "ram" { $(if ($e) { "about " } else { "" }) + "$gb in RAM, slower" }
-    "ssd" { "part on the SSD, much slower" }
+    "ssd" { "part on SSD, much slower" }
     default { "cannot run" + $(if ($Full) { ": " + $(if ($p.reason) { "$($p.reason)" } else { "too little memory" }) } else { "" }) }
   }
   return $t
@@ -159,7 +159,7 @@ function New-GpuPanel([int]$cols) {
 }
 # a control in its cell, in the middle of the row's height, so names, numbers and buttons stand on one line
 function Add-GpuCell($t, $c, [int]$col, [int]$row, [int]$left = 3) {
-  $c.Anchor = "Left"; $c.Margin = New-Object System.Windows.Forms.Padding((S $left), (S 3), (S 6), (S 3))
+  $c.Anchor = "Left"; $c.Margin = New-Object System.Windows.Forms.Padding((S $left), (S 3), (S 2), (S 3))
   $t.Controls.Add($c, $col, $row)
 }
 $script:splitText = @{ tensor = "Every card works on every token: for alike cards on fast links."
@@ -364,11 +364,63 @@ function Check-GpuList {
   try { $o = Get-Content -Encoding UTF8 -LiteralPath $f -Raw | ConvertFrom-Json } catch {}
   if ($o) { Set-GpuList $o }  # (no list: the window stays as with one GPU)
 }
+# ---- where the model would be on each card and on the ticked ones, by the load's own plan (zero-server -PlanGpus, a
+# second or two in the background). The lines wanted are looked at from the window's timer, so a burst of changes is one
+# plan; the lines of choices planned before are kept, and the old ones stay greyed until the new ones are there
+$script:planDue = $false; $script:planLines = @{}; $script:planProc = $null; $script:planAsked = @()
+$script:planOut = Join-Path $env:TEMP "zero-launcher-plan.json"
 function Request-GpuPlan {
-  if (-not (Test-GpuList)) { return }
-  if ($env:ARC_SELFTEST_PLAN) {
+  $script:planDue = $true
+  if ((Test-GpuList) -and $env:ARC_SELFTEST_PLAN) {
     $o = Get-Content -Encoding UTF8 -LiteralPath $env:ARC_SELFTEST_PLAN -Raw | ConvertFrom-Json
     $script:gpuPlan = @{}; foreach ($p in $o.PSObject.Properties) { $script:gpuPlan[$p.Name] = $p.Value }
   }
   Update-GpuRows; Update-Summary
+}
+# the choices the window shows: @{ address or "all" = the text of serverz --plan-gpus }
+function Get-PlanChoices {
+  $c = [ordered]@{}
+  foreach ($g in $script:gpus) { $c["$($g.pci)"] = "$($g.number)" }
+  if (@($script:gpuSel).Count) {
+    $c["all"] = Get-GpuOrderText $script:gpus $script:gpuSel
+    if (@($script:gpuSel).Count -ge 2) {
+      $sp = Get-Split (Get-GpuSplitReasons) $script:gpuSel $script:gpuSplit
+      if (-not $sp) { $c.Remove("all") } elseif ($sp -eq "layer") { $c["all"] += ":layer" }
+    }
+  }
+  return $c
+}
+function Check-GpuPlan {
+  if ($env:ARC_SELFTEST_PLAN -or -not (Test-GpuList)) { return }
+  if ($script:planProc) {
+    if (-not $script:planProc.HasExited) { return }
+    $o = $null
+    try { $o = Get-Content -Encoding UTF8 -LiteralPath $script:planOut -Raw | ConvertFrom-Json } catch {}
+    # (no line for a choice: asked once, not again and again; the estimate stays)
+    foreach ($t in $script:planAsked) { $script:planLines[$script:planFor + "|" + $t] = $(if ($o) { $o.$t } else { $null }) }
+    $script:planProc = $null; $script:planDue = $true
+  }
+  if (-not $script:planDue) { return }
+  $script:planDue = $false
+  if (-not (Sel-Entry)) { return }
+  $script:planning = $true
+  try { $a = Get-StartArgs -ForPlan } finally { $script:planning = $false }
+  if ($null -eq $a) { return }
+  $key = "$((Sel-Group).path)|" + ($a -join " ") + "|" + [bool]$script:running
+  $c = Get-PlanChoices
+  $ask = @($c.Values | Where-Object { -not $script:planLines.ContainsKey("$key|$_") } | Select-Object -Unique)
+  if ($ask.Count) {
+    $script:gpuPlanOld = $true
+    $script:planFor = $key; $script:planAsked = $ask
+    $x = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$arcServer`"") + $a +
+      @("-Port", [int]$portBox.Value, "-PlanGpus", ('"' + ($ask -join ";") + '"'), "-PlanModels", "`"$($script:listOut)`"")
+    if ($env:ARC_SELFTEST_GPUS) { $x += @("-PlanCards", "`"$($env:ARC_SELFTEST_GPUS)`"") }
+    Remove-Item -LiteralPath $script:planOut -ErrorAction SilentlyContinue
+    $script:planProc = Start-Process -FilePath $shell -ArgumentList $x -WindowStyle Hidden -PassThru `
+      -RedirectStandardOutput $script:planOut -RedirectStandardError (Join-Path $env:TEMP "zero-launcher-plan.err")
+  } else {
+    $script:gpuPlanOld = $false; $script:gpuPlan = @{}
+    foreach ($k in $c.Keys) { $l = $script:planLines["$key|$($c[$k])"]; if ($l) { $script:gpuPlan[$k] = $l } }
+  }
+  Update-GpuRows; Update-Summary; Update-StartButton
 }

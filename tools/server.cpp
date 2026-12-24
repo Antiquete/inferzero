@@ -1242,8 +1242,8 @@ class Server {
 #include "server_catalog.h"  // (model catalog, --ctx auto)
 
 #include "server_load.h"  // (loading a model)
-#include "server_plan.h"  // (--plan-for: the load's plan for other GPUs)
 #include "server_gpus.h"  // (--list-gpus: this computer's GPUs, for the launchers)
+#include "server_plan.h"  // (--plan-for, --plan-gpus: the load's plan for other GPUs, for this computer's)
 #include "server_whisper.h"  // (the speech service: Whisper, Qwen3-ASR, the transcript library)
 #include "server_speech.h"  // (starting it, Gemma 4 E4B for transcripts, /v1/audio/*)
 
@@ -1381,6 +1381,9 @@ static int server_main(int argc, char** argv) {
     };
     if (a == "-m" || a == "--model") model = next();
     else if (a == "--plan-for") plan_o.sizes = plan::parse_sizes(next());
+    else if (a == "--plan-gpus") plan_o.choices = next();
+    else if (a == "--gpu-list") plan_o.list = next();
+    else if (a == "--plan-whole") plan_o.whole = true;
     else if (a == "--kind") plan_o.kind = next();
     else if (a == "--ram") plan_o.ram_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
     else if (a == "--plan-ram") plan_o.map_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
@@ -1895,6 +1898,12 @@ static int server_main(int argc, char** argv) {
   std::error_code cwd_ec;
   const std::filesystem::path cwd = std::filesystem::current_path(cwd_ec);
   so.eo.kernel_dir = finddir::kernel_dir(so.eo.kernel_dir, exe_dir, cwd);
+  if (!plan_o.choices.empty()) {  // (--plan-gpus: the same for this computer's cards, as JSON)
+    if (alias.empty()) alias = std::filesystem::path(model).stem().string();
+    return plan::run_gpus(model, alias, so, plan_o);
+  }
+  if (!plan_o.list.empty() || plan_o.whole)
+    throw std::runtime_error("--gpu-list and --plan-whole are options of --plan-gpus");
   if (!plan_o.sizes.empty()) {  // (--plan-for: the plans on stdout, then the end; no server, no log file)
     if (alias.empty()) alias = std::filesystem::path(model).stem().string();
     return plan::run(model, alias, so, plan_o);

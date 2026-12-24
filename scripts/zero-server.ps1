@@ -109,9 +109,15 @@ param(
   [string[]]$Opt = @(),   # speed / accuracy options by id (scripts\options.tsv): on, kept for later starts; id=value for a value
   [string[]]$NoOpt = @(), # the same, off (a default-on option: turned off); zero-server options lists them
   [string[]]$DefaultOpt = @(),  # the same, back to its default (the saved choice forgotten)
-  [string]$DSpark = ""    # Inkling 2's DSpark drafter: its dspark-*.gguf, or off (default: found next to the model)
+  [string]$DSpark = "",   # Inkling 2's DSpark drafter: its dspark-*.gguf, or off (default: found next to the model)
+  # start, for the launcher's GPU list: start nothing, print serverz --plan-gpus' JSON for these choices ("0;1;1,0:layer")
+  # with the options given; the models from a saved serverz --list-models and the cards from a saved --list-gpus --json
+  [string]$PlanGpus = "",
+  [string]$PlanModels = "",
+  [string]$PlanCards = ""
 )
 $ErrorActionPreference = "Stop"
+if ($PlanGpus) { $DryRun = $true; $Gpus = 1; $PSBoundParameters["Gpus"] = 1 }  # (each choice says its own cards)
 # (an option this script does not have went to $args and was ignored: "-Whispr on" started the server without
 #  speech. Now it stops, with the option meant: one dash or two, any case, the closest name)
 # (--host=0.0.0.0 / --port=8091, the form other servers take; PowerShell binds "--host 0.0.0.0" by the alias, not
@@ -365,6 +371,11 @@ function Say($msg) { if (-not $Quiet) { Write-Host $msg } }
 # The id of the model the server has loaded: the entry marked loaded (the server lists every model it can switch
 # to), else the first (servers that list only the loaded one).
 function Get-Running {
+  # (nothing listens on the port: no server. Windows takes 2 s to refuse a connection to a closed port of its own)
+  try {
+    $on = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if (-not @($on | Where-Object { $_.Port -eq $Port }).Count) { return $null }
+  } catch {}
   try { $d = @((Invoke-RestMethod "$base/v1/models" -TimeoutSec 2).data) } catch { return $null }
   $l = @($d | Where-Object { $_.loaded -eq $true })
   if ($l.Count) { return $l[0].id } else { return "none" }  # (-Model none, or a failed switch: no chat model)
@@ -409,7 +420,9 @@ function Stop-Arc {
 
 # The models serverz.exe finds (Hugging Face cache + inferzero's model folder), with their alias.
 function Get-Models {
-  $all = @(& $exe --list-models | ConvertFrom-Json | ForEach-Object { $_ })  # (Windows PowerShell: unroll the array)
+  # (Windows PowerShell: unroll the array)
+  $all = $(if ($PlanModels -and (Test-Path -LiteralPath $PlanModels)) { Get-Content -Encoding UTF8 -LiteralPath $PlanModels -Raw } else { & $exe --list-models })
+  $all = @($all | ConvertFrom-Json | ForEach-Object { $_ })
   foreach ($m in $all) { $m | Add-Member ctx 0 -Force }  # (only -Ctx sets a fixed context here)
   return $all
 }
@@ -1607,6 +1620,16 @@ function Est-Text($e) {
   if (-not $e) { return "memory: the server sizes this model when it starts (an estimate here only for models in the list)" }
   "GPU memory estimate: {0:N1} of {1:N1} GiB (weights and buffers {2:N1}, context {3:N1}{4}){5}: {6}" -f ($e.need / 1GB), ($e.free / 1GB),
   ($e.fixed / 1GB), ($e.context / 1GB), $(if ($e.speech) { ", speech {0:N1}" -f ($e.speech / 1GB) } else { "" }), ("" + $(if ($e.slots -gt 1) { ", $($e.slots) slots" } else { "" }) + $(if ($Gpus -gt 1) { ", on each of $Gpus GPUs" } else { "" })), $e.note
+}
+if ($PlanGpus) {
+  $planArgs = $srvArgs + @("--plan-gpus", (Quote-Arg $PlanGpus))
+  if ($PlanCards) { $planArgs += @("--gpu-list", (Quote-Arg $PlanCards)) }
+  if ($running) { $planArgs += "--plan-whole" }  # (Start stops the running server first: its memory counts as free)
+  foreach ($k in $optFx.envs.Keys) { Set-Item "Env:$k" $optFx.envs[$k] }  # (this process ends with the plan)
+  $p = Start-Process -FilePath $exe -ArgumentList $planArgs -WorkingDirectory $root -NoNewWindow -PassThru
+  $null = $p.Handle  # (5.1: no ExitCode without it)
+  $p.WaitForExit()
+  exit $p.ExitCode
 }
 if ($DryRun) {
   $what = if ($Action -eq "start" -and $same) { "keep the running server" } elseif ($running) { "switch the running server ($running)" } else { "start the server" }

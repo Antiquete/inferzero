@@ -17,6 +17,7 @@ struct Gpu {
   bool integrated = false;
   uint64_t total = 0, free = 0;  // (bytes; free 0: not known. An iGPU: the share of the RAM its driver gives)
   pcie::Link link;               // (Linux; all 0 where it cannot be read)
+  bool sysman = false;           // (free is Sysman's, over every program)
   double h2d = 0, d2h = 0;       // (GB/s, as gpu_order.txt keeps them from an earlier start; 0: never timed)
 };
 struct List {
@@ -27,10 +28,11 @@ struct List {
 };
 
 // what is free of a GPU's memory now, other programs' use counted: Sysman, else Windows' own figure, else 0
-static uint64_t free_memory(ze_device_handle_t d, const Gpu& g) {
+static uint64_t free_memory(ze_device_handle_t d, Gpu& g) {
   if (g.integrated) return std::min<uint64_t>(g.total, plat::ram_available());
   uint64_t f = 0, t = 0;
-  if (ze_sysman_mem(d, f, t)) return std::min(f, g.total);
+  g.sysman = ze_sysman_mem(d, f, t);
+  if (g.sysman) return std::min(f, g.total);
   std::string name;
   zrt::dev0.dev = d;  // (the budget is read for this thread's GPU; the runtime is not started here)
   const bool ok = zrt::video_budget_this(f, t, name);
@@ -100,6 +102,30 @@ static List read() {
   return l;
 }
 
+// a saved --list-gpus --json as the list (tests: cards this computer does not have)
+static List from_file(const std::string& path) {
+  List l;
+  std::ifstream f(path);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  try {
+    const Json j = Json::parse(ss.str());
+    for (const Json& x : j["gpus"].items()) {
+      Gpu g;
+      g.number = (int)x["number"].as_number(), g.driver = (int)x["driver"].as_number();
+      g.name = x["name"].str(), g.pci = x["pci"].str();
+      g.id = (uint32_t)strtoul(x["id"].str().c_str(), nullptr, 16);
+      g.integrated = x["integrated"].as_bool();
+      g.total = (uint64_t)x["total_bytes"].as_number(), g.free = (uint64_t)x["free_bytes"].as_number();
+      l.gpus.push_back(g);
+    }
+  } catch (const std::exception& e) {
+    l.error = path + ": " + e.what();
+  }
+  if (l.gpus.empty() && l.error.empty()) l.error = path + ": no GPUs in it";
+  return l;
+}
+
 static void print(const List& l, bool json) {
   const double G = 1073741824.0;
   if (json) {
@@ -147,7 +173,8 @@ static void print(const List& l, bool json) {
 //  is empty then, not a crash report. write() alone: nothing else is safe in a signal handler)
 static bool crash_json = false;
 static void on_crash(int) {
-  const char* t = crash_json ? "{\"gpus\":[],\"start\":-1,\"order_set\":false,\"error\":\"the graphics driver crashed\"}\n"
+  const char* t = crash_json ? "{\"gpus\":[],\"start\":-1,\"order_set\":false,"
+                               "\"error\":\"the graphics driver crashed\"}\n"
                              : "the graphics driver crashed\n";
   const ssize_t w = write(1, t, strlen(t));
   _exit(w < 0 ? 1 : 0);
