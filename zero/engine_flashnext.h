@@ -525,7 +525,9 @@
     hc_rinv_tag_ = -1;
     if (rinv_env && tag >= 0 && T <= 8 && hc * T <= 64 && hp.hce() <= 10240 && hc_lr_pad() <= 1024) {
       if (!hc_rinv_) hc_rinv_ = buf(64 * 4);
-      cl_kernel k = kernel("ops", "", "hc_combine_rms");
+      // (the width as hc_down1 has it: a build constant where its shape is one, hc_shape_defs)
+      const std::string cre = hc_flat_on() ? "-DHC_CRE=" + std::to_string(e) : std::string();
+      cl_kernel k = kernel("ops", cre, "hc_combine_rms");
       float eps = hp.eps;
       set_args(k, 0, x_, hco_, hc_lo_, l, off, e, hc, eps, hc_rinv_);
       size_t gws[3] = {256, (size_t)hc, (size_t)T}, lws[3] = {256, 1, 1};
