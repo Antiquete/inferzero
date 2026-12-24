@@ -701,7 +701,7 @@
   bool xw_bg_on() const { return xw_bg_env() && xw_bg_ok_ == 1 && xw_wgl_on(); }
   bool xw_wgl_try() const {
     return xw_wgl_env(h8p_) && xw_lanes() == 8 && xw_big_on() && xw_ptr() && (xw_pack_cfg() & 3) == 3 &&
-           !p140_res_ && !h8_q2();
+           !p140_res_ && !h8_2p();
   }
   bool xw_wgl_on() const { return xw_ && xw_wgl_ok_ == 1 && xw_wgl_try(); }
   int xw_wgl_a(int Mp, int K) const {
