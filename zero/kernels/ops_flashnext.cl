@@ -682,6 +682,24 @@ __kernel void hc_combine_rms(__global float* res, __global const float* out, __g
   if (li == 0) rinv[m * HC + c] = rsqrt(ss / E + eps);
 }
 
+// The input rows of a prompt chunk: row m of src (E floats, a multiple of 16) as HC copies in x, rows from T on zero.
+// One sub-group a row. grid (16, Mp), local (16, 1).
+__attribute__((intel_reqd_sub_group_size(16)))
+__kernel void hc_streams(__global const float* src, __global float* x, int E, int HC, int T) {
+  const int m = get_global_id(1);
+  __global const uint* s = (__global const uint*)src + (size_t)m * E;
+  __global uint* d = (__global uint*)x + (size_t)m * HC * E;
+  int i = 0;
+  for (; i + 128 <= E; i += 128) {
+    const uint8 v = m < T ? intel_sub_group_block_read8(s + i) : (uint8)(0u);
+    for (int c = 0; c < HC; ++c) intel_sub_group_block_write8(d + c * E + i, v);
+  }
+  for (; i < E; i += 16) {
+    const uint v = m < T ? intel_sub_group_block_read(s + i) : 0u;
+    for (int c = 0; c < HC; ++c) intel_sub_group_block_write(d + c * E + i, v);
+  }
+}
+
 // per-32 activation scales [K/32][M] -> [M][K/32] (the per-tile expert gate / up kernel, -DASCT, reads a token's
 // scales side by side). grid (K/32 rounded up to 16, M).
 __kernel void asc_transpose(__global const float* asc, int M, int KB, __global float* asct) {
