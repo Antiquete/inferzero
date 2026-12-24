@@ -219,7 +219,7 @@ ARC_HC_DOWN2	a model's own path: Flash Next	yes	docs	the default on Alchemist si
 ARC_HC_F32	a model's own path: Flash Next	yes	docs	registry row
 ARC_HC_FLAT	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit): the B60 to measure (hc_down1 / hc_up1 per launch), then the default where it wins
 ARC_HC_LFUSE	a model's own path: Flash Next	yes	kind	the default since 2026-12-09, and for a layer-major prompt's chunks since 2026-12-24 (bit for bit: the FFN combine inside the next layer's mixer, one launch fewer a layer); =1 one token only, =0 off
-ARC_HC_Q6S	a model's own path: Flash Next	yes	none	opt-in since 2026-12-24 (bit for bit, the HC mixers' Q6_K rows kept as 6-bit steps, 224 bytes a superblock against 320)
+ARC_HC_Q6S	a model's own path: Flash Next	yes	kind	the default on Alchemist since 2026-12-24 (bit for bit, the HC mixers' Q6_K rows kept as 6-bit steps, 224 bytes a superblock against 320; an A770's Qwen4 +0.7-1.0 % tg), =0 off; opt-in elsewhere (slower on Xe-LPG)
 ARC_HC_Q8EXACT	a model's own path: Flash Next	yes	kind	registry row
 ARC_HC_RINV	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_UPN (bit for bit; Xe-LPG, a B580 and a B390 faster); =0 off
 ARC_HC_UP_RT	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit): a verification pass's 2-8-row hc_up1 in one token's forms, =1 HC_UPN, =2 also HC_SHAPE; the owners to measure, then the default where it wins
