@@ -1246,10 +1246,11 @@
       snprintf(m, sizeof m, " | RAM tier %.2f GB, %llu records from it", x.st.ram_bytes() / 1e9, (unsigned long long)x.st.ram_hits.load());
       r += m;
       if (x.st.complement()) {  // (ARC_XTIER_COMP: experts the cache dropped copied in, records reused, none left)
-        snprintf(m, sizeof m, " (complement: %llu demoted, %llu reused, %llu evicted, %llu not kept: tier full, %llu on prompts)",
+        snprintf(m, sizeof m, " (complement: %llu demoted, %llu reused, %llu evicted, %llu not kept: tier full, "
+                 "%llu on prompts; %llu copied in and left there)",
                  (unsigned long long)x.st.comp_demoted.load(), (unsigned long long)x.st.comp_reused.load(),
                  (unsigned long long)x.st.comp_evicted.load(), (unsigned long long)x.st.comp_lost.load(),
-                 (unsigned long long)x.st.comp_scan.load());
+                 (unsigned long long)x.st.comp_scan.load(), (unsigned long long)x.st.comp_kept.load());
         r += m;
         // (issue #133: room of the tier the complement does not get: bytes allocated but holding no expert (and how
         //  many records of each size they hold now), the most bytes at once in records waiting to be published or given

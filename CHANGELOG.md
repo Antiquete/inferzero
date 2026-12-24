@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **MoE models read long prompts faster when neither the GPU nor the free RAM holds every expert** (`ARC_XTIER_KEEP`,
+  `=0` for the old way). The RAM then holds only what the GPU lacks, and each expert copied to the GPU pushed another
+  one back to RAM. Now a prompt's experts keep their place in RAM, so most of those copies back are gone. An A770 with
+  Qwen4 UD-IQ4_XS reads a 4K prompt 26 % faster in that case (818 -> 1,029 tok/s), a B580 4 %. The answers are the same,
+  and it uses no more RAM. Little changes when the RAM set aside is too small for the experts the GPU lacks.
 - **Qwen4 reads prompts much faster on a B580, a B60 and an A770 16 GB.** A 4K prompt with UD-IQ4_XS in the default
   mode: a B580 1,650 -> about 2,840 tok/s, an A770 17 % faster with little free RAM (819 -> 957). In fast mode a B580
   goes from 3,475 to 3,910. The
