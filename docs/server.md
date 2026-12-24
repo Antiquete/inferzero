@@ -204,8 +204,9 @@
     `tool_choice` `none` leaves the tools out of the prompt.
 - NemoChonk's chat format (`src/chat_nemochonk.h`, its GGUF template written out in C++):
   - `reasoning_effort` is `low`, `high` (when none is given, and for `medium`) or `max` (`xhigh` too); any other word is
-    answered with a 400. The model always reasons: a request that turns thinking off (`none`, `enable_thinking` false) gets `low`. `/props`
-    says so (`thinking_always`, `reasoning_effort_default`), and the web UI shows no "Off" for it;
+    answered with a 400. The model always reasons: a request that turns thinking off (`none`, `enable_thinking` false)
+    gets `low`. `/props` says so (`thinking_always`, `reasoning_effort_default`), and the web UI shows no "Off" for
+    it;
   - a JSON schema (`response_format`) also goes into the prompt's settings, as the template does;
   - tool calls are held to the tools' schemas, and `tool_choice` `required` or a named function is forced;
   - an image in a user message needs its encoder, which is not there yet.

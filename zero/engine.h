@@ -2621,9 +2621,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         continue;
       }
       // (n_embd_file: the row's values, the rest of n_embd zeros)
-      dequant_row(tok_embd_->type, tok_embd_->data + (size_t)tokens[t] * row_bytes,
-                  hp.n_embd_file ? hp.n_embd_file : hp.n_embd,
+      const int Ef = hp.n_embd_file ? hp.n_embd_file : hp.n_embd;
+      dequant_row(tok_embd_->type, tok_embd_->data + (size_t)tokens[t] * row_bytes, Ef,
                   &x_host_[(size_t)t * hp.n_embd]);
+      std::fill_n(&x_host_[(size_t)t * hp.n_embd + Ef], hp.n_embd - Ef, 0.0f);
       if (hp.gemma) {  // Gemma scales the embeddings by sqrt(n_embd)
         const float sc = std::sqrt((float)hp.n_embd);
         for (int i = 0; i < hp.n_embd; ++i) x_host_[(size_t)t * hp.n_embd + i] *= sc;

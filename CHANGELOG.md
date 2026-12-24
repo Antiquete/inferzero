@@ -42,8 +42,9 @@
 - **`ref_forward` reads Nemotron-H MoE (Nemotron 3 Nano, Nemotron-Labs Cascade 3; #245).** The f32 CPU reference for
   the engine's KL checks. On two small random f32 models (`tools/make_tiny_nemotron`) its log-probabilities are within
   0.001 of llama.cpp's at seven prompt lengths from 1 to 150 tokens.
-- **`ref_forward` reads NemoChonk (Mistral 5 Nano).** The f32 CPU reference the engine's KL checks compare with. On small random models with F32 weights (`tools/make_tiny_nemochonk`)
-  it gives llama.cpp's log-probs to 0.00004, the sparse attention included.
+- **`ref_forward` reads NemoChonk (Mistral 5 Nano).** The f32 CPU reference the engine's KL checks compare with. On
+  small random models with F32 weights (`tools/make_tiny_nemochonk`) it gives llama.cpp's log-probs to 0.00004, the
+  sparse attention included.
 - **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
   only). A record is then the up rows and the down rows; other models' files keep their layout, so none is written
   again.
