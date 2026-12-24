@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The web page tool no longer opens this computer's own public address.** On a server started with `--host 0.0.0.0`,
+  a web page could have told the model to read the saved chats there and pass them on. `web_fetch`, `web_download` and
+  `web_view` refuse it now, as they do 127.0.0.1 and home network addresses.
 - **`serverz --help all` is right about three things (erdcy, #267).** It names `ARC_BATCH` and says how it differs from
   `ARC_NO_BATCH`, says that `--plan-ram` is for `--plan-for` on discrete cards, and lists Gemma 4 under
   `--split layer`.
