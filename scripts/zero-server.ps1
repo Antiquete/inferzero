@@ -110,7 +110,8 @@ param(
   [string[]]$NoOpt = @(), # the same, off (a default-on option: turned off); zero-server options lists them
   [string[]]$DefaultOpt = @(),  # the same, back to its default (the saved choice forgotten)
   [string]$DSpark = "",   # Inkling 2's DSpark drafter: its dspark-*.gguf, or off (default: found next to the model)
-  # start, for the launcher's GPU list: start nothing, print serverz --plan-gpus' JSON for these choices ("0;1;1,0:layer")
+  # start, for the launcher's GPU list: start nothing, print serverz --plan-gpus' JSON for these choices
+  # ("0;1;1,0:layer")
   # with the options given; the models from a saved serverz --list-models and the cards from a saved --list-gpus --json
   [string]$PlanGpus = "",
   [string]$PlanModels = "",
@@ -421,7 +422,8 @@ function Stop-Arc {
 # The models serverz.exe finds (Hugging Face cache + inferzero's model folder), with their alias.
 function Get-Models {
   # (Windows PowerShell: unroll the array)
-  $all = $(if ($PlanModels -and (Test-Path -LiteralPath $PlanModels)) { Get-Content -Encoding UTF8 -LiteralPath $PlanModels -Raw } else { & $exe --list-models })
+  $all = $(if ($PlanModels -and (Test-Path -LiteralPath $PlanModels)) {
+    Get-Content -Encoding UTF8 -LiteralPath $PlanModels -Raw } else { & $exe --list-models })
   $all = @($all | ConvertFrom-Json | ForEach-Object { $_ })
   foreach ($m in $all) { $m | Add-Member ctx 0 -Force }  # (only -Ctx sets a fixed context here)
   return $all

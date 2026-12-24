@@ -81,7 +81,8 @@ H=$(bash "$L" --help 2>&1)
 #    name, one too small, one whose PCIe speed is not known
 card() {  # NUMBER DRIVER NAME PCI ID INTEGRATED TOTAL_GB FREE_GB GEN WIDTH
   printf '{"number":%s,"driver":%s,"name":"%s","pci":"%s","id":"%s","integrated":%s,' "$1" "$2" "$3" "$4" "$5" "$6"
-  printf '"total_bytes":%s,"free_bytes":%s,' $(($7 * 1048576)) "$([ "$8" = - ] && printf null || printf %s $(($8 * 1073741824)))"
+  local free=null; [ "$8" = - ] || free=$(($8 * 1073741824))
+  printf '"total_bytes":%s,"free_bytes":%s,' $(($7 * 1048576)) "$free"
   printf '"pcie_gen":%s,"pcie_width":%s,"pcie_max_gen":%s,"pcie_max_width":%s,' "$9" "${10}" "$9" "${10}"
   printf '"to_gpu_gbps":0,"from_gpu_gbps":0}'
 }
@@ -91,11 +92,14 @@ B2=$(card 2 0 "Intel(R) Arc(TM) Pro B60 Graphics" 0000:03:00.0 0xe211 false 2448
 A3=$(card 3 1 "Intel(R) Arc(TM) A380 Graphics" 0000:0b:00.0 0x56a5 false 6000 - 0 0)
 list() { local IFS=,; printf '{"gpus":[%s],"start":%s,"order_set":false}' "${*:2}" "$1"; }
 gl_parse "$(list 0 "$IG")"; [ $? -ne 0 ]; ok $? "one GPU: no list"
-gl_parse '{"gpus":[],"start":-1,"order_set":false,"error":"the graphics driver crashed"}'; [ $? -ne 0 ]; ok $? "no GPU: no list"
-gl_parse "$(list 1 "$IG" "$B1")" && [ "$GL_N" = 2 ] && [ "${GL_LABEL[1]}" = "Arc Pro B60" ] && [ "${GL_LINK[0]}" = "built in" ]
+gl_parse '{"gpus":[],"start":-1,"order_set":false,"error":"the graphics driver crashed"}'; [ $? -ne 0 ]
+ok $? "no GPU: no list"
+gl_parse "$(list 1 "$IG" "$B1")" && [ "$GL_N" = 2 ] && [ "${GL_LABEL[1]}" = "Arc Pro B60" ] &&
+  [ "${GL_LINK[0]}" = "built in" ]
 ok $? "two GPUs: ${GL_LABEL[*]}"
 gl_parse "$(list 1 "$IG" "$B1" "$B2" "$A3")" && [ "$GL_N" = 4 ] && [ "${GL_LABEL[1]}" = "Arc Pro B60 (slot 2)" ] &&
-  [ "${GL_LABEL[2]}" = "Arc Pro B60 (slot 1)" ] && [ "${GL_LABEL[3]}" = "Arc A380" ] && [ "${GL_MEM[1]}" = "22 of 24 GB free" ] &&
+  [ "${GL_LABEL[2]}" = "Arc Pro B60 (slot 1)" ] && [ "${GL_LABEL[3]}" = "Arc A380" ] &&
+    [ "${GL_MEM[1]}" = "22 of 24 GB free" ] &&
   [ "${GL_MEM[3]}" = "6 GB" ] && [ "${GL_LINK[2]}" = "PCIe 4.0 x4" ] && [ -z "${GL_LINK[3]}" ]
 ok $? "four GPUs: ${GL_LABEL[*]} / ${GL_MEM[*]} / ${GL_LINK[*]}"
 gl_slow 2 && ! gl_slow 1 && ! gl_slow 3 && ! gl_slow 0; ok $? "slow link: PCIe 4.0 x4 only"
@@ -114,7 +118,8 @@ gl_from_order "" 1; [ "$(gl_order)" = 1 ]; ok $? "one card: the one a start uses
 # what a start gets, and nothing ticked
 GL_SEL=(2 1); GL_SPLIT=layer; GPUS=0 GPU_ORDER=""; OPTC=(); gl_reasons ""; gl_apply
 [ "$GPUS" = 2 ] && [ "$GPU_ORDER" = 2,1 ] && [ "${OPTC[split_layer]}" = on ]; ok $? "a start: $GPUS, $GPU_ORDER, layer"
-GL_SEL=(0); gl_apply; [ "$GPUS" = 1 ] && [ "$GPU_ORDER" = 0 ] && [ -z "${OPTC[split_layer]+x}" ]; ok $? "one card: $GPU_ORDER"
+GL_SEL=(0); gl_apply; [ "$GPUS" = 1 ] && [ "$GPU_ORDER" = 0 ] && [ -z "${OPTC[split_layer]+x}" ]
+ok $? "one card: $GPU_ORDER"
 GL_SEL=(); gl_apply; [ $? -ne 0 ] && [ "$GL_WHY" = "Choose a GPU" ]; ok $? "nothing ticked: refused"
 ! gl_ready; ok $? "nothing ticked: Enter does not start"
 # the choice kept per model, by PCI address; a card that is gone; other models' lines stay
@@ -135,7 +140,8 @@ gl_parse "$(list 1 "$IG" "$B1" "$B2" "$A3")"; SERVERZ="$T/bin/serverz"
 cat > "$SERVERZ" <<'EOS'
 #!/bin/sh
 echo "$@" >> "${0%/*}/asked"
-printf '{"0":{"where":"gpu","ram_bytes":0,"ctx":8192,"chunk":512},"1":{"where":"ram","ram_bytes":5368709120,"ctx":65536,"chunk":4096},'
+printf '{"0":{"where":"gpu","ram_bytes":0,"ctx":8192,"chunk":512},'
+printf '"1":{"where":"ram","ram_bytes":5368709120,"ctx":65536,"chunk":4096},'
 printf '"3":{"where":"no","ram_bytes":0,"ctx":0,"chunk":0,"reason":"4.2 GB more than the card has"},'
 printf '"1,2":{"where":"gpu","ram_bytes":0,"ctx":131072,"chunk":4096}}\n'
 EOS
@@ -144,7 +150,8 @@ OPTC=(); GL_KEY=27b; GL_SEL=(1 2); GL_SPLIT=tensor; gl_reasons ""; GL_DUE=1
 gl_tick_plan 27b off 1; wait "$GL_PID"; gl_tick_plan 27b off 1; q=$(cat "$T/bin/asked")
 [[ "$q" == *"--plan-gpus 0;1;2;3;1,2"* ]] && [[ "$q" != *"--gpus "* ]]; ok $? "asked: $q"
 gl_card_text 1 12 0; a=$GL_TEXT; gl_card_text 3 12 0; b=$GL_TEXT; gl_card_text 2 12 0; c=$GL_TEXT; gl_sum
-[ "$a" = "5 GB in RAM, slower" ] && [ "$b" = "cannot run: 4.2 GB more than the card has" ] && [ "$c" = "should fit on the GPU" ] &&
+[ "$a" = "5 GB in RAM, slower" ] && [ "$b" = "cannot run: 4.2 GB more than the card has" ] &&
+  [ "$c" = "should fit on the GPU" ] &&
   [[ "$GL_ROW" == *"tensor split: all on the GPU" ]] && [ "$GL_CTX" = 131072 ]
 ok $? "the lines: $a | $b | $c (an estimate: no plan for it) | $GL_ROW"
 gl_tick 2; GL_DUE=1; gl_tick_plan 27b off 1; [ -z "$GL_PID" ]; ok $? "planned before: not asked again"
@@ -156,7 +163,8 @@ GL_SEL=(1 2); GL_KEY=""; TUI_SEL=0; TUI_PANE=opts; TUI_NA_SET=1; TUI_SHOWNA=0; T
 for TUI_ADV in 0 1; do for TUI_W in 60 80 170; do
   TUI_FOC=3; TUI_OFF=0; d=$(tui_draw | sed 's/\x1b\[[KHJ]//g')
   while IFS= read -r l; do [ ${#l} -le $TUI_W ] || { bad=1; echo "  ${#l} columns at $TUI_W: $l"; }; done <<< "$d"
-  for e in "Arc Pro B60 (slot 1)" "Arc Pro B60 (slot 2)" "Arc A380"; do [[ "$d" == *"$e"* ]] || { bad=1; echo "  no $e at $TUI_W"; }; done
+  for e in "Arc Pro B60 (slot 1)" "Arc Pro B60 (slot 2)" "Arc A380"
+  do [[ "$d" == *"$e"* ]] || { bad=1; echo "  no $e at $TUI_W"; }; done
   [ $TUI_W -lt 170 ] || [[ "$d" == *"PCIe 4.0 x4"* ]] || { bad=1; echo "  no PCIe speed at $TUI_W"; }
 done; done
 [ $bad = 0 ]; ok $? "the menu's list fits"

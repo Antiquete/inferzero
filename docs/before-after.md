@@ -81,6 +81,10 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, a split's dry load no longer copies its weights** (`Engine::tp_slice` returns the part's size alone when
+  `opt.dry`). Planning copied each matrix's part for GPU 0, four times over for `--ctx auto`. The plan of Qwen3.8 27B
+  GSQ-RCO IQ3_S over two simulated B60s (`serverz --plan-gpus "1,2"`, the laptop, nothing loaded): 33 s -> 1.0 s, the
+  same plan text. A load that is not dry takes the code it took.
 - **2026-12-24, Q4_1 and Q5_1 weights exact in the two-pass modes** (`-DPMIN` in `zero/kernels/decode.cl` and
   `decode_moe.cl`, QTYPE 7 in `gemm.cl`; `Engine::w8_mins_on`, `ARC_W8_MINS=0` off). A block of 32 is w = d q + m;
   it was requantized to int8 with one scale. Now q, d and m are kept and m times the block's activation sum is added.

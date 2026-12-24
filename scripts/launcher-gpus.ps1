@@ -8,18 +8,21 @@
 # a card's name as people say it, two alike ones told apart by their slots, in the order of their PCI addresses
 function Get-GpuLabels($gpus) {
   $names = @{}; $labels = @{}
-  foreach ($g in @($gpus)) { $names[$g.pci] = ("$($g.name)" -replace '\((R|TM)\)', '' -replace '^Intel\s+', '' -replace '\s+', ' ' -replace '(\d) Graphics$', '$1').Trim() }
+  foreach ($g in @($gpus)) { $names[$g.pci] = ("$($g.name)" -replace '\((R|TM)\)', '' -replace '^Intel\s+',
+    '' -replace '\s+', ' ' -replace '(\d) Graphics$', '$1').Trim() }
   foreach ($g in @($gpus)) {
     $n = $names[$g.pci]
     $same = @(@($gpus) | Where-Object { $names[$_.pci] -eq $n } | ForEach-Object { "$($_.pci)" } | Sort-Object)
-    $labels[$g.pci] = $n + $(if ($same.Count -gt 1) { " (slot $([array]::IndexOf($same, "$($g.pci)") + 1))" } else { "" })
+    $labels[$g.pci] = $n + $(if ($same.Count -gt 1) { " (slot $([array]::IndexOf($same, "$($g.pci)") + 1))" } else {
+      "" })
   }
   return $labels
 }
 # a card's memory as it is sold: the driver keeps a part back (a 16 GB A770 gives 15.6 GiB)
 function Get-GpuSize($g) {
   $gb = [double]$g.total_bytes / 1GB
-  if (-not $g.integrated) { foreach ($s in 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64, 96, 128) { if ($gb -le $s -and $gb -ge 0.87 * $s) { return "$s GB" } } }
+  if (-not $g.integrated) { foreach ($s in 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64, 96, 128) {
+    if ($gb -le $s -and $gb -ge 0.87 * $s) { return "$s GB" } } }
   return "{0:N0} GB" -f $gb
 }
 # "29 of 32 GB free"; the size alone where the driver does not say what is free
@@ -63,7 +66,8 @@ function Set-GpuMain($sel, [string]$pci) { return , @(@($pci) + @(@($sel) | Wher
 function Get-SplitReasons($gpus, $sel, [string]$layerWhy) {
   $c = @(@($sel) | ForEach-Object { $p = $_; @($gpus) | Where-Object { $_.pci -eq $p } })
   $r = @{ tensor = ""; layer = $layerWhy }
-  if (@($c | ForEach-Object { "$($_.driver)/$($_.id)" } | Select-Object -Unique).Count -gt 1) { $r.tensor = "needs cards of the same model" }
+  if (@($c | ForEach-Object { "$($_.driver)/$($_.id)" } | Select-Object -Unique).Count -gt 1) {
+    $r.tensor = "needs cards of the same model" }
   return $r
 }
 # the split that runs: the one asked for where it can, else the other; "" when neither can or one card is ticked
@@ -78,7 +82,8 @@ function Get-Split($reasons, $sel, [string]$want) {
 
 # the cards by number, as -GpuOrder takes them, and back
 function Get-GpuOrderText($gpus, $sel) {
-  return (@(@($sel) | ForEach-Object { $p = $_; @($gpus) | Where-Object { $_.pci -eq $p } | ForEach-Object { [int]$_.number } }) -join ",")
+  return (@(@($sel) | ForEach-Object {
+    $p = $_; @($gpus) | Where-Object { $_.pci -eq $p } | ForEach-Object { [int]$_.number } }) -join ",")
 }
 function Get-GpusByOrder($gpus, [string]$order, [int]$count, [int]$start) {
   $all = @(@($gpus) | Sort-Object { [int]$_.number })
@@ -86,7 +91,8 @@ function Get-GpusByOrder($gpus, [string]$order, [int]$count, [int]$start) {
   if (-not $n.Count) { $n = @($start) }
   # (a count above the cards named: the others follow, those of the main card's model first, as the engine takes them)
   $main = @($all | Where-Object { [int]$_.number -eq $n[0] })[0]
-  if ($main) { $n += @($all | Sort-Object { $(if ($_.id -eq $main.id) { 0 } else { 1 }) }, { [bool]$_.integrated }, { [int]$_.number } | ForEach-Object { [int]$_.number }) }
+  if ($main) { $n += @($all | Sort-Object { $(if ($_.id -eq $main.id) { 0 } else { 1 }) }, { [bool]$_.integrated }, {
+    [int]$_.number } | ForEach-Object { [int]$_.number }) }
   $out = @()
   foreach ($k in $n) {
     if ($out.Count -ge [math]::Max(1, $count)) { break }
@@ -103,7 +109,9 @@ function Read-GpuChoices([string]$file) {
   if (Test-Path -LiteralPath $file) {
     foreach ($l in @(Get-Content -Encoding UTF8 -LiteralPath $file -ErrorAction SilentlyContinue)) {
       $f = "$l" -split "`t"
-      if ($f.Count -ge 2 -and $f[0]) { $h[$f[0].ToLower()] = @{ path = $f[0]; cards = @($f[1] -split ',' | Where-Object { $_ }); split = $(if ($f.Count -gt 2) { $f[2] } else { "" }) } }
+      if ($f.Count -ge 2 -and $f[0]) {
+        $h[$f[0].ToLower()] = @{ path = $f[0]; cards = @($f[1] -split ',' | Where-Object { $_ })
+        split = $(if ($f.Count -gt 2) { $f[2] } else { "" }) } }
     }
   }
   return $h
@@ -111,7 +119,8 @@ function Read-GpuChoices([string]$file) {
 function Save-GpuChoice([string]$file, [string]$model, $cards, [string]$split) {
   $h = Read-GpuChoices $file
   $h[$model.ToLower()] = @{ path = $model; cards = @($cards); split = $split }
-  $t = (@($h.Values | Sort-Object { $_.path } | ForEach-Object { "$($_.path)`t$($_.cards -join ',')`t$($_.split)" }) -join "`n") + "`n"
+  $t = (@($h.Values | Sort-Object { $_.path } |
+    ForEach-Object { "$($_.path)`t$($_.cards -join ',')`t$($_.split)" }) -join "`n") + "`n"
   [IO.File]::WriteAllText($file, $t, (New-Object Text.UTF8Encoding $false))
 }
 # a saved choice on today's cards: @{ sel; gone (how many cards are no longer there) }
@@ -132,15 +141,18 @@ function Get-WhereText($p, [switch]$Full) {
     "gpu" { $(if ($e) { "should fit on the GPU" } else { "all on the GPU" }) }
     "ram" { $(if ($e) { "about " } else { "" }) + "$gb in RAM, slower" }
     "ssd" { "part on SSD, much slower" }
-    default { "cannot run" + $(if ($Full) { ": " + $(if ($p.reason) { "$($p.reason)" } else { "too little memory" }) } else { "" }) }
+    default { "cannot run" + $(if ($Full) {
+      ": " + $(if ($p.reason) { "$($p.reason)" } else { "too little memory" }) } else { "" }) }
   }
   return $t
 }
 function Get-GpuEstimate($g, [double]$modelBytes, [bool]$moe, [double]$ramBytes) {
-  $free = $(if ($g.free_bytes) { [double]$g.free_bytes } else { [double]$g.total_bytes }) - 1.5GB  # (its buffers and context)
+  # (its buffers and context)
+  $free = $(if ($g.free_bytes) { [double]$g.free_bytes } else { [double]$g.total_bytes }) - 1.5GB
   if ($modelBytes -le $free) { return @{ where = "gpu"; estimate = $true } }
   $over = $modelBytes - [math]::Max(0.0, $free)
-  if (-not $g.integrated -and ($ramBytes -le 0 -or $over -le $ramBytes - 4GB)) { return @{ where = "ram"; ram_bytes = $over; estimate = $true } }
+  if (-not $g.integrated -and ($ramBytes -le 0 -or $over -le $ramBytes - 4GB)) {
+    return @{ where = "ram"; ram_bytes = $over; estimate = $true } }
   if ($moe) { return @{ where = "ssd"; estimate = $true } }
   return @{ where = "no"; reason = "too little memory"; estimate = $true }
 }
@@ -159,8 +171,10 @@ function Test-GpuList { return @($script:gpus).Count -ge 2 }
 
 function New-GpuPanel([int]$cols) {
   $t = New-Object System.Windows.Forms.TableLayoutPanel
-  $t.AutoSize = $true; $t.AutoSizeMode = "GrowAndShrink"; $t.ColumnCount = $cols; $t.Margin = New-Object System.Windows.Forms.Padding(0)
-  for ($i = 0; $i -lt $cols; $i++) { [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle("AutoSize"))) }
+  $t.AutoSize = $true; $t.AutoSizeMode = "GrowAndShrink"; $t.ColumnCount = $cols
+  $t.Margin = New-Object System.Windows.Forms.Padding(0)
+  for ($i = 0; $i -lt $cols; $i++) {
+    [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle("AutoSize"))) }
   return $t
 }
 # a control in its cell, in the middle of the row's height, so names, numbers and buttons stand on one line
@@ -179,19 +193,25 @@ function Build-GpuRows {
   foreach ($g in $script:gpus) {
     [void]$gpuBox.RowStyles.Add((New-Object System.Windows.Forms.RowStyle("Absolute", (S 30))))
     $cb = New-Check $labels[$g.pci]; $cb.Tag = $g.pci
-    $cb.Add_CheckedChanged({ param($s) if (-not $script:gpuFilling) { Set-GpuChoice (Set-GpuTick $script:gpuSel $s.Tag $s.Checked) } })
+    $cb.Add_CheckedChanged({ param($s) if (-not $script:gpuFilling) {
+      Set-GpuChoice (Set-GpuTick $script:gpuSel $s.Tag $s.Checked) } })
     Add-GpuCell $gpuBox $cb 0 $n
     $k = 1
-    foreach ($x in (Get-GpuFree $g), (Get-GpuLink $g)) { $l = New-Label $x; $l.ForeColor = $Pal.sub; Add-GpuCell $gpuBox $l $k $n; $k++ }
+    foreach ($x in (Get-GpuFree $g), (Get-GpuLink $g)) {
+      $l = New-Label $x; $l.ForeColor = $Pal.sub; Add-GpuCell $gpuBox $l $k $n; $k++ }
     # (the last column: where the model would be, or in a split the card's place: main, 2nd, 3rd)
-    $mb = New-Object System.Windows.Forms.CheckBox; $mb.Appearance = "Button"; $mb.AutoSize = $false; $mb.AutoCheck = $false
-    $mb.Size = New-Object System.Drawing.Size((S 56), (S 25)); $mb.FlatStyle = "Flat"; $mb.TextAlign = "MiddleCenter"; $mb.Tag = $g.pci
+    $mb = New-Object System.Windows.Forms.CheckBox; $mb.Appearance = "Button"; $mb.AutoSize = $false
+    $mb.AutoCheck = $false
+    $mb.Size = New-Object System.Drawing.Size((S 56), (S 25)); $mb.FlatStyle = "Flat"; $mb.TextAlign = "MiddleCenter"
+    $mb.Tag = $g.pci
     $mb.FlatAppearance.BorderColor = $Pal.line; $mb.FlatAppearance.CheckedBackColor = $Pal.accent
     $mb.Add_Click({ param($s) Set-GpuChoice (Set-GpuMain $script:gpuSel $s.Tag) })
-    Hook-Tip $mb "The main card holds the parts that are not split and answers the requests: the fastest card on the fastest link. Click another card's button to make it the main one."
+    Hook-Tip $mb ("The main card holds the parts that are not split and answers the requests: the fastest card on " +
+      "the fastest link. Click another card's button to make it the main one.")
     $where = New-Label ""; $where.ForeColor = $Pal.sub
     $st = New-GpuPanel 2; Add-GpuCell $st $mb 0 0 0; Add-GpuCell $st $where 1 0 0; Add-GpuCell $gpuBox $st 3 $n
-    $mb.Margin = New-Object System.Windows.Forms.Padding(0, 0, (S 6), 0); $where.Margin = New-Object System.Windows.Forms.Padding(0)
+    $mb.Margin = New-Object System.Windows.Forms.Padding(0, 0, (S 6), 0)
+    $where.Margin = New-Object System.Windows.Forms.Padding(0)
     $st.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, 0, 0)
     $script:gpuRows[$g.pci] = @{ box = $cb; main = $mb; where = $where; gpu = $g; label = $labels[$g.pci] }
     $n++
@@ -226,13 +246,22 @@ function Update-GpuRows {
       $r.main.Text = $(if ($i -gt 0) { Get-OrderWord $i } else { "" }); Paint-Choice $r.main
       $slow = $many -and $on -and $split -eq "tensor" -and (Test-GpuSlowLink $g)
       $r.where.Text = $(if ($many -and $on) { $(if ($slow) { "slow link" } else { "" }) } else { Get-WhereText $p })
-      $tips.SetToolTip($r.where, $(if ($slow) { "A tensor split passes data between the cards for every token: a layer split may be faster on this link." } else { Get-WhereText $p -Full }))
+      $tips.SetToolTip($r.where, $(if ($slow) {
+        "A tensor split passes data between the cards for every token: a layer split may be faster on this link."
+        } else { Get-WhereText $p -Full }))
       $r.where.ForeColor = $(if ($slow) { $Pal.warn } elseif ($script:gpuPlanOld) { $Pal.line } else { $Pal.sub })
-      $r.box.AccessibleName = (@($r.label, (Get-GpuFree $g), (Get-GpuLink $g), $(if ($many -and $on) { $r.where.Text } else { Get-WhereText $p -Full }), $(if ($many -and $on) { Get-OrderWord $i } else { "" })) | Where-Object { $_ }) -join ", "
+      $r.box.AccessibleName = (@($r.label, (Get-GpuFree $g), (Get-GpuLink $g),
+        $(if ($many -and $on) { $r.where.Text } else { Get-WhereText $p -Full }),
+        $(if ($many -and $on) { Get-OrderWord $i } else { "" })) | Where-Object { $_ }) -join ", "
       $r.main.AccessibleName = "Main card: " + $r.label
     }
-    Update-Choices $splitPanel @([pscustomobject]@{ value = "tensor"; label = "Tensor split" }, [pscustomobject]@{ value = "layer"; label = "Layer split" }) $split { param($v) -not $why[$v] } ("Tensor split: " + $script:splitText.tensor + "`r`nLayer split: " + $script:splitText.layer)
-    $splitWhy.Text = (@($(if ($split) { $script:splitText[$split] }), $(if ($why.tensor) { "Tensor split $($why.tensor)." }), $(if ($why.layer) { "Layer split $($why.layer)." })) | Where-Object { $_ }) -join "`r`n"
+    Update-Choices $splitPanel @([pscustomobject]@{ value = "tensor"; label = "Tensor split" }, [pscustomobject]@{
+      value = "layer"; label = "Layer split" }) $split {
+      param($v) -not $why[$v]
+    } ("Tensor split: " + $script:splitText.tensor + "`r`nLayer split: " + $script:splitText.layer)
+    $splitWhy.Text = (@($(if ($split) { $script:splitText[$split] }),
+      $(if ($why.tensor) { "Tensor split $($why.tensor)." }), $(if ($why.layer) { "Layer split $($why.layer)." })) |
+      Where-Object { $_ }) -join "`r`n"
   } finally { $script:gpuFilling = $false }
   Show-GpuParts
 }
@@ -256,7 +285,8 @@ function Sync-GpuFields {
   $script:over["gpus"] = [double][math]::Max(1, $n)
   $script:over["gpu_order"] = Get-GpuOrderText $script:gpus $script:gpuSel
   if ($n -ge 2) {
-    if ((Get-Split (Get-GpuSplitReasons) $script:gpuSel $script:gpuSplit) -eq "layer") { $script:optChoice["split_layer"] = "on" }
+    if ((Get-Split (Get-GpuSplitReasons) $script:gpuSel $script:gpuSplit) -eq "layer") {
+      $script:optChoice["split_layer"] = "on" }
     else { $script:optChoice.Remove("split_layer") }
   }
   Put-Field "gpus" $script:over["gpus"]; Put-Field "gpu_order" $script:over["gpu_order"]
@@ -265,8 +295,10 @@ function Sync-GpuFields {
 function Get-GpuStartReason {
   if (-not (Test-GpuList) -or -not (Sel-Group)) { return "" }
   if (-not @($script:gpuSel).Count) { return "Choose a GPU" }
-  if (@($script:gpuSel).Count -ge 2 -and -not (Get-Split (Get-GpuSplitReasons) $script:gpuSel $script:gpuSplit)) { return "These cards cannot share this model" }
-  if ($script:gpuPlan["all"] -and "$($script:gpuPlan['all'].where)" -eq "no" -and -not $script:gpuPlanOld) { return "The model does not run on this choice" }
+  if (@($script:gpuSel).Count -ge 2 -and -not (Get-Split (Get-GpuSplitReasons) $script:gpuSel $script:gpuSplit)) {
+    return "These cards cannot share this model" }
+  if ($script:gpuPlan["all"] -and "$($script:gpuPlan['all'].where)" -eq "no" -and -not $script:gpuPlanOld) {
+    return "The model does not run on this choice" }
   return ""
 }
 # a model selected: its saved cards, else the ones a start uses today (the order and count set by hand before the
@@ -283,11 +315,14 @@ function Load-GpuChoice {
     $r = Get-SavedGpus $script:gpus $saved
     $sel = $r.sel
     if ($saved.split) { $split = $saved.split }
-    if ($r.gone) { $script:gpuNote = $(if ($r.gone -eq 1) { "A card used last for this model is no longer there." } else { "$($r.gone) cards used last for this model are no longer there." }) }
+    if ($r.gone) { $script:gpuNote = $(if ($r.gone -eq 1) {
+      "A card used last for this model is no longer there." } else {
+      "$($r.gone) cards used last for this model are no longer there." }) }
   }
   if (-not @($sel).Count) {
     $n = [math]::Max([int]$script:gpuText.count, @("$($script:gpuText.order)" -split ',' | Where-Object { $_ }).Count)
-    $sel = Get-GpusByOrder $script:gpus $script:gpuText.order $(if ($n) { $n } else { $script:gpuAuto }) $script:gpuStart
+    $sel = Get-GpusByOrder $script:gpus $script:gpuText.order $(if ($n) { $n } else {
+      $script:gpuAuto }) $script:gpuStart
   }
   $script:gpuSel = @($sel); $script:gpuSplit = $split
   Sync-GpuFields
@@ -295,7 +330,8 @@ function Load-GpuChoice {
 function Save-CurrentGpus {
   $g = Sel-Group
   if (-not (Test-GpuList) -or -not $g -or -not $g.path -or -not @($script:gpuSel).Count) { return }
-  try { Save-GpuChoice $gpuFile "$($g.path)" $script:gpuSel $script:gpuSplit } catch { $msg.Text = "The GPU choice could not be saved: $($_.Exception.Message)" }
+  try { Save-GpuChoice $gpuFile "$($g.path)" $script:gpuSel $script:gpuSplit } catch {
+    $msg.Text = "The GPU choice could not be saved: $($_.Exception.Message)" }
 }
 # the list arrived (serverz --list-gpus --json)
 function Set-GpuList($o) {
@@ -324,12 +360,14 @@ function Use-GpuFields {
 $gpuOrderBox.Add_Leave({
     if (-not (Test-GpuList) -or $gpuOrderBox.Text.Trim() -eq (Get-GpuOrderText $script:gpus $script:gpuSel)) { return }
     if ($gpuOrderBox.Text.Trim() -notmatch '^\d+(,\d+)*$') { Sync-GpuFields; return }
-    Set-GpuChoice (Get-GpusByOrder $script:gpus $gpuOrderBox.Text @($gpuOrderBox.Text -split ',').Count $script:gpuStart)
+    $n = @($gpuOrderBox.Text -split ',').Count
+    Set-GpuChoice (Get-GpusByOrder $script:gpus $gpuOrderBox.Text $n $script:gpuStart)
   })
 function Update-StartButton {
   $why = Get-GpuStartReason
   $startBtn.Text = $(if ($why -eq "Choose a GPU") { $why } else { "Start" })
-  $startBtn.Enabled = -not $why -and -not ($script:actProc -and -not $script:actProc.HasExited) -and $grid.SelectedRows.Count -gt 0
+  $startBtn.Enabled = -not $why -and -not ($script:actProc -and -not $script:actProc.HasExited) -and
+    $grid.SelectedRows.Count -gt 0
 }
 # (the ticked cards are not the one card the model list's memory figures are for)
 function Test-GpuOther {
@@ -343,7 +381,8 @@ function Get-GpuSumText {
   if (-not $n.Count) { return "Choose a GPU under Run on." }
   $t = $(if ($n.Count -eq 1) { "Runs on: " + $n[0] } else {
       $sp = Get-Split (Get-GpuSplitReasons) $script:gpuSel $script:gpuSplit
-      "Runs on: " + $n[0] + " (main), " + (($n | Select-Object -Skip 1) -join ", ") + $(if ($sp) { ", $sp split" } else { ": these cards cannot share this model" }) })
+      "Runs on: " + $n[0] + " (main), " + (($n | Select-Object -Skip 1) -join ", ") + $(if ($sp) {
+        ", $sp split" } else { ": these cards cannot share this model" }) })
   $p = $script:gpuPlan["all"]
   if ($p -and -not $script:gpuPlanOld) {
     $t += "`r`n" + $(if ($p.chunk) { "Prompt chunks of {0:N0}: " -f [int]$p.chunk } else { "" }) + (Get-WhereText $p)
@@ -403,7 +442,8 @@ function Check-GpuPlan {
     $o = $null
     try { $o = Get-Content -Encoding UTF8 -LiteralPath $script:planOut -Raw | ConvertFrom-Json } catch {}
     # (no line for a choice: asked once, not again and again; the estimate stays)
-    foreach ($t in $script:planAsked) { $script:planLines[$script:planFor + "|" + $t] = $(if ($o) { $o.$t } else { $null }) }
+    foreach ($t in $script:planAsked) {
+      $script:planLines[$script:planFor + "|" + $t] = $(if ($o) { $o.$t } else { $null }) }
     $script:planProc = $null; $script:planDue = $true
   }
   if (-not $script:planDue) { return }
@@ -419,7 +459,8 @@ function Check-GpuPlan {
     $script:gpuPlanOld = $true
     $script:planFor = $key; $script:planAsked = $ask
     $x = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$arcServer`"") + $a +
-      @("-Port", [int]$portBox.Value, "-PlanGpus", ('"' + ($ask -join ";") + '"'), "-PlanModels", "`"$($script:listOut)`"")
+      @("-Port", [int]$portBox.Value, "-PlanGpus", ('"' + ($ask -join ";") + '"'), "-PlanModels",
+        "`"$($script:listOut)`"")
     if ($env:ARC_SELFTEST_GPUS) { $x += @("-PlanCards", "`"$($env:ARC_SELFTEST_GPUS)`"") }
     Remove-Item -LiteralPath $script:planOut -ErrorAction SilentlyContinue
     $script:planProc = Start-Process -FilePath $shell -ArgumentList $x -WindowStyle Hidden -PassThru `

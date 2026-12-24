@@ -40,7 +40,8 @@ ROOT=$(cd "$(dirname "$SELF")" && pwd)
 SERVERZ="$ROOT/bin/serverz"
 
 # ---- the catalog: key|name|repo|GB|disk GB|RAM GB|mtp|files (space-separated)|drafter repo|drafter file|extra repo|extra file|extra into|words
-# (words: the model's, as serverz --list-models "opts" gives them (dense moe moe_std qsa flashnext mtp h8 by_layers), vision and
+# (words: the model's, as serverz --list-models "opts" gives them (dense moe moe_std qsa flashnext mtp h8;
+#  by_layers is m_words'), vision and
 #  dspark (Inkling 2's drafter), dflash (a DFlash2 GGUF in the model's repository and no MTP block: Muse Glimmer),
 #  for the switches; df=NAME: a DFlash2 drafter for it is a cache repository whose name holds NAME and DFlash)
 CATALOG=(
@@ -457,7 +458,8 @@ opt_menu() {  # the menu's options screen: a number to change, Enter to go back
 # ---- the switches (QUEUE row 15 step 3, docs/launcher-design.md): for a model and this PC, which options of the
 # catalog apply, the one-line reason when one does not, and each one's tip. The same rules as the Windows launcher's
 # scripts/launcher-switches.ps1; tests/test_zero_launcher.sh checks both against tests/launcher_switch_cases.tsv.
-# The state: SW_WORDS (the model's words: dense moe moe_std qsa flashnext mtp h8 by_layers), SW_PC (this PC's: b-series alchemist
+# The state: SW_WORDS (the model's words: dense moe moe_std qsa flashnext mtp h8 by_layers), SW_PC (this PC's:
+# b-series alchemist
 # igpu-140t igpu-xe2 igpu-xe-lpg igpu-xe-lp multi-gpu; empty: not known, nothing greyed for the PC), SW_GPUS, SW_DRAFTING (1 when
 # Drafting is on) and the choices in OPTC
 declare -A CT_title=() CT_applies=() CT_relates=() CT_default=() CT_on=() CT_off=() CT_variant=() CT_tip=() CT_output=() CT_cost=()
@@ -503,7 +505,8 @@ sw_or() {  # words joined "a, b or c"
   printf '%s' "$out"
 }
 sw_mword() { case "$1" in dense) printf 'dense models';; moe) printf 'MoE models';; moe_std) printf 'standard MoE models';; qsa) printf 'QSA models';; flashnext) printf 'Flash Next';;
-  mtp) printf 'models with MTP';; h8) printf 'dense Qwen3.5 / 3.8 models';; by_layers) printf 'models other than DeepSeek';; esac; }
+  mtp) printf 'models with MTP';; h8) printf 'dense Qwen3.5 / 3.8 models';;
+    by_layers) printf 'models other than DeepSeek';; esac; }
 sw_pword() { case "$1" in b-series) printf 'Arc B-series';; alchemist) printf 'Arc A-series';; igpu-140t) printf 'Arc 140T';;
   igpu-xe2) printf 'Lunar Lake / Panther Lake';; igpu-xe-lpg) printf 'Meteor Lake / Arrow Lake-S';; igpu-xe-lp) printf 'Iris Xe / UHD';; esac; }
 sw_title() { case "$1" in mtp) printf 'Drafting';; gpus2) printf '2 or more GPUs';; *) printf '%s' "${CT_title[$1]:-$1}";; esac; }
@@ -543,7 +546,8 @@ sw_names_v() {  # KIND WORD...: the words' names joined "a, b or c" in SW_NAMES,
     i=$((i + 1))
     if [ "$kind" = m ]; then
       case "$w" in dense) nm='dense models';; moe) nm='MoE models';; moe_std) nm='standard MoE models';; qsa) nm='QSA models';; flashnext) nm='Flash Next';;
-        mtp) nm='models with MTP';; h8) nm='dense Qwen3.5 / 3.8 models';; by_layers) nm='models other than DeepSeek';; *) nm=$w;; esac
+        mtp) nm='models with MTP';; h8) nm='dense Qwen3.5 / 3.8 models';; by_layers) nm='models other than DeepSeek';;
+          *) nm=$w;; esac
     else
       case "$w" in b-series) nm='Arc B-series';; alchemist) nm='Arc A-series';; igpu-140t) nm='Arc 140T';;
         igpu-xe2) nm='Lunar Lake / Panther Lake';; igpu-xe-lpg) nm='Meteor Lake / Arrow Lake-S';; igpu-xe-lp) nm='Iris Xe / UHD';; *) nm=$w;; esac
@@ -558,7 +562,8 @@ sw_reason_v() {  # ID: sw_reason's reason in SW_WHY (empty: it applies) and its 
   SW_KIND=""; SW_WHY=""
   sw_list_a ap "${CT_applies[$id]}"
   for w in "${ap[@]}"; do
-    case "$w" in dense|moe|moe_std|qsa|flashnext|mtp|h8|by_layers) mw+=("$w");; b-series|alchemist|igpu-140t|igpu-xe2|igpu-xe-lpg|igpu-xe-lp) pw+=("$w");; multi-gpu) multi=1;; esac
+    case "$w" in dense|moe|moe_std|qsa|flashnext|mtp|h8|by_layers) mw+=("$w");;
+      b-series|alchemist|igpu-140t|igpu-xe2|igpu-xe-lpg|igpu-xe-lp) pw+=("$w");; multi-gpu) multi=1;; esac
   done
   if [ ${#mw[@]} -gt 0 ]; then
     any=0; for w in "${mw[@]}"; do sw_has "$SW_WORDS" "$w" && any=1; done
@@ -840,7 +845,8 @@ tui_item_line_v() {  # KEY ITEM: tui_item_line's line in TUI_LINE, without a sub
     split) gl_split_line; TUI_LINE=$GL_ROW;;
     chunk) TUI_LINE="Prompt chunk  ${CHUNK:-Automatic}";;
     s_gpu) if [ "$GL_N" -ge 2 ]; then gl_sum; TUI_LINE=$GL_ROW
-      elif [ "${GPUS:-0}" -gt 1 ]; then TUI_LINE="GPUs: the model split over $GPUS"; else TUI_LINE="GPU: ${TUI_GPU:-the Intel GPU}"; fi;;
+      elif [ "${GPUS:-0}" -gt 1 ]; then TUI_LINE="GPUs: the model split over $GPUS"
+      else TUI_LINE="GPU: ${TUI_GPU:-the Intel GPU}"; fi;;
     s_mem) case "${BUDGET:-}" in
              off) TUI_LINE='Decoded weights kept: off (less memory)';;
              '') TUI_LINE='Decoded weights kept: as many as fit';;
@@ -853,7 +859,8 @@ tui_item_line_v() {  # KEY ITEM: tui_item_line's line in TUI_LINE, without a sub
       TUI_LINE="Picked: $l";;
     adv) [ "${TUI_ADV:-0}" = 1 ] && TUI_LINE='[x] Advanced (Space closes it)' || TUI_LINE='[ ] Advanced: every other option';;
     ctx) TUI_LINE="Context  ${CTX:-Automatic}"; [ "${CTX:-auto}" != auto ] || TUI_LINE="Context  Automatic"
-      if [ "${CTX:-auto}" = auto ] && [ "$GL_N" -ge 2 ]; then gl_sum; [ -z "$GL_CTX" ] || TUI_LINE+=": $GL_CTX tokens, the largest that fits"; fi;;
+      if [ "${CTX:-auto}" = auto ] && [ "$GL_N" -ge 2 ]; then gl_sum
+      [ -z "$GL_CTX" ] || TUI_LINE+=": $GL_CTX tokens, the largest that fits"; fi;;
     budget) TUI_LINE="Decoded weights kept  ${BUDGET:-auto}";;
     api) [ "${API_ONLY:-0}" = 1 ] && TUI_LINE='[x] API only (no web UI)' || TUI_LINE='[ ] API only (no web UI)';;
     gpus) if [ "${TUI_NDISC:-0}" -lt 2 ]; then TUI_LINE='[-] GPUs  needs 2 or more GPUs'; else TUI_LINE="GPUs  $([ "${GPUS:-0}" -gt 1 ] && printf '%s' "$GPUS" || printf 1) of $TUI_NDISC"; fi;;
@@ -875,7 +882,8 @@ tui_tip() {  # KEY ITEM: the focused item's tip, for the lines under the lists
       local i=${2#g_} t=0
       sw_has "$SW_WORDS" moe && t=1
       gl_card_text "$i" "${TUI_GB[$1]:-0}" "$t"; t=$GL_TEXT
-      printf '%s, %s, %s%s. ' "${GL_LABEL[$i]}" "${GL_MEM[$i]}" "${GL_LINK[$i]:-PCIe speed not known}" "${t:+; alone: $t}"
+      printf '%s, %s, %s%s. ' "${GL_LABEL[$i]}" "${GL_MEM[$i]}" "${GL_LINK[$i]:-PCIe speed not known}" \
+        "${t:+; alone: $t}"
       [ ${#GL_SEL[@]} -ge 2 ] && gl_slow "$i" && printf 'A slow link: a layer split may be faster than a tensor split. '
       printf 'Space ticks a card or takes it out; with two or more, m makes this one the main card. '
       [ -z "$GL_NOTE" ] || printf '(%s.) ' "$GL_NOTE"
@@ -885,16 +893,22 @@ tui_tip() {  # KEY ITEM: the focused item's tip, for the lines under the lists
       printf 'Layer: each card holds some of the layers, for unlike cards or slow links.'
       [ -z "$GL_WHY_T" ] || printf ' Tensor split %s.' "$GL_WHY_T"
       [ -z "$GL_WHY_L" ] || printf ' Layer split: %s.' "$GL_WHY_L";;
-    chunk) printf 'Prompt chunk: how many tokens of a prompt are read at a time. Automatic: the server chooses. A larger one reads long prompts faster and takes more GPU memory; Space steps 512 to 16384 (--chunk N for any number).';;
+    chunk)
+      printf 'Prompt chunk: how many tokens of a prompt are read at a time. Automatic: the server chooses. '
+      printf 'A larger one reads long prompts faster and takes more GPU memory; '
+      printf 'Space steps 512 to 16384 (--chunk N for any number).';;
     s_gpu)
-      if [ "$GL_N" -ge 2 ]; then printf 'The ticked cards together, by the plan the server itself makes when it loads the model.'
+      if [ "$GL_N" -ge 2 ]; then
+        printf 'The ticked cards together, by the plan the server itself makes when it loads the model.'
       else
         printf 'The GPU the server runs on. With 2 or more, this menu lists them by name to choose from '
         printf '(--gpu-order 1 picks a card, 1,0 orders a split).'
       fi;;
     s_mem) printf 'The server plans the memory when it starts: the model, the context, and the decoded weights it keeps to make prompts faster (in RAM on an integrated GPU, not a leak). The ready line says how much. Advanced: Decoded weights kept off frees it (slower prompts).';;
     s_pick) printf 'What this model starts with: its drafting (fast guesses checked by the model, the same text sooner) and images; best measured settings for this PC are said when it starts (--no-auto: none). Advanced changes them.';;
-    adv) printf 'Every other option: drafting, images, the speed and accuracy switches (Fit among them), the decoded weights kept, API only. Enter starts with what is chosen either way.';;
+    adv)
+      printf 'Every other option: drafting, images, the speed and accuracy switches (Fit among them), '
+      printf 'the decoded weights kept, API only. Enter starts with what is chosen either way.';;
     ctx) printf 'Context in tokens: auto (the largest that fits), or Space steps 32K, 64K, 128K, 256K, 512K (--ctx N for any number). Past what fits, the server makes room through the memory tiers (decoded weights just in time, smaller buffers, weights in RAM) and says which; it refuses only when even that is short.';;
     budget) printf 'Decoded weights kept: auto (as many as fit beside the context: faster prompts for that much more memory, RAM on an integrated GPU), off (none kept: less memory, slower prompts; serverz --budget 0). --budget N for a number of GiB.';;
     api) printf 'API only: the OpenAI-compatible API (/v1), /health and /props answer; no web UI. For use from other machines behind a reverse proxy (TLS, a key), see USAGE.md. serverz --no-webui.';;
@@ -1072,8 +1086,10 @@ tui_toggle() {  # the focused item: Space
     adv) [ "${TUI_ADV:-0}" = 1 ] && TUI_ADV=0 || TUI_ADV=1;;
     s_*) ;;  # (the summary: what Start will do)
     g_*) gl_tick "${it#g_}";;
-    split) if [ "$GL_USE" = tensor ] && [ -z "$GL_WHY_L" ]; then GL_SPLIT=layer; elif [ "$GL_USE" = layer ] && [ -z "$GL_WHY_T" ]; then GL_SPLIT=tensor; fi;;
-    chunk) case "${CHUNK:-}" in '') CHUNK=512;; 512) CHUNK=1024;; 1024) CHUNK=2048;; 2048) CHUNK=4096;; 4096) CHUNK=8192;; 8192) CHUNK=16384;; *) CHUNK="";; esac;;
+    split) if [ "$GL_USE" = tensor ] && [ -z "$GL_WHY_L" ]; then GL_SPLIT=layer
+    elif [ "$GL_USE" = layer ] && [ -z "$GL_WHY_T" ]; then GL_SPLIT=tensor; fi;;
+    chunk) case "${CHUNK:-}" in '') CHUNK=512;; 512) CHUNK=1024;; 1024) CHUNK=2048;; 2048) CHUNK=4096;;
+      4096) CHUNK=8192;; 8192) CHUNK=16384;; *) CHUNK="";; esac;;
     ctx) case "${CTX:-}" in ''|auto) CTX=32768;; 32768) CTX=65536;; 65536) CTX=131072;; 131072) CTX=262144;; 262144) CTX=524288;; *) CTX="";; esac;;
     budget) case "${BUDGET:-}" in '') BUDGET=off;; *) BUDGET="";; esac;;
     api) [ "${API_ONLY:-0}" = 1 ] && API_ONLY=0 || API_ONLY=1;;
@@ -1161,11 +1177,13 @@ tui() {  # returns 0 after the server ran or on q; the key to start is in TUI_ST
       ' ') if [ "$TUI_PANE" = opts ]; then
              local fid=${TUI_ITEMS[$TUI_FOC]:-}; tui_toggle; opt_save; tui_mem_save; tui_keep_focus "$fid"; GL_DUE=1
            else TUI_PANE=opts; fi;;
-      m|M) case "$TUI_PANE:${TUI_ITEMS[$TUI_FOC]:-}" in opts:g_*) gl_main "${TUI_ITEMS[$TUI_FOC]#g_}" && GL_DUE=1;; esac;;
+      m|M) case "$TUI_PANE:${TUI_ITEMS[$TUI_FOC]:-}" in opts:g_*) gl_main "${TUI_ITEMS[$TUI_FOC]#g_}" && GL_DUE=1;;
+        esac;;
       a|A) local fid=${TUI_ITEMS[$TUI_FOC]:-}; TUI_NA_SET=1; [ "$TUI_SHOWNA" = 1 ] && TUI_SHOWNA=0 || TUI_SHOWNA=1
            [ "$TUI_PANE" = opts ] && tui_keep_focus "$fid";;
       r|R) local k=${TUI_KEYS[$TUI_SEL]} id; unset "TUI_DRAFT[$k]" "TUI_IMG[$k]"
-           for id in "${CT_IDS[@]}"; do sw_value "$id" || unset "OPTC[$id]"; done; CTX=""; CHUNK=""; opt_save; tui_mem_save; GL_DUE=1;;
+           for id in "${CT_IDS[@]}"; do sw_value "$id" || unset "OPTC[$id]"; done; CTX=""; CHUNK=""; opt_save
+           tui_mem_save; GL_DUE=1;;
       '?') tui_help; printf '\033[H\033[J';;
       c|C) printf '\033[H\033[J'; print_check; say ""; say " Press a key to go back."; IFS= read -rsn1 _ || true; printf '\033[H\033[J';;
       q|Q|'ESC') break;;

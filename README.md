@@ -248,6 +248,8 @@ One model can be split over several GPUs (`runz` / `serverz --gpus N`):
 - by tensors (the default): each GPU holds a share of every layer;
 - by layers (`--split layer`): each GPU holds a range of layers, for slow links or cards of different kinds.
 
+Both launchers list the GPUs by name to choose from, with their free memory, PCIe speed and whether the model fits.
+
 A GPU that hangs makes the request fail and `/health` answer 503 with `"status": "error"`; the server itself stays
 up, and new chat requests get a 503 at once, before anything streams (2026.12.20.02, #242). Gemma 4 splits
 by layers only (with the tensor split it loads on one GPU); Inkling 2 splits both ways.

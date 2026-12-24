@@ -10,9 +10,12 @@ function Check([string]$what, $got, $want) {
   $script:n++
   if ("$got" -cne "$want") { $script:bad++; Write-Host "FAILED ${what}: got '$got', expected '$want'" }
 }
-function Card($number, $name, $pci, $id, $gb, $free, $gen = 0, $width = 0, $gbps = 0, $driver = 0, $integrated = $false) {
-  [pscustomobject]@{ number = $number; driver = $driver; name = "Intel(R) Arc(TM) $name Graphics"; pci = $pci; id = $id; integrated = $integrated
-    total_bytes = $gb * 1GB; free_bytes = $(if ($free) { $free * 1GB } else { $null }); pcie_gen = $gen; pcie_width = $width
+function Card($number, $name, $pci, $id, $gb, $free, $gen = 0, $width = 0, $gbps = 0, $driver = 0,
+  $integrated = $false) {
+  [pscustomobject]@{ number = $number; driver = $driver; name = "Intel(R) Arc(TM) $name Graphics"; pci = $pci; id = $id
+    integrated = $integrated
+    total_bytes = $gb * 1GB; free_bytes = $(if ($free) { $free * 1GB } else { $null }); pcie_gen = $gen
+    pcie_width = $width
     pcie_max_gen = $gen; pcie_max_width = $width; to_gpu_gbps = $gbps; from_gpu_gbps = $gbps }
 }
 $b70 = Card 0 "Pro B70" "0000:03:00.0" "0xe223" 30.3 29.7 5 16
@@ -27,13 +30,16 @@ Check "name" $l[$b70.pci] "Arc Pro B70"
 Check "alike, slot 1" $l[$b60a.pci] "Arc Pro B60 (slot 1)"
 Check "alike, slot 2" $l[$b60b.pci] "Arc Pro B60 (slot 2)"
 Check "one GPU" (Get-GpuLabels @($igpu))[$igpu.pci] "Arc B390"
-Check "size as sold" ((@($b70, $b60a, $a770, $igpu) | ForEach-Object { Get-GpuSize $_ }) -join ",") "32 GB,24 GB,16 GB,20 GB"
+Check "size as sold" ((@($b70, $b60a, $a770, $igpu) |
+  ForEach-Object { Get-GpuSize $_ }) -join ",") "32 GB,24 GB,16 GB,20 GB"
 Check "free" (Get-GpuFree $b60b) "3 of 24 GB free"
 Check "free not known" (Get-GpuFree $a770) "16 GB"
-Check "links" ((@($b70, $b60a, $a770, $igpu) | ForEach-Object { Get-GpuLink $_ }) -join "|") "PCIe 5.0 x16|PCIe 4.0 x4|PCIe 6 GB/s|built in"
+Check "links" ((@($b70, $b60a, $a770, $igpu) |
+  ForEach-Object { Get-GpuLink $_ }) -join "|") "PCIe 5.0 x16|PCIe 4.0 x4|PCIe 6 GB/s|built in"
 $none = Card 0 "B580" "0000:04:00.0" "0xe20b" 11.7 11
 Check "no PCIe value" (Get-GpuLink $none) ""
-Check "slow links" ((@($b70, $b60a, $b60b, $a770, $igpu, $none) | ForEach-Object { Test-GpuSlowLink $_ }) -join ",") "False,True,False,True,False,False"
+Check "slow links" ((@($b70, $b60a, $b60b, $a770, $igpu, $none) |
+  ForEach-Object { Test-GpuSlowLink $_ }) -join ",") "False,True,False,True,False,False"
 
 # ticks: in the order ticked, the first is the main card; unticked and ticked again goes last
 $s = @(); foreach ($p in $b60a.pci, $b70.pci, $a770.pci) { $s = Set-GpuTick $s $p $true }
@@ -68,7 +74,8 @@ Check "estimate: fits" (Get-WhereText (Get-GpuEstimate $b70 20GB $false 64GB)) "
 Check "estimate: RAM" (Get-WhereText (Get-GpuEstimate $b60b 20GB $false 64GB)) "about 18 GB in RAM, slower"
 Check "estimate: SSD" (Get-WhereText (Get-GpuEstimate $b60b 60GB $true 32GB)) "part on SSD, much slower"
 Check "estimate: too big" (Get-WhereText (Get-GpuEstimate $igpu 20GB $false 32GB) -Full) "cannot run: too little memory"
-Check "plan: a reason" (Get-WhereText ([pscustomobject]@{ where = "no"; reason = "3 GB short" }) -Full) "cannot run: 3 GB short"
+Check "plan: a reason" (Get-WhereText ([pscustomobject]@{
+  where = "no"; reason = "3 GB short" }) -Full) "cannot run: 3 GB short"
 
 # saved per model by address: read back, another model kept, a card gone
 $f = Join-Path $env:TEMP "test-gpu-choice-$PID.tsv"

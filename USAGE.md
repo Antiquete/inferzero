@@ -97,6 +97,19 @@ server processes (times on the 27B; how the caches work: [docs/server.md, "Run t
 
 ## 3. Managing the server
 
+**Choosing the GPUs (two or more).** The window and the Linux menu list them by name, with the free memory, the PCIe
+speed and where the model would be with this context and chunk: all on the GPU, some GB in RAM (slower), part on the
+SSD (much slower), or why it cannot run.
+- Tick one card, or several to share the model. The first one ticked is the **main** card until you mark another; the
+  others follow in the order you ticked them.
+- **Tensor split**: every card works on every token; for cards of the same model on fast links. **Layer split**: each
+  card holds some of the layers; for unlike cards or slow links. One that cannot run says why.
+- The cards, the main one and the split are kept for each model (`gpu-choice.tsv` in the data folder), by slot, so
+  adding a card does not change them. The first time, the card a start uses anyway is ticked.
+- On Linux: arrow keys, Space to tick, `m` for the main card. A terminal without the menu asks one question.
+- A start from a script or with `zero-server start` does not read the saved choice: `-MainGpu` / `-Gpus` or
+  `--main-gpu` / `--gpus` ([docs/multi-gpu.md](docs/multi-gpu.md)).
+
 **Through the window:** double-click `zero-launcher.cmd` in the project folder. Select a model and press **Start**:
 everything else is picked for you. The window shows:
 - every model and its variants in the Hugging Face cache (MTP, images, auto context, GPU memory at that context,
@@ -105,10 +118,11 @@ everything else is picked for you. The window shows:
   memory on a card) it keeps to make prompts faster, and what was picked (drafting, images, the best measured settings
   for this PC). Once the server runs, the same place says where to open the chat and the API's addresses (OpenAI
   `/v1`, Anthropic `/v1/messages`, Ollama);
-- **Advanced** (closed by default) holds every other option: drafting, images, attention, multi-GPU (the GPUs, the
-  split, the GPU order, the layer shares), the speed and accuracy switches (Fit among them), the context, **Decoded
-  weights kept** (automatic, off, or a number of GB), API only, port, network, presets, chunk, image tokens, cache
-  folders and sizes, speech to text, logging;
+- the **context** and the **prompt chunk**, both automatic until you set them, and with two or more GPUs the list
+  **Run on** (next paragraph);
+- **Advanced** (closed by default) holds every other option: drafting, images, attention, the GPU order as text and the
+  layer shares, the speed and accuracy switches (Fit among them), **Decoded weights kept** (automatic, off, or a number
+  of GB), API only, port, network, presets, image tokens, cache folders and sizes, speech to text, logging;
 - in Advanced, **GPU memory**: whether the options as set fit (green) or may not (red): the model's weights, buffers
   and encoders plus the context asked (per conversation slot) plus speech to text, against the GPU memory less the
   driver's share. An estimate (the same as `zero-server start ... -DryRun`); with `auto` the server makes it fit

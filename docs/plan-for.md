@@ -50,7 +50,29 @@ its own size gives what a real load of Qwen4 35B-A3B gives: 131,072 tokens, chun
 | `--gpus N` | a tensor split over N cards of that size: GPU 0's share, as `--ctx auto`'s probe (`--split layer` is not planned) |
 | others | as for a start: `--mtp`, `--slots`, `--fast`, `--ctx N` (that context, not auto), `--mmproj -`, ... |
 
-Assumptions, said in the lines:
+## This computer's own cards: `--plan-gpus`
+
+```
+bin\serverz.exe -m C:\models\Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf --plan-gpus "0;1;1,0;1,0:layer"
+```
+
+One line of JSON, one entry a choice, for the launchers' GPU list. A choice names the cards by the numbers of
+`--list-gpus`, the main one first; several share the model by tensors, or by layers with `:layer`.
+
+| Field | What it says |
+|---|---|
+| `where` | `gpu`: all on the GPU; `ram`: `ram_bytes` of it in RAM; `ssd`: experts are read from the SSD too; `no`: it cannot run, `reason` |
+| `ctx`, `chunk` | the context and the prompt chunk such a start gets |
+
+- The cards' free memory at that moment counts, so a card another program fills says `no`. `--plan-whole` counts the
+  whole memory: for a start that replaces the running server.
+- `--gpu-list FILE` takes the cards from a saved `--list-gpus --json`, to test a list without the cards.
+- A tensor split gives every card the same share, so it is planned as the card with the least memory.
+- Nothing is loaded and no GPU is used. A choice takes about a second.
+
+## Assumptions of `--plan-for`
+
+Said in the lines:
 
 - The RAM free at load is the total less 4 GiB (or a quarter of a smaller RAM).
 - Windows' budget for a card is its whole memory: what other programs hold there is not counted.

@@ -6,7 +6,8 @@
 # The list is serverz --list-gpus --json; the lines are serverz --plan-gpus, run in the background with the arguments a
 # start would use. With one GPU there is no list and nothing here changes a start.
 GL_N=0; GL_START=-1; GL_FIXED=0; GL_SPLIT=tensor; GL_SEL=(); GL_KEY=""; GL_NOTE=""; GL_WHY=""
-GL_NUM=(); GL_DRV=(); GL_PCI=(); GL_ID=(); GL_INT=(); GL_TOTAL=(); GL_FREE=(); GL_LINK=(); GL_SPEED=(); GL_LABEL=(); GL_MEM=()
+GL_NUM=(); GL_DRV=(); GL_PCI=(); GL_ID=(); GL_INT=(); GL_TOTAL=(); GL_FREE=(); GL_LINK=(); GL_SPEED=(); GL_LABEL=()
+GL_MEM=()
 declare -A GL_LINE=()  # ("<what a start would use>|<cards>" -> "where ram_bytes ctx chunk reason")
 GL_DUE=0; GL_PID=""; GL_FP=""; GL_ASKED=(); GL_OUT=""
 
@@ -29,7 +30,8 @@ gl_size() {  # INDEX: a card's memory as it is sold (the driver keeps a part bac
 }
 gl_parse() {  # TEXT: serverz --list-gpus --json into the arrays; 1 with fewer than two GPUs
   local text=$1 o i j n same gen w sp
-  GL_N=0; GL_NUM=(); GL_DRV=(); GL_PCI=(); GL_ID=(); GL_INT=(); GL_TOTAL=(); GL_FREE=(); GL_LINK=(); GL_SPEED=(); GL_LABEL=(); GL_MEM=()
+  GL_N=0; GL_NUM=(); GL_DRV=(); GL_PCI=(); GL_ID=(); GL_INT=(); GL_TOTAL=(); GL_FREE=(); GL_LINK=(); GL_SPEED=()
+  GL_LABEL=(); GL_MEM=()
   [[ "$text" == *'"gpus":['* ]] || return 1
   GL_START=$(gl_json "${text##*]}" start)
   text=${text#*'"gpus":['}; text=${text%]*}
@@ -51,7 +53,8 @@ gl_parse() {  # TEXT: serverz --list-gpus --json into the arrays; 1 with fewer t
     if [ "${sp:-0}" -gt 0 ] && [ "${GL_INT[i]}" = 0 ]; then  # (measured by an earlier start)
       GL_SPEED[i]=$((sp * 1000)); [ -n "${GL_LINK[i]}" ] || GL_LINK[i]="PCIe $sp GB/s"
     fi
-    o=$(gl_json "$o" name); o=${o//(R)/}; o=${o//(TM)/}; o=${o#Intel }; [[ "$o" != *[0-9]" Graphics" ]] || o=${o% Graphics}
+    o=$(gl_json "$o" name); o=${o//(R)/}; o=${o//(TM)/}; o=${o#Intel }
+    [[ "$o" != *[0-9]" Graphics" ]] || o=${o% Graphics}
     GL_LABEL[i]=$o; GL_N=$((i + 1))
   done < <(printf '%s\n' "$text" | sed 's/},{/}\n{/g')
   # (cards of one name: "slot 1", "slot 2" in the order of their PCI addresses)
@@ -98,7 +101,8 @@ gl_main() {  # INDEX: a ticked card made the main one, the others in their order
   for i in "${GL_SEL[@]}"; do [ "$i" = "$1" ] || n+=("$i"); done
   GL_SEL=("${n[@]}")
 }
-gl_reasons() {  # LAYER_WHY: GL_WHY_T / GL_WHY_L, why the ticked cards cannot run a tensor / a layer split ("": they can)
+# LAYER_WHY: GL_WHY_T / GL_WHY_L, why the ticked cards cannot run a tensor / a layer split ("": they can)
+gl_reasons() {
   local i f=${GL_SEL[0]:-0}
   GL_WHY_T=""; GL_WHY_L=${1:-}
   for i in "${GL_SEL[@]}"; do
@@ -152,7 +156,7 @@ gl_load() {  # KEY: the cards used last for this model, else the ones a start us
       for ((i = 0; i < GL_N; i++)); do [ "${GL_PCI[i]}" = "$c" ] && { GL_SEL+=("$i"); gone=$((gone - 1)); break; }; done
     done
     [ ${#GL_SEL[@]} -eq 0 ] || case "$s" in tensor|layer) GL_SPLIT=$s;; esac
-    [ $gone -eq 0 ] || GL_NOTE="$gone of the cards used last for this model $([ $gone = 1 ] && printf is || printf are) no longer there"
+    [ $gone -eq 0 ] || GL_NOTE="$gone of the cards used last for this model no longer there"
   fi
   if [ ${#GL_SEL[@]} -eq 0 ]; then
     # (the best measured setting's count for this PC, best_auto; else one card)
@@ -166,7 +170,8 @@ gl_save() {  # KEY: the ticked cards kept for its model file
   for i in "${GL_SEL[@]}"; do a+="${a:+,}${GL_PCI[$i]}"; done
   mkdir -p "$STATE_DIR" 2>/dev/null && t=$(mktemp "$STATE_DIR/.gpu-choice-XXXXXX") || return 1
   { [ -f "$f" ] && P=${p,,} awk -F'\t' 'NF && tolower($1) != ENVIRON["P"]' "$f"
-    printf '%s\t%s\t%s\n' "$p" "$a" "$GL_SPLIT"; } | LC_ALL=C sort > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+    printf '%s\t%s\t%s\n' "$p" "$a" "$GL_SPLIT"; } | LC_ALL=C sort > "$t" && mv -f "$t" "$f" ||
+      { rm -f "$t"; return 1; }
 }
 gl_apply() {  # the ticked cards as the start's --gpus, ARC_GPU_ORDER and split; 1 where nothing can start
   [ "$GL_N" -ge 2 ] || return 0
@@ -253,7 +258,7 @@ gl_cmd() {  # KEY DRAFT IMG: the environment and command of a start on one GPU, 
   printf '%s\n' "${OPT_ENV[@]}" "${CMD[@]}" | grep .
 }
 gl_tick_plan() {  # KEY DRAFT IMG, from the menu's idle second: 0 where the screen changed
-  local ch=1 o t fp i want=() cmd=()
+  local ch=1 o o2 f t fp i want=() cmd=()
   [ "$GL_N" -ge 2 ] || return 1
   if [ -n "$GL_PID" ]; then
     kill -0 "$GL_PID" 2>/dev/null && return 1
@@ -263,7 +268,8 @@ gl_tick_plan() {  # KEY DRAFT IMG, from the menu's idle second: 0 where the scre
       i=${o#*"\"$t\":{"}
       if [ "$i" = "$o" ]; then GL_LINE["$GL_FP|$t"]=""; continue; fi
       i="{${i%%\}*}}"
-      GL_LINE["$GL_FP|$t"]="$(gl_json "$i" where) $(gl_json "$i" ram_bytes) $(gl_json "$i" ctx) $(gl_json "$i" chunk) $(gl_json "$i" reason)"
+      o2=""; for f in where ram_bytes ctx chunk reason; do o2+="${o2:+ }$(gl_json "$i" $f)"; done
+      GL_LINE["$GL_FP|$t"]=$o2
     done
     GL_DUE=1
   fi
@@ -284,7 +290,8 @@ gl_tick_plan() {  # KEY DRAFT IMG, from the menu's idle second: 0 where the scre
   GL_PID=$!
   return 0
 }
-gl_stop() { [ -z "$GL_PID" ] || { kill "$GL_PID" 2>/dev/null; wait "$GL_PID" 2>/dev/null; GL_PID=""; rm -f "$GL_OUT"; }; return 0; }
+gl_stop() { [ -z "$GL_PID" ] || { kill "$GL_PID" 2>/dev/null; wait "$GL_PID" 2>/dev/null; GL_PID=""; rm -f "$GL_OUT"; }
+  return 0; }
 
 # ---- the menu's lines
 gl_card_text() {  # INDEX GB MOE: GL_TEXT, where the model would be on this card alone (the plan's, else the estimate)
@@ -317,7 +324,8 @@ gl_split_line() {  # GL_ROW: the Split item
     layer) GL_ROW="Split  Tensor (Layer)";;
     *) GL_ROW="Split  none for these cards";;
   esac
-  if [ -n "$GL_WHY_T" ]; then GL_ROW+="  Tensor: $GL_WHY_T"; elif [ -n "$GL_WHY_L" ]; then GL_ROW+="  Layer: $GL_WHY_L"; fi
+  if [ -n "$GL_WHY_T" ]; then GL_ROW+="  Tensor: $GL_WHY_T"; elif [ -n "$GL_WHY_L" ]; then GL_ROW+="  Layer: $GL_WHY_L"
+  fi
 }
 gl_sum() {  # GL_ROW: the ticked cards together
   local i t=""
@@ -325,7 +333,9 @@ gl_sum() {  # GL_ROW: the ticked cards together
   gl_choices
   for i in "${GL_SEL[@]}"; do t+="${t:+ + }${GL_LABEL[$i]}"; done
   GL_ROW="Runs on: $t"
-  [ ${#GL_SEL[@]} -lt 2 ] || GL_ROW+="$([ -n "$GL_USE" ] && printf ', %s split' "$GL_USE" || printf ': these cannot share this model')"
+  if [ ${#GL_SEL[@]} -ge 2 ]; then
+    if [ -n "$GL_USE" ]; then GL_ROW+=", $GL_USE split"; else GL_ROW+=": these cannot share this model"; fi
+  fi
   i=${GL_LINE["${GL_NOW:-}|$GL_ALL"]:-}
   GL_CTX=""; [ -z "$i" ] || { gl_where "$i"; GL_ROW+=": $GL_TEXT"; [ "${i%% *}" != no ] || GL_CTX=""; }
 }

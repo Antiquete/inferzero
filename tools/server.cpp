@@ -1380,10 +1380,13 @@ static int server_main(int argc, char** argv) {
       {"--whisper", "auto (or on), off, or a faster-whisper folder with model.bin"},
       {"--asr", "auto (or on), off, or a Qwen3-ASR .gguf file"}, {"--asr-slots", "1..4"},
       {"--whisper-device", "gpu or npu"}, {"--whisper-max-minutes", "minutes, 1..600"}, {"--no-terminal", ""}, {"--no-webui", ""}, {"--trust-local-proxy", ""},
-      {"--no-prefix-cache", ""}, {"--prefix-cache-gb", "GiB"}, {"--list-models", ""}, {"--list-gpus", ""}, {"--json", ""}, {"--help", ""}, {"--help-all", ""},
+      {"--no-prefix-cache", ""}, {"--prefix-cache-gb", "GiB"}, {"--list-models", ""}, {"--list-gpus", ""},
+      {"--json", ""}, {"--help", ""}, {"--help-all", ""},
       {"--plan-for", "GiB sizes, e.g. 8,12,16,24"}, {"--kind", "b70, b60, b580, a770, 140t, 140v, b390 or xe-lpg"},
       {"--ram", "GiB of system RAM"}, {"--plan-ram", "GiB of RAM the GPUs may map"},
       {"--trace", "an expert trace (ARC_XTRACE)"},
+      {"--plan-gpus", "choices of this computer's GPUs, e.g. \"0;1;1,0;1,0:layer\""},
+      {"--gpu-list", "a file with --list-gpus --json's output"}, {"--plan-whole", ""},
       {"--log-verbosity", "0 errors, 1 warnings, 2 info, 3 debug (or error / warn / info / debug)"},
       {"--log-timestamps", "on or off"}, {"--log-colors", "auto, on or off"}, {"--log-file", "a file"}, {"--log-dir", "a folder"}, {"--log-disable", ""}};
   auto takes = [&](std::string o) {  // (what option o takes, as " (...)")
@@ -1710,8 +1713,9 @@ static int server_main(int argc, char** argv) {
             "                        (--speech-reserve BYTES: that much GPU memory kept for speech to text, a running server's\n"
             "                         /props speech_reserve_bytes, as its model switches keep it; --gpus N: as a split\n"
             "                         over N GPUs, shard 0's memory)\n"
-            "       inferzero-server --list-gpus [--json]      this computer's GPUs: the number --gpu-order uses, name,\n"
-            "                        PCI address, memory and what is free of it, PCIe link (docs/launcher-design.md)\n"
+            "       inferzero-server --list-gpus [--json]      this computer's GPUs: the number --gpu-order uses,\n"
+            "                        name, PCI address, memory and what is free of it, PCIe link\n"
+            "                        (docs/launcher-design.md)\n"
             "       inferzero-server -m FILE --plan-for 8,12,16,24 [--kind K] [--ram GB] [--plan-ram GB] [--trace F]\n"
             "                        what --ctx auto would load on GPUs of those sizes (GiB; an iGPU's: the\n"
             "                        RAM), nothing loaded: the context, the GPU's memory, the expert cache and its\n"
@@ -1721,6 +1725,13 @@ static int server_main(int argc, char** argv) {
             "                        Windows does); it changes this plan only, not a start;\n"
             "                        --trace: an expert trace (ARC_XTRACE) replayed through each cache; other\n"
             "                        options as for a start (docs/plan-for.md)\n"
+            "       inferzero-server -m FILE --plan-gpus \"0;1;1,0;1,0:layer\" [--gpu-list FILE] [--plan-whole]\n"
+            "                        the same for this computer's own GPUs, as JSON: each choice's cards by number,\n"
+            "                        the main one first, :layer for a layer split. Where the model would be (gpu,\n"
+            "                        ram, ssd, or no with the reason), its context and prompt chunk\n"
+            "                        (docs/plan-for.md).\n"
+            "                        --gpu-list: the cards from a file instead; --plan-whole: their whole memory, not\n"
+            "                        what is free now\n"
             "  -m, --model FILE      model GGUF; an mmproj-* image projector and an mtp-* drafter next to it are found\n"
             "  --host H, --port P    listen address (default 127.0.0.1:8090). A browser page of another origin (another\n"
             "                        site, or another port of this computer) reaches only the model endpoints: not the\n"
