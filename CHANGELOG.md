@@ -3,8 +3,9 @@
 ## Unreleased
 
 - **Qwen4 reads prompts about 1 % faster.** Each token's input goes to the GPU once, not in four copies. A 4K prompt of
-  UD-IQ4_XS is 1.2 % faster in the fast mode on a B580 and an A770, and 0.6 % and 0.8 % in the default mode. The answers
-  are the same bit for bit. Flash Next and DeepSeek-V4.1 take the same path; they were not measured.
+  UD-IQ4_XS is 1.2 % faster in the fast mode on a B580 and an A770, and 0.6 % and 0.8 % in the default mode, measured at
+  2,048 tokens a step (both cards read 4,096 a step now). The answers are the same bit for bit. Flash Next and
+  DeepSeek-V4.1 take the same path; they were not measured.
 - **Qwen4's default mode can read prompts faster, opt-in** (`ARC_MOE_TILE_TWO=1`, catduckgnaf's PR #301). Its experts
   run in two passes, and both now fit in one launch that reads the weights once. A 4K prompt with UD-IQ2_XXS is 7 %
   faster on a Pro B50; with UD-IQ4_XS 5 % on a B580. No extra GPU memory. Off on every GPU kind for now.

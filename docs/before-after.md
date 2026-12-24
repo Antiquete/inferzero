@@ -84,8 +84,8 @@ That property is what every speed change is held to:
 - **2026-12-24, a prompt chunk's token rows go to the GPU once** (`Engine::write_streams`, kernel `hc_streams`; Qwen4,
   Flash Next, DeepSeek-V4.1). These models hold hc_n copies of every row (the streams). The host made the copies and
   uploaded them all, 134 MB for 4,096 rows of Qwen4; now it uploads one and the GPU copies it. Up to 8 rows are laid out
-  on the host as before, with no launch. Qwen4 UD-IQ4_XS, pp4096 in chunks of 2,048 (before the 4,096-token default),
-  before / after / after / before, passes 2 and 3 of each run, tok/s:
+  on the host as before, with no launch. Qwen4 UD-IQ4_XS, pp4096 in chunks of 2,048 (both cards take 4,096 by
+  default since the same day: not measured there), before / after / after / before, passes 2 and 3 of each run, tok/s:
 
   | | before | after | |
   |---|---|---|---|
