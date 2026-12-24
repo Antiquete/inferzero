@@ -369,6 +369,10 @@ __kernel void h8r_act(__global const uint* restrict aq, __global const float* re
   const float st = amax / 127.0f;
 #pragma unroll
   for (int j = 0; j < ROT_NV; ++j) v[j] -= (float)clamp((int)rint(v[j] * iv), -127, 127) * st;
+#ifdef Q2_FIX  // (the residual in 1/254 of the code's step, as the weights' one: gemm_xw8.cl XW_W2 adds the two products)
+  if (bk == 0 && l == 0) asch2[m] = rot_scale(amax) / 254.0f;
+  const float iv2 = iv * 254.0f;
+#else
   float amax2 = sub_group_reduce_max(rot_amax(v));
   barrier(CLK_LOCAL_MEM_FENCE);
   if (l == 0) red[bk] = amax2;
@@ -377,6 +381,7 @@ __kernel void h8r_act(__global const uint* restrict aq, __global const float* re
   for (int i = 0; i < K / HB; ++i) amax2 = fmax(amax2, red[i]);
   if (bk == 0 && l == 0) asch2[m] = rot_scale(amax2);
   const float iv2 = amax2 > 0.0f ? 127.0f / amax2 : 0.0f;
+#endif
   __global uint* ar2 = aqh2 + ao;
 #ifdef XW_PACKA_OUT
 #pragma unroll

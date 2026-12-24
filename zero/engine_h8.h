@@ -66,6 +66,9 @@
     return v;
   }
   bool h8_w2() const { return h8_w2_env() != 0 && h8p_ && q2mm_ && h8_row(); }
+  // (the one launch on 8 lanes adds both residuals' products in one sum: the activations' residual in 1/254 of its code's
+  //  step then too, h8.cl -DQ2_FIX; for every GEMM of such a run, as they share their input)
+  bool h8_w2_fix() const { return h8_w2_env() == 2 && h8_w2() && xw_lanes() == 8; }
   bool h8_w2_pass_ = false;  // (that third GEMM is running)
   cl_mem stage_r_[kRoles] = {};  // (a role's residual plane, N x K bytes, then its N column scales)
   size_t stage_r_bytes_[kRoles] = {};
@@ -542,7 +545,8 @@
       // (gemm_xw8's packed order where it will read them, ARC_GEMM_XW_PACK: engine_xw.h xw_pack_a)
       cl_kernel k = h8r_kernel(hb, 0, "h8r_act", (h8_fsrc_ ? std::string(" -DH8F=0") : h8f_defs_) +
                                                      (xw_pack_a(Mp, K) ? " -DXW_PACKA_OUT" : "") + xw_wgla_defs(Mp, K) +
-                                                     (h8_q2() ? " -DQ2" : "") + h8_q2in_defs());
+                                                     (h8_q2() ? h8_w2_fix() ? " -DQ2 -DQ2_FIX" : " -DQ2" : "") +
+                                                     h8_q2in_defs());
       set_args(k, 0, src, asc_, a32, h8_aq_, h8_asc_, M, KK);
       if (h8_q2()) set_args(k, 7, h8_aq2_, h8_asc2_);  // (after the 7 above: aqh2, asch2)
       const size_t wg = 16 * (size_t)(K / hb);
