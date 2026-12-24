@@ -20,6 +20,8 @@
 #include <cctype>
 #include <cstdio>
 #include <ctime>
+#include <functional>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -227,6 +229,47 @@ inline std::string today() {
   char b[16];
   std::strftime(b, sizeof b, "%Y-%m-%d", &tm);
   return b;
+}
+
+// The date a chat began with, kept while it goes on. The system message comes first and holds the date, so with the
+// clock's date on every request the first one after midnight shared nothing with the held conversation: 248,158 tokens
+// were read again (Andr010-lang's log, #239, 2026-12-24). A request without an answer in it begins a chat: today's
+// date. A chat is known by its first user message; one not known (the server was restarted) gets today's
+class ChatDates {
+ public:
+  std::string of(const Json& messages, const std::string& now) {
+    size_t key = 0;
+    bool user = false, goes_on = false;
+    for (size_t i = 0; i < messages.size() && !goes_on; ++i) {
+      const std::string r = messages[i]["role"].str();
+      if (r == "user" && !user) {
+        key = std::hash<std::string>{}(messages[i]["content"].dump());
+        user = true;
+      }
+      goes_on = r == "assistant";
+    }
+    if (!user) return now;
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string date = now;
+    for (size_t i = 0; i < chats_.size(); ++i)
+      if (chats_[i].first == key) {
+        if (goes_on) date = chats_[i].second;
+        chats_.erase(chats_.begin() + i);
+        break;
+      }
+    if (chats_.size() >= kChats) chats_.erase(chats_.begin());
+    chats_.push_back({key, date});  // (the one used last at the end)
+    return date;
+  }
+
+ private:
+  static constexpr size_t kChats = 256;
+  std::mutex mu_;
+  std::vector<std::pair<size_t, std::string>> chats_;
+};
+inline ChatDates& chat_dates() {  // (the server's: one for all requests, kept over a model switch)
+  static ChatDates d;
+  return d;
 }
 
 struct Options {

@@ -235,6 +235,23 @@ int main(int argc, char** argv) {
     check(glimmer::past_reasoning(" to=self<|message|>a<|eom|><|start|>assistant to=get_weather<|message|>"),
           "past_reasoning: call");
   }
+  // the date a chat began with stays while it goes on (#239: a chat read again at midnight)
+  {
+    glimmer::ChatDates d;
+    const Json q = Json::parse(R"([{"role":"system","content":"S"},{"role":"user","content":"Hi"}])");
+    const Json on = Json::parse(R"([{"role":"system","content":"S"},{"role":"user","content":"Hi"},
+      {"role":"assistant","content":"Hello"},{"role":"user","content":"More"}])");
+    const Json other = Json::parse(R"([{"role":"user","content":"Else"},{"role":"assistant","content":"A"}])");
+    same(d.of(q, "2026-12-23"), "2026-12-23", "chat dates: a new chat");
+    same(d.of(on, "2026-12-24"), "2026-12-23", "chat dates: it goes on after midnight");
+    same(d.of(on, "2026-12-25"), "2026-12-23", "chat dates: and a day later");
+    same(d.of(other, "2026-12-24"), "2026-12-24", "chat dates: a chat not known");
+    same(d.of(q, "2026-12-24"), "2026-12-24", "chat dates: the same first message begins a new chat");
+    same(d.of(on, "2026-12-25"), "2026-12-24", "chat dates: which keeps its own");
+    for (int i = 0; i < 300; ++i)
+      d.of(Json::parse("[{\"role\":\"user\",\"content\":\"" + std::to_string(i) + "\"}]"), "2026-12-25");
+    same(d.of(on, "2026-12-26"), "2026-12-26", "chat dates: 256 kept, the one used longest ago dropped");
+  }
   // attribute escapes read back
   same(glimmer::unescape_attr("a&amp;b&quot;c&#39;d&lt;e&gt;"), "a&b\"c'd<e>", "unescape_attr");
   same(glimmer::esc_attr("a&b\"c'd<e>"), "a&amp;b&quot;c&#39;d&lt;e&gt;", "esc_attr");
