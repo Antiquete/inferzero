@@ -81,6 +81,20 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-24, both passes of a prompt's expert GEMMs in one launch, opt-in** (`ARC_MOE_TILE_TWO=1`, `gemm.cl
+  -DTILE_TWO`; catduckgnaf's PR #301, #262). In the precise modes every expert GEMM ran twice, on the activations and on
+  their residual, and each launch read the same decoded weights. Prompt chunks through decode + GEMM on the lean XMX
+  tile, at 256 registers; no extra VRAM.
+  - The author's Pro B50, Linux, driver 26.44.40734.8, UD-IQ2_XXS, default mode, `--bench-pp 4096` on code, A B B A:
+    831 -> 893 tok/s (+7.4 %).
+  - Not bit for bit. His KL against f32, UD-IQ2_XXS, 2,048 positions, off -> on: prose 0.00463 -> 0.00450, code
+    0.0866 -> 0.0906 (over the limit in both).
+  - A B580, Linux, 26.44, UD-IQ4_XS, default mode, 4K code prompt, warm passes, A B B A: 1,540 -> 1,611 tok/s (+4.6 %).
+    KL against f32 at 2,048 positions, off -> on: prose 0.01077 in both (96.4 % the same top token without near-ties),
+    code 0.01482 in both (97.0 %). At 2,048-token chunks, before Qwen4's 4,096 there.
+  - An A770, UD-IQ4_XS, the same: prose 0.01306 and code 0.01525 in both. It has no lean tile, so the switch changes
+    nothing there.
+  - Switch off, the logits are main's bit for bit: the B580 and the A770, default and fast mode.
 - **2026-12-24, Qwen4's prompt chunks of 4,096 tokens on a B580 and an A770 16 GB** (`src/prompt_plan.h` `hc_chunk`, one
   rule for the engine and the server's catalog, which each had a copy). Before, 2,048 on every card below 20 GiB. Each
   chunk decodes the experts it uses again, so a 4K prompt decoded them twice. B580, Linux, Qwen4 UD-IQ4_XS, a 4K prompt of
