@@ -193,7 +193,7 @@ That property is what every speed change is held to:
     KL against f32 at 2,048 positions, off -> on: prose 0.01077 in both (96.4 % the same top token without near-ties),
     code 0.01482 in both (97.0 %). At 2,048-token chunks, before Qwen4's 4,096 there.
   - An A770, UD-IQ4_XS, the same: prose 0.01306 and code 0.01525 in both. It has no lean tile, so the switch changes
-    nothing there.
+    nothing there (timed on 2026-12-24, 4K code prompt, default mode: 993-994 tok/s off and on).
   - Switch off, the logits are main's bit for bit: the B580 and the A770, default and fast mode.
 - **2026-12-24, Qwen4's prompt chunks of 4,096 tokens on a B580 and an A770 16 GB** (`src/prompt_plan.h` `hc_chunk`, one
   rule for the engine and the server's catalog, which each had a copy). Before, 2,048 on every card below 20 GiB. Each
