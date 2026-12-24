@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **The launchers let you choose the GPUs from a list by name** (the window and the Linux menu, with two or more GPUs):
+  each card with its free memory, PCIe speed and where the model would be with the context and prompt chunk above the
+  list. Tick one card, or several and mark the main one, then Tensor or Layer split. The choice is kept for each model.
+  Context and prompt chunk now stand in the open instead of under Advanced. `serverz --list-gpus` and `--plan-gpus` give
+  the same list and plans ([docs/plan-for.md](docs/plan-for.md)).
+  A card that is only busy now (another program holds its memory) says "not now" and leaves Start on.
+- **`ARC_GPU_ORDER` and `--gpu-order` reach every card when the driver lists each one apart** (Linux with an unlike pair
+  of cards): a number past the first driver's cards was ignored. A number that no card has is now said.
+- **The launchers offer the layer split for every model the engine splits by layers,** Gemma 4 included
+  (every model but DeepSeek).
+- **Planning a split without loading it no longer copies the weights:** the 27B over two GPUs in 1 s instead of 33 s
+  on a laptop. `zero-server` commands answer 2 s sooner while no server runs.
 - **First step of NemoChonk (Mistral 5 Nano) on the GPU: the text path, on one GPU or split over several.** The
   shared layers gained what it needs: three linear residual streams, a DeltaNet with three updates a token, latent
   experts without a gate, and the sparse attention without rotation. The real UD-IQ2_XXS file on a B580, 480 tokens
