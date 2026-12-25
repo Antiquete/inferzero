@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **NemoChonk: a saved chat is used again when the client sends back only the answer, without its reasoning.** Saving
+  dropped the one point the next turn could resume from, so after a reload the whole prompt was processed again (#283).
 - **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
   every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
   so at load when another one is asked for (`--mode fast` on a Qwen3.8 27B, for example).
