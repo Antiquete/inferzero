@@ -81,6 +81,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, prompt chunks of 2,048 against 4,096 where the RAM holds every expert (no default changed).** Qwen4
+  UD-IQ4_XS, fast mode, 8,192 tokens of code, 128 generated, 245K with 45 GiB of RAM, Linux; two runs each, forward then
+  backward, warm passes, all three GPUs held:
+
+  | | Prompt, 4,096 / 2,048 | Generation, 4,096 / 2,048 |
+  |---|---|---|
+  | B580 | 4,001-4,003 / 3,271-3,273 tok/s | 64.7-64.8 / 66.2-66.3 tok/s |
+  | A770 | 2,099-2,112 / 1,856-1,858 tok/s | 50.7-51.1 / 52.2-52.5 tok/s |
+
+  4,096 stays the default. The launchers and USAGE.md now say what a smaller chunk gives.
 - **2026-12-25, Whisper on the shared engine** (`zero/whisper_engine.h`, an `Engine` without a language model). Its
   products go through `linear`, its encoder's attention through `vit_attention`. arc-dev (Linux), whisper from
   `models/whisper`, a 58.1 s recording, beam 5 with word times, in the order old, new, new, old on a quiet box:
