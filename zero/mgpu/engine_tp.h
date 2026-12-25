@@ -1383,6 +1383,8 @@ class TpEngine {
           }
           zrt::oom_throws = false;
         });
+    if (!sim)  // (the checks that make and free buffers, one GPU at a time: Engine::first_checks)
+      for (int q = 0; q < n; ++q) run_on({q}, [&](int r) { shards_[r]->first_checks(); });
     choose_sums(sim);
     size_t vocab = 0;
     for (int r = 0; r < n; ++r) vocab += (size_t)shards_[r]->n_logits();
