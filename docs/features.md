@@ -46,7 +46,7 @@ runs on a 32 GB laptop; Gemma 4 26B-A4B, Qwen4 35B-A3B (experimental) and Inklin
   with Inkling 2 Mini 34.4 -> 38.9 tok/s, #182). Discrete cards only.
 - **Planning for another card**: `serverz --plan-for 8,12,16,24 [--kind b70] [--ram GB] [--plan-ram GB]` prints what
   `--ctx auto` would load on cards of those sizes, part by part, with nothing loaded (2026-12-20,
-  [plan-for.md](plan-for.md)). For the cards in this PC (on main since 2026-12-25): `serverz --list-gpus` names them
+  [plan-for.md](plan-for.md)). For the cards in this PC (since 2026.12.25.01): `serverz --list-gpus` names them
   with their free memory and PCIe link, `--plan-gpus` says how the model would fit on each choice of them.
 - **The CPU can compute the experts the card misses** (`ARC_XCPU`): on by default for Flash Next on B-series cards
   (a Pro B60 on PCIe 3.0 x8: 22.66 -> 26.33 tok/s, 2026-11-20), off for other models since 2026-12-10, where the
@@ -118,7 +118,8 @@ A new message processes only itself:
   those states in host RAM at the chunk boundaries of a long prompt (`ARC_PROMPT_CKPT_GB`, default 1; 0 turns them
   off), so a request that changes late in a long prompt resumes near the change. Inkling 2 too since 2026-12-16 (its
   short convolutions' states and sliding windows, ~164 MiB a checkpoint on Inkling 2 Mini), Muse Glimmer since
-  2026-12-20 (its sliding rings' window, ~42 MB a checkpoint). Qwen4 35B on the
+  2026-12-20 (its sliding rings' window, ~42 MB a checkpoint). A model whose weights are decoded just in time keeps
+  one every 16,384 tokens, 8,192 where memory is tight (since 2026-12-25; none before). Qwen4 35B on the
   laptop, a 10K-token system prompt and a growing user message: the sixth request answered after 9.0 s instead of
   31.8 s.
 - **Qwen4's system and developer messages** count as one system prompt for the cache (2026-12-09): a long system
@@ -261,7 +262,7 @@ several.
     x4 slot, Qwen4 generated 42.0 tok/s by layers against 16.9 on the tensor split.
   - batched slots, images (2026-12-15) and MTP drafting (`--mtp`, 2026-12-10 by tensors, 2026-12-16 by layers) work
     over both splits, and DFlash2 since 2026.12.21.04; saved conversations do not yet;
-  - the launchers choose the cards by number (`--main-gpu 1`, `--gpus 0,2`), and on main since 2026-12-25 from a list of
+  - the launchers choose the cards by number (`--main-gpu 1`, `--gpus 0,2`), and since 2026.12.25.01 from a list of
     them by name, with the free memory, the PCIe speed and where the model would be;
   - Inkling 2 drafts with DSpark on both splits (2026-12-18; checked on simulated GPUs, its speed there not measured
     yet);
@@ -316,7 +317,7 @@ laptop's RAM, and the web UI opens. The launcher shows each model's memory plan,
 presets and the running server's state and log, in Windows' light or dark mode with a tray icon (minimized, it waits in
 the tray); `zero-server` does the same from a terminal (`list`, `start -Preset`, `-DryRun`, `logs`, `doctor`, `pull`);
 one command connects the [Pi](https://pi.dev) coding agent. Since 2026-12-03 the launcher's main panel asks only for the
-model (on main since 2026-12-25 the context, the prompt chunk and the GPUs are there too, each with a default); the rest
+model (since 2026.12.25.01 the context, the prompt chunk and the GPUs are there too, each with a default); the rest
 sits under Advanced. The switches worth trying are one list, [options.md](options.md) (`zero-server
 start -Opt <id>`, `./zero-launcher.sh --opt <id>`, `OPTIONS` in Docker), and the default preset is the best setup
 measured for your GPU. On Linux, `./zero-launcher.sh` is a terminal menu that downloads a model and starts the headless

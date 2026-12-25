@@ -691,7 +691,10 @@
   //  passes without kernels (launch_dry) need the routing real, so not with these)
   bool expert_cache() const { return xc_ != nullptr; }
   // (not the QSA 27B yet: its tails would need the roll-back per row of the batched pass)
-  bool batch_verify_ok() const { return batch_ok() && has_mtp && !gemma_mtp_ && !hp.hc && !hp.qsa_own && !pp_front_; }
+  // (nor a model of residual streams, Flash Next / Qwen4 and NemoChonk: hp.streams)
+  bool batch_verify_ok() const {
+    return batch_ok() && has_mtp && !gemma_mtp_ && !hp.streams() && !hp.qsa_own && !pp_front_;
+  }
   const std::vector<float>& forward_batch(const std::vector<int>& slots, const std::vector<int>& toks) {
     TP_MIRROR_ROWS(forward_batch(slots, toks), TpMirror::kBatch, (int)slots.size());
     const int B = (int)slots.size();

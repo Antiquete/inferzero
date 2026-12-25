@@ -34,7 +34,28 @@ function Get-FlagsMode([string]$flags) {
   if ($flags -match '(^|\s)--fast(\s|\||$)') { return "fast" }
   return ""
 }
-# the mode of a preset's keys, Mode or a switch of before; "" when it has none
+# the options of before 2026-12-25 that chose a mode (-Opt faster_precise, options.json's "fn_precise": "off"), from
+# their ids and values: a mode, "default" (precise mode on meant the model's own) or "" when they chose none
+$OldModeOpts = @("fn_precise", "faster_precise")
+function Get-OptMode($choices) {
+  $f = "$($choices['faster_precise'])".ToLower(); $p = "$($choices['fn_precise'])".ToLower()
+  if ($f -and $f -notin "off", "0") { return "balanced" }
+  switch ($p) {
+    "" { return "" }
+    "off" { return "fast" }
+    "0" { return "fast" }
+    "1" { return "precise" }
+    "2" { return "balanced" }
+  }
+  return "default"
+}
+# one of a preset's lists (Opt, NoOpt, DefaultOpt: a list or "a,b") without those options
+function Remove-OldModeOpts($list) {
+  return @($list | ForEach-Object { "$_" -split ',' } |
+      Where-Object { $_ -and ($_.Trim() -split '=')[0] -notin $OldModeOpts })
+}
+# the mode of a preset's keys, Mode or a switch or option of before; "default" for -Precise, which meant the model's
+# own (a running server's mode is not kept then); "" when it has none
 function Get-PresetMode($preset) {
   $on = @{}
   foreach ($p in $preset.PSObject.Properties) { $on[$p.Name] = $p.Value }
@@ -42,6 +63,17 @@ function Get-PresetMode($preset) {
   if ($on["Fast"] -eq $true -or $on["NoPrecise"] -eq $true) { return "fast" }
   if ($on["PreciseF16"] -eq $true) { return "precise" }
   if ($on["FasterPrecise"] -eq $true) { return "balanced" }
+  $o = @{}
+  foreach ($e in @($on["Opt"] | ForEach-Object { "$_" -split ',' })) {
+    $id, $v = $e.Trim() -split '=', 2
+    if ($id -in $OldModeOpts) { $o[$id] = $(if ($v) { $v } else { "on" }) }
+  }
+  foreach ($e in @($on["NoOpt"] | ForEach-Object { "$_" -split ',' })) {
+    if ($e.Trim() -in $OldModeOpts) { $o[$e.Trim()] = "off" }
+  }
+  $m = Get-OptMode $o
+  if ($m) { return $m }
+  if ($on["Precise"] -eq $true) { return "default" }
   return ""
 }
 # the launcher's choice for each model file, one line each: path<TAB>mode (zero-launcher.sh keeps its own)
