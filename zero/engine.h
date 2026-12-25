@@ -1304,10 +1304,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // (set before a forward() by a caller that feeds a prompt in pieces, for that call: the prompt's tokens right after
   //  the call's n in the same array, whose n-gram rows it may read in ahead; a hint, nothing else reads them)
   int prompt_more = 0;
+  // (likewise, for that call: DFlash2's context left to a later call. The caller's next calls bring at least a whole
+  //  window of rows (dfl_window_len) before anything is drafted, so this call's would never be read. On a card that
+  //  the drafter overfills, each context pass pages its weights in and the model's out: ~13 s a call)
+  bool dfl_later = false;
   const std::vector<float>& forward(const int* tokens, int n) {
     deferred_ = false;  // (engine_compact.h: this call's head, if deferred, sets it again)
     TP_MIRROR_ROWS(forward(tokens, n), TpMirror::kLogits, 0);
     const int more = std::exchange(prompt_more, 0);  // (after the mirror: a layer split's earlier stages copy it there)
+    const bool later = std::exchange(dfl_later, false);
     if (!pp_end()) pp_out_->assign((size_t)n * pp_w_out(), 0.0f);  // (a stage before the last: its rows, not logits)
     if (pos + n > ctx) throw std::runtime_error("context overflow");
     // (an Inkling stage's segment before its last of this forward: the next one starts at the same position)
@@ -1315,7 +1320,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (has_mtp) flush_mtp_pending();
     if (has_ple()) ple_refresh();  // (read back only when the host's pair may be stale, ple_known_)
     struct DflCommit { Engine& e; int p0; ~DflCommit() { if (e.dfl_) e.dfl_commit_prompt(p0); } } dfl_commit{*this, pos};
-    if (dfl_) dfl_window(pos, n);
+    if (dfl_) dfl_window(pos, n, later);
     struct CkDone { std::vector<int>& w; ~CkDone() { w.clear(); } } ck_done{ck_want_};  // (ckpt_inside: this call only)
     if (lm_prompts() && !x_views_.empty() && n > max_chunk && !hp.n_ple && !hp.inkling && (!hp.ds41 || ds_lm_on())) {
       // layer-major in segments of up to lm_seg_ tokens (each matrix is decoded once per segment)

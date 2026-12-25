@@ -81,6 +81,30 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, prompt checkpoints with weights decoded just in time, and after the last user message (#239).** The
+  server kept no checkpoint past the system prompt when the weights are decoded just in time, and none after the last
+  user message on any model. Now a prompt decoded just in time is cut where the engine's own segments end (16,384
+  tokens, 8,192 where memory is tight, 8,192 with several slots), so no matrix is decoded more often, and a checkpoint
+  is kept there. Server on an A770, both builds given the same prompts; times are of the prompt.
+
+  | Case (a change at about three quarters) | Tokens | Cached, before / after | Before | After |
+  |---|---|---|---|---|
+  | Muse Glimmer IQ4_XS, chat | 34,261 | 2,798 / 19,182 | 40.2 s | 20.6 s |
+  | Muse Glimmer IQ4_XS, agent (tool results) | 34,261 | 2,816 / 19,200 | 40.8 s | 21.4 s |
+  | Qwen3.5 9B, chat | 40,557 | 3,066 / 19,450 | 10.2 s | 6.7 s |
+  | Qwen3.5 9B, agent | 40,897 | 3,085 / 19,469 | 10.2 s | 6.8 s |
+  | Qwen3.5 9B, two slots, chat | 40,557 | 3,066 / 27,642 | 10.5 s | 4.6 s |
+  | Qwen3.5 4B, weights resident, chat | 40,557 | 27,642 / 27,642 | 6.2 s | 6.2 s |
+  | Qwen3.5 4B, weights resident, agent | 40,897 | 3,085 / 27,661 | 15.6 s | 6.3 s |
+
+  A first read, in the order before, after, after, before: Glimmer 43.4-43.9 s before, 43.5-44.0 after; 4B just in time
+  8.7-8.8 / 8.7-8.9 s; 4B resident, agent 16.5-16.6 / 16.6-16.9 s (+0.7 %: nine checkpoints it did not take before).
+  Two simulated shards of the 9B (one GPU, so no speed claim), the change: 24.0 to 14.4 s by tensors, 10.6 to 6.8 s by
+  layers. With DFlash2 its pass over the prompt runs only in the last call of a stage: after every call, it took Glimmer
+  with its drafter, which does not fit an A770 (`--ctx auto` leaves the drafter out there), from 69-74 to 111-114 s;
+  now 67 s. 9B with DFlash2, which fits: 11.7-11.9 / 11.8-12.0 s. Check: the top-20 log probabilities of 12 generated
+  tokens are equal before and after in every case, and equal between a resumed and a cold read; so are prompts of
+  16,414, 16,684 and 17,384 tokens (just past a segment) on both models.
 - **2026-12-25, prompt chunks of 2,048 against 4,096 where the RAM holds every expert (no default changed).** Qwen4
   UD-IQ4_XS, fast mode, 8,192 tokens of code, 128 generated, 245K with 45 GiB of RAM, Linux; two runs each, forward then
   backward, warm passes, all three GPUs held:

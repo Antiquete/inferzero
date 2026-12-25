@@ -1968,6 +1968,7 @@ inline void TpMirror::start(Engine* e, std::function<void(Engine&)> f, Gather g,
   for (int r = 1; r < t.gpus(); ++r) {  // (the fields the server sets on its engine before a call)
     Engine& s = t.shard(r);
     s.rope_shift = e->rope_shift;
+    s.dfl_later = e->dfl_later;
     s.profile = e->profile;
     // (a cancel only where shard 0 has one, so every shard takes the same path; shard 0 answers: tp_cancelled)
     s.cancel = e->cancel ? std::function<bool()>([] { return false; }) : nullptr;
