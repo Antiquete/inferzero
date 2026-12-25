@@ -2,10 +2,13 @@
 
 ## Unreleased
 
-- **The first prompt no longer waits for the SSD where the RAM holds every expert of a MoE model.** With that much RAM
-  only the experts in the GPU's cache were loaded at the start, and the first prompt read the others. They are now read
-  at the start too (`ARC_XTIER_FILL=0` turns it off): Qwen4's first 8K prompt on a B580 3.4 -> 2.1 s, the start 5.6 s
-  longer (`docs/before-after.md`). Graphics cards only.
+- **The first prompt waits less for the SSD where the RAM holds every expert of a MoE model.** With that much RAM only the
+  experts in the GPU's cache were loaded at the start, and the first prompts read the others. The server now reads them
+  in the background after the start, in small steps while no request runs (`ARC_XTIER_FILL=0` turns it off). Graphics
+  cards only.
+- **A failed SSD read while the RAM tier is filled no longer ends the load.** With a model larger than the GPU's cache,
+  the load reads the other experts into RAM; one read that failed there stopped the whole start. Now the fill ends with
+  a line that says so, what was read before stays, and the experts left are read when a request needs them.
 
 ## 2026-12-25: released as 2026.12.25.01
 
