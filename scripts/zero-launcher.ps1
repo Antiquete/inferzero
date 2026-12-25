@@ -2045,6 +2045,7 @@ function Apply-Preset([string]$name) {
       #  were dropped as unknown, the launcher spec A5, 2026-11-22)
       foreach ($e in @($v)) {
         $id, $val = "$e" -split '=', 2
+        if ($id -in $OldModeOpts) { continue }  # (Get-PresetMode, below)
         if (-not (Get-SwRow $script:catalog $id)) { $unknown += "$k $e"; continue }
         if ($k -eq "Opt") { $script:optChoice[$id] = $(if ($val) { $val } else { "on" }) }
         elseif ($k -eq "NoOpt") { $script:optChoice[$id] = "off" }
@@ -2083,6 +2084,7 @@ function Apply-Preset([string]$name) {
   Use-GpuFields
   Refresh-Model
   $pm = Get-PresetMode $o  # (none: the model's own choice stays, or Start asks)
+  if ($pm -eq "default") { $pm = "$((Sel-Entry).mode)" }
   if ($pm) { Set-ModeChoice $pm -Session }
   Fill-Defaults
   $ex = if ($script:extraArgs.Count) { "; also " + (($script:extraArgs.Keys | ForEach-Object { "-$_ $($script:extraArgs[$_])" }) -join " ") } else { "" }

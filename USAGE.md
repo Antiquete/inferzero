@@ -44,7 +44,7 @@ Flash Next (`flash`, 141 GB of disk) is downloaded only when named, and the DFla
 | `zero-pi qwen4` | Qwen4 35B-A3B (experimental): newer than the 35B, about as fast on a laptop, reads images |
 | `zero-pi inkling` | Inkling 2 Mini: a mixture of experts, ~13 tokens/s (the launchers' download is text only; with its `mmproj` next to it, it reads images) |
 | `zero-pi glimmer` | Muse Glimmer 1.5 30B: a dense 28B, new (checked on the laptop, not yet on every card); drafts with its DFlash2 drafter, reads images |
-| `zero-pi nemotron` | Nemotron-Labs Cascade 3 30B-A3B: NVIDIA's mixture of experts for code and tools; text only (on main, not in a release yet) |
+| `zero-pi nemotron` | Nemotron-Labs Cascade 3 30B-A3B: NVIDIA's mixture of experts for code and tools; text only |
 | `zero-pi g12` | Gemma 4 12B: reads images (attach an image in Pi or the web UI) |
 | `zero-pi e4b` | Gemma 4 E4B: small and fast (~32 tokens/s with its drafter); hears audio: the voice model for Talk in the web UI |
 | `zero-pi g26` | Gemma 4 26B-A4B (Google QAT Q4_0): mixture of experts (~4B active), ~25 tokens/s with its drafter, reads images; 90K context with images, 118K with `--vision off` |
@@ -98,13 +98,12 @@ server processes (times on the 27B; how the caches work: [docs/server.md, "Run t
 
 ## 3. Managing the server
 
-**Choosing the GPUs (two or more).** (On main since 2026-12-25; release 2026.12.24.01 takes the cards by number, the
-last point.) The window and the Linux menu list them by name, with the free memory, the PCIe speed and where the model
+**Choosing the GPUs (two or more).** The window and the Linux menu list them by name, with the free memory, the PCIe speed and where the model
 would be with this context and chunk: all on the GPU, some GB in RAM (slower), part on the SSD (much slower), or why it
 cannot run.
 - Tick one card, or several to share the model. The first one ticked is the **main** card until you mark another; the
   others follow in the order you ticked them.
-- **Tensor split**: every card works on every token; for cards of the same model on fast links. **Layer split**: each
+- **Tensor split**: every card works on every token; for cards with the same chip on fast links (a B60 with B50s too). **Layer split**: each
   card holds some of the layers; for unlike cards or slow links. One that cannot run says why.
 - The cards, the main one and the split are kept for each model (`gpu-choice.tsv` in the data folder), by slot, so
   adding a card does not change them. The first time, the card a start uses anyway is ticked.

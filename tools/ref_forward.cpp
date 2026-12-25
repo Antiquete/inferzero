@@ -1665,8 +1665,8 @@ int main(int argc, char** argv) {
   if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
     printf("%s"
            "The f32 CPU reference forward pass (dequantized weights, f32 activations) for runz's KL checks; Qwen3 /\n"
-           "Qwen3.5 / Qwen3.6 (dense and MoE), Gemma 4, Flash Next, DeepSeek-V4.1, Inkling 2, Muse Glimmer and\n"
-           "NemoChonk GGUFs and inferzero packages.\n"
+           "Qwen3.5 / Qwen3.6 (dense and MoE), Gemma 4, Flash Next, DeepSeek-V4.1, Inkling 2, Muse Glimmer,\n"
+           "NemoChonk and Nemotron-H GGUFs and inferzero packages.\n"
            "Prints the next token's top 10.\n"
            "  IDS            the prompt's token ids, \"1,2,3\", or @FILE holding them\n"
            "  OUT.logprobs   writes the next token's log-probs (f32 x vocab); - for none\n"

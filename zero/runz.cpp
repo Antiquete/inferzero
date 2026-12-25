@@ -1383,7 +1383,12 @@ int main(int argc, char** argv) {
     return leave(run_main(argc, argv));
   } catch (const std::exception& e) {
     zlog::eprintf("error: %s\n", e.what());
-    return leave(1);
+    // (_Exit, as serverz: after a split model's GPU did not finish, a normal exit ran the Level Zero driver's own
+    //  clean-up, which waited for that work for good and kept the GPU: a B580, 2026-12-25)
+    fflush(stdout);
+    fflush(stderr);
+    const bool gpu = dynamic_cast<const zrt::GpuWaitError*>(&e) || tp_gave_up().load();
+    _Exit(gpu ? (int)gpufail::Other : 1);
   }
 }
 
@@ -1990,7 +1995,9 @@ static int run_main(int argc, char** argv) {
     if (eng.hp.qsa_heads > 0) w += " qsa";
     if (ar == "qwen4exp") w += " flashnext";
     // (mtp: the file's nextn block, as the catalog's nextn, whether or not this run drafts: has_mtp is set only with --mtp)
-    if (eng.has_mtp || GgufFile(model).get_int(ar + ".nextn_predict_layers", 0) > 0) w += " mtp";
+    // (not a block this engine does not run: Engine::has_nextn)
+    const bool runs_nextn = !eng.hp.one_mixer && !eng.hp.hc_lin;
+    if (eng.has_mtp || (runs_nextn && GgufFile(model).get_int(ar + ".nextn_predict_layers", 0) > 0)) w += " mtp";
     if (!moe && ar == "qwen35") w += " h8";
     printf("model words: %s\n", w.c_str());
   }
