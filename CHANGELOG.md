@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A failed SSD read while the RAM tier is filled no longer ends the load.** With a model larger than the GPU's cache,
+  the load reads the other experts into RAM; one read that failed there stopped the whole start. Now the fill ends with
+  a line that says so, what was read before stays, and the experts left are read when a request needs them.
+
 ## 2026-12-25: released as 2026.12.25.01
 
 - **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps

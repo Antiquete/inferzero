@@ -934,20 +934,31 @@ struct XCache {
     all = std::min(all, (double)st.ram_capacity());
     loadp::step(what, 0, all);
     std::vector<std::pair<int, char*>> got;
-    const ExpertStore::TierFill F = st.comp_fill(
-        keys, (size_t)S,
-        [&](std::vector<ExpertStore::Req>& reqs) {
-          st.read(reqs, 0, false, false);
-          for (const auto& r : reqs) done += (double)st.layers[r.layer].rec;
-          loadp::step(what, std::min(done, all), all);
-        },
-        [&](uint64_t piece) { return piece == 0 || plat::ram_available_gpu() >= tier_floor + piece; }, got);
+    // (a failed read ends the fill, not the load: what was read before it stays in the tier, comp_fill gave the failed
+    //  batch's records back, and an expert left out is read, or its error reported, when a request needs it)
+    ExpertStore::TierFill F;
+    bool failed = false;
+    try {
+      F = st.comp_fill(
+          keys, (size_t)S,
+          [&](std::vector<ExpertStore::Req>& reqs) {
+            st.read(reqs, 0, false, false);
+            for (const auto& r : reqs) done += (double)st.layers[r.layer].rec;
+            loadp::step(what, std::min(done, all), all);
+          },
+          [&](uint64_t piece) { return piece == 0 || plat::ram_available_gpu() >= tier_floor + piece; }, got);
+    } catch (const std::exception& ex) {
+      failed = true;
+      F.bytes = (uint64_t)done;
+      LOG_WRN("inferzero: filling the RAM tier: %s; the experts left are read when a request needs them\n", ex.what());
+    }
     for (size_t i = got.size(); i-- > 0;) tier_publish(got[i].first / NE, got[i].first % NE, got[i].second);
     loadp::step(what, all, all);
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     zlog::eprintf("inferzero: RAM tier filled from the SSD: %.2f GB in %.1f s, %zu of the %zu experts the GPU's cache "
                   "does not hold%s (ARC_XTIER_FILL=0: off)\n", F.bytes / 1e9, s, got.size(), keys.size(),
-                  F.no_room   ? "; stopped to leave the system's RAM free"
+                  failed      ? "; stopped at a failed read"
+                  : F.no_room ? "; stopped to leave the system's RAM free"
                   : F.refused ? "; stopped because no more pinned memory could be allocated"
                   : F.full    ? "; the tier is full"
                               : "");
