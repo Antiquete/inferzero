@@ -1012,7 +1012,8 @@
     std::vector<int> ord(NE);
     for (int e = 0; e < NE; ++e) ord[e] = e;
     const int k16 = std::min(16, NE);
-    std::partial_sort(ord.begin(), ord.begin() + k16, ord.end(), [&](int a, int b) { return lg[a] > lg[b]; });
+    const auto at = [&](int i) { return logit_scan::ordered(lg[i]); };
+    std::partial_sort(ord.begin(), ord.begin() + k16, ord.end(), [&](int a, int b) { return at(a) > at(b); });
     ord.resize(k16);
     xp_ord_[h] = std::move(ord);
     xp_ord_l_[h] = lay;
