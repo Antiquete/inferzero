@@ -165,7 +165,8 @@ struct XBuildStopGuard {
     return old;
   }
 #ifndef _WIN32
-  // (stopsig's thread asks: a build is being written, so it stops at its next check and the last guard ends the process)
+  // (stopsig's thread asks: a file is being written, so that stops at its next check and the last guard ends the
+  //  process)
   static bool held(int sig) {
     std::lock_guard<std::mutex> g(mu());
     if (depth > 0) g_xbuild_sig.store(sig);
