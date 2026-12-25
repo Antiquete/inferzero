@@ -1037,7 +1037,8 @@ struct ExpertStore {
       plat::remove_file(rs.c_str());
       drop_stale_tmp(tmp, lock);  // (S7)
     }
-    need_free_space(path, file_bytes - pos, "the expert file", newer_part(f, path));  // (S3: before anything is written)
+    // (S3: before anything is written)
+    need_free_space(path, file_bytes - pos, "the expert file", newer_part(f, path));
     BuildWatch watch("the expert file", f.path, tmp);            // (S1: a drive that stops answering)
     // unbuffered writes (4 KB multiples from page-aligned buffers): 15 GB through the Windows file cache filled the
     // RAM (3.9 GB left, paging) on the 32 GB laptop
