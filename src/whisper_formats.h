@@ -196,7 +196,8 @@ inline std::string to_json(const Result& r) {
          ", \"compression_ratio\": " + num(g.compression_ratio, 3) + ", \"temperature\": " + num(g.temperature, 1) + ", \"words\": [";
     for (size_t w = 0; w < g.words.size(); ++w)
       o += (w ? ", " : "") + std::string("{\"start\": ") + num(g.words[w].start) + ", \"end\": " + num(g.words[w].end) +
-           ", \"word\": " + json_str(g.words[w].text) + ", \"p\": " + num(g.words[w].p, 3) + (g.words[w].glue ? ", \"glue\": true}" : "}");
+           ", \"word\": " + json_str(g.words[w].text) + ", \"p\": " + num(g.words[w].p, 3) +
+           (g.words[w].glue ? ", \"glue\": true}" : "}");
     o += "]}";
   }
   return o + "\n]}\n";
@@ -211,7 +212,8 @@ inline std::string to_fw(const Result& r) {
          (g.speaker.empty() ? std::string() : ", \"speaker\": " + json_str(g.speaker)) + ", \"words\": [";
     for (size_t w = 0; w < g.words.size(); ++w)
       o += (w ? ", " : "") + std::string("{\"start\": ") + num(g.words[w].start) + ", \"end\": " + num(g.words[w].end) +
-           ", \"word\": " + json_str(g.words[w].text) + ", \"p\": " + num(g.words[w].p, 3) + (g.words[w].glue ? ", \"glue\": true}" : "}");
+           ", \"word\": " + json_str(g.words[w].text) + ", \"p\": " + num(g.words[w].p, 3) +
+           (g.words[w].glue ? ", \"glue\": true}" : "}");
     o += "]}";
   }
   return o + "\n]}\n";
@@ -225,8 +227,9 @@ inline std::string to_captions(const Result& r) {
     if (ws.empty()) { Word w; w.text = trim_copy(g.text); w.start = g.start; w.end = g.end; w.p = 1; ws.push_back(w); }
     for (const Word& w : ws) {
       const long long s = std::llround(w.start * 1000), e = std::llround(w.end * 1000);
-      o += (first ? "\n" : ",\n") + std::string(" {\"text\": ") + json_str((first || w.glue ? "" : " ") + w.text) + ", \"startMs\": " +
-           std::to_string(s) + ", \"endMs\": " + std::to_string(e) + ", \"timestampMs\": " + std::to_string((s + e) / 2) +
+      o += (first ? "\n" : ",\n") + std::string(" {\"text\": ") +
+           json_str((first || w.glue ? "" : " ") + w.text) + ", \"startMs\": " + std::to_string(s) +
+           ", \"endMs\": " + std::to_string(e) + ", \"timestampMs\": " + std::to_string((s + e) / 2) +
            ", \"confidence\": " + num(w.p, 3) + "}";
       first = false;
     }
@@ -295,7 +298,8 @@ inline std::string to_vtt(const std::vector<Cue>& cues, bool word_timing) {
       // (the times as they are written: milliseconds)
       long long last = std::llround(c.start * 1000), end = std::llround(c.end * 1000);
       for (size_t w = 0; w < c.words.size(); ++w) {
-        if (w) text += std::find(c.first.begin(), c.first.end(), w) != c.first.end() ? "\n" : c.words[w].glue ? "" : " ";
+        if (w)
+          text += std::find(c.first.begin(), c.first.end(), w) != c.first.end() ? "\n" : c.words[w].glue ? "" : " ";
         const long long t = std::llround(c.words[w].start * 1000);
         if (w && t > last && t < end) {
           text += "<" + clock(t / 1000.0, '.', 3) + ">";
@@ -329,7 +333,8 @@ inline std::string to_srv3(const std::vector<Cue>& cues) {
     o += "<p t=\"" + std::to_string(t) + "\" d=\"" + std::to_string(d) + "\">";
     for (size_t w = 0; w < c.words.size(); ++w) {
       const long long off = std::max(0LL, std::llround(c.words[w].start * 1000) - t);
-      o += "<s" + (w ? " t=\"" + std::to_string(off) + "\"" : std::string()) + ">" + xml((w && !c.words[w].glue ? " " : "") + c.words[w].text) + "</s>";
+      o += "<s" + (w ? " t=\"" + std::to_string(off) + "\"" : std::string()) + ">" +
+           xml((w && !c.words[w].glue ? " " : "") + c.words[w].text) + "</s>";
     }
     o += "</p>\n";
   }

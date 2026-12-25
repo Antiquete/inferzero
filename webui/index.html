@@ -5583,8 +5583,8 @@ function trSetGlued(g, old, text) {
   const t0 = a ? old[a - 1].end : g.start, t1 = b < old.length ? old[b].start : g.end;
   const step = Math.max(0, t1 - t0) / Math.max(1, toks.length);
   g.text = text;
-  g.words = [...front, ...toks.map((word, k) => ({ start: +(t0 + k * step).toFixed(3), end: +(t0 + (k + 1) * step).toFixed(3),
-    word, p: 1, glue: !k && pos > 0 && !/^\s/.test(mid) })), ...back];
+  g.words = [...front, ...toks.map((word, k) => ({ start: +(t0 + k * step).toFixed(3),
+    end: +(t0 + (k + 1) * step).toFixed(3), word, p: 1, glue: !k && pos > 0 && !/^\s/.test(mid) })), ...back];
   for (const w of g.words) if (!w.glue) delete w.glue;
 }
 function trEdit(g, x) {
