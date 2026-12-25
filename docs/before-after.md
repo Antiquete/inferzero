@@ -81,6 +81,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, the sum of a token's experts in vectors at 128 registers, opt-in** (`ARC_MOE_COMBINE=1`; `moe.cl`
+  `moe_combine_vec`, `moe_combine_vec1`, `tp.cl` `tp_moe_combine_vec`; catduckgnaf's PR #313). Before: `moe_combine` at
+  256 registers, one value a work-item. After, with =1: 128 registers, so twice the threads, and four values a
+  work-item in chunks of 8 rows and more. The author's cards, Linux, driver 26.44, Qwen4, 4,096 tokens of code, then 128
+  generated, off / on / on / off:
+
+  | card, file | mode | `moe_combine`, ms a prompt | prompt | generation |
+  |---|---|---|---|---|
+  | Pro B60, UD-IQ4_XS | fast | 42.0 -> 33.7 | level within the runs | +1.5 % |
+  | | balanced | 42.7 -> 33.5 | +0.3 % | +0.2 % |
+  | Pro B50, UD-IQ2_XXS | fast | 75.7 -> 68.0 | +0.6 % | +1.0 % |
+  | | balanced | 77.2 -> 67.7 | +0.3 % | +0.6 % |
+
+  - The logits are the same bit for bit on both, in both modes, and on two B50s with the split form.
+  - `--prof` now gives the kernel's bandwidth too: 88-92 % of the measured one with the new form.
+
 - **2026-12-25, Qwen4's faster one-token mixers and its prompt mixer norm in one loop, the default on the B-series**
   (`ARC_HC_DEC=3`, `ARC_HC_CNORM_ILP=1`; `zero/gemm/kind_defaults.h` defaults_for). Before: off on every kind. After:
   both on, but the norm not on a B70, where nobody measured it. A B570 gets both unmeasured. No kernel changed.
