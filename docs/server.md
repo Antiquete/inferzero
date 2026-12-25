@@ -291,9 +291,11 @@
   resume after the system prompt they share (Qwen: a recurrent-state snapshot there, kept in host memory). Saving
   and loading take about a second; outputs are identical to never switching. `--session-cache-gb N` (the server's default 0 = off; zero-server / zero-pi and the launcher start it with 8 GB,
   `zero-pi --session-cache 0` = off). The size holds for all models together: when a save goes over it, other models'
-  saved conversations go first (oldest first), then this model's least recently used ones; `zero-server clear-cache` deletes them all. `zero-server stop` /
-  `restart` and a model switch save the conversation the server holds first (`POST /sessions/save`), so it is
-  loaded afterwards instead of processed again; only a server that is killed loses it.
+  saved conversations go first (oldest first), then this model's least recently used ones; `zero-server clear-cache` deletes them all. A model switch and every
+  stop (`zero-server stop` / `restart`, Ctrl+C, `docker stop` and other SIGTERMs, a closed console window) save the
+  conversation the server holds first, so it is loaded afterwards instead of processed again. A stop takes at most 8
+  seconds for it (4 when Windows closes the console) and a second one ends the server at once; an answer still being
+  written goes with the stop. `POST /sessions/save` does the same without a stop (not with `--no-webui`).
 - Qwen turn snapshot (inferzero): the Qwen templates drop the reasoning of earlier turns as soon as the user
   writes again, so the server also snapshots the start of the last assistant turn and a new message only processes
   that turn again, not the whole conversation. `--preserve-thinking` (Qwen3.6; Qwen3.8 always does) keeps earlier

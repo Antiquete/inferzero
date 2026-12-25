@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Stopping the server keeps the open chat.** With a session cache on (the launchers' default), Ctrl+C, `docker stop`,
+  a closed console window and the Linux launcher ended the server without saving the chat it held, so the next start
+  read it all again; and with `--no-webui` `zero-server stop` and `restart` could not save it either, without a word.
+  Now every stop saves it first, within 8 seconds (4 when Windows closes the console), and says so when it could not. A
+  second Ctrl+C ends the server at once. A chat whose answer is still being written is lost, as before.
 - **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
   every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
   so at load when another one is asked for (`--mode fast` on a Qwen3.8 27B, for example).

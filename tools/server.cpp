@@ -61,6 +61,7 @@
 #include "server_remote.h"
 #include "server_metrics.h"  // (GET /metrics: Prometheus, vLLM's names)
 #include "server_startup.h"  // (the log's first lines)
+#include "../src/stop_signal.h"
 #include "../src/crash_log.h"  // (a crash names its stack in the log)
 #include "../src/server_log.h"  // (the log file by default, logs/server.log)
 static const char* qwen4_note();  // (server_catalog.h: Qwen4-35B-A3B's note in the model lists)
@@ -1304,8 +1305,8 @@ int main(int argc, char** argv) {
 static int server_main(int argc, char** argv) {
 #ifndef _WIN32
   plat::ignore_sigpipe();  // (first: a log pipe whose reader is gone must give a write error, not end the server)
-  stopsig::start();  // (before any thread: a stop ends it at once, while kernels compile and as PID 1 too: #102)
 #endif
+  stopsig::start();  // (before any thread: a stop ends it at once, while kernels compile and as PID 1 too: #102)
   crashlog::install();
   crashlog::extra = [] { zrt::print_last_launch(); };  // (a crash inside a launch: which kernel, with what)
   full_speed_process();
@@ -3484,6 +3485,22 @@ static int server_main(int argc, char** argv) {
             host.c_str());
   // (the saved transcripts' queue: started once the server answers; stopped before the locals its GPU turns use go)
   if (wh) wh->start_library(std::filesystem::path(app_dir()) / "transcripts");
+  // (a stop saves the chat the server holds first, as a model switch does; src/stop_signal.h)
+  const std::function<bool()> save_on_stop = [&] {
+    std::shared_lock<std::shared_mutex> lk(swap_mu, std::defer_lock);
+    for (const auto end = clk::now() + std::chrono::seconds(1); !lk.try_lock() && clk::now() < end;)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (!lk.owns_lock()) {
+      std::lock_guard<std::mutex> g(sw.mu);
+      return !sw.loading.empty();  // (a model loads: the switch saved the chat before)
+    }
+    if (!cur || !cur->srv) return true;
+    return !split_broken() && cur->srv->save_for_stop(std::chrono::seconds(1));
+  };
+  struct StopSaves {
+    explicit StopSaves(const std::function<bool()>& f) { stopsig::last = &f; }
+    ~StopSaves() { stopsig::last = nullptr; }
+  } stop_saves{save_on_stop};
   http.run();
   if (wh) wh->stop_library();
   return 0;
