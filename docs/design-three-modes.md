@@ -1,6 +1,7 @@
 # Design: the three modes for every model
 
-Status: draft for the user's review (2026-12-25). Nothing is built yet.
+Status: the user's choice, 2026-12-25 ("make available for all models, so all our KL check for additional methods
+won't get thrown like now"). Nothing is built yet.
 
 ## 1. Why
 
@@ -53,7 +54,31 @@ What is known of the rows:
 - **4-bit weights on one scale** ran the expert tile 2.2-3.7x as fast on a B50, at KL 0.05 on Qwen4: for the fast mode
   at most, and only with rotated weights.
 
-## 4. How it is built
+## 4. No measured form is thrown away
+
+Until now a form that missed a model's one limit, or was not faster than its one default, was dropped with its KL check.
+With three modes it has a place:
+
+- Faster, and over mode 0's floor only: mode 0.
+- Faster, and over 97 % and under KL 0.015: mode 2.
+- Slower, and more exact than what mode 1 runs: mode 1.
+- None of these (slower and no more exact): it stays a row in the ledger, so that nobody measures it again.
+
+The ledger is a table in this file, one row a form and model: the switches, the card, KL and the same top token on both
+texts, the prompt's speed against the default, and the mode it went to. The first rows, Nanbeige Q6_K at 2,048
+positions (the top token without near-ties; "sim": the CPU reference with that rounding, no card):
+
+| Form | Prose | Code | Where | Mode |
+|---|---|---|---|---|
+| H8 wide, q and K not rotated (the form of before) | 0.0154, 96.0 % (sim) | 0.0209, 97.0 % | A770 | 0 if faster than the next row |
+| H8 wide, q and K rotated | 0.0114, 96.7 % | 0.0114, 97.8 % | A770 | speed being measured |
+| ... without the FFN's down product | 0.0096, 96.8 % | 0.0083, 98.0 % | A770 | speed being measured |
+| ... on gate and up only | 0.0067, 97.4 % | 0.0069, 98.1 % | A770 | speed being measured |
+| ... with the weights in two planes | 0.0070, 97.5 % (sim) | - | - | 1, if built |
+| ... with exact activations | 0.0085, 96.9 % (sim) | - | - | none: less gained than by the weights |
+| No H8, q and K rotated | - | 0.0066, 98.3 % | A770 | 1 (its prompts about a third as fast there) |
+
+## 5. How it is built
 
 - **One table** beside the accuracy classes (`zero/gemm/accuracy.h`): model kind and mode -> the KV format, the passes,
   H8's parts, the experts' form. `fn_mode()` answers for every model, and the plans (`plan_dense`, `plan_experts`,
@@ -66,7 +91,7 @@ What is known of the rows:
 - **Memory**: mode 1's f16 cache takes about twice the int8 one. The automatic context counts it, and the log names it.
 - Each step is off by its switch, with logits bit for bit as before.
 
-## 5. The order
+## 6. The order
 
 1. References and today's numbers for Qwen3.6 35B, the 27B and the 9B at 2,048 positions, prose and code. The README's
    KL column is from 480.
@@ -74,7 +99,9 @@ What is known of the rows:
 3. Qwen3.6 35B's experts on one scale, on a B580 and an A770.
 4. Nemotron-H's and NemoChonk's two passes in one launch.
 5. Mode 1 for the one-pass models (no H8, f16 cache).
-6. The 27B's faster form for mode 0, if the kit shows one.
-7. The options' texts, the launchers, the web UI, docs and the README's KL column with a mode for each number.
+6. The 27B's faster form for mode 0, if the kit shows one; the forms dropped before today (`docs/before-after.md`, "not
+   merged" and "off") looked through once for ones a mode can use.
+7. The options' texts, the launchers, the web UI, docs and the README's KL column with a mode for each number; the
+   accuracy rules in `AGENTS.md` and `CONTRIBUTING.md`.
 
 A step is merged when its KL and speed are measured on both cards, A B B A, and the launch budget holds.
