@@ -79,7 +79,7 @@
       if (!opt.expert_ram_auto) {
         const int N = tp_on() ? std::max(1, opt.tp_size) : std::max(1, opt.pp_size);
         // (less the prompt checkpoints' RAM, every GPU's part: opt.ckpt_gb)
-        const uint64_t avail = plat::ram_available(), floor = (2ull << 30) + ckpt_rsv * (uint64_t)N;
+        const uint64_t avail = plat::ram_available_gpu(), floor = (2ull << 30) + ckpt_rsv * (uint64_t)N;
         const uint64_t cap = (avail > floor ? avail - floor : 0) / N;
         if (avail > 0 && ram > cap) {
           if ((!tp_on() || opt.tp_rank == 0) && (opt.pp_size <= 1 || opt.pp_begin <= 0))
@@ -130,7 +130,7 @@
         ram_note = b;
         tp_sized = true;
       } else {
-        const uint64_t keep = 16ull << 30, avail = plat::ram_available();
+        const uint64_t keep = 16ull << 30, avail = plat::ram_available_gpu();
         const uint64_t cap = std::min<uint64_t>(32ull << 30, (128ull << 30) / N);  // (until Linux's limit is measured)
         ram = avail > keep ? std::min<uint64_t>(std::min(share, cap), (avail - keep) / 2 / N) : 0;
         char b[200];
@@ -144,7 +144,7 @@
       //  32 GB machine got no tier: StealthDrifter's B580 (#80), the 35B Q3_K_M with 14.09 GB of experts and 6.31 GiB
       //  of them cached, 174 GB from the SSD in 150 s; --expert-ram-gb 7-8: 92 -> 97-98 % of the experts found, an
       //  uncached prompt 94-681 -> 1,358-1,532 tok/s. A machine with more free RAM keeps what it had)
-      const uint64_t keep = 16ull << 30, avail = plat::ram_available(), low = 4ull << 30;
+      const uint64_t keep = 16ull << 30, avail = plat::ram_available_gpu(), low = 4ull << 30;
       const uint64_t r_big = avail > keep ? avail - keep : 0, r_half = avail > low ? std::min(avail / 2, avail - low) : 0;
       ram = std::max(r_big, r_half) / std::max(1, opt.tp_size);
     }
@@ -400,7 +400,7 @@
           win ? std::max<uint64_t>(1, xram::room(nb, nu, xram_known_mapped(&x), 1, false).per_gpu) : 0;
       const uint64_t was = st.ram_cap();
       // (4 GiB left free, as the other automatic sizes: the server keeps a prompt in RAM only above 2 GiB free)
-      const uint64_t to = xram::grow(was, need, plat::ram_available(), (4ull << 30) + ckpt_reserve(), room);
+      const uint64_t to = xram::grow(was, need, plat::ram_available_gpu(), (4ull << 30) + ckpt_reserve(), room);
       if (to > was) {
         st.set_ram(to);
         zlog::eprintf("inferzero: the RAM tier raised from %.1f to %.1f GiB, towards the experts the GPU's cache does "
@@ -435,7 +435,8 @@
     const int N = tp_on() ? std::max(1, opt.tp_size) : 1;
     // (held: the experts the cache holds, its padding left out (issue #133), and the tier)
     const uint64_t all = xc_->all_bytes(), held = xc_->cache_real_bytes() + st.ram_cap();
-    const double free_ram = (double)plat::ram_available(), after = free_ram - (double)st.ram_cap() * N - 8.0 * GiB;
+    const double free_ram = (double)plat::ram_available();
+    const double after = free_ram - (double)plat::ram_gpu_takes(st.ram_cap() * N) - 8.0 * GiB;
     // (the rule on discrete cards only, as the tier: an iGPU's cache is that RAM already, and the rule untested there;
     //  ARC_XBUF=1 still forces it. The Researcher's review)
     const bool on = forced >= 0 ? forced == 1 : !zrt::integrated() && all > held && after >= 16.0 * GiB;
@@ -465,7 +466,7 @@
     static const bool on = !getenv("ARC_IGPU_RAM_CHECK") || atoi(getenv("ARC_IGPU_RAM_CHECK")) != 0;
     if (!on || !zrt::integrated() || (opt.dry && !opt.plan) || tp_on() || opt.pp_size > 1) return want;
     const double GiB = 1073741824.0;
-    const uint64_t ram = plat::ram_total(), at_load = ram_at_load(), now = plat::ram_available();
+    const uint64_t ram = plat::ram_total(), at_load = ram_at_load(), now = plat::ram_available_gpu();
     // (what comes beside the cache: its staging, the 0.1 GiB of kernels and host side, the server's snapshots, the
     //  caller's encoder room, as the automatic plan counts them)
     const uint64_t beside = x.stage_bytes + (uint64_t)(0.1 * GiB) + snapshot_bytes() * std::max(opt.slots, 1) +
@@ -475,13 +476,17 @@
     if (!say) return room;
     const uint64_t least = x.min_bytes();
     if (room < least) {
+      // (a kernel that lists the pages the GPU driver keeps has them counted already, plat::ram_available_gpu: clearing
+      //  them would give nothing more)
+      const char* kept = plat::read_meminfo().listed
+                             ? ""
+                             : "run echo 2 | sudo tee /proc/sys/vm/drop_caches if a run before kept its memory, or ";
       char s[600];
       snprintf(s, sizeof s,
                "not enough RAM for the expert cache on this integrated GPU: %.2f GiB of RAM available now (%.2f at load), "
                "%.2f GiB kept for the system, the model's buffers %.2f GiB; the cache needs at least %.2f GiB. Close other "
-               "programs, or run echo 2 | sudo tee /proc/sys/vm/drop_caches if a run before kept its memory, or lower "
-               "--ctx (ARC_IGPU_RAM_CHECK=0 skips this check)",
-               now / GiB, at_load / GiB, igpu::avail_floor(ram) / GiB, gpu_bytes / GiB, least / GiB);
+               "programs, or %slower --ctx (ARC_IGPU_RAM_CHECK=0 skips this check)",
+               now / GiB, at_load / GiB, igpu::avail_floor(ram) / GiB, gpu_bytes / GiB, least / GiB, kept);
       throw std::runtime_error(s);
     }
     zlog::eprintf("inferzero: expert cache %.2f -> %.2f GiB: %.2f GiB of RAM available now (%.2f at load), less %.2f GiB "
@@ -667,6 +672,7 @@
                       (tp_moe() ? ".gpu" + std::to_string(opt.tp_rank) + "of" + std::to_string(opt.tp_size) : std::string()) +
                       (opt.pp_size > 1 ? ".layers" + std::to_string(std::max(0, opt.pp_begin)) + "-" + std::to_string(opt.pp_end) : std::string()) +
                       ".lru";
+    xc_->state_fixed = opt.expert_list_fixed;
     fit_tier_to_complement(*xc_);
     if (XCache::xhost_mode() < 0 && xc_->xhost_hyb() && (!tp_on() || opt.tp_rank == 0))
       zlog::eprintf("inferzero: experts in the RAM tier read in place on their first use (ARC_XHOST=2): the tier holds "
@@ -1011,7 +1017,8 @@
     std::vector<int> ord(NE);
     for (int e = 0; e < NE; ++e) ord[e] = e;
     const int k16 = std::min(16, NE);
-    std::partial_sort(ord.begin(), ord.begin() + k16, ord.end(), [&](int a, int b) { return lg[a] > lg[b]; });
+    const auto at = [&](int i) { return logit_scan::ordered(lg[i]); };
+    std::partial_sort(ord.begin(), ord.begin() + k16, ord.end(), [&](int a, int b) { return at(a) > at(b); });
     ord.resize(k16);
     xp_ord_[h] = std::move(ord);
     xp_ord_l_[h] = lay;

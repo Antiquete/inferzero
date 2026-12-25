@@ -609,7 +609,8 @@
       if (ntop > 0) {
         std::vector<int> idx(lg.size());
         for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)i;
-        std::partial_sort(idx.begin(), idx.begin() + ntop, idx.end(), [&](int a, int b) { return lg[a] > lg[b]; });
+        const auto at = [&](int i) { return logit_scan::ordered(lg[i]); };
+        std::partial_sort(idx.begin(), idx.begin() + ntop, idx.end(), [&](int a, int b) { return at(a) > at(b); });
         for (int i = 0; i < ntop; ++i) tops.push(one(idx[i]));
       }
       e.set("top_logprobs", tops);

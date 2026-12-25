@@ -243,7 +243,7 @@ QTYPE 7 of `gemm.cl` (`kGemmQ8M`).
 | `ops_vit.cl` | `g4v_qkv_hd` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
 | `ops_vit.cl` | `g4v_std` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
 | `ops_vit.cl` | `vit_add` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
-| `ops_vit.cl` | `vit_attn_rows` | Phase 3: encoders | the encoders' attention (`strategies/vit_attn.h`) since 2026-12-16; Whisper launches it itself | contributor with vision / audio models | old default |
+| `ops_vit.cl` | `vit_attn_rows` | Phase 3: encoders | the encoders' attention (`strategies/vit_attn.h`) since 2026-12-16, Whisper's since 2026-12-25 | contributor with vision / audio models | old default |
 | `ops_vit.cl` | `vit_bias_act` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
 | `ops_vit.cl` | `vit_gemm_f16` | Phase 3: encoders | the `f16_encoder` strategy (`strategies/f16.h`) since 2026-12-16 | contributor with vision models | old default |
 | `ops_vit.cl` | `vit_ln` | Phase 3: encoders | stays the vision / audio tower's own kernel (`vit_*`, Gemma 4 vision `g4v_*`, Gemma 4 audio `a4_*`) | contributor with vision / audio models | old default |
@@ -263,21 +263,21 @@ QTYPE 7 of `gemm.cl` (`kGemmQ8M`).
 | `vit_x.cl` | `vit_attn_x` | Phase 3: encoders | the encoders' attention on XMX, 16 and 8 lanes (`strategies/vit_attn.h`, `ARC_VIT_ATTN_XMX=1`) | owners of XMX cards with vision models | default on the B-series for Qwen's image encoders since 2026-12-18, opt-in elsewhere |
 | `vit_x.cl` | `vit_gemm_x` | Phase 3: encoders | the `f16_encoder` strategy on XMX, 16 and 8 lanes (`strategies/f16.h`, `ARC_VIT_XMX=1`) | owners of XMX cards with vision models | default on the B-series for Qwen's image encoders since 2026-12-18, opt-in elsewhere |
 | `vit_x.cl` | `vit_pack_x` | Phase 3: encoders | the `f16_encoder` strategy on XMX: the rows to f16 in front of `vit_gemm_x` | owners of XMX cards with vision models | default on the B-series for Qwen's image encoders since 2026-12-18, opt-in elsewhere |
-| `whisper.cl` | `wh_bias` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_bias_gelu` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_bias_res` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_ckv_pack` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_cross_comb` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_cross_part` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_embed` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_h2f` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_im2col1` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_im2col2` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_kv_copy` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_kv_store` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_layernorm` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_qkv_split` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
-| `whisper.cl` | `wh_self_attn` | Phase 3: encoders | stays Whisper's own kernel (its GEMM: `f16_encoder`) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_bias` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_bias_gelu` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_bias_res` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_ckv_pack` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_cross_comb` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_cross_part` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_embed` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_h2f` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_im2col1` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_im2col2` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_kv_copy` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_kv_store` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_layernorm` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_qkv_split` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
+| `whisper.cl` | `wh_self_attn` | Phase 3: encoders | stays Whisper's own kernel (its products: `linear()`, since 2026-12-25) | contributor with Whisper | old default |
 | `engine_hostcpu.h (CPU)` | `host_cpu_gemv` | Phase 2 | the `host_cpu` strategy: one token's GEMV of a matrix kept in host memory, computed by the CPU (`ARC_HOST_CPU`, the discrete default) | golden with host weights (`ARC_HOST_WEIGHTS_GB`), gemm_check | old default |
 | `engine_npu.h (NPU)` | `npu_gemma_ffn` | Phase 3: Gemma 4 | the `npu` strategy for Gemma 4's FFN | laptop (Meteor Lake NPU), golden Gemma 4 with the NPU on | old default |
 | `engine_npu.h (NPU)` | `npu_qkv_start` | Phase 2 (the 27B's `mtl-npu` setup) | the `npu` strategy for q / k / v, overlapped with the GPU | laptop (Meteor Lake NPU), golden with the NPU on | old default |

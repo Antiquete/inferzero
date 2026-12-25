@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- **Choose Fast, Balanced or Precise.** Qwen4 and Qwen3.8 Flash Next can run in three modes, speed against accuracy, and
+  they now have names. Both launchers ask which one you want, once for each model, and keep it; the web UI's model menu
+  has the modes under the model's name; every program takes `--mode fast`, `balanced` or `precise` (`zero-server start
+  -Mode fast`), and an API client adds `-fast`, `-balanced` or `-precise` to the model's id. Pi starts in Balanced.
+  **The old switches are gone:** `--fast`, `--precise`, `--faster-precise`, `--precise-f16`, zero-server's `-Fast`,
+  `-Precise`, `-FasterPrecise`, `-PreciseF16` and the option `fn_precise`; a program given one says what to write
+  instead. Saved presets still work. Without a choice nothing changes: Qwen4 runs in Balanced, Flash Next in Precise.
+  Flash Next's accuracy in Balanced is not measured yet.
+- **zero-server restarts a server when another mode is asked for**, and leaves one alone whose mode was picked in the
+  web UI. Before, `-Model flash-fast` with Flash Next already running in precise did nothing.
+- **The launchers say what a larger or smaller prompt chunk does.** Every size could be chosen before (`--chunk N`,
+  **Prompt chunk**), without a word on when. The default is unchanged: with Qwen4 in fast mode 4,096 reads prompts
+  faster, 2,048 generates 2-3 % faster (`docs/before-after.md`).
+- **Whisper transcribes faster on a B580 and on a desktop iGPU:** a 58-second recording at 27.3x real time instead of 24.2x
+  on a B580 (its encoder now on XMX) and at 5.7x instead of 5.4x on a 245K's iGPU; an A770 as before (19.5x). It runs on
+  the engine the chat models use, and takes its choices for each GPU. The text is the same on the A770 and the iGPU. On
+  the B580 two spellings of one recording changed ("harbour" to "harbor", "Dr" to "Dr."); the KL against the f32
+  reference stays below 0.001. Whisper on the NPU was not run again.
+- **Linux: the memory that the GPU driver keeps after a run counts as free for its next buffers.** Recent kernels list it
+  apart from the available RAM (`GPUReclaim` in `/proc/meminfo`), so a start right after another run could see too
+  little: a smaller share, context and expert cache on an integrated GPU, a smaller RAM tier on a graphics card. What the
+  programs' own memory needs counts without it: the kernel does not give it back to them in time. On a 245K with 45 GiB
+  of RAM, Qwen4 right after another run keeps all of its experts instead of 57 % and generates 15.9 tok/s instead of
+  11.4-13.6 (`docs/before-after.md`). Whether this is the
+  slow start after a run of #129 and #127 is not confirmed. Kernels without that line, and Windows, count as before.
+- **Word times for Chinese, Japanese, Thai, Lao, Burmese and Khmer speech.** A whole segment came out as one "word";
+  now each one or few characters have their own time, and subtitles are cut there without spaces put between them. The
+  JSON marks such a word with `"glue": true` (no space before it). Languages with spaces are as before. Checked on
+  text; not yet on a recording.
+- **Small repairs:** logits that are not a number no longer reach a sort, which could end the program (a request whose
+  logits are all so gets an error); a thread that Windows or Linux refuses no longer ends the server when it asks the
+  MCP servers for their tools or takes a page's picture; a MoE model that fails to load keeps its saved expert list.
+- **A benchmark no longer changes which experts the next start loads.** A MoE model that does not fit the GPU starts
+  with the experts used last (its `.lru` file). runz's measuring and checking modes (`--bench-pp`, `--kl-ref`,
+  `--dump-logits`, `--perplexity` and the others) now read that list and leave it as it was, so repeated benchmarks
+  start alike and the first prompt of your next chat keeps its experts. Plain prompts, chats and the server save it as
+  before.
 - **A model split by layers over several GPUs no longer counts its own memory twice.** Each part's expert cache was too
   small, the more so the longer the context. Qwen4 over a B580 and an A770 (Linux): the prompt at 32K 1,114 to about
   1,420 tok/s, generation 50 to 54; at 262K about 690 to 1,420 and 40 to 54; at 1M 334 to about 730 and 9 to 33-42. The
@@ -38,19 +75,21 @@
 - **First step of Nemotron-H MoE on the GPU (#245): the text path, checked on small random models and on 30B files.**
   Mamba-2 has kernels of its own (`ops_mamba.cl`); attention, the shared expert and the experts are the shared layers.
   Its width of 2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and
-  IQ2_XXS models are within KL 0.00001 of the f32 reference in precise mode. Not split over several GPUs yet with the
-  real 30B file. On the small models (Q8_0, IQ4_NL) a
+  IQ2_XXS models are within KL 0.00001 of the f32 reference in precise mode. The real 30B file split by layers over an
+  A770 and a B580 gives what the GPU with the first layers gives alone, in either order (the 29 tokens after 480 of
+  code, KL 0.000000); a tensor split has not run with it. On the small models (Q8_0, IQ4_NL) a
   generated token takes 75 kernel launches, from 83, with the same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it
   71. The model has the precise mode only, with its attention in float (the shared form of Qwen3 and Gemma 4, f16 K /
   V): the 30B IQ4_XS file on a B580 is within KL 0.001 of the f32 reference on four texts, where int8 attention gave
-  up to 0.0099. `--fast` is ignored with a message: one int8 pass gave KL 0.0405 on code.
+  up to 0.0099. `--mode fast` is ignored with a message: one int8 pass gave KL 0.0405 on code.
 - **Nemotron-Labs Cascade 3 30B-A3B is in the catalog and both launchers** (`nemotron`: mradermacher's i1-IQ4_XS, 18 GB,
   text only; #245). The real file ran in the server on a B580 and an A770: thinking on and off, tool calls, a
   conversation loaded from disk after a restart, two conversations at once.
 - **The server writes Nemotron-H's chat format** (thinking, tools, its text split, llama.cpp's `tekken`). Checked with
   the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
   scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's
-  results on the small models (`tests/test_split_sim`, every part on one GPU); not run on several GPUs yet.
+  results on the small models (`tests/test_split_sim`, every part on one GPU); over two real GPUs only `--split layer`
+  has run.
 - **Q4_1 and Q5_1 weights are used exactly as the file has them** where every product takes two int8 passes
   (Nemotron-H, and Qwen4, Flash Next and NemoChonk outside fast mode). They were requantized with one scale a block
   before. The 30B Nemotron file in Q4_1 on 480 tokens of code: KL 0.0275 -> 0.0013 on a B580, 0.0270 -> 0.0022 on an
@@ -70,6 +109,16 @@
 - **The expert file and packages (`serverz --pack`) take experts without a gate matrix** (NemoChonk's: up and down
   only). A record is then the up rows and the down rows; other models' files keep their layout, so none is written
   again.
+- **A MoE model in several GGUF files no longer runs on old experts after one of its files changed.** The expert file
+  was matched to the first part alone. When a later part, where the experts are, was replaced or finished downloading
+  after the first start, the old expert file stayed in use and the text could be garbage. It is written again now, with
+  a line that names the part.
+- **For testers: `pp_kit narrow` times new forms of the expert tile (catduckgnaf).** On cards with 16-lane XMX
+  (B-series, Lunar Lake, Panther Lake) it runs the tile with 4- and 2-bit weights and with one scale for a whole
+  column and token, against today's tile on the same values. On a B50 the one-scale form ran the tile about twice as
+  fast. Nothing in the engine uses these forms yet: their accuracy on long prompts is not measured.
+  `bench/dpas_narrow` (built from the sources) checks the narrow products themselves, and `ref_forward` takes
+  `REF_EXPW` to measure what such weights cost in accuracy.
 
 ## 2026-12-24: released as 2026.12.24.01
 

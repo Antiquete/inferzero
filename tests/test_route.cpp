@@ -1,5 +1,6 @@
 // Checks the MoE routing kernels of zero/kernels/moe.cl (moe_route, moe_route1) against a CPU computation on random
-// logits: softmax weights (Qwen), top NU of NE experts, weights normalized over the selection, the shared-expert gate, the per-expert counts.
+// logits: softmax weights (Qwen), top NU of NE experts, weights normalized over the selection,
+// the shared-expert gate, the per-expert counts.
 // moe_route_rows (the 2-8 tokens of a verification pass in one launch) against moe_route's ids and weights, bit for bit,
 // and against the slots and tiles its ids give on the CPU.
 // usage: test_route [kernel_file]

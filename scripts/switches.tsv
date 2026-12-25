@@ -90,7 +90,7 @@ ARC_FIT_PARTS	memory and the memory plan	no	docs	stays hidden: test / log / prof
 ARC_FN_AB32	a model's own path: Flash Next	yes	docs	registry row
 ARC_FN_HCBF16	a model's own path: Flash Next	yes	docs	registry row
 ARC_FN_KV16	a model's own path: Flash Next	yes	docs	stays hidden: test / log / profile
-ARC_FN_PRECISE	a model's own path: Flash Next	yes	user,sweep,kind,userdoc,test	stays: a user option
+ARC_FN_PRECISE	a model's own path: Flash Next	yes	sweep,kind,test	catalog + tuner
 ARC_FN_Q2	a model's own path: Flash Next	yes	docs	retire
 ARC_FN_QWEN4	a model's own path: Flash Next	yes	kind	opt-in since 2026-12-24 (Flash Next with the settings held to Qwen4: the int8 KV cache in precise mode, hc_cnorm, gdn_ahead, h8_dense, qfx, the DFlash2 mix); the default once owners' KL passes
 ARC_FN_RT32	a model's own path: Flash Next	yes	docs	registry row
@@ -412,6 +412,7 @@ ARC_SELFTEST_GPU_SPLIT	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_GPUS	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_IMAGES	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_KEEP	tests	no	none	stays hidden: test / log / profile
+ARC_SELFTEST_MODE	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_MODEL	tests	no	docs	stays hidden: test / log / profile
 ARC_SELFTEST_OPTS	tests	no	none	stays hidden: test / log / profile
 ARC_SELFTEST_PLAN	tests	no	none	stays hidden: test / log / profile
@@ -471,9 +472,7 @@ ARC_W8_RESIDENT	the prompt GEMMs	yes	kind	registry row
 ARC_W8SB_UNROLL	the prompt GEMMs	yes	kind	the default on the 16-lane kinds since 2026-12-08 (bit for bit; removes decode_w8_sb's private-memory spill there), =0 off; =1 elsewhere to try (the 32-byte-register kinds spill with it in requantized Q4_K)
 ARC_WAIT_STATS	the failsafe	no	kind,userdoc	stays: a documented diagnostic
 ARC_WDDM_BUDGET	memory and the memory plan	no	kind	registry row
-ARC_WH_ARSG	the encoders (vision, audio, speech)	yes	docs	catalog + tuner
-ARC_WH_FT	the encoders (vision, audio, speech)	yes	docs	catalog + tuner
-ARC_WH_GEMV	the encoders (vision, audio, speech)	yes	docs	retire
+ARC_WH_FT	the encoders (vision, audio, speech)	no	docs	registry row
 ARC_WH_Q2	the encoders (vision, audio, speech)	yes	docs	registry row
 ARC_WH_RB	the encoders (vision, audio, speech)	yes	docs	catalog + tuner
 ARC_WIDE_ROWS	the prompt GEMMs	yes	sweep,kind	catalog + tuner

@@ -24,6 +24,19 @@
   // (ARC_FN_PRECISE's mode, -1 unset; ARC_KV8_PRECISE where it is unset: fn_mode, engine_load.h. "on", serverz
   //  --precise's: kFnPreciseOwn, precise with the K/V cache the model takes by default)
   static constexpr int kFnPreciseOwn = 3;
+  // (the modes by the names the users see, the same in every program: serverz and runz --mode, zero-server -Mode, both
+  //  launchers, the web UI and Pi. docs/design-three-modes.md; -1: no such name)
+  static int mode_by_name(const std::string& s) {
+    return s == "fast" ? 0 : s == "precise" ? 1 : s == "balanced" ? 2 : -1;
+  }
+  static const char* mode_name(int m) { return m == 0 ? "fast" : m == 1 ? "precise" : "balanced"; }
+  // (what to write for a switch of before 2026-12-25; null: not one of them)
+  static const char* old_mode_flag(const std::string& a) {
+    return a == "--fast" ? "--mode fast"
+         : a == "--faster-precise" ? "--mode balanced"
+         : a == "--precise-f16" ? "--mode precise"
+         : a == "--precise" ? "--mode balanced (Qwen4's default) or --mode precise (Flash Next's)" : nullptr;
+  }
   static int fn_mode_env() {
     static const int m = [] {
       if (const char* e = getenv("ARC_FN_PRECISE")) {
@@ -306,7 +319,7 @@
   // the RAM available now, for this load's plans (Linux; a no-op on Windows, where it is not counted)
   static void note_ram_available() {
 #ifndef _WIN32
-    ram_at_load() = plat::ram_available();
+    ram_at_load() = plat::ram_available_gpu();
     share_said() = 0;
 #endif
   }
@@ -472,7 +485,7 @@
     if (r == 0) return;
     const uint64_t N = tp_on() ? (uint64_t)std::max(1, opt.tp_size) : 1;
     const uint64_t cap = xc_ ? xc_->st.ram_cap() : 0, used = xc_ ? xc_->st.ram_bytes() : 0;
-    const uint64_t tier_left = (cap > used ? cap - used : 0) * N, avail = plat::ram_available();
+    const uint64_t tier_left = plat::ram_gpu_takes((cap > used ? cap - used : 0) * N), avail = plat::ram_available();
     const uint64_t keep = (2ull << 30) + tier_left;
     ckpt_cap_ = std::min(r, avail > keep ? (avail - keep) / N : 0);
     if (!tp_on() || opt.tp_rank == 0) {

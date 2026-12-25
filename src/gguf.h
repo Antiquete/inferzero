@@ -120,6 +120,7 @@ class GgufFile {
   std::vector<GgufTensor> tensors;
   std::unordered_map<std::string, size_t> tensor_index;
 
+  GgufFile() = default;  // (no file: an engine without a language model, zero/engine.h Bare)
   explicit GgufFile(const std::string& path_) : path(path_) {
     if (!fm_.open(path.c_str())) throw std::runtime_error("cannot open " + path);
     try {  // (a file that fails to parse: no handle or mapping left open; the destructor does not run here)
@@ -234,6 +235,13 @@ class GgufFile {
     for (const auto& f : parts_)
       if (f && f->maps(p, n)) return true;
     return false;
+  }
+
+  // (the paths of a split model's other parts, 2 to N)
+  std::vector<std::string> part_paths() const {
+    std::vector<std::string> r;
+    for (const auto& f : parts_) r.push_back(f->path);
+    return r;
   }
 
   // (the file and the byte offset in it of mapped bytes [p, p + n), this file's or a part's: S4's read again, without

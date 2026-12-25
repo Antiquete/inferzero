@@ -81,6 +81,60 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, prompt chunks of 2,048 against 4,096 where the RAM holds every expert (no default changed).** Qwen4
+  UD-IQ4_XS, fast mode, 8,192 tokens of code, 128 generated, 245K with 45 GiB of RAM, Linux; two runs each, forward then
+  backward, warm passes, all three GPUs held:
+
+  | | Prompt, 4,096 / 2,048 | Generation, 4,096 / 2,048 |
+  |---|---|---|
+  | B580 | 4,001-4,003 / 3,271-3,273 tok/s | 64.7-64.8 / 66.2-66.3 tok/s |
+  | A770 | 2,099-2,112 / 1,856-1,858 tok/s | 50.7-51.1 / 52.2-52.5 tok/s |
+
+  4,096 stays the default. The launchers and USAGE.md now say what a smaller chunk gives.
+- **2026-12-25, Whisper on the shared engine** (`zero/whisper_engine.h`, an `Engine` without a language model). Its
+  products go through `linear`, its encoder's attention through `vit_attention`. arc-dev (Linux), whisper from
+  `models/whisper`, a 58.1 s recording, beam 5 with word times, in the order old, new, new, old on a quiet box:
+
+  | GPU | before | after | encoder products / attention, before → after |
+  |---|---|---|---|
+  | B580 | 24.2 / 24.2x real time | 27.3 / 27.3x | 223 / 105 → 105 / 44 ms |
+  | A770 | 19.5 / 19.4x | 19.5 / 19.5x | not compared |
+  | 245K iGPU | 5.4 / 5.4x | 5.7 / 5.7x | 1,453 / 799 ms, the same |
+
+  - The iGPU's gain is in the decoder's one-token products (`dec_gemv` 4,036 → 3,588 ms).
+  - The B580 with `ARC_VIT_ATTN_XMX=0` (the attention on `vit_attn_rows`): 26.3x, and the old transcript to the byte.
+  - Transcripts: the A770's and the iGPU's JSON equal to before. The B580's differs in two spellings ("harbour" /
+    "harbor", "Dr" / "Dr."), in scores and in one segment's border, by 0.02 s.
+  - KL against the f32 reference (`ref_whisper`), mean / largest, no top token different; 64 rows of the second window:
+
+    | GPU | first window, before | after | second window, before | after |
+    |---|---|---|---|---|
+    | B580 | 0.000056 / 0.00166 | 0.000105 / 0.00142 | 0.000510 / 0.02024 | 0.000473 / 0.01962 |
+    | A770 | 0.000097 / 0.00261 | the same | 0.000535 / 0.02196 | the same |
+
+  - GPU memory 3.94 → 3.93 GiB. Not run: Whisper on the NPU; the iGPU's KL (its transcript did not change).
+  - The chat models' logits are the same bits before and after the engine's start-up checks moved to `init_xmx()`: the
+    27B and the 4B on the B580, the A770 and the iGPU, Qwen4 on the B580 and the A770.
+- **2026-12-25, the RAM the GPU driver keeps after a run counts for its next buffers** (Linux; `src/platform.h`
+  `ram_available_gpu`, `ram_gpu_takes`). arc-dev: a 245K's iGPU, 45.26 GiB of RAM, kernel 7.3.8, xe; Qwen4 UD-IQ4_XS, a
+  prompt of 2,048 tokens of code and 128 tokens, one process after another, the same expert list before each:
+
+  | run, build | MemAvailable / GPUReclaim before | share | expert cache | prompt | generation |
+  |---|---|---|---|---|---|
+  | 1, before | 21.15 / 22.55 GiB | 15.0 GiB | 9.20 GiB (57 %) | 195.9 tok/s | 13.58 tok/s |
+  | 2, after | 34.40 / 9.05 | 37.5 | 16.25 (100 %) | 201.8 | 15.90 |
+  | 3, after | 21.09 / 22.62 | 38.0 | 16.25 (100 %) | 201.8 | 15.90 |
+  | 4, before | 21.15 / 22.53 | 15.0 | 9.20 (57 %) | 196.1 | 11.39 |
+  | 5, before | 32.53 / 11.14 | 28.0 | 16.25 (100 %) | 201.8 | 15.80 |
+  | 6, after | 21.06 / 22.61 | 37.5 | 16.25 (100 %) | 201.9 | 15.90 |
+
+  - Runs 1 and 4 read 23.32 GB from the SSD, the others 17.45 GB. Run 5 follows a run with a small cache, which left
+    less behind: the old build loses only after a run that used much memory.
+  - The answers are the same in all runs; no device lost, no swap written on the iGPU.
+  - Another GPU's buffers take the kept pages too. An A770 right after an iGPU run (one run of each build): RAM tier 6.1
+    → 16.8 GiB. While it grew, GPUReclaim fell from 22.52 to 8.77 GiB as GPUActive rose to 17.32, free memory stayed at
+    5.8-7.8 GiB and swap in use at 0.93 GiB (a sample every second). Generation 36.1 → 40.8 tok/s; the first prompt 2.9
+    → 5.4 s: a tier for every expert is not filled at load, on a machine with that much free RAM too (QUEUE).
 - **2026-12-25, a layer split's stage reads its GPU's free memory before it allocates** (`init_sysman_cap` in
   `zero/engine_slots.h`). Read at the first use, after the weights and the context were on the GPU, it left them out, and
   the expert cache's size took them off a second time. Linux, xe, a B580 and an A770, `--gpus 2 --split layer`, Qwen4
@@ -100,6 +154,9 @@ That property is what every speed change is held to:
   The server with the fix, a text question, a picture twice and the text again: `--ctx auto` (1,036,288 tokens) and
   `--ctx 131072` both answered all four, the same answers at both sizes. Free at the least, with the encoder loaded
   (1.03 GiB, on the B580): 0.75 GiB on the B580 and 0.70 on the A770 at automatic, 0.85 and 2.50 at 131K.
+  From main (cbeeac8c), `--ctx 262144`: a prompt of 201,314 tokens with a code word at its start, which the answer
+  gave back, then a picture; free at the least 0.84 GiB on the B580 and 1.67 on the A770. With `--slots 2 --ctx 65536`,
+  two chats at once gave the same answers as each alone.
 - **2026-12-25, short prompt chunks of MoE models: `moe_rg`'s DP4a tile kept whole on Alchemist and Xe-LPG iGPUs
   although the driver spills it, bit for bit** (`GpuDefaults::moe_rg_whole`, `zero/gemm/strategies/expert.h`; `ARC_MOE_RG_TH=8`: the
   halves). The rebuild on spill took the tile in two halves, which decodes every weight twice. Warm passes of
@@ -121,18 +178,49 @@ That property is what every speed change is held to:
   | 245K iGPU, Qwen4, default | 512 / 1,024 | 113 / 119 | 138 / 149 |
   | 245K iGPU, Qwen4, fast | 512 / 1,024 | 212 / 225 | 255 / 277 |
 
-  The A770's readings rose about 5 % over a series whatever the form (a drift: see the first row's pairs), so each gain
-  is read within its pair. Chunks of 4,096: no change. The new default builds the whole tile on both GPUs and gives the
+  The A770's readings rose about 5 % over a series whatever the form (see the first row's pairs), so each gain is read
+  within its pair. The cause is the expert cache's saved list (the model's `.lru` file): each run starts with the experts
+  the last run on that model used, so a series of one prompt reads fewer and fewer from RAM. Six hours of other runs
+  later the same build gave Qwen4 463-479 at 512 with twice the experts read (9,659-10,365 against 4,983-5,753 in five
+  passes); a profile of Qwen3.6, slower too by then, had every kernel's time unchanged. Chunks of 4,096: no change. The new default builds the whole tile on both GPUs and gives the
   halves' logits, 480 tokens and 8 generated, for Qwen3.6 35B and Qwen4. The spill stays (640 bytes a thread on the
   A770, 224 on the iGPU). The XMX form 8 lanes wide (`ARC_MOE_RG_XMX=1`, forced on) is slower on the A770: Qwen3.6 35B
   1,357 against 1,594 at 512, 1,647 against 1,987 at 1,024. The products themselves say the same: gate and up on XMX
   106 ms against 74 at 512, 190 against 127 at 1,024 (the DP4a tiles left in that run were halves, a small part of it).
-  Qwen4's XMX speed is not measured yet. An earlier reading the other way: zchef2k's A770 (#151,
+  Qwen4 UD-IQ4_XS in the default mode, in that later state, whole tile against XMX: 463-479 / 444-446 at 512,
+  713-729 / 663-665 at 1,024. An earlier reading the other way: zchef2k's A770 (#151,
   driver 26.05, Qwen4 Q4_K_M, chunk 4,096, a6630b07) had the halves 2.6 % faster.
 - **2026-12-25, a split's dry load no longer copies its weights** (`Engine::tp_slice` returns the part's size alone when
   `opt.dry`). Planning copied each matrix's part for GPU 0, four times over for `--ctx auto`. The plan of Qwen3.8 27B
   GSQ-RCO IQ3_S over two simulated B60s (`serverz --plan-gpus "1,2"`, the laptop, nothing loaded): 33 s -> 1.0 s, the
   same plan text. A load that is not dry takes the code it took.
+- **2026-12-24, probes, no engine route: the expert tile with narrow weights and with one scale a column and a token**
+  (catduckgnaf, `queue_catduckgnaf.md` item 1b; `bench/pp_kit_narrow.h` / `.cl`: `pp_kit narrow`;
+  `bench/dpas_narrow.cpp`; `tools/ref_forward.cpp` `REF_EXPW=snap` or `one2` to `one8`). The engine's tile takes a
+  scale per 32 values, so its sums leave the DPAS accumulators every 32 values. With one scale a column and a token
+  they stay there. 16-lane XMX only; the engine is unchanged.
+  - A B50 (Linux, driver 26.44.40734.8), the tile alone: no `decode_w8`, and nothing that would make the one-scale
+    weights. 64 experts, 128 tokens an expert, the median of four runs, ms a call:
+
+    | tile | gate / up 512 x 2,048 | down 2,048 x 512 |
+    |---|---|---|
+    | the engine's: int8, a scale per 32 | 2.66 | 3.01 |
+    | 4-bit weights, a scale per 32, 16 x 32 columns | 1.84 (1.45x) | 2.23 (1.35x) |
+    | int8, one scale, 16 x 32 columns | 1.28 (2.09x) | 1.85 (1.63x) |
+    | int8, one scale, 16 x 64 columns | 1.12 (2.38x) | 1.80 (1.67x) |
+    | 4-bit weights, one scale, 16 x 64 columns | 0.72 (3.69x) | 1.38 (2.18x) |
+
+  - Compiled for the B-series (ocloc 2026.1, bmg-g21), instructions / DPAS / spill messages at 128 registers: a scale
+    per 32, 4-bit, 16 x 16: 1,173 / 16 / 49 (none at 256); one scale, int8, 16 x 16: 722 / 16 / 0; 16 x 32:
+    876 / 32 / 0; 16 x 64: 1,765 / 64 / 243 (1,202 and none at 256); one scale, 4-bit, 16 x 64: 1,278 / 64 / 66.
+  - KL against f32 with only the experts changed (the CPU reference, Qwen4 UD-IQ2_XXS, 256 positions): prose 0.0053
+    unchanged, 0.0075 with int8 weights and activations on one scale, 0.0519 with 4-bit weights on one scale. On code
+    every form is above the limit, the unchanged one too (0.0885, one position of 13 nats), so 256 positions do not
+    answer it.
+  - Checked here: the reference without `REF_EXPW` writes the same bytes before and after (Qwen4 UD-IQ4_XS, 12
+    tokens, every position). `REF_EXPW=one8` on that file gives 0.071 at the last of 12 random tokens: one position,
+    no verdict, but UD-IQ4_XS needs its own KL run before an engine form.
+  - Not measured: any card but the B50, 8-lane XMX, the engine, more than 256 positions.
 - **2026-12-24, Q4_1 and Q5_1 weights exact in the two-pass modes** (`-DPMIN` in `zero/kernels/decode.cl` and
   `decode_moe.cl`, QTYPE 7 in `gemm.cl`; `Engine::w8_mins_on`, `ARC_W8_MINS=0` off). A block of 32 is w = d q + m;
   it was requantized to int8 with one scale. Now q, d and m are kept and m times the block's activation sum is added.
