@@ -566,6 +566,8 @@ static std::vector<ModelInfo> scan_models(const std::string& only = "") {
     m.audio = audio;
     // (Qwen3.8 Flash Next: its MTP head in an mtp-*.gguf next to it, QUEUE F34; the engine checks the file)
     // (DeepSeek-V4.1: its drafter is not supported yet; models without an MTP block can still use a DFlash2 drafter)
+    // (Nemotron-H and NemoChonk: a block in the file is not run, Engine::has_nextn)
+    if (m.arch == "nemotron_h_moe" || m.arch == "nemochonk") nextn = 0;
     const bool has_mtp_blk = ((m.arch == "gemma4" || m.arch == "qwen4exp") && drafter) ||
                              (nextn > 0 && m.arch != "deepseek41");
     m.dflash_only = !has_mtp_blk && m.arch != "gemma4" && m.arch != "deepseek41" &&
