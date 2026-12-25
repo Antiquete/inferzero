@@ -1273,7 +1273,7 @@ const modeOf = (id) => {
 // (a catalog name is "org/repo": the repository part reads better; the id says the variant)
 const nameOf = (m) => {
   const v = String(baseOf(m).id).match(/-(mtp|std|nodf|df|vision)$/);  // (the variants of one file: server_catalog.h)
-  return String(m.name || m.id).split("/").pop().replace(/-GGUF$/i, "") + (v ? " · " + v[1] : "");
+  return String(baseOf(m).name || baseOf(m).id).split("/").pop().replace(/-GGUF$/i, "") + (v ? " · " + v[1] : "");
 };
 function showModel() {
   const m = modelOf(modelId), mode = modesOf(baseOf(m)).length ? modeOf(modelId) : "";
