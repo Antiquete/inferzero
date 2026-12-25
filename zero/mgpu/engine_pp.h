@@ -562,6 +562,25 @@ class PpEngine {
   std::function<bool()> cancel_saved_;  // (the last stage's cancel, off during a mirrored call)
 };
 
+// (one GPU's cache a call, so a step stays ~32 MiB on a split too; a GPU that has none of its own, or a split model
+//  that broke, has nothing to fill)
+inline bool Engine::tier_idle_step() {
+  auto one = [](Engine& e) { return e.xc_ && e.xc_->tier_idle_step(); };
+  if (tp_front_) {
+    if (tp_front_->broken()) return false;
+    for (int r = 0; r < tp_front_->gpus(); ++r)
+      if (one(tp_front_->shard(r))) return true;
+    return false;
+  }
+  if (pp_front_) {
+    if (pp_front_->broken()) return false;
+    for (int r = 0; r < pp_front_->stages(); ++r)
+      if (one(pp_front_->stage(r))) return true;
+    return false;
+  }
+  return one(*this);
+}
+
 // The mirror's layer-split half (TpMirror::start / finish, zero/mgpu/engine_tp.h): the call on stages 0 .. S-2 in
 // turn on this thread, each on its GPU with the rows of the one before, then the last stage's own call reads the
 // rows of the stage before it. A cancel stops between the server's calls only (a call is at most a chunk of the
