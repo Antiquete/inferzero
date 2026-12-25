@@ -922,8 +922,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     if (mode_kind() == gemm::ModeKind::Other && mode_asked() >= 0 && mode_asked() != mode_form().runs && !opt.dry &&
         first_for_device("one-form"))
-      LOG_WRN("inferzero: this model has one form for all modes so far: ARC_FN_PRECISE=%d runs its default\n",
-              mode_asked());
+      LOG_WRN("inferzero: this model has one form for all modes so far: %s runs its default\n",
+              mode_asked() == 0 ? "--fast (ARC_FN_PRECISE=0)" : "--precise-f16 (ARC_FN_PRECISE=1)");
     if (getenv("ARC_KV8_PRECISE") && !opt.dry) {
       static std::atomic<bool> said{false};
       if (!said.exchange(true))
