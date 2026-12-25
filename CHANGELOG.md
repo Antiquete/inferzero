@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Generation with a drafter is faster on the A770 and the B580, the same text:** Qwen4 35B with DFlash2 on an A770
+  (Linux) 84 to 103 tok/s on code and 85 to 110 after a long prompt with UD-IQ2_XXS, 56 to 64 and 42 to 53 with
+  UD-IQ4_XS; on prose 50 to 62 and 44 to 55, still below generation without a drafter there. On a B580 UD-IQ2_XXS code
+  goes from 93 to 115 tok/s and prose from 64 to 81, still under plain generation there (86). A check of the drafts
+  now shares its attention and its expert routing between the rows it checks (every GPU, MTP too), and DFlash2 finds
+  its candidates on the GPU, in one int8 pass. On Alchemist and the B-series Qwen4's DFlash2 also stops drafting
+  sooner. `ARC_DFL_P=0.3` brings the longer drafts back.
 - **Choose Fast, Balanced or Precise.** Qwen4 and Qwen3.8 Flash Next can run in three modes, speed against accuracy, and
   they now have names. Both launchers ask which one you want, once for each model, and keep it; the web UI's model menu
   has the modes under the model's name; every program takes `--mode fast`, `balanced` or `precise` (`zero-server start

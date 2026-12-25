@@ -81,6 +81,78 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, a cheaper draft check and cheaper DFlash2 drafts (`ARC_ATTN_DS_ROWS`, `ARC_MOE_ROUTE_ROWS`,
+  `ARC_MOE_RL_GU_S` / `_DN_S`, `ARC_DFL_ONE`, `ARC_DFL_TOPK`, `ARC_DFL_P`).** Qwen4 35B on an A770, Linux, balanced mode
+  (`ARC_FN_PRECISE=2`), `runz` with DFlash2, 300 tokens, all of it off / on / on / off with the expert cache's saved
+  list put back before each run; plain is generation without a drafter on the same build:
+
+  | A770, tok/s | Before | After | Plain | Tokens a check |
+  |---|---|---|---|---|
+  | UD-IQ2_XXS, code | 83.5, 83.5 | 103.1, 103.0 | 65.3, 65.1 | 4.23 -> 4.11 |
+  | UD-IQ2_XXS, prose | 50.6, 50.4 | 62.4, 62.4 | 65.1, 65.6 | 1.89 -> 1.83 |
+  | UD-IQ2_XXS, long prompt | 84.9, 85.9 | 109.8, 109.8 | 54.4, 54.4 | 6.00 -> 5.88 |
+  | UD-IQ4_XS, code | 56.4, 55.7 | 63.6, 65.5 | 51.0, 51.3 | 3.90 -> 3.66 |
+  | UD-IQ4_XS, prose | 44.0, 44.1 | 55.9, 54.8 | 60.0, 60.1 | 1.79 -> 1.75 |
+  | UD-IQ4_XS, long prompt | 42.3, 42.7 | 53.1, 52.9 | 50.3, 50.6 | 2.75 -> 2.68 |
+
+  On prose DFlash2 stays slower than plain generation on this card: the change makes the loss smaller, not a gain.
+  The text of all runs of a case is the same, plain included. Merged with main the UD-IQ2_XXS code case repeats: 84.1,
+  84.4 before, 104.5, 104.3 after, plain 64.6, 64.6. The parts, UD-IQ2_XXS, each off / on / on / off:
+
+  | A770, tok/s | Before | After |
+  |---|---|---|
+  | DFlash2's drafts in one int8 pass, code | 93.5, 71.3 (disturbed) | 98.3, 97.8 |
+  | the same, prose | 55.7, 56.7 | 61.2, 61.2 |
+  | the same, long prompt | 107.1, 107.3 | 112.0, 112.1 |
+  | attention and routing in one launch each, MTP, code | 88.4, 88.7 | 92.3, 92.4 |
+  | the same, MTP, prose | 59.4, 59.7 | 62.1, 62.1 |
+  | the same, MTP, long prompt | 80.9, 80.4 | 93.1, 92.9 |
+  | the same, DFlash2, prose | 58.1, 59.3, 59.4, 59.3 | 61.4, 61.3, 61.4, 61.3 |
+
+  The same on a B580 (Linux, off / on / on / off; the UD-IQ2_XXS code and prose rows are the second round, the first
+  had runs at about half speed, cause not found):
+
+  | B580, tok/s | Before | After | Plain | Tokens a check |
+  |---|---|---|---|---|
+  | UD-IQ2_XXS, code | 92.5, 92.9 | 114.6, 114.7 | 84.8, 84.9 | 3.85 -> 3.66 |
+  | UD-IQ2_XXS, prose | 64.7, 63.9 | 81.1, 80.3 | 86.3, 85.2 | 1.90 -> 1.86 |
+  | UD-IQ2_XXS, long prompt | 83.6, 84.9 | 116.5, 107.0 | 76.2, 70.3 | 4.29 -> 4.11 |
+  | UD-IQ4_XS, code, first round | 39.4, 42.3 | 42.4, 44.0 | 45.7, 42.2 | 3.90 -> 3.70 |
+  | UD-IQ4_XS, code, second round | 56.2, 35.3 | 64.2, 37.0 | 52.6, 46.9 | 3.90 -> 3.70 |
+  | UD-IQ4_XS, prose | 47.7, 41.8 | 60.8, 60.9 | 73.4, 73.6 | 1.81 -> 1.80 |
+  | UD-IQ4_XS, long prompt, first round | 50.8, 50.9 | 63.0, 35.0 (slow) | 61.9, 61.8 | 2.73 -> 2.65 |
+  | UD-IQ4_XS, long prompt, second round | 50.7, 47.1 | 56.4, 57.6 | 61.9, 55.5 | 2.73 -> 2.65 |
+
+  UD-IQ4_XS does not fit this card (7,000-14,000 expert cache misses a run), and its runs spread widely: its code case
+  gives no firm number. With it DFlash2 stays below plain generation on prose and level with it or below on the long
+  prompt; on prose it is below plain with UD-IQ2_XXS too.
+
+  The parts there, UD-IQ2_XXS ("slow": a run at about half speed):
+
+  | B580, tok/s | Before | After |
+  |---|---|---|
+  | DFlash2's drafts in one int8 pass, code | 61.1 (slow), 102.5 | 108.2, 108.1 |
+  | the same, prose | 48.1 (slow), 71.9 | 78.3, 76.9 |
+  | the same, long prompt | 28.4 (slow), 101.0 | 108.2, 108.4 |
+  | the experts' row groups for a check (`ARC_MOE_RL_GU_S` / `_DN_S`), code | 106.7, 76.1 (slow) | 110.2, 107.8 |
+  | the same, prose | 75.9, 76.5 | 79.5, 79.6 |
+  | the same, long prompt | 110.8, 111.1 | 115.1, 115.2 |
+  | the draft's stop at 0.5, not 0.3 (`ARC_DFL_P`), code | 110.2, 107.8 | 117.3, 72.8 (slow) |
+  | the same, prose | 79.5, 79.6 | 81.8, 81.8 |
+  | the same, long prompt | 115.1, 115.2 | 118.5, 118.6 |
+  | attention and routing in one launch each, MTP, code | 86.1, 97.6 | 98.5, 100.4 |
+  | the same, MTP, long prompt | 93.2, 93.7 | 99.2, 107.2 |
+  | the same, DFlash2, prose | 66.7, 74.9, 76.0, 74.7 | 77.2, 77.4, 76.8, 63.9 |
+
+  Launches with UD-IQ4_XS, balanced: 736 a token on the A770, 816 on the B580, a 512 chunk 2,061 and 2,081. The server
+  with two chats at once gives the same four answers with the launches shared or apart, on both cards. The B580's spill
+  scan (282 kernel forms with a drafter) names 8 forms that spill: seven prompt or expert-tile forms and DFlash2's
+  attention, none of the kernels this change adds.
+  The logits with the launches shared or apart are the same bytes (code and prose, DFlash2 and MTP); `test_route`
+  compares the one-launch routing's experts, weights, slots and tiles with the three launches'. No more GPU memory.
+  Not measured: the other B-series cards, which get the same defaults, and the iGPUs, which get the shared launches
+  and the one-pass drafts but keep their row groups and the 0.3 stop.
+
 - **2026-12-25, prompt chunks of 2,048 against 4,096 where the RAM holds every expert (no default changed).** Qwen4
   UD-IQ4_XS, fast mode, 8,192 tokens of code, 128 generated, 245K with 45 GiB of RAM, Linux; two runs each, forward then
   backward, warm passes, all three GPUs held:
