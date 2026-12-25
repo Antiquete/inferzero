@@ -33,6 +33,10 @@
   worked; now both run on the layer's own buffer and are compared in RAM. Whether that was the cause is not known: no
   four-card computer has run this version yet. The sparse attention's check (Qwen4's fast mode) moved from the first prompt to a split's load, and a card too
   full for its buffers keeps the older kernel instead of ending the program.
+- **runz says when it could not write a file and ends with an error.** With a full disk, `--dump-logits` left an empty
+  or cut file and the run still ended with code 0, so a comparison took it for a result. Now every file runz writes
+  (`--dump-logits`, `--dump-ids`, the perplexity and KL files) is checked when it is closed, and so is its printed
+  output when that goes to a file: a line names the file, and the exit code is 1.
 
 ## 2026-12-25: released as 2026.12.25.01
 
