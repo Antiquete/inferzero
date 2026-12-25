@@ -2,8 +2,9 @@
 // serverz --fast / --precise-f16. One table, a model's kind and a mode -> the form that runs: the K/V cache, the int8
 // passes and the experts' weights. The engine and its plans read the form, not the model. A mode that a model has no
 // form of its own for names the one it runs instead (ModeForm::runs), and the load says so.
-// The accuracy classes (accuracy.h) stay the floor under it: a form asks for more passes than a model's class, never
-// for fewer. A plain header without the runtime, so tests/test_modes.cpp holds it to the rules it replaced.
+// The accuracy classes (accuracy.h) stay the floor under modes 1 and 2: a form asks for more passes than a model's
+// class, never for fewer. Mode 0 may go below a class only by a row here with its KL in the design's ledger; none does.
+// A plain header without the runtime, so tests/test_modes.cpp holds it to the rules it replaced.
 #pragma once
 
 namespace gemm {
@@ -47,9 +48,9 @@ inline ModeForm mode_form(ModeKind k, int mode) {
   constexpr ModeForm kFlashNext[3] = {
       {0, KvForm::Own, false, false}, {1, KvForm::F16, true, false}, {2, KvForm::Int8Blocks, true, false}};
   constexpr ModeForm kNemoChonk[3] = {
-      {0, KvForm::Own, false, false}, {1, KvForm::F16, true, false}, {1, KvForm::F16, true, false}};
+      {0, KvForm::Own, false, false}, {2, KvForm::F16, true, false}, {2, KvForm::F16, true, false}};
   // (Nemotron-H: one pass gave KL 0.0405 on 480 tokens of code, 92.2 % the same top token; mode 0's candidate)
-  constexpr ModeForm kNemotronH = {1, KvForm::Own, true, false};
+  constexpr ModeForm kNemotronH = {2, KvForm::Own, true, false};
   constexpr ModeForm kOther = {2, KvForm::Own, false, false};
   const int i = mode < 0 || mode > 2 ? 2 : mode;
   switch (k) {
@@ -60,11 +61,10 @@ inline ModeForm mode_form(ModeKind k, int mode) {
     default: return kOther;
   }
 }
-// The mode a model runs when none is asked for. qwen4_forms: Flash Next with ARC_FN_QWEN4=1 (its int8 cache's KL has
-// not been measured on the real model, so its own is mode 1)
+// The mode a model runs when none is asked for: 2, but on Flash Next, whose int8 cache's KL has not been measured on
+// the real model: 1, and 2 with ARC_FN_QWEN4=1 (qwen4_forms)
 inline int mode_default(ModeKind k, bool qwen4_forms) {
-  if (k == ModeKind::FlashNext) return qwen4_forms ? 2 : 1;
-  return k == ModeKind::NemoChonk || k == ModeKind::NemotronH ? 1 : 2;
+  return k == ModeKind::FlashNext && !qwen4_forms ? 1 : 2;
 }
 
 }  // namespace gemm

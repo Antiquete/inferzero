@@ -64,6 +64,9 @@ int main() {
       check(mode_form(t.k, mode_default(t.k, q)).runs == mode_default(t.k, q), t.name,
             "its default is a substitute", -1, q);
   }
+  // (Nemotron-H on one pass: KL 0.0405, so never in modes 1 and 2; its class is OnePass, the table asks for two)
+  for (int mode = 1; mode <= 2; ++mode)
+    check(mode_form(ModeKind::NemotronH, mode).two_pass, "Nemotron-H", "one pass outside mode 0", mode, 0);
   // (the models whose class asks for two passes, Gemma 4 and Qwen3 dense, are "other": no mode lowers them)
   for (const AccuracyModel& m : {AccuracyModel{true, false, false}, AccuracyModel{false, false, true}})
     check(accuracy_of(m) == Accuracy::TwoPass, "Gemma 4, Qwen3 dense", "their class", -1, 0);
