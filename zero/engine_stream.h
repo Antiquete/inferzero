@@ -1336,8 +1336,9 @@
     return i == 0 ? 0 : i == 1 ? (int)li.part[0] : (int)(li.part[0] + li.part[1]);
   }
   // decode_w8 of experts [e0, e0 + G) of matrix i from their records (moe_gemm)
+  // (extra: -DW8_NV16 / -DW8_MINS; wq, wh: where to, else moe_wq_ / moe_wh_)
   void decode_w8_x(const Layer& L, int i, int e0, int G, int N, int K, const char* extra = "",
-                   cl_mem tstart = nullptr, cl_mem wq = nullptr, cl_mem wh = nullptr) {  // (extra: -DW8_NV16 / -DW8_MINS)
+                   cl_mem tstart = nullptr, cl_mem wq = nullptr, cl_mem wh = nullptr) {
     const uint32_t type = L.ex_type[i];
     const int nsb = K / 256;
     if (N % 16) throw std::runtime_error("decode_w8_x: N = " + std::to_string(N) + " is not a multiple of 16");

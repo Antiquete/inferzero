@@ -1290,7 +1290,10 @@ void moe_w8_cache_init() {
     k = j;
   }
   zrt::oom_throws = was_throws;
-  if (moe_w8_n_ == 0 && env_s)
+  if (moe_w8_n_ == 0 && env_s && moe_w8_tot_ == 0)
+    zlog::eprintf("inferzero: ARC_MOE_W8_CACHE_GB: nothing to keep (chunks of %d tokens decode no expert group into a "
+                  "buffer, or its decoded form has a residual)\n", max_chunk);
+  else if (moe_w8_n_ == 0 && env_s)
     zlog::eprintf("inferzero: ARC_MOE_W8_CACHE_GB: no room for decoded MoE W8 groups (%.2f GiB left)\n", room0 / GiB);
 }
 
@@ -1423,7 +1426,7 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x, int only_
     const size_t ny = (std::max<size_t>(64, (size_t)cur_T_ * hp.n_expert_used / 16 / (NE / G) + G) + mwy - 1) / mwy * mwy;
     for (int e0 = 0; e0 < NE; e0 += G) {
       if (only_e0 >= 0 && e0 != only_e0) continue;
-      // (ARC_MOE_W8_CACHE_GB: this group's decoded copy kept; its first fill decodes every expert, used by this chunk or not)
+      // (ARC_MOE_W8_CACHE_GB: this group's decoded copy kept; its first fill decodes every expert of it)
       MoeW8Slot* cs = !w8i && !chk ? moe_w8_slot(L.il, i, e0 / G) : nullptr;
       const bool kept = cs && cs->valid && cs->gqt == gqt;
       cl_mem dwq = cs ? cs->wq : moe_wq_, dwh = cs ? cs->wh : moe_wh_;

@@ -103,7 +103,7 @@ speed and where the model would be with this context and chunk: all on the GPU, 
 SSD (much slower), or why it cannot run.
 - Tick one card, or several to share the model. The first one ticked is the **main** card until you mark another; the
   others follow in the order you ticked them.
-- **Tensor split**: every card works on every token; for cards of the same model on fast links. **Layer split**: each
+- **Tensor split**: every card works on every token; for cards with the same chip on fast links (a B60 with B50s too). **Layer split**: each
   card holds some of the layers; for unlike cards or slow links. One that cannot run says why.
 - The cards, the main one and the split are kept for each model (`gpu-choice.tsv` in the data folder), by slot, so
   adding a card does not change them. The first time, the card a start uses anyway is ticked.

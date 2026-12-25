@@ -366,7 +366,7 @@
     }
     std::optional<zrt::LaunchReal> real_;  // (the first use's check, for real under runz --spill-dry: zero/clrt.h)
     if (kx && !*ux_state) real_.emplace();
-    const bool xres = kx && ux.res, nres = xres && !q2mm_ && !one_dn;  // (nres: the residual's rows made by the norm too)
+    const bool xres = kx && ux.res, nres = xres && !q2mm_ && !one_dn;  // (nres: the norm makes the residual's rows too)
     // (hc_gate_'s parts: the residual's rows, scales and sums, then the 1 / rms)
     const size_t gq = (size_t)max_chunk * W, gs = gq + (size_t)max_chunk * (W / 256) * 4,
                  gr = gs + (size_t)max_chunk * (W / 16) * 2;
@@ -433,8 +433,8 @@
       if (!w8_logged) {
         w8_logged = true;
         if (one_dn)
-          zlog::eprintf("HC mixers of prompt chunks: int8, the down projection in one pass, per-32 scales, the up in %s "
-                        "(ARC_HC_W8_ONE=%d)\n", !one_up ? "two, per-256" : up32 ? "one, per-32" : "one, per-256",
+          zlog::eprintf("HC mixers of prompt chunks: int8, the down projection in one pass, per-32 scales, the up in "
+                        "%s (ARC_HC_W8_ONE=%d)\n", !one_up ? "two, per-256" : up32 ? "one, per-32" : "one, per-256",
                         hc_w8_one());
         else
           zlog::eprintf("HC mixers of prompt chunks: int8, two passes, per-256 scales (ARC_HC_W8=1)\n");
