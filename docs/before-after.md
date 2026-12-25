@@ -91,6 +91,57 @@ That property is what every speed change is held to:
   | A770 | 2,099-2,112 / 1,856-1,858 tok/s | 50.7-51.1 / 52.2-52.5 tok/s |
 
   4,096 stays the default. The launchers and USAGE.md now say what a smaller chunk gives.
+- **2026-12-25, Pro B50: Qwen4's one-scale experts and 4,096-token chunks by default** (catduckgnaf, #310, #262, #300;
+  `zero/gemm/kind_defaults.h` at 1,024 threads, `src/prompt_plan.h` `0xE212`). A Pro B50 16 GB, Linux, xe, driver
+  26.44.40734.8, Qwen4 UD-IQ2_XXS (every expert on the GPU), `--ctx 8192 --chunk 4096 --bench-pp 4096 --n 128`, off, on,
+  on, off, on `088146f5`:
+
+  | mode | prompt, off | on | generation, off / on | GPU memory |
+  |---|---|---|---|---|
+  | fast (`ARC_MOE_ONE`) | 2,065 / 2,045 tok/s | 2,328 / 2,317 (+13 %) | 61.4 / 61.6 tok/s | 12.88 → 12.90 GiB |
+  | balanced (`precise_one`) | 938 / 929 | 1,559 / 1,549 (+66 %) | 50.0 / 50.2 | 14.41 → 13.28 GiB |
+
+  - KL on UD-IQ4_XS, 2,048 positions of code against f32, balanced: 0.01482 → 0.01476.
+  - The 4,096-token chunks alone, before the experts' new form: +8.4 % balanced, +15 % fast, the same logits.
+- **2026-12-25, an A770's fast mode: the mixers' down projection in one int8 pass** (`ARC_HC_W8_ONE`, on by default
+  there; after rwbautech-coder's PR #307, #125), activation scales per 32 values instead of two passes with scales per
+  256. The box's A770, Qwen4 UD-IQ4_XS, fast, a chunk of 4,096 tokens, `--prof`:
+
+  | | two passes | down in one | both in one (removed) |
+  |---|---|---|---|
+  | `hc_down` | 152 ms | 55 | 55 |
+  | the up projection, the norm, the mean | 235 ms | 221 | 276 |
+  | GPU time of the chunk | 2,351 ms | 2,241 (-4.7 %) | 2,296 |
+  | KL code / prose, 2,048 positions | 0.0278 / 0.0215 | 0.0262 / 0.0212 | 0.0445 / 0.0366 |
+  | same top token, without near-ties | 95.2 / 94.8 % | 94.6 / 94.5 % | 93.0 / 92.3 % |
+
+@SPEED307@
+  - The PR's form with both projections in one pass was left out: `hc_upmix`, an A770's default since 2026-12-23, takes
+    the up projection's two passes in one launch, so one pass of its own was slower as well as less exact.
+  - Balanced and precise: main's logits bit for bit, as with `ARC_HC_W8_ONE=0` in fast mode.
+- **2026-12-25, a tensor split over unlike cards of one chip** (catduckgnaf, #200; `gemm::same_tp_die`). A Pro B60 with
+  four Pro B50s, Ornith 1.5 35B-A3B Q4_K_M, Linux, `ARC_TP_WEIGHTS=2,1,1,1,0.6`; before: an error. KL against f32 over
+  1,317 positions of the prompt path: 0.0180 (`ARC_TP_ATT_QSPLIT=1`), the B60 alone 0.0186. Speed: a 4K prompt 1,755
+  tok/s against 3,340 on the B60 alone, generation 94-97 against 100. Four alike B50s: the same logits as before.
+- **2026-12-25, `ARC_TP_SH_SPLIT=1` with `ARC_TP_WEIGHTS` over more GPUs than shared-expert tiles** (catduckgnaf, #309):
+  an even cut there. Four shards simulated on the box's iGPU, Qwen3.6 35B-A3B UD-IQ4_XS: before "weighted tensor split
+  would leave a GPU without a unit", now it runs; without weights the same logits. On four Pro B50s, weighted, Ornith
+  1.5 35B: KL 0.0172 on the prompt path, one B50 0.0186.
+- **2026-12-25, `ARC_GDN_FAST` (opt-in): the DeltaNet's prompt kernels from local memory** (WitcherWanderer, #306). A Pro
+  B70, Windows, driver 32.0.101.9261, Qwen4 UD-IQ4_XS, 0 / 7 / 7 / 0, bit for bit:
+
+  | | off | `=7` |
+  |---|---|---|
+  | `gdn_state` / `gdn_abt` / `gdn_kq`, 4,096 tokens | 56.1 / 13.9 / 13.1 ms | 24.7 / 12.4 / 9.2 |
+  | fast, pp4096 / pp8192 | 4,925 / 4,867 tok/s | 5,129 / 5,085 (+4.1 / +4.5 %) |
+  | precise 2, pp4096 | 2,551 | 2,613 (+2.4 %) |
+
+@SPEED306@
+- **2026-12-25, `ARC_MOE_W8_CACHE_GB` (opt-in): decoded experts kept in free GPU memory** (WitcherWanderer, #305). The
+  same B70, Qwen4, 0 / auto / auto / 0, bit for bit: UD-IQ4_XS fast pp4096 4,527 → 4,637 tok/s (+2.5 %, 123 of 480
+  groups, 8.9 GiB), pp8192 +3.1 %; UD-Q4_K_XL fast +1.2 % (4.8 GiB). Taken before `ARC_W8_FAST` and the one-scale
+  experts were on main. With both, on the box's A770 with UD-IQ2_XXS and an 11K prompt: the same logits with and without
+  the cache in each form (13 groups, 0.94 GiB). Balanced and precise keep nothing where the experts have a residual.
 - **2026-12-25, Whisper on the shared engine** (`zero/whisper_engine.h`, an `Engine` without a language model). Its
   products go through `linear`, its encoder's attention through `vit_attention`. arc-dev (Linux), whisper from
   `models/whisper`, a 58.1 s recording, beam 5 with word times, in the order old, new, new, old on a quiet box:

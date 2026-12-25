@@ -15,6 +15,21 @@
 - **The launchers say what a larger or smaller prompt chunk does.** Every size could be chosen before (`--chunk N`,
   **Prompt chunk**), without a word on when. The default is unchanged: with Qwen4 in fast mode 4,096 reads prompts
   faster, 2,048 generates 2-3 % faster (`docs/before-after.md`).
+- **Qwen4 reads prompts much faster on an Arc Pro B50 16 GB:** a 4K prompt at 1,552 tok/s instead of 933 in Balanced,
+  with 1.1 GiB less GPU memory, and at 2,323 instead of 2,055 in Fast, both at 4,096-token chunks. The experts' faster
+  form that the B580 and B60 have, and chunks of 4,096 tokens, are now its defaults (catduckgnaf, #310; the file with
+  every expert on the GPU). Generation and accuracy as before.
+- **Qwen4 in Fast mode reads prompts faster on an Arc A770:** one of its mixers' two products takes one pass instead of
+  two, 4.7 % less GPU time for a 4K prompt at the same accuracy (after rwbautech-coder's PR #307; `ARC_HC_W8_ONE`).
+- **One model over a Pro B60 and Pro B50s with `--split tensor`** (catduckgnaf, #200): cards with the same chip can now
+  share each token's work, also a B580 or B570 with them, or a B65 with a B70 (those pairs not tried yet). Each card
+  plans with its own memory and `--ctx auto` takes the smallest context. It is for models that one card cannot hold: a
+  35B that fits the B60 reads prompts faster on the B60 alone. The launchers offer it for these cards too.
+- **`ARC_TP_SH_SPLIT=1` with `ARC_TP_WEIGHTS` loads on more GPUs than the shared expert has parts,** where it stopped
+  with an error (catduckgnaf, #309).
+- **Two opt-in switches for prompts, the same results bit for bit** (WitcherWanderer): `ARC_GDN_FAST=7` runs three
+  DeltaNet kernels of the B-series from local memory (a B70: Qwen4's 4K prompt +4.1 % in Fast, #306), and
+  `ARC_MOE_W8_CACHE_GB=auto` keeps decoded experts in GPU memory that is left over (a B70: +2.5 %, #305).
 - **Whisper transcribes faster on a B580 and on a desktop iGPU:** a 58-second recording at 27.3x real time instead of 24.2x
   on a B580 (its encoder now on XMX) and at 5.7x instead of 5.4x on a 245K's iGPU; an A770 as before (19.5x). It runs on
   the engine the chat models use, and takes its choices for each GPU. The text is the same on the A770 and the iGPU. On
