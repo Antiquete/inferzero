@@ -6,7 +6,6 @@
 //   vit_attn_x (vit_x.cl): 8 query rows a sub-group, the scores and P . V as f16 DPAS, at the GPU's 16 or 8 lanes, over
 //   k and v that vit_attn_pack first laid out in place for it. Not bit-identical: P is rounded to f16 and the sums run
 //   in another order
-// (Whisper has an engine of its own, zero/whisper_engine.h, and launches vit_attn_rows there)
 
 // ARC_VIT_ATTN_XMX: 1 on, 0 off, unset the GPU kind's default (GpuDefaults::vit_attn_xmx) for the encoders it was
 // measured with (enc); 2 the DPAS emulated, on any GPU (tests; ARC_VIT_XMX_LANES=8 its 8-lane form)
