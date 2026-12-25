@@ -67,6 +67,8 @@ QTYPE 7 of `gemm.cl` (`kGemmQ8M`).
 | `ink_attn_x8.cl` | `ink_attn_pack8` | item 7 (Inkling) | the kit's packed comparison form (`pp_kit iattn`); deleted with it | `pp_kit iattn` | opt-in |
 | `ink_attn_x.cl` | `ink_attn_x` | item 7 (Inkling) | Inkling's prompt attention as flash attention on f16 DPAS, 8 rows a sub-group (`zero/xe2/engine_ink_x.h`); the prompt form of the B-series, `ARC_ATTN_PLAN=tile=3` by hand on other 16-lane XMX GPUs | the first chunk against `ink_attn_pt`, KL against f32 | default since 2026-12-18 |
 | `moe.cl` | `moe_combine` | item 7 | ExpertTiles prologue / epilogue: routing, scan, scatter, combine (every MoE model and the TP shards use them) | golden 35B / Inkling, test_route | old default |
+| `moe.cl` | `moe_combine_vec` | item 7 | `moe_combine` at 128 registers, four values a work-item, prompt chunks (ARC_MOE_COMBINE=1) | bit for bit with `moe_combine` | opt-in |
+| `moe.cl` | `moe_combine_vec1` | item 7 | the same at 1-7 rows, one value a work-item (ARC_MOE_COMBINE=1) | bit for bit with `moe_combine` | opt-in |
 | `moe.cl` | `moe_down` | item 7 | deleted once no supported model uses GSQ legacy (owner: the 35B 2-bit GSQ file) | golden with a GSQ file | old default |
 | `moe.cl` | `moe_gateup` | item 7 | deleted once no supported model uses GSQ legacy (owner: the 35B 2-bit GSQ file) | golden with a GSQ file | old default |
 | `moe.cl` | `moe_gelu_mul` | item 7 | ExpertTiles prologue / epilogue: routing, scan, scatter, combine (every MoE model and the TP shards use them) | golden 35B / Inkling, test_route | old default |
@@ -252,6 +254,7 @@ QTYPE 7 of `gemm.cl` (`kGemmQ8M`).
 | `tp.cl` | `tp_add` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
 | `tp.cl` | `tp_half` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
 | `tp.cl` | `tp_moe_combine` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
+| `tp.cl` | `tp_moe_combine_vec` | with each model's split (3.15) | `tp_moe_combine` with four values a work-item, prompt chunks (ARC_MOE_COMBINE=1) | bit for bit with `tp_moe_combine` | opt-in |
 | `tp.cl` | `tp_moe_mask` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
 | `tp.cl` | `tp_moe_scatter` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
 | `tp.cl` | `tp_moe_tiles1` | with each model's split (3.15) | the device sum post-op (generation and prompt forms) | golden tp2 / tp3 / layer under ARC_TP_SIM; contributors with several GPUs | old default |
