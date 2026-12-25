@@ -756,8 +756,9 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
 #ifndef _WIN32
   // (Alchemist under Linux, 2026-12-25, an A770, the 27B GSQ IQ3_S, there and back, the same logits: tg128 24.77, 24.63
   //  tok/s -> gemv_rows 2 alone 24.77, 24.86, gv_sgnpop alone 25.01, 25.02, both 25.34, 25.29; pp4096 1,926 -> 1,939
-  //  with xw_gu48. Dense models only: MoE models not measured; Windows not measured)
-  if (k == Kind::XeHPG && !moe) d.gemv_rows = 2, d.gv_sgnpop = true, d.xw_gu48 = true;
+  //  with xw_gu48. Dense models only, checked where each is read, as gemv_v_rows is (gemm_defaults() does not know the
+  //  model); Windows not measured)
+  if (k == Kind::XeHPG) d.gemv_rows = 2, d.gv_sgnpop = true, d.xw_gu48 = true;
 #endif
   // (Xe-LPG, 2026-12-19: the laptop's 125H, Qwen4 UD-IQ4_XS fast, --mtp, the code prompt, 256 tokens, gemv_mt at 2 rows
   //  a sub-group at least (ARC_GEMV_MT_ROWS, in the order rule 2 4 2 4 rule): gemm_z (Q5_K, 4,096 rows) 4.69 / 3.45 /

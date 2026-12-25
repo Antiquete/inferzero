@@ -74,7 +74,7 @@ int gemv_pf_kind() const {
 // Unset: the kind's (GpuDefaults::gv_sgnpop); =0 off
 std::string gv_sgn_def() const {
   static const int e = getenv("ARC_GV_SGNPOP") ? atoi(getenv("ARC_GV_SGNPOP")) != 0 : -1;
-  return (e >= 0 ? e == 1 : gemm_defaults().gv_sgnpop) ? " -DGV_SGNPOP" : "";
+  return (e >= 0 ? e == 1 : !hp.moe && gemm_defaults().gv_sgnpop) ? " -DGV_SGNPOP" : "";
 }
 // ARC_GV_WORDS=1 (2026-12-07, opt-in): plain IQ3_S's decode reads its superblock as 32-bit words, not bytes
 // (decode.cl -DGV_WORDS); bit-identical. GPUs with 16-lane sub-groups only (Xe2 / Xe3: gemv's hot loop 250 -> 224
@@ -328,7 +328,8 @@ int gemv1_rows(const GpuWeight& w, bool& vk) const {
   //  above and below off for them; bit-identical, a row's sums do not depend on its sub-group)
   static const int force_rows = getenv("ARC_GEMV_ROWS") ? atoi(getenv("ARC_GEMV_ROWS")) : -1;
   if (force_rows > 0 && !vk && w.N <= 65536) return force_rows;
-  if (const int kr = gemm_defaults().gemv_rows; kr > 0 && force_rows < 0 && !vk && w.N <= 65536) return kr;
+  // (the kind's rows for dense models, GpuDefaults::gemv_rows; =0 off)
+  if (const int kr = gemm_defaults().gemv_rows; kr > 0 && force_rows < 0 && !vk && !hp.moe && w.N <= 65536) return kr;
   if (gv_small >= 1 && !vk && w.N <= 65536) return 4;  // (ARC_GV_SMALL above: gemv at 4 rows a sub-group)
   if (k4_rule && !gvrows_env) return 2;  // (the tall Q5_K rule above: 2 rows, as measured; ARC_GVROWS sets it)
   return gemv_rows_by_threads(w, vk ? gemv_v_rows(w) : w.N <= 4096 ? 1 : w.N <= 8192 ? 2 : w.N <= 65536 ? 4 : 2);
