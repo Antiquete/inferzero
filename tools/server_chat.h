@@ -376,6 +376,7 @@
             const bool ckpt = plan_ckpts(pc);
             eng_.progress = [&](int d, int) { report_in(base + d); };
             eng_.prompt_more = (int)(P.size() - to);
+            eng_.dfl_later = to < upto && upto - to >= eng_.dfl_window_len();  // (the drafter reads this stage's end)
             logits = eng_.forward(P.data() + done, (int)(to - done));
             eng_.progress = nullptr;
             if (ckpt) take_ckpts(to);
