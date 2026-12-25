@@ -233,6 +233,7 @@ ARC_HC_UPMIX_AHEAD	a model's own path: Flash Next	yes	docs	opt-in everywhere (bi
 ARC_HC_UPMIX_X8	a model's own path: Flash Next	yes	kind	the default on Alchemist since 2026-12-23 (#284, bit for bit, hc_upmix on 8-lane int8 DPAS, 128 registers: 8 tokens fast Q8S/Q4S, 16 precise/Q8_0; =0 off, =2 emulates on 8-lane GPUs without XMX), opt-in elsewhere
 ARC_HC_UPN	a model's own path: Flash Next	yes	kind	the default since 2026-12-07 with HC_RINV (bit for bit, single tokens; Xe-LPG, a B580 and a B390 faster); =0 off
 ARC_HC_W8	a model's own path: Flash Next	yes	kind	the default on the B-series, Xe3-LPG, Xe-LPG and the 140T since 2026-12-08, Lunar Lake since 2026-12-09, Alchemist since 2026-12-10 (DP4a, KL-checked; a 140V +5.6 % precise pp4096; an A770 +4.7 %, +18.7 % with MOE_Q2_GEMM, #125; a B580's mixers 4x faster, two 125Hs +9-10 % precise pp4096, a 140T +10.9 % with MOE_Q2_GEMM and vb), =0 off; opt-in elsewhere
+ARC_HC_W8_ONE	a model's own path: Flash Next	yes	docs	opt-in everywhere (fast mode only; =2 both mixers in one int8 pass with per-32 activation scales, =3 the down alone; an A770 on main 98c5e267: pp4096 +2.1 % at =2 and +4.4-10.2 % at =3, pp16384 +2.2 %, own KL over 7 texts mean 0.0117 / 0.0108, #125): the other kinds to measure, then the default where it wins; =0 or unset off
 ARC_HCF_NB	a model's own path: Flash Next	yes	kind	catalog + tuner
 ARC_HCF_ROWS	a model's own path: Flash Next	yes	docs	catalog + tuner
 ARC_HEAD_Q	the generation GEMVs and the head	yes	docs	registry row
