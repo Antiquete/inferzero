@@ -54,6 +54,12 @@
     TP_MIRROR(ckpt_inside(at), TpMirror::kNone, 0);
     ck_want_ = at;
   }
+  // whether a call of n tokens goes layer by layer in segments (forward_layer_major)
+  bool by_segments(int n) const {
+    return lm_prompts() && !x_views_.empty() && n > max_chunk && !hp.n_ple && !hp.inkling && (!hp.ds41 || ds_lm_on());
+  }
+  // and whether the places ckpt_inside() names in it are taken: DeltaNet models (CkptGather)
+  bool ckpt_inside_ok(int n) const { return hp.ssm_d_state > 0 && !qsa_tail_buf_ && by_segments(n); }
   // a checkpoint's bytes on this GPU, known before one is taken (snapshot_host's parts)
   size_t ckpt_one_bytes() const {
     if (hp.inkling) {  // (ink_snapshot_host: the conv arena, the drafter's feature row, a full window of every ring)

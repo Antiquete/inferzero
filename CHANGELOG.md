@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **A change in a chat of a few thousand tokens no longer reads it all again on a card the model barely fits.** Where a
+  Qwen model's weights are decoded just in time (the 27B on a 12 GB card), the points the server can go back to were
+  8,192 to 16,384 tokens apart, so a shorter prompt had none: another last question in a 5,100-token chat read 5,072
+  tokens again. Now there is one every 2,048 tokens (every chunk where chunks are larger), taken while the prompt runs.
+
 ## 2026-12-25: released as 2026.12.25.01
 
 - **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps
