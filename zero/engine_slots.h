@@ -507,6 +507,14 @@
       ckpts_.push_back(std::move(hsnap_));
     }
     hsnap_ = std::move(keep);
+    ckpt_count_ram();
+  }
+  // after every change of the stored checkpoints: the RAM those of all slots take
+  void ckpt_count_ram() {
+    uint64_t n = ckpt_bytes();
+    for (const auto& h : slot_host_)
+      for (const auto& c : h.ckpts) n += host_snap_bytes(c);
+    ckpt_ram_->store(n);
   }
   int ckpt_count() const { return (int)ckpts_.size(); }
   int ckpt_pos(int i) const { return ckpts_[i].pos; }
@@ -526,11 +534,13 @@
   void ckpt_drop(int i) {
     TP_MIRROR(ckpt_drop(i), TpMirror::kNone, 0);
     if (i >= 0 && i < (int)ckpts_.size()) ckpts_.erase(ckpts_.begin() + i);
+    ckpt_count_ram();
   }
   // every checkpoint past position p
   void ckpt_drop_after(int p) {
     TP_MIRROR(ckpt_drop_after(p), TpMirror::kNone, 0);
     while (!ckpts_.empty() && ckpts_.back().pos > p) ckpts_.pop_back();
+    ckpt_count_ram();
   }
   // every GPU of a split model holds checkpoint i, at this one's position (zero/mgpu/engine_pp.h)
   bool ckpt_everywhere(int i) const;

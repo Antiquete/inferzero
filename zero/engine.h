@@ -1225,6 +1225,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     vrows_ = dfl_used_ = spec_ = false;
     batch_.clear();
     ckpts_.clear();  // (the prompt checkpoints: their KV cache rows are gone)
+    ckpt_count_ram();
     dfl_cap_lo_ = dfl_cap_base_ = dfl_cap_end_ = 0;
     nc_lo_ = nc_hi_ = -1;
     if (hlast_) fill(hlast_, mtp_hw() * 4);
@@ -1735,6 +1736,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       reset();
     }
   }
+  // A split model's warm-up: failed expert reads give zeros instead of an error on every GPU (true: before it, false:
+  // after it, its passes ended and reset), so the GPUs stay in step and the split is not lost to one bad read; what
+  // the passes computed is dropped. false: how many reads failed in all, why the first one's error
+  size_t warm_reads(bool zeros, std::string& why);  // (zero/mgpu/engine_pp.h)
   // (force: runz --spill-scan, every pass whatever the marker says, and no marker written)
   bool warm_up_once(int tok, bool prompt = true, const std::string& split_key = std::string(), bool force = false) {
     const std::filesystem::path& dir = cl_.cache_dir;

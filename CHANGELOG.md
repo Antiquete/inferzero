@@ -6,6 +6,8 @@
   Qwen model's weights are decoded just in time (the 27B on a 12 GB card), the points the server can go back to were
   8,192 to 16,384 tokens apart, so a shorter prompt had none: another last question in a 5,100-token chat read 5,072
   tokens again. Now there is one every 2,048 tokens (every chunk where chunks are larger), taken while the prompt runs.
+- **NemoChonk: a saved chat is used again when the client sends back only the answer, without its reasoning.** Saving
+  dropped the one point the next turn could resume from, so after a reload the whole prompt was processed again (#283).
 - **The experts kept in RAM stop growing when RAM runs short.** Their size was planned at the start and then filled
   while requests ran, whatever other programs had taken since: a prompt on a Linux PC went down to 0.65 GiB of free RAM
   and ended with "out of memory". Now the free RAM is read before each further GiB: below the margin kept for the
@@ -14,8 +16,9 @@
 - **A failed SSD read while a MoE model's experts are loaded no longer ends the start.** The load reads experts into the
   GPU's cache and, for a model larger than it, the others into RAM; one read that failed there stopped the whole start.
   Now the fill ends with a line that says so, what was read before stays, and the experts left are read when a request
-  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either (one GPU; a model split
-  over several still stops at it).
+  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either. On a model split over
+  several GPUs the warm-up goes on with zeros in place of what could not be read, so the GPUs stay in step, and a GPU
+  that had such a read empties its expert cache afterwards.
 - **A GGUF whose tensors overlap is refused with the reason**, instead of answering nonsense. llama.cpp's
   `llama-gguf-split --merge` cuts Unsloth's MXFP8 tables short, which garbled a merged DeepSeek-V4.1-Flash-1214 (found by
   manoreken2, #131). Load the first of the original parts: no merging is needed.
