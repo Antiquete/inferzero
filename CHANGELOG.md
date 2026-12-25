@@ -5,6 +5,11 @@
 - **The first prompt no longer waits for the SSD where the RAM holds every expert of a MoE model.** With that much RAM
   only the experts in the GPU's cache were loaded at the start, and the first prompt read the others. They are now read
   at the start too (`ARC_XTIER_FILL=0` turns it off). Graphics cards only.
+- **Whisper transcribes faster on a B580 and on a desktop iGPU:** a 58-second recording at 27.3x real time instead of 24.2x
+  on a B580 (its encoder now on XMX) and at 5.7x instead of 5.4x on a 245K's iGPU; an A770 as before (19.5x). It runs on
+  the engine the chat models use, and takes its choices for each GPU. The text is the same on the A770 and the iGPU. On
+  the B580 two spellings of one recording changed ("harbour" to "harbor", "Dr" to "Dr."); the KL against the f32
+  reference stays below 0.001. Whisper on the NPU was not run again.
 - **Linux: the memory that the GPU driver keeps after a run counts as free for its next buffers.** Recent kernels list it
   apart from the available RAM (`GPUReclaim` in `/proc/meminfo`), so a start right after another run could see too
   little: a smaller share, context and expert cache on an integrated GPU, a smaller RAM tier on a graphics card. What the
@@ -60,8 +65,9 @@
 - **First step of Nemotron-H MoE on the GPU (#245): the text path, checked on small random models and on 30B files.**
   Mamba-2 has kernels of its own (`ops_mamba.cl`); attention, the shared expert and the experts are the shared layers.
   Its width of 2,688 is padded with zeros to 2,816, which leaves the results unchanged. Q8_0, Q4_0, Q4_K, IQ4_XS and
-  IQ2_XXS models are within KL 0.00001 of the f32 reference in precise mode. Not split over several GPUs yet with the
-  real 30B file. On the small models (Q8_0, IQ4_NL) a
+  IQ2_XXS models are within KL 0.00001 of the f32 reference in precise mode. The real 30B file split by layers over an
+  A770 and a B580 gives what the GPU with the first layers gives alone, in either order (the 29 tokens after 480 of
+  code, KL 0.000000); a tensor split has not run with it. On the small models (Q8_0, IQ4_NL) a
   generated token takes 75 kernel launches, from 83, with the same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it
   71. The model has the precise mode only, with its attention in float (the shared form of Qwen3 and Gemma 4, f16 K /
   V): the 30B IQ4_XS file on a B580 is within KL 0.001 of the f32 reference on four texts, where int8 attention gave
@@ -72,7 +78,8 @@
 - **The server writes Nemotron-H's chat format** (thinking, tools, its text split, llama.cpp's `tekken`). Checked with
   the published file's header: the prompts equal its own template's, and 28,847 tokens of prose, code and mixed
   scripts are llama.cpp's. Its splits (`--gpus N`, `--split layer`) give one GPU's
-  results on the small models (`tests/test_split_sim`, every part on one GPU); not run on several GPUs yet.
+  results on the small models (`tests/test_split_sim`, every part on one GPU); over two real GPUs only `--split layer`
+  has run.
 - **Q4_1 and Q5_1 weights are used exactly as the file has them** where every product takes two int8 passes
   (Nemotron-H, and Qwen4, Flash Next and NemoChonk outside fast mode). They were requantized with one scale a block
   before. The 30B Nemotron file in Q4_1 on 480 tokens of code: KL 0.0275 -> 0.0013 on a B580, 0.0270 -> 0.0022 on an
