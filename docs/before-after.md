@@ -104,7 +104,7 @@ That property is what every speed change is held to:
 
   - GPU memory 3.94 → 3.93 GiB. Not run: Whisper on the NPU; the iGPU's KL (its transcript did not change).
   - The chat models' logits are the same bits before and after the engine's start-up checks moved to `init_xmx()`: the
-    27B and the 4B on the B580, the A770 and the iGPU, Qwen4 on the A770.
+    27B and the 4B on the B580, the A770 and the iGPU, Qwen4 on the B580 and the A770.
 - **2026-12-25, a layer split's stage reads its GPU's free memory before it allocates** (`init_sysman_cap` in
   `zero/engine_slots.h`). Read at the first use, after the weights and the context were on the GPU, it left them out, and
   the expert cache's size took them off a second time. Linux, xe, a B580 and an A770, `--gpus 2 --split layer`, Qwen4
