@@ -862,6 +862,7 @@ std::string moe_per_tile_line() const {
 bool ink_gemm_part_ok(const Layer& L, int i) const {
   return moe_gemm_part_ok(L, i) || (is_w8_type(L.ex_type[i]) && w8_variant(L.ex_type[i]) == 4);
 }
+  if (per32_min_type(L.ex_type[i]) && w8_mins_on()) return false;
 static int moe_gemm_qtype(uint32_t t) { return w8_variant(t) == 4 ? (int)GGML_Q8_0 : 100 + w8_variant(t); }
 // (on by default on Alchemist since 2026-12-02, engine_xe2.h ink_alch; =0 off there)
 static int ink_moe_gemm_env() {  // (-1 unset, 0 off, 1 on)
