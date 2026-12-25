@@ -223,6 +223,7 @@ struct XCache {
   // (the context of the GPU it was made for, the stage's own on a layer split over two drivers: Dev::zctx in
   //  zero/clrt.h; what it allocates there, it frees there)
   ze_context_handle_t zc = zrt::C();
+  zrt::Dev* dev_ = &zrt::D();  // (that GPU, for a call from another thread: zero_failed_reads)
   ExpertStore st;
   int NE = 0, NL = 0;
   // the experts this cache holds: [lo_, hi_) (multi-GPU MoE: a shard's own, zero/mgpu/engine_tp_shard.h; all
@@ -805,6 +806,45 @@ struct XCache {
       unlink(P, s);
       push_back(P, s);
     }
+  }
+  // Reads that fail give zeros instead of an error (on), or throw again (off): a split model's warm-up,
+  // Engine::warm_reads, on another thread than this GPU's, which is idle then. Off: the prefetch is waited for first,
+  // and if any read failed, everything this cache holds is forgotten: a record of zeros may have moved on from the slot
+  // it was read into (a demotion into the tier, a prefetch's staging). Returns how many reads failed
+  size_t zero_failed_reads(bool on, std::string& why) {
+    zrt::Dev* const was = std::exchange(zrt::cur, dev_);
+    struct Back { zrt::Dev* d; ~Back() { zrt::cur = d; } } back{was};
+    if (on) {
+      st.zero_failed = true;
+      return 0;
+    }
+    join();
+    st.zero_failed = false;
+    const size_t n = st.take_zeroed(why);
+    if (n) forget();
+    return n;
+  }
+  // every slot empty and nothing staged; in complement mode the tier empty too, its records free (they are copies of
+  // slots). Nothing may run on this GPU meanwhile
+  void forget() {
+    all_in_ok = false;
+    join();
+    fill_drain();
+    wait_ens(0);
+    wait_ens(1);
+    zrt::sync();
+    settle_imm();
+    if (comp())
+      for (int l = 0; l < NL; ++l)
+        for (int e = 0; e < NE; ++e)
+          if (char* p = st.unhook(l, e)) st.give_back(st.layers[l].rec, p);
+    comp_reset();
+    for (int h = 0; h < 2; ++h) stage_e[h].clear(), stage_src[h].clear(), stage_layer[h] = -1, stage_ra[h] = false;
+    // (the slots stay in their lists, without a key, as after a failed prefetch: a miss takes them)
+    for (auto& P : pools)
+      for (int s = 0; s < P.n; ++s)
+        if (P.key[s] >= 0) where[P.key[s]] = -1, fresh_[P.key[s]] = 0, P.key[s] = -1;
+    used_ = false;  // (the saved list is better than this one, save_state)
   }
   void warm() {
     const zrt::WhyDefault why_("expert cache: warm");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
@@ -2160,7 +2200,7 @@ struct XCache {
       for (int e = 0; e < NE; ++e) if (!seen[e]) xa[e] = any;
     }
     static const bool verify = getenv("ARC_XVERIFY") != nullptr;  // (debug: every used slot against the file)
-    if (verify) {
+    if (verify && !st.zero_failed) {  // (not where a failed read gives zeros: nothing to compare with)
       zrt::sync();
       // (this cache's buffers: a process-wide static one of the first model's record size was too small for a larger
       // model loaded after it)
