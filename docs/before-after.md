@@ -81,6 +81,37 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-26, Q4_K / Q5_K one-token GEMVs of 64 values a lane, by default on Alchemist from 4 rows a sub-group**
+  (`ARC_GEMV_PAIR64`, lact-lab's PR #315; the kernel is iluebbe's, #296). Below 4 rows a sub-group it lost (Gemma 4
+  E4B -1.0 %), so those matrices keep their loop. Not bit for bit: the same integer sums, the float sums grouped
+  otherwise.
+
+  | Generation, tok/s | Before | After | |
+  |---|---|---|---|
+  | lact-lab's A770, Windows (128 tokens, off / on / on / off): 9B UD-Q4_K_XL, code | 55.98, 55.99 | 57.65, 57.67 | +3.0 % |
+  | the same, a story | 56.14, 56.14 | 57.75, 57.72 | +2.8 % |
+  | Qwen4 UD-IQ4_XS fast, one GPU | 44.09, 44.09 | 46.49, 44.69 | +3.4 % |
+  | Qwen4 fast on two A770s, code / story | 60.83 / 61.07 | 61.61 / 61.86 | +1.3 % |
+  | 27B GSQ IQ3_S; Gemma 4 E4B | 25.28; 51.96 | 25.34; 52.10 | +0.2; +0.3 % |
+  | 9B with `--mtp` | 94.05, 94.11 | 93.93, 93.71 | -0.3 % |
+  | our A770, Linux: Qwen4 UD-IQ4_XS fast, 256 tokens after 2,048 of code | 54.37, 53.83 | 55.52, 55.57 | +2.7 % |
+
+  KL through the token path, 480 positions, before -> after: our Qwen4 fast, code 0.0339 -> 0.0326 (same top token,
+  near-ties left out, 94.5 -> 92.9 %), prose 0.0160 -> 0.0176 (95.9 -> 95.3 %); lact-lab's, code 0.0350 -> 0.0347
+  (94.0 -> 94.2 %), prose 0.0157 -> 0.0195 (96.1 -> 95.3 %), the 9B 0.0010 -> 0.0010 and 0.0009 -> 0.0009. Qwen4's
+  default mode does not use it: the same logits.
+  Dense models under Linux do not take it: their 2 rows a sub-group (the row of 2026-12-25 below) are faster. Our A770,
+  128 tokens, two runs each, tok/s:
+
+  | | 4 rows | 4 rows, 64 values | 2 rows (the default) | 2 rows, 64 values (`ARC_GEMV_PAIR64=1`) |
+  |---|---|---|---|---|
+  | 9B UD-Q4_K_XL | 55.56, 55.56 | 56.83, 56.89 | 57.46, 57.54 | 57.82, 57.86 |
+  | 27B GSQ IQ3_S | 24.60, 24.60 | 24.69, 24.66 | 24.90, 24.84 | 24.99, 24.97 |
+  | 4B UD-Q4_K_XL | | | 93.72, 93.92 | 92.20, 92.12 |
+  | Muse Glimmer UD-IQ4_XS | | | 20.39, 20.35 | 20.09, 20.10 |
+
+  Qwen4 fast at 2 rows with computed signs: 54.41, 54.65 tok/s (+0.8 %), less than the 64 values. Prompts and memory:
+  unchanged.
 - **2026-12-25, the sum of a token's experts in vectors at 128 registers, opt-in** (`ARC_MOE_COMBINE=1`; `moe.cl`
   `moe_combine_vec`, `moe_combine_vec1`, `tp.cl` `tp_moe_combine_vec`; catduckgnaf's PR #313). Before: `moe_combine` at
   256 registers, one value a work-item. After, with =1: 128 registers, so twice the threads, and four values a
