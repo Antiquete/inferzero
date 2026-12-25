@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A Nemotron-H or NemoChonk file with an MTP block loads.** The engine does not run that block for these models: the
+  file loads without it, a start with `--mtp` says so, and the server lists the model without MTP.
+- **NemoChonk: a long run of digits no longer holds the server up.** Splitting it took time with the square of its length.
+- **A split model's remembered automatic context looks at every card.** On Linux, a context worked out while another
+  program held memory on the second GPU could be used again after that program had ended.
+- **When there is no room to write an expert file again,** the message says that deleting the old one makes the room.
 - **runz ends after a split model's GPU stops answering.** It printed the error and then stayed in the GPU driver's
   clean-up, holding the GPU until it was killed. serverz was not affected.
 - **Choose Fast, Balanced or Precise.** Qwen4 and Qwen3.8 Flash Next can run in three modes, speed against accuracy, and
