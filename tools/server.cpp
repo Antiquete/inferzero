@@ -325,6 +325,15 @@ class Server {
     // (NemoChonk's file names a temperature, top_p and min_p and no top_k: none then, -1)
     defaults_.top_k = (int)g.get_int("general.sampling.top_k", e.hp.arch == "nemochonk" ? -1 : 20);
     defaults_.min_p = (float)g.get_float("general.sampling.min_p", 0.0);
+    // (tokenizer.ggml.suppress_tokens: tokens the file wants out of the output, banned in every request's sampling.
+    //  Gemma 4 12B QAT lists <image|> and <audio|>, and <audio|> came up inside a German word. A request's logit_bias
+    //  does not lift the ban; a forced sequence, e.g. a tool call's prefix, is not sampled and so not checked)
+    if (const std::vector<int64_t>* st = g.get_ints("tokenizer.ggml.suppress_tokens")) {
+      for (int64_t t : *st)
+        if (t >= 0 && t < (int64_t)tok_.tokens.size()) defaults_.logit_bias.push_back({(int)t, -100.0f});
+      if (!defaults_.logit_bias.empty())
+        LOG_INF("%zu token(s) banned from sampling (the GGUF's suppress_tokens)\n", defaults_.logit_bias.size());
+    }
     ocr_ = ocr_model(g, model_id_);  // (tools/server_ocr.h)
     if (ocr_) zlog::eprintf("OCR mode: requests with an image get this model's own task prompts (tools/server_ocr.h)\n");
     gemma_ = e.hp.gemma;

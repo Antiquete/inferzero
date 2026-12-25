@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The server applies a GGUF's `suppress_tokens` to sampling.** Some files list tokens to keep out of the output
+  (`tokenizer.ggml.suppress_tokens`), and the list was not read. Gemma 4 12B QAT could write `<audio|>` in the middle of
+  a German word ("Flächenheiz<audio|>" for "Flächenheizungen"), with and without the drafter. The log says at the start
+  how many tokens are banned.
+
 ## 2026-12-25: released as 2026.12.25.01
 
 - **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps
