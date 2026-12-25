@@ -81,6 +81,29 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-26, prompt checkpoints inside a just-in-time prompt call** (DeltaNet models whose weights are decoded as
+  the layers run; reported by the Optimizer's 27B runs). Between two of the engine's segments of 8,192-16,384 tokens the
+  server had no point to go back to, so a changed last message in a shorter chat read all of it again. Now each
+  recurrent layer's state is copied to RAM at every 2,048th token (every chunk where chunks are larger) while the
+  segment runs. Each is, byte for byte, the checkpoint a prompt cut there would have left (27B, 27B + MTP, 9B, 4B), and
+  every answer after one equals the answer to the same prompt read from the start.
+
+  | A chat, then the same one with another last question: time of the second request (24 tokens), Linux | Before | After |
+  |---|---|---|
+  | 27B GSQ IQ3_S, B580, 2 slots, 4,904 tokens (old / new / new / old) | 6.01, 5.85 s (11 tokens kept) | 4.34, 3.97 s (4,107 kept) |
+  | 9B UD-Q4_K_XL, A770, `--budget 2`, 12,283 tokens | 2.91 s | 1.50 s (8,203 kept) |
+  | the same over 2 simulated GPUs, by layers / by tensors | 2.98 / 7.62 s | 1.50 / 3.23 s |
+  | 9B, 18,114 tokens: a point between two segments was there before | 1.13 s | 1.12 s |
+
+  | What taking them costs: one prompt call of up to 8,192 tokens, `runz --ckpt-check` | Off | On |
+  |---|---|---|
+  | 27B, B580, 5 checkpoints | 2,797-2,800 ms | 2,914-2,918 ms (+4 %) |
+  | 27B + MTP, B580, 5 | 2,907-2,913 ms | 3,033-3,034 ms (+4 %) |
+  | 9B, A770, 1 | 1,102-1,104 ms | 1,112-1,113 ms (+1 %) |
+  | 4B, A770, 1 | 750 ms | 760-763 ms (+2 %) |
+
+  RAM: 150 MiB a checkpoint on the 27B, 50 on the 9B, inside the limit there was (`ARC_PROMPT_CKPT_GB`, 1 GiB); no GPU
+  memory.
 - **2026-12-26, Q4_K / Q5_K one-token GEMVs of 64 values a lane, by default on Alchemist from 4 rows a sub-group**
   (`ARC_GEMV_PAIR64`, lact-lab's PR #315; the kernel is iluebbe's, #296). Below 4 rows a sub-group it lost (Gemma 4
   E4B -1.0 %), so those matrices keep their loop. Not bit for bit: the same integer sums, the float sums grouped
