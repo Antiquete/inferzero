@@ -276,6 +276,8 @@
   };
   HostSnap hsnap_;
   std::vector<HostSnap> ckpts_;  // (prompt checkpoints, ckpt_take: the bound slot's, by position)
+  // (the RAM they take now, all slots: ckpt_count_ram. The RAM tier's next piece reads it, on any thread)
+  std::shared_ptr<std::atomic<uint64_t>> ckpt_ram_ = std::make_shared<std::atomic<uint64_t>>(0);
   uint64_t ckpt_cap_ = 0;        // (their RAM on this GPU, all slots: plan_ckpt_cap at the load's end)
   // ---- conversation slots (see bind): the state buffers' fields, each slot's device addresses for them, the views
   // inside them, the addresses the buffer objects were created with, the host state of the slots not bound

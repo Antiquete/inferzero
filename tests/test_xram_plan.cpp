@@ -259,6 +259,12 @@ int main() {
   CHECK(ram_may_take(gib(5), gib(4), gib(1)));
   CHECK(!ram_may_take(gib(4.18), gib(4), gib(1)) && !ram_may_take(gib(0.65), gib(4), gib(1)));
   CHECK(ram_may_take(0, gib(4), gib(1)));  // (not known: never stops it)
+  // the prompt checkpoints' reserve (1 GiB in a floor of 5): what is stored of it is not kept free a second time
+  CHECK(floor_left(gib(5), gib(1), 0, 1) == gib(5));
+  CHECK(floor_left(gib(5), gib(1), gib(0.25), 1) == gib(4.75));
+  CHECK(floor_left(gib(5), gib(1), gib(3), 1) == gib(4));                    // (more than the reserve: not below 4)
+  CHECK(floor_left(gib(6), gib(0.5), gib(0.5), 2) == gib(5));                // (two GPUs, a part each)
+  CHECK(floor_left(gib(4), 0, gib(1), 1) == gib(4));                         // (no reserve planned: as it is)
   CHECK(ram_growth(gib(8.3), gib(4), 1) == gib(8.3) - gib(4) && ram_growth(gib(12), gib(4), 2) == gib(4));
   CHECK(ram_growth(gib(3), gib(4), 1) == 0 && ram_growth(0, gib(4), 1) == UINT64_MAX);
   if (fails) { printf("%d FAILED\n", fails); return 1; }

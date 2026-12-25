@@ -61,6 +61,11 @@ inline bool may_take(uint64_t budget, uint64_t in_use, int n_gpus, bool split, u
 inline bool ram_may_take(uint64_t avail, uint64_t floor, uint64_t piece) {
   return avail == 0 || avail >= floor + piece;
 }
+// The floor with `held` bytes of a `reserve` in it already taken (the prompt checkpoints stored so far): those are
+// missing from the free RAM read, so only the rest of the reserve is still to be left free, for each of n shares
+inline uint64_t floor_left(uint64_t floor, uint64_t reserve, uint64_t held, uint64_t n) {
+  return floor - std::min(floor, std::min(reserve, held) * n);
+}
 // What a tier may still grow by, for each of n_gpus, with `avail` free now
 inline uint64_t ram_growth(uint64_t avail, uint64_t floor, int n_gpus) {
   return avail == 0 ? UINT64_MAX : (avail > floor ? avail - floor : 0) / (uint64_t)std::max(1, n_gpus);
