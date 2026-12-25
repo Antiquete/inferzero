@@ -78,7 +78,7 @@
   generated token takes 75 kernel launches, from 83, with the same results bit for bit; `ARC_MOE_ROUTE_EPI=1` makes it
   71. The model has the precise mode only, with its attention in float (the shared form of Qwen3 and Gemma 4, f16 K /
   V): the 30B IQ4_XS file on a B580 is within KL 0.001 of the f32 reference on four texts, where int8 attention gave
-  up to 0.0099. `--fast` is ignored with a message: one int8 pass gave KL 0.0405 on code.
+  up to 0.0099. `--mode fast` is ignored with a message: one int8 pass gave KL 0.0405 on code.
 - **Nemotron-Labs Cascade 3 30B-A3B is in the catalog and both launchers** (`nemotron`: mradermacher's i1-IQ4_XS, 18 GB,
   text only; #245). The real file ran in the server on a B580 and an A770: thinking on and off, tool calls, a
   conversation loaded from disk after a restart, two conversations at once.
