@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Linux: a stop while kernels compile always ends the program.** During a first start or the first one after an
+  update, the graphics driver's compiler takes over the stop signals (`docker stop`, Ctrl+C). A stop then ended the
+  server with an internal compiler error and error -11, or was lost and the server went on: 5 of 64 tries on a 245K's
+  iGPU. Now a thread of our own receives them: 0 of 64 lost, the usual exit status, no error lines. runz and split
+  models too. Windows is unchanged.
+
 ## 2026-12-25: released as 2026.12.25.01
 
 - **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps

@@ -17,6 +17,7 @@
 #include "../src/gguf.h"
 #include "../src/load_progress.h"
 #include "../src/quants.h"
+#include "../src/stop_signal.h"  // (Linux: the thread that receives a stop)
 #include "io_beat.h"
 #include "tier_free.h"
 #include <algorithm>
@@ -163,8 +164,19 @@ struct XBuildStopGuard {
     if (old == SIG_IGN) std::signal(sig, SIG_IGN);  // (kept ignored)
     return old;
   }
+#ifndef _WIN32
+  // (stopsig's thread asks: a build is being written, so it stops at its next check and the last guard ends the process)
+  static bool held(int sig) {
+    std::lock_guard<std::mutex> g(mu());
+    if (depth > 0) g_xbuild_sig.store(sig);
+    return depth > 0;
+  }
+#endif
   XBuildStopGuard() {
     std::lock_guard<std::mutex> g(mu());
+#ifndef _WIN32
+    stopsig::taken.store(held);
+#endif
     if (depth++ == 0) {
       old_int = take(SIGINT);
       old_term = take(SIGTERM);
@@ -177,6 +189,9 @@ struct XBuildStopGuard {
     std::signal(SIGINT, old_int == SIG_ERR ? SIG_DFL : old_int);
     std::signal(SIGTERM, old_term == SIG_ERR ? SIG_DFL : old_term);
     const int sig = g_xbuild_sig.exchange(0);
+#ifndef _WIN32
+    if (sig && stopsig::on) stopsig::end(sig);  // (blocked in this thread: a raise would do nothing)
+#endif
     if (sig) std::raise(sig);
   }
   // (resumable: the expert file, whose .tmp is kept after a finished layer and taken up again at the next start, S2)

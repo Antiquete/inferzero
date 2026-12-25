@@ -1370,6 +1370,9 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
 
 static int run_main(int argc, char** argv);
 int main(int argc, char** argv) {
+#ifndef _WIN32
+  stopsig::start();  // (before any thread: a stop while kernels compile ends it too)
+#endif
   full_speed_process();
   // (a split model that gave up on a GPU: no destructors or exit handlers, which could wait on the threads it left
   //  running; code 5, gpufail's Other; engine_tp.h tp_gave_up_exit)
