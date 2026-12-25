@@ -81,6 +81,54 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, a layer split's stage reads its GPU's free memory before it allocates** (`init_sysman_cap` in
+  `zero/engine_slots.h`). Read at the first use, after the weights and the context were on the GPU, it left them out, and
+  the expert cache's size took them off a second time. Linux, xe, a B580 and an A770, `--gpus 2 --split layer`, Qwen4
+  UD-IQ4_XS, a 2,048-token code prompt and 200 tokens, against 4866c294 in the order old, new, new, old (both runs of
+  each; the experts kept on the A770 / the B580):
+
+  | Context | Prompt tok/s, old | new | Generation tok/s, old | new | Experts on the GPUs, old | new |
+  |---|---|---|---|---|---|---|
+  | 32K | 1,114, 1,114 | 1,436, 1,405 | 50.1, 50.1 | 54.4, 54.0 | 94 / 69 % | 100 / 100 % |
+  | 131K | 1,028, 848 | 1,416, 1,421 | 52.1, 44.6 | 54.3, 54.2 | 82 / 52 % | 100 / 100 % |
+  | 262K | 687, 697 | 1,420, 1,423 | 43.3, 36.3 | 53.6, 53.5 | 64 / 28 % | 100 / 93 % |
+  | 1,032K | 333, 335 | 738, 719 | 9.1, 9.1 | 33.3, 41.6 | 4 / 6 % | 59 / 23 % |
+
+  The same greedy tokens in every run and at every context. The 27B, which has no expert cache, runs as before (prompt
+  1,333-1,372, generation 24.7 at 32K and 131K). The GPUs hold what the cache gained: 12.0 / 8.0 GiB to 12.5 / 10.1 at
+  32K, 9.8 / 9.8 to 14.9 / 11.0 at 1,032K. Not measured on Windows.
+  The server with the fix, a text question, a picture twice and the text again: `--ctx auto` (1,036,288 tokens) and
+  `--ctx 131072` both answered all four, the same answers at both sizes. Free at the least, with the encoder loaded
+  (1.03 GiB, on the B580): 0.75 GiB on the B580 and 0.70 on the A770 at automatic, 0.85 and 2.50 at 131K.
+- **2026-12-25, short prompt chunks of MoE models: `moe_rg`'s DP4a tile kept whole on Alchemist and Xe-LPG iGPUs
+  although the driver spills it, bit for bit** (`GpuDefaults::moe_rg_whole`, `zero/gemm/strategies/expert.h`; `ARC_MOE_RG_TH=8`: the
+  halves). The rebuild on spill took the tile in two halves, which decodes every weight twice. Warm passes of
+  `--bench-pp`, tok/s, in turns; the box's cards, Linux, xe, driver 26.44:
+
+  | Card, model, mode | Chunk | Halves | Whole |
+  |---|---|---|---|
+  | A770, Qwen3.6 35B UD-IQ4_XS, fast | 512 | 1,347, 1,450 | 1,502, 1,576 |
+  | the same | 1,024 | 1,752, 1,753 | 1,944, 1,944 |
+  | the same | 2,048 | 1,884, 1,885 | 1,884, 1,885 |
+  | A770, Qwen3.6 35B, default | 512 | 971-1,034 | 1,049-1,091 |
+  | the same | 1,024 | 1,417-1,456 | 1,554-1,588 |
+  | A770, Qwen4 UD-IQ4_XS, default | 512 | 514-545 | 594-625 |
+  | the same | 1,024 | 703-715 | 859-872 |
+  | A770, Qwen4 UD-IQ4_XS, fast | 512 | 566-593 | 612-636 |
+  | the same | 1,024 | 882-899 | 995-1,012 |
+  | A770, Nemotron-H Q4_1 | 2,048 | 539-541 | 700-702 |
+  | 245K iGPU, Qwen3.6 35B | 512 / 1,024 | 296 / 326 | 329 / 370 |
+  | 245K iGPU, Qwen4, default | 512 / 1,024 | 113 / 119 | 138 / 149 |
+  | 245K iGPU, Qwen4, fast | 512 / 1,024 | 212 / 225 | 255 / 277 |
+
+  The A770's readings rose about 5 % over a series whatever the form (a drift: see the first row's pairs), so each gain
+  is read within its pair. Chunks of 4,096: no change. The new default builds the whole tile on both GPUs and gives the
+  halves' logits, 480 tokens and 8 generated, for Qwen3.6 35B and Qwen4. The spill stays (640 bytes a thread on the
+  A770, 224 on the iGPU). The XMX form 8 lanes wide (`ARC_MOE_RG_XMX=1`, forced on) is slower on the A770: Qwen3.6 35B
+  1,357 against 1,594 at 512, 1,647 against 1,987 at 1,024. The products themselves say the same: gate and up on XMX
+  106 ms against 74 at 512, 190 against 127 at 1,024 (the DP4a tiles left in that run were halves, a small part of it).
+  Qwen4's XMX speed is not measured yet. An earlier reading the other way: zchef2k's A770 (#151,
+  driver 26.05, Qwen4 Q4_K_M, chunk 4,096, a6630b07) had the halves 2.6 % faster.
 - **2026-12-25, a split's dry load no longer copies its weights** (`Engine::tp_slice` returns the part's size alone when
   `opt.dry`). Planning copied each matrix's part for GPU 0, four times over for `--ctx auto`. The plan of Qwen3.8 27B
   GSQ-RCO IQ3_S over two simulated B60s (`serverz --plan-gpus "1,2"`, the laptop, nothing loaded): 33 s -> 1.0 s, the
