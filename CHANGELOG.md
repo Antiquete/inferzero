@@ -4,7 +4,8 @@
 
 - **The first prompt no longer waits for the SSD where the RAM holds every expert of a MoE model.** With that much RAM
   only the experts in the GPU's cache were loaded at the start, and the first prompt read the others. They are now read
-  at the start too (`ARC_XTIER_FILL=0` turns it off). Graphics cards only.
+  at the start too (`ARC_XTIER_FILL=0` turns it off): Qwen4's first 8K prompt on a B580 3.4 -> 2.1 s, the start 5.6 s
+  longer (`docs/before-after.md`). Graphics cards only.
 - **Whisper transcribes faster on a B580 and on a desktop iGPU:** a 58-second recording at 27.3x real time instead of 24.2x
   on a B580 (its encoder now on XMX) and at 5.7x instead of 5.4x on a 245K's iGPU; an A770 as before (19.5x). It runs on
   the engine the chat models use, and takes its choices for each GPU. The text is the same on the A770 and the iGPU. On
