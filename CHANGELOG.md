@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
+  every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
+  so at load when another one is asked for (`--mode fast` on a Qwen3.8 27B, for example).
+
 ## 2026-12-25: released as 2026.12.25.01
 
 - **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps
