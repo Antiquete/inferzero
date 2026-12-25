@@ -1324,6 +1324,10 @@ static int server_main(int argc, char** argv) {
       int gpus = 1;  // (--gpus N: each context as a split over N GPUs sizes it, a running split server's /props)
       for (int j = 1; j + 1 < argc; ++j)
         if (std::string(argv[j]) == "--gpus") gpus = std::clamp(atoi(argv[j + 1]), 1, 64);
+      for (int j = 1; j + 1 < argc; ++j)  // (--mode M: as a server started with it loads each model)
+        if (std::string(argv[j]) == "--mode")
+          if (const int v = Engine::mode_by_name(argv[j + 1]); v >= 0)
+            plat::set_env("ARC_FN_PRECISE", std::to_string(v).c_str());
       return list_models(speech, gpus, std::filesystem::path(argv[0]).parent_path());
     }
   zlog::start();  // (the log's prefixes and whole lines: src/log.h; --log-* below)

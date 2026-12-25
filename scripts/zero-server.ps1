@@ -460,7 +460,13 @@ function Sync-PiModels {
       if ($p.PSObject.Properties["gpus"]) { $ng = [int]$p.gpus }  # (a split server: every model's context as split)
     } catch {}
   }
-  try { $ids = @(Update-PiModels $exe $base $id $n $sr $ng) } catch { Say "  (Pi's model list not updated: $_)"; return }
+  $md = ""  # (the server's --mode: what every model without a mode in its id loads in)
+  if ($id -and (Test-Path $stateFile)) {
+    $s = Get-Content -Encoding UTF8 $stateFile -Raw | ConvertFrom-Json
+    if (-not $s.port -or "$($s.port)" -eq "$Port") { $md = Get-FlagsMode (Get-StateFlags $s) }
+  }
+  try { $ids = @(Update-PiModels $exe $base $id $n $sr $ng $md) }
+  catch { Say "  (Pi's model list not updated: $_)"; return }
   if ((Test-Path $cfgPath) -and (Get-Item $cfgPath).LastWriteTime -ne $before) { Say "Pi's model list updated: $($ids.Count) models" }
 }
 
