@@ -1,0 +1,80 @@
+# Design: the three modes for every model
+
+Status: draft for the user's review (2026-12-25). Nothing is built yet.
+
+## 1. Why
+
+Qwen4 and Flash Next have three modes (`ARC_FN_PRECISE`): 0 fast, 1 precise with an f16 KV cache, 2 precise with an int8
+one. Every other model has one form, set when it was added. Some are far more exact than anyone needs and pay for it in
+prompt speed; one was close to the limit. The user, 2026-12-25: 97 % of the same top token is enough where that makes a
+model faster, then "maybe we make precise=0,1,2 for all models then".
+
+What it can change is the prompt. One token's time is mostly reading the weights from GPU memory, and a mode does not
+make them smaller.
+
+## 2. What each mode means
+
+The same promise on every model, measured against the f32 reference of the same file at 2,048 positions, prose and
+code; the top token without the reference's near-ties (top-2 margin under 0.08):
+
+| Mode | Option | The rule that picks its form | Same top token | KL | KV cache |
+|---|---|---|---|---|---|
+| 2, the default | none | the fastest form over the floor; between forms about as fast, the better top token | 97 % | 0.015 | int8 |
+| 0, fast | `--fast` | the fastest form over the floor | 95 % | 0.05 | int8 |
+| 1, precise | `--precise-f16` | the most exact form there is, whatever it costs | the best measured | 0.015 | f16 |
+
+- **Both limits hold.** The top token alone is not enough: Qwen4 with its dense products in H8 kept its first choice
+  about as often, at KL 0.017 (prose) and 0.023 (code).
+- **97 % is a floor.** A form that is not faster is not taken, however much accuracy is left.
+- **Qwen4 stays as it is.** Its default reads 96-97 % today: a change there must be no worse than main.
+- Speech models keep their own limit (0.01) and have no modes; nor do the image and audio encoders.
+
+## 3. What each model would run
+
+"Measure" is a form that exists and has no number yet; "new" has to be written.
+
+| Model | 2, the default | 0, fast | 1, precise |
+|---|---|---|---|
+| Qwen4 | as today | as today | as today |
+| Flash Next | mode 1 until the int8 cache's KL is measured on the real model | as today | as today |
+| Nanbeige | H8 wide with q and K rotated; the parts on H8 chosen by speed per card (being measured) | the same, all of it on H8 | new: f16 cache; no H8 |
+| Qwen3.6 35B | measure: experts with one scale a column and a token, with or without the 4-bit residual | the same without the residual | today's form, then two passes |
+| Qwen3.8 27B, Qwen3.5 9B / 4B | today's form (H8) until a faster one passes | new: 4-bit weights on one scale | measure: no H8, f16 cache |
+| Nemotron-H, NemoChonk | measure: both passes in one launch, one scale with the residual | measure: the same with int8 attention | today's form |
+| Inkling 2 | today's form (97.8-98.5 %) | new: the one-scale tile for its experts | measure: no H8 |
+| Glimmer, Gemma 4, DeepSeek | today's form | after the ones above | today's form |
+
+What is known of the rows:
+- **One scale a column and a token** (`ARC_MOE_ONE`) runs in Qwen4 only. There, with its large dense products in two
+  planes, a B580's 4K prompt went 1,650 -> 2,860 tok/s in the default mode. The kernels take any model's experts of 512
+  rows; Inkling 2, Gemma 4 and Flash Next's 768 rows are refused today.
+- **Nemotron-H on a single int8 pass is out**: KL 0.0405 and 92.2 % on 480 tokens of code. Its two passes have to get
+  cheaper, not fewer. int8 attention alone gave 0.0056-0.0099 and 96.9-98.9 %, for 1-3 % more prompt speed.
+- **4-bit weights on one scale** ran the expert tile 2.2-3.7x as fast on a B50, at KL 0.05 on Qwen4: for the fast mode
+  at most, and only with rotated weights.
+
+## 4. How it is built
+
+- **One table** beside the accuracy classes (`zero/gemm/accuracy.h`): model kind and mode -> the KV format, the passes,
+  H8's parts, the experts' form. `fn_mode()` answers for every model, and the plans (`plan_dense`, `plan_experts`,
+  `plan_attention`) read the table. No model checks in the route functions.
+- **The names stay**: `--fast`, `--precise-f16`, `ARC_FN_PRECISE=0 / 1 / 2`, the launchers' and the web UI's choice.
+  Their texts lose "Qwen4 / Flash Next". No fourth mode.
+- **A mode that a model does not have yet** runs its nearest form and says so in one line at load.
+- **A mode is part of the context key and of a saved conversation's layout**, as Qwen4's is: a conversation saved in
+  another mode is read again, not misread.
+- **Memory**: mode 1's f16 cache takes about twice the int8 one. The automatic context counts it, and the log names it.
+- Each step is off by its switch, with logits bit for bit as before.
+
+## 5. The order
+
+1. References and today's numbers for Qwen3.6 35B, the 27B and the 9B at 2,048 positions, prose and code. The README's
+   KL column is from 480.
+2. The table with every model's form of today in it: no logits change, checked bit for bit.
+3. Qwen3.6 35B's experts on one scale, on a B580 and an A770.
+4. Nemotron-H's and NemoChonk's two passes in one launch.
+5. Mode 1 for the one-pass models (no H8, f16 cache).
+6. The 27B's faster form for mode 0, if the kit shows one.
+7. The options' texts, the launchers, the web UI, docs and the README's KL column with a mode for each number.
+
+A step is merged when its KL and speed are measured on both cards, A B B A, and the launch budget holds.
