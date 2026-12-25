@@ -2133,6 +2133,19 @@ static int server_main(int argc, char** argv) {
   auto former_entry = [&](const std::string& want) -> const ModelInfo* {
     // (a name a model had while loaded, which the catalog lists under another: -m <file> names it by the file's stem,
     //  "Qwen3.5-4B-UD-Q4_K_XL", the catalog by its own alias. After an unload, or a switch away, a request naming the
+  // the options a switch loads `m` with. The files given at the start (--mmproj, --mtp-model, --dflash) belong to its
+  // model: they stay for that entry and its modes, which the catalog may list without images or a drafter; its other
+  // variants (-std, -vision, ...) take what their names say, and other models find their own
+  auto opts_for = [&](const ModelInfo& m) {
+    ServeOpts s = so;
+    const bool same = same_file(m.path, model);
+    const bool own = m.as_started || (same && (m.vbase.empty() ? m.alias : m.vbase) == alias);
+    s.select_variant(m, own);
+    if (same && !own && m.vision && so.mmproj != "-") s.mmproj = so.mmproj;
+    if (!same) s.ctx_auto = true;  // (the start's context too is its model's, also when loaded again after an unload)
+    if (!own && (!m.mtp || !same)) s.eo.dflash.clear();  // (only with MTP)
+    return s;
+  };
     //  old name got "no chat model is loaded" though Settings had offered the unload as one a request undoes
     //  (can_unload matches the file). That file's catalog entry, its first variant)
     if (auto it = former_alias.find(want); it != former_alias.end())
@@ -3380,13 +3393,7 @@ static int server_main(int argc, char** argv) {
           if (cur) former_alias[cur->alias] = cur->path;  // (switching back by the name it had: find_model)
           cur.reset(), zmet::unloaded();  // frees the GPU memory first
           set_loading(hold, m->alias);
-          ServeOpts s2 = so;
-          // The startup context belongs to this model too when it is loaded again after an explicit unload.
-          // Other models still choose their own context, as before.
-          if (!same_file(m->path, model)) s2.ctx_auto = true;
-          s2.select_variant(*m);
-          // (a --dflash drafter is for the first model, and only with MTP; other models find their own)
-          if (!m->mtp || !same_file(m->path, model)) s2.eo.dflash.clear();
+          ServeOpts s2 = opts_for(*m);
           try {
             s2.warm_prompt = false;  // (the waiting request warms it)
             cur = load_model(m->path, m->alias, s2);
@@ -3399,9 +3406,12 @@ static int server_main(int argc, char** argv) {
             zlog::eprintf("could not load %s: %s; %s\n", m->path.c_str(), e.what(),
                     prev_path.empty() ? "no model was loaded before it" : ("loading " + prev_alias + " again").c_str());
             ServeOpts s3 = so;
-            if (!same_file(prev_path, model)) s3.ctx_auto = true;
-            if (const ModelInfo* pm = entry_of(prev_alias)) s3.select_variant(*pm);
-            if (!s3.eo.mtp || !same_file(prev_path, model)) s3.eo.dflash.clear();
+            if (const ModelInfo* pm = entry_of(prev_alias)) {
+              s3 = opts_for(*pm);
+            } else if (!same_file(prev_path, model)) {
+              s3.ctx_auto = true;
+              s3.eo.dflash.clear();
+            }
             if (!prev_path.empty()) set_loading(hold, prev_alias);
             std::string also;
             try {  // (that failing too leaves no model: requests get 503 until one names a model that loads)

@@ -54,8 +54,9 @@ struct ServeOpts {
   bool split_layer = false;
   std::vector<double> shares;
   std::string vopt, vval;  // the catalog option selected for this load, if any
-  void select_variant(const ModelInfo& m) {
-    if (!m.as_started) {  // (else the start's own drafter and image options)
+  // own: the entry the server was started with, or a mode of it: the start's own drafter and image options stay
+  void select_variant(const ModelInfo& m, bool own) {
+    if (!own) {
       eo.mtp = m.mtp;
       dflash_auto = m.draft != 1;
       eo.mtp_block = m.draft != 2;
