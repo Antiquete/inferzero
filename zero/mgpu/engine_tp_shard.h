@@ -56,6 +56,13 @@
     if (!tp_part_) tp_part_ = buf((size_t)max_chunk * hp.n_embd * 4);
     if (!tp_h_) tp_h_ = buf((size_t)max_chunk * hp.n_embd * 2);
   }
+  // The first-use checks that make and free GPU buffers, done at a split's load, not in its first prompt: the GPUs
+  // share one driver context, and one freeing while another launches or builds is what #131's crash points to
+  // (twice_in_place, zero/gemm/strategies/expert.h). Only the sparse attention's, where attention() would ask for it
+  void first_checks() {
+    for (const Layer& L : layers_)
+      if (L.qr > 0 && kv8_sb(hp.head_dim) == 1) attnfxq_kernel(L.qr);
+  }
   // (the MTP layer or Gemma 4's drafter is loaded here: on a split, GPU 0 only)
   bool mtp_placed() const { return mtp_block_ || gemma_mtp_; }
   int n_logits() const { return lm_head_.N; }  // this engine's logits per row (its vocabulary rows when split)
@@ -85,7 +92,8 @@
   //  sums per token)
   bool tp_att_kv_ = false, tp_att_idle_ = false;
   TpRange tpq_{0, 0};  // (this shard's q-heads, global ids; with tp_att_qsplit_ only)
-  cl_kernel k_tp_moe_mask_ = nullptr, k_tp_moe_scatter_ = nullptr, k_tp_moe_tiles1_ = nullptr, k_tp_moe_combine_ = nullptr;
+  cl_kernel k_tp_moe_mask_ = nullptr, k_tp_moe_scatter_ = nullptr, k_tp_moe_tiles1_ = nullptr,
+            k_tp_moe_combine_ = nullptr, k_tp_moe_combine_vec_ = nullptr;
   // ARC_TP_WEIGHTS is rank ordered. An unset value deliberately keeps the old integer partition exactly.
   static const std::vector<double>& tp_weights(int N) {
     static const std::vector<double> weights = [&] {
@@ -467,9 +475,17 @@
     // (Inkling 2: no shared expert; the experts' sum alone into ink_mo_, which its FFN conv then reads whole)
     int N = E, nu = hp.n_expert_used,
         shared = hp.inkling ? 0 : tp_sh_split_ ? (hp.n_ff_shexp > 0 ? 1 : 0) : opt.tp_rank == 0 ? 1 : 0;
-    set_args(k_tp_moe_combine_, 0, tp_part_, hp.inkling ? ink_mo_ : msh_, sgate_, my_, minv_, N, nu, shared);
-    size_t gws[2] = {((size_t)E + 255) / 256 * 256, (size_t)T}, lws[2] = {256, 1};
-    run("moe_combine", k_tp_moe_combine_, 2, gws, lws);
+    if (moe_combine_vec() && T >= 8 && N % 4 == 0) {
+      moe_combine_log();
+      set_args(k_tp_moe_combine_vec_, 0, tp_part_, hp.inkling ? ink_mo_ : msh_, sgate_, my_, minv_, N, nu, shared);
+      const size_t nx = (size_t)(N / 4), lx = 256;
+      size_t gws[2] = {((nx + lx - 1) / lx) * lx, (size_t)T}, lws[2] = {lx, 1};
+      run("moe_combine", k_tp_moe_combine_vec_, 2, gws, lws);
+    } else {
+      set_args(k_tp_moe_combine_, 0, tp_part_, hp.inkling ? ink_mo_ : msh_, sgate_, my_, minv_, N, nu, shared);
+      size_t gws[2] = {((size_t)E + 255) / 256 * 256, (size_t)T}, lws[2] = {256, 1};
+      run("moe_combine", k_tp_moe_combine_, 2, gws, lws);
+    }
     if (hp.inkling) tp_sum_into(ink_mo_, T, true);
     else if (hp.hc || hp.ds41) tp_reduce_hc(T);
     else tp_reduce(T);
@@ -796,6 +812,7 @@
     k_tp_moe_scatter_ = cl_.kernel(p, "tp_moe_scatter");
     k_tp_moe_tiles1_ = cl_.kernel(p, "tp_moe_tiles1");
     k_tp_moe_combine_ = cl_.kernel(p, "tp_moe_combine");
+    k_tp_moe_combine_vec_ = cl_.kernel(p, "tp_moe_combine_vec");
   }
   // after load_weights: the cut tensors are on the GPU; their host copies go (27B over 2 GPUs: ~7.5 GB of RAM each)
   void tp_loaded() {

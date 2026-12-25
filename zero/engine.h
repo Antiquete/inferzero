@@ -18,6 +18,7 @@
 #include "../src/sysman_vram.h"  // (cross-process free VRAM ceiling on Linux discrete cards)
 #include "cpu/cpu_experts.h"  // (CPU dot products for expert rows in their GGUF blocks, ARC_XCPU: zero/cpu/engine_xcpu.h)
 #include "gemm/expert_types.h"
+#include "gemm/modes.h"  // (the three modes: a model and a mode -> the form that runs)
 #include "gemm/accuracy.h"  // (the int8 passes a model needs, and the routes refused below them)
 #include "gemm/catalog.h"  // (the shared GEMM layer's types and per-GPU-kind catalogs, zero/gemm/: Phase 1)
 #include "hc_rows.h"  // (the HC mixer rows' form on the GPU: engine_load.h hc_mixer_weight)
@@ -825,10 +826,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     for (auto& [m, p] : orig_ptrs_) m->ptr = p;  // (slots: each buffer object frees its own memory)
     for (auto& kv : kcache_) clReleaseKernel(kv.second);
     for (cl_kernel k : {k_tp_add_, k_tp_pack_, k_tp_moe_mask_, k_tp_moe_scatter_, k_tp_moe_tiles1_, k_tp_moe_combine_,
-                        k_tp_half_, k_tp_rs_sum_, k_tp_rs_add_, k_tp_rs_add_r_})
+                        k_tp_moe_combine_vec_, k_tp_half_, k_tp_rs_sum_, k_tp_rs_add_, k_tp_rs_add_r_})
       if (k) clReleaseKernel(k);
     k_tp_add_ = k_tp_pack_ = k_tp_moe_mask_ = k_tp_moe_scatter_ = k_tp_moe_tiles1_ = k_tp_moe_combine_ = nullptr;
-    k_tp_half_ = k_tp_rs_sum_ = k_tp_rs_add_ = k_tp_rs_add_r_ = nullptr;
+    k_tp_moe_combine_vec_ = k_tp_half_ = k_tp_rs_sum_ = k_tp_rs_add_ = k_tp_rs_add_r_ = nullptr;
     for (cl_program p : progs_) clReleaseProgram(p);
     for (auto it = mems_.rbegin(); it != mems_.rend(); ++it)  // sub-buffers (created later) before their parents
       if (*it) clReleaseMemObject(*it);
@@ -861,6 +862,26 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   //  own GPU; not by an engine beside the chat model (opt.side). ARC_BATCH set by hand still wins (batch_max))
   void batch_for_model() {
     if (opt.side) return;
+    batch_for_model1();
+    order_for_model();
+  }
+  // Alchemist's unordered immediate list (zrt::unordered) is for plain tokens, whose launch groups run side by side. A
+  // check of drafted rows has few groups and pays a barrier in front of every launch: with a drafter the list is in
+  // order (2026-12-25, an A770, Linux xe, Qwen4 UD-IQ2_XXS precise with DFlash2, A B B A: a check 35.0 -> 34.3 ms, code
+  // 102.5 -> 104.5 tok/s, prose 62.3 -> 64.1; plain tokens 64.6 -> 63.8, so they keep the groups). Bit for bit.
+  // Set on every load, both ways, as the batching; recorded lists (ARC_BATCH) as before. ARC_ZE_UNORDERED wins
+  void order_for_model() {
+    zrt::Dev& d = zrt::D();
+    if (zrt::unordered_env() >= 0 || !gemm::ze_unordered_default(gemm_kind())) return;
+    const bool drafts = opt.mtp || !opt.dflash.empty() || !opt.dspark.empty();
+    const int want = drafts && zrt::batch_max(d) <= 0 ? 0 : 1;
+    if (d.unord == want) return;
+    d.unord = want;
+    zrt::sync_cl_order(d);
+    LOG_INF("inferzero: kernel lists %s (ARC_ZE_UNORDERED=%d to change it)\n",
+            want ? "unordered, launch groups side by side" : "in order: a drafter is loaded", want ? 0 : 1);
+  }
+  void batch_for_model1() {
     zrt::Dev& d = zrt::D();
     if (d.batch_gpu < 0) d.batch_gpu = d.batch_def;
     // (the default that comes from the driver, said once a GPU, so an owner's log shows why its kernels go in lists)
@@ -915,10 +936,14 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (hp.streams() && ((fn_precise() && !kv8_hc()) || fn_kv16())) opt.attn_int8 = false;
     if (hp.one_mixer) {
       opt.attn_int8 = true;  // (its float attention is a form of its own: --attn-f32 asks for nothing more)
-      if ((opt.fn_precise >= 0 ? opt.fn_precise : fn_mode_env()) == 0 && !opt.dry && first_for_device("one-mixer-fast"))
+      if (mode_asked() == 0 && !opt.dry && first_for_device("one-mixer-fast"))
         LOG_WRN("inferzero: this model runs in precise mode only (the fast mode is too coarse for it): "
                 "--mode fast ignored\n");
     }
+    if (mode_kind() == gemm::ModeKind::Other && mode_asked() >= 0 && mode_asked() != mode_form().runs && !opt.dry &&
+        first_for_device("one-form"))
+      LOG_WRN("inferzero: this model has one form for all modes so far: --mode %s runs its default\n",
+              mode_name(mode_asked()));
     if (getenv("ARC_KV8_PRECISE") && !opt.dry) {
       static std::atomic<bool> said{false};
       if (!said.exchange(true))
@@ -2133,6 +2158,24 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
                     (mode & 2) ? " skip empty MoE experts (-DW8_TSTART)" : "");
     });
   }
+  // ARC_MOE_COMBINE=1 / 0, else GpuDefaults::moe_combine: barrier-free 128-GRF vectorized moe_combine (bit for bit).
+  bool moe_combine_vec() const {
+    static const char* s = getenv("ARC_MOE_COMBINE");
+    static const int e = [] {
+      if (!s) return -1;
+      const int v = atoi(s);
+      if (v == 0 || v == 1) return v;
+      zlog::eprintf("inferzero: ARC_MOE_COMBINE=%s not supported (0..1): the default\n", s);
+      return -1;
+    }();
+    return e >= 0 ? e == 1 : gemm_defaults().moe_combine;
+  }
+  void moe_combine_log() const {
+    static std::once_flag once;
+    std::call_once(once, [&] {
+      zlog::eprintf("inferzero: vectorized moe_combine (ARC_MOE_COMBINE=1, 128 GRF, vload4)\n");
+    });
+  }
   void decode_w8(const GpuWeight& w, cl_mem dq, cl_mem dh) { decode_w8(w.raw, w.type, w.N, w.K, dq, dh, w.iq3t, w.w8_mins); }
   // (iq3t: the rows tiled, ARC_IQ3S_TILE; the experts (engine_moe.h) never are)
   // (mins: a Q2_K / Q4_K / Q5_K matrix as its own values, scales and mins, gemm.cl's variants 102 / 103, kernels/decode.cl
@@ -2268,7 +2311,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   gemm::AccuracyModel accuracy_model() const { return {hp.gemma, hp.gemma && hp.n_ple > 0, hp.qwen3}; }
   void q2_init() {
     q2_ = hp.gemma;  // (Gemma 4's only mode since 2026-10-22: KL < 0.01 against f32, the one-pass mode removed)
-    if (two_pass_model() && fn_precise()) q2_ = true;  // (Flash Next's precise mode: two passes, the experts too)
+    if (fn_precise()) q2_ = true;  // (Flash Next's precise mode: two passes, the experts too)
     // (Qwen3 dense: float attention as well, the int8 one is far off: f32 reference, 72-token prompt, q / K / V rounded
     //  to int8 per row KL 0.159, per 32 values 0.123; f16 K / V 0.0066 with the int8 matmul inputs)
     frows_ = (q2_ && hp.gemma) || float_attn_model();
@@ -2286,7 +2329,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     acc_need_ = test ? gemm::Accuracy::OnePass : gemm::accuracy_of(accuracy_model());
     if (test && !opt.dry && first_for_device("accuracy"))
       LOG_WRN("inferzero: %s, a test switch: one int8 pass, too coarse for this model (KL)\n", test);
-    q2mm_ = two || (two_pass_model() && (fn_precise() || (getenv("ARC_FN_Q2") && atoi(getenv("ARC_FN_Q2")) > 0)));
+    q2mm_ = two || fn_precise() || (two_pass_model() && getenv("ARC_FN_Q2") && atoi(getenv("ARC_FN_Q2")) > 0);
     g4_att8_ = q2_ && hp.gemma && hp.n_ple > 0 && !(getenv("ARC_G4_ATT8") && atoi(getenv("ARC_G4_ATT8")) == 0);
     if (!q2mm_) return;
     const size_t M = max_chunk;
@@ -2752,6 +2795,23 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   // work-group of 128+ items can cover the q heads of up to 4 rows (attn_split), each K/V tile goes through SLM once
   // for all of them; otherwise (few q heads per kv head) rows go one by one through attn_decode, whose head slices
   // share the reads through L1.
+  // Several rows of a verification pass in one launch of the decode attention, a work-group (or a layer of them) a row:
+  // the kernels' third grid dimension. Each row reads, computes and stores what its own launch did, bit for bit; only
+  // rows that split their keys alike share one. An A770's DFlash2 check (Qwen4 35B UD-IQ2_XXS, 4.9 rows on average) ran
+  // 49.5 one-row launches of ~60 us, nearly empty: 2.98 -> 0.68 ms. ARC_ATTN_DS_ROWS=0: a launch a row, as before
+  static bool attn_rows_on() {
+    static const bool on = !getenv("ARC_ATTN_DS_ROWS") || atoi(getenv("ARC_ATTN_DS_ROWS")) != 0;
+    return on;
+  }
+  int apart_splits() const { return 4 * std::max(ctx / 256 + 1, 512); }  // (what apart_ holds: rows x splits)
+  // attn_combine of rows r0 .. r0 + rows - 1, whose partials are apart_'s first rows
+  void attn_combine_rows(int ns, int nh, int hd, int r0, int rows) {
+    const int prow = 0;
+    set_args(k_attn_comb_, 0, apart_, ns, nh, o_, r0, hd, prow);
+    size_t g[2] = {(size_t)nh * hd, (size_t)rows}, l[2] = {64, 1};
+    launch_bytes(rows * attn_comb_bytes(hd, nh, ns));
+    run("attn_combine", k_attn_comb_, rows > 1 ? 2 : 1, g, l);
+  }
   void attn_decode_rows(const char* name, Layer& L, int cap, int nkv, int hpg, int hd, int pos0, int T, int win,
                         int n_q_heads = 0) {
     // the Gemma 4 assistant drafter's layers (n_q_heads given) keep the original kernels and split choices
@@ -2785,7 +2845,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       kstart = lo / S * S;
       ns = (plast - kstart) / S + 1;
     };
-    int nn = n_q_heads ? n_q_heads : hp.n_head, hdd = hd, cp = cap, w = win;
+    int nn = n_q_heads ? n_q_heads : hp.n_head, cp = cap, w = win;
     for (int r0 = 0; r0 < T;) {
       const int left = T - r0;
       // Qwen3.6 35B (8 q heads per kv head, 256-dim heads, one scale per row): attn_dsplit, 4 q heads per sub-group
@@ -2808,39 +2868,48 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         //  before 2026-12-22 only a pass's last row did, the others read the window from int8: MTP / DFlash2 text
         //  left plain decoding's)
         const int hg = hpg % 4 == 0 && qwen_ds != 1 ? 4 : 2;
-        const int n = hg == 4 || kv8_ring() > 0 ? 1 : std::min(left, 2), tr = n, nsub = 4;
+        const int tr = hg == 4 || kv8_ring() > 0 ? 1 : std::min(left, 2), nsub = 4;
+        int n = tr;
         const int sgs = hpg / hg * nsub, lsz = 16 * sgs;
-        const int lo = win ? std::max(0, pos0 + r0 - win + 1) : 0, plast = pos0 + r0 + n - 1;
+        const int lo = win ? std::max(0, pos0 + r0 - win + 1) : 0;
+        int plast = pos0 + r0 + n - 1;
         const int qs_len = ap.ds_len;  // (ARC_QWEN_DS_S, at least 256: apart_ holds ctx / 256 + 1 splits)  // (experiment)
         int S = qs_len, kstart = lo / S * S, ns = (plast - kstart) / S + 1;
         int wsplit = -1, wstart = 0;
         const bool kw8 = kv8_ring() > 0 && n == 1 && win == 0 && !drafter;
+        auto ring_start = [&](int p) {  // (the first key row p reads from the f16 ring)
+          const int W = kv8_win(), rv = (kv8_ring_from_ + S - 1) / S * S;
+          return std::max(p + 1 > W ? ((p + 1 - W + S - 1) / S) * S : 0, rv);
+        };
+        // (rows whose keys split alike share the launch, a work-group a row: attn_rows_on)
+        int rows = 1;
+        if (attn_rows_on() && tr == 1 && !drafter) {
+          for (; rows < left; ++rows) {
+            const int p = pos0 + r0 + rows, lo_p = win ? std::max(0, p - win + 1) : 0;
+            const bool same = kw8 ? ring_start(p) == ring_start(pos0 + r0)
+                                  : lo_p / S * S == kstart && (p - kstart) / S + 1 == ns;
+            const int ns_r = kw8 ? ring_start(p) / S + 1 : ns;
+            if (!same || (rows + 1) * ns_r > apart_splits()) break;
+          }
+          n = rows, plast = pos0 + r0 + n - 1;
+        }
         if (kw8) {
-          const int W = kv8_win(), p = pos0 + r0;
-          wstart = p + 1 > W ? ((p + 1 - W + S - 1) / S) * S : 0;
-          const int rv = (kv8_ring_from_ + S - 1) / S * S;
-          if (rv > wstart) wstart = rv;
+          wstart = ring_start(pos0 + r0);
           kstart = 0;
           ns = wstart / S + 1;
           wsplit = ns - 1;
         }
-        int p0 = pos0 + r0, nv = n, q0 = r0, SS = S, ks = kstart, nss = ns;
+        int p0 = pos0 + r0, nv = tr, q0 = r0, SS = S, ks = kstart, nss = ns;
         cl_kernel k = kernel("ops", opts(1) + " -DHG=" + std::to_string(hg) + " -DNSUB=" + std::to_string(nsub) +
                                         " -DTR=" + std::to_string(tr) + " -DROWVMT" + kv8_ring_opt(), "attn_dsplit");
         set_args(k, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cp, nn, p0, nv, apart_, w, ks, SS, nss, q0);
         if (kv8_ring() > 0)
           set_args(k, 16, qrope_, L.kc, L.vc, kv8_ring(), wsplit, wstart);
-        size_t gws[2] = {(size_t)ns * lsz, (size_t)nkv}, lws[2] = {(size_t)lsz, 1};
+        size_t gws[3] = {(size_t)ns * lsz, (size_t)nkv, (size_t)rows}, lws[3] = {(size_t)lsz, 1, 1};
         launch_bytes(attn_bytes(nkv, hd, plast - lo + 1, n, nn, ns), attn_ops(nn, hd, pos0 + r0, n, win));
         v4w_arg(k, L);
-        run(name, k, 2, gws, lws);
-        for (int m = 0; m < n; ++m) {
-          int orow = r0 + m, prow = m;
-          set_args(k_attn_comb_, 0, apart_, nss, nn, o_, orow, hdd, prow);
-          size_t g1 = (size_t)nn * hd, l1 = 64;
-          launch_bytes(attn_comb_bytes(hd, nn, ns));
-          run("attn_combine", k_attn_comb_, 1, &g1, &l1);
-        }
+        run(name, k, rows > 1 ? 3 : 2, gws, lws);
+        attn_combine_rows(ns, nn, hd, r0, n);
         r0 += n;
         continue;
       }
@@ -2853,6 +2922,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       if (16 * nsp >= 128 || drafter)
         while (tpw < T - r0 && tpw < 4 && 16 * nsp * tpw * 2 <= 512) tpw *= 2;  // apart_ holds 4 rows of partials
       int n = std::min(tpw, T - r0);
+      if (attn_rows_on() && !drafter && 16 * nsp * tpw < 128) n = T - r0;  // (attn_decode: its loop groups them)
       // (the rows below ARC_QWEN_DSPLIT_FROM stop at it: the ones past it take attn_dsplit, as when decoded alone)
       if (!drafter && !hp.gemma && hd == 256 && hpg % 2 == 0 && alch_ds && pos0 + r0 + n > ds_from_env)
         n = std::max(1, ds_from_env - (pos0 + r0));
@@ -2886,33 +2956,29 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         launch_bytes(attn_bytes(nkv, hd, plast - lo + 1, n, nn, ns), attn_ops(nn, hd, pos0 + r0, n, win));
         if (!drafter) v4w_arg(k, L);
         run(name, k, 2, gws, lws);
-        for (int m = 0; m < n; ++m) {
-          int orow = r0 + m, prow = m;
-          set_args(k_attn_comb_, 0, apart_, ns, nn, o_, orow, hdd, prow);
-          size_t g1 = (size_t)nn * hd, l1 = 64;
-          launch_bytes(attn_comb_bytes(hd, nn, ns));
-          run("attn_combine", k_attn_comb_, 1, &g1, &l1);
-        }
+        attn_combine_rows(ns, nn, hd, r0, n);
       } else {
         // (ARC_KV_V4R_WIN's form at 3 q heads a sub-group spilled: the laptop's driver (32.0.101.9175) 5,664 bytes a
         //  thread at HPG 6, the 27B. With the window it takes 2 heads a sub-group there (1 where 2 does not divide
         //  hpg): 0 scratch, each head's sums as before. 2026-12-10)
         const int hs_d = !drafter && kv_v4w() && hs > 2 ? (hpg % 2 == 0 ? 2 : 1) : hs, nsp_d = hpg / hs_d;
         cl_kernel kd = kernel("ops", opts(1, hs_d), "attn_decode");
-        for (int t = r0; t < r0 + n; ++t) {
+        for (int t = r0, rows = 1; t < r0 + n; t += rows) {
           const int p = pos0 + t, lo = win ? std::max(0, p - win + 1) : 0;
-          int S, kstart, ns, pp = p, row = t, prow = 0;
+          int S, kstart, ns, pp = p, row = t;
           const int nsp = nsp_d;  // (the launch's sub-groups a kv head, for this form)
           pick_split(lo, p, nsp, dec_smax, dec_sg, S, kstart, ns);
+          for (rows = 1; attn_rows_on() && !drafter && t + rows < r0 + n; ++rows) {
+            int S1, k1, n1;
+            pick_split(win ? std::max(0, p + rows - win + 1) : 0, p + rows, nsp, dec_smax, dec_sg, S1, k1, n1);
+            if (S1 != S || k1 != kstart || n1 != ns || (rows + 1) * ns > apart_splits()) break;
+          }
           set_args(kd, 0, qi_, qsc_, L.kq, L.ksc, L.vq, L.vsc, cp, nn, pp, apart_, row, w, kstart, S);
-          size_t gws[2] = {(size_t)ns * 16, (size_t)(nkv * nsp)}, lws[2] = {16, (size_t)nsp};
-          launch_bytes(attn_bytes(nkv, hd, p - lo + 1, 1, nn, ns), attn_ops(nn, hd, p, 1, win));
+          size_t gws[3] = {(size_t)ns * 16, (size_t)(nkv * nsp), (size_t)rows}, lws[3] = {16, (size_t)nsp, 1};
+          launch_bytes(attn_bytes(nkv, hd, p + rows - lo, rows, nn, ns), attn_ops(nn, hd, p, rows, win));
           if (!drafter) v4w_arg(kd, L);
-          run(name, kd, 2, gws, lws);
-          set_args(k_attn_comb_, 0, apart_, ns, nn, o_, row, hdd, prow);
-          size_t g1 = (size_t)nn * hd, l1 = 64;
-          launch_bytes(attn_comb_bytes(hd, nn, ns));
-          run("attn_combine", k_attn_comb_, 1, &g1, &l1);
+          run(name, kd, rows > 1 ? 3 : 2, gws, lws);
+          attn_combine_rows(ns, nn, hd, row, rows);
         }
       }
       r0 += n;
