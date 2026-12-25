@@ -766,7 +766,9 @@ foreach ($id in $script:advSw) { $o = Get-SwRow $script:catalog $id; if ($o) { A
 [void](Add-Opt "Session cache (GB on disk)" $sessBox "whole conversations, kept when switching sessions; all models together (default 8); 0 = off" -Advanced)
 [void](Add-Opt "NPU" $npuBox "part of each prompt chunk on the NPU (27B, Gemma 12B); kept on a restart" -Advanced)
 Hook-Tip $chunkBox ("How many tokens of a prompt are read at a time. Automatic: the server's choice (Inkling 2 on an " +
-  "integrated GPU: 4,096, the start line says it; 512 = the old per-tile path). Smaller: more context, slower prompts")
+  "integrated GPU: 4,096, the start line says it; 512 = the old per-tile path). Larger: long prompts faster, more " +
+  "GPU memory. Smaller: slower prompts, more room for context and a mixture-of-experts model's experts (Qwen4, " +
+  "2,048 instead of 4,096: generation 2-3 % faster, prompts 12-18 % slower). Any number can be typed")
 [void](Add-Opt "Image tokens min / max" $imgMinBox -Advanced)
 [void](Add-Opt "" $imgMaxBox -Advanced)
 [void](Add-Opt "Session cache folder" $sessDirBox "empty = %USERPROFILE%\.inferzero\zero\sessions" -Advanced)

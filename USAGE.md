@@ -881,6 +881,13 @@ kept weights go (system RAM on an integrated GPU), also when none are kept.
 fixed context). `--chunk 1024` frees 1.1 GiB on the 27B for more context (118,784 at 18.3 GiB; prompts of ~11K
 tokens ~4 % slower, from ~34K on no difference).
 
+Any chunk size can be chosen: `--chunk N`, or **Prompt chunk** in both launchers (512 to 16,384 in the list, or a number
+of your own in the Windows one). Leave it automatic unless you have a reason:
+- **larger** reads long prompts faster and takes more GPU memory;
+- **smaller** leaves that memory to the context and, with a mixture-of-experts model that does not fit whole, to its
+  experts. Qwen4 35B-A3B in fast mode with 2,048 instead of 4,096, all experts in RAM: generation 2-3 % faster, an 8K
+  prompt 18 % slower on a B580 and 12 % on an A770.
+
 `ARC_KV_V4R=1` (opt-in, since 2026-12-09) stores the KV cache's values in 4 bits after a rotation, so the cache is 25 %
 smaller and more context fits: the Qwen 3.5 / 3.6 / 3.8 models and Qwen4's Fast mode. It costs some accuracy (KL
 against f32 on the 35B-A3B 0.004 -> 0.009; the same top token 98.3 -> 97.6 %), so it is off by default. Saved

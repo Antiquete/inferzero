@@ -952,7 +952,9 @@ tui_tip() {  # KEY ITEM: the focused item's tip, for the lines under the lists
       [ -z "$GL_WHY_L" ] || printf ' Layer split: %s.' "$GL_WHY_L";;
     chunk)
       printf 'Prompt chunk: how many tokens of a prompt are read at a time. Automatic: the server chooses. '
-      printf 'A larger one reads long prompts faster and takes more GPU memory; '
+      printf 'A larger one reads long prompts faster and takes more GPU memory; a smaller one leaves more for '
+      printf 'the context and a MoE model\'\''s experts (Qwen4, 2048 for 4096: generation 2-3 %% faster, prompts '
+      printf '12-18 %% slower). '
       printf 'Space steps 512 to 16384 (--chunk N for any number).';;
     s_gpu)
       if [ "$GL_N" -ge 2 ]; then
