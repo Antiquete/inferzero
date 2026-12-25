@@ -81,6 +81,19 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, Arc Pro B50 Qwen4 defaults: one-scale experts (`moe_one_fast`, `precise_one`) and 4,096-token chunks**
+  (`zero/gemm/kind_defaults.h` at 1,024 threads, `src/prompt_plan.h` `0xE212`; catduckgnaf, #262 / #300). One Arc Pro
+  B50 16 GB, Linux, xe, driver 26.44.40734.8, Qwen4-35B-A3B UD-IQ2_XXS (every expert on the GPU), `qwen-code-34k`,
+  `--ctx 8192 --chunk 4096 --bench-pp 4096 --n 128`, A B B A on `088146f5` (warm passes):
+
+  | Mode | Off (pp4096 / tg128) | On (pp4096 / tg128) | Gain / VRAM |
+  |---|---|---|---|
+  | Fast (`ARC_MOE_ONE`) | 2,065 / 2,045 tok/s; 61.49 / 61.28 | 2,328 / 2,317 tok/s; 61.54 / 61.58 | **+13.0 %** prompt, level gen; 12.88 -> 12.90 GiB |
+  | Default (`precise_one`) | 938 / 929 tok/s; 49.98 | 1,559 / 1,549 tok/s; 50.30 / 50.09 | **+66.3 %** prompt, level gen; **14.41 -> 13.28 GiB** |
+
+  KL on UD-IQ4_XS (2,048 positions of the maintainer's code text against f32, #300): 0.01476 on against 0.01482 off.
+  4,096-token chunks alone on the same card (#262, UD-IQ2_XXS): +8.4 % default (824 -> 893) and +15 % fast
+  (1,689 -> 1,945), level generation, identical logits.
 - **2026-12-25, a layer split's stage reads its GPU's free memory before it allocates** (`init_sysman_cap` in
   `zero/engine_slots.h`). Read at the first use, after the weights and the context were on the GPU, it left them out, and
   the expert cache's size took them off a second time. Linux, xe, a B580 and an A770, `--gpus 2 --split layer`, Qwen4

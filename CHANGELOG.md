@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Arc Pro B50 Qwen4 prompt defaults** (catduckgnaf): Qwen4 35B-A3B now uses 4,096-token chunks (`0xE212`) and
+  one-scale prompt experts (`moe_one_fast` in fast mode, `precise_one` with two-plane dense H8 in default mode) by
+  default on the Pro B50. On UD-IQ2_XXS (every expert on the GPU, Linux 26.44, 4K code prompt): default mode
+  933 -> 1,552 tok/s (+66 %, 1.13 GiB less VRAM, KL 0.01476 vs 0.01482 on UD-IQ4_XS code), fast mode
+  2,055 -> 2,323 tok/s (+13 %), generation level. Other B-series cards unchanged.
 - **A benchmark no longer changes which experts the next start loads.** A MoE model that does not fit the GPU starts
   with the experts used last (its `.lru` file). runz's measuring and checking modes (`--bench-pp`, `--kl-ref`,
   `--dump-logits`, `--perplexity` and the others) now read that list and leave it as it was, so repeated benchmarks
