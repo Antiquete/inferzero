@@ -81,18 +81,21 @@ std::string gv_words_def(const GpuWeight& w) const {
   static const bool on = getenv("ARC_GV_WORDS") && atoi(getenv("ARC_GV_WORDS")) != 0;
   return on && !cl_.sg8 && w.type == GGML_IQ3_S && !w.iq3t ? " -DGV_WORDS" : "";
 }
-// ARC_GEMV_PAIR64=1 (2026-12-23, opt-in; else the kind's, gemm::GpuDefaults::gemv_pair64, off on every kind today):
+// ARC_GEMV_PAIR64=1 / 0 (else the kind's, gemm::GpuDefaults::gemv_pair64: Alchemist >= 4 rows a sub-group since
+// 2026-12-25, #125; off on the other kinds):
 // the one-token gemv of Q4_K and Q5_K reads four superblocks a step in block reads, and a lane takes both nibbles of
 // the 32 code bytes it loads (decode.cl -DGEMV_PAIR64), where the window loop loads each code byte for two lanes. The
 // same integer sums, the float math grouped differently: not bit for bit. In place of the kind's reads ahead (g.pf),
 // not of one turned on by its switch. Not gemv_v, the fused two-pass form (-DQ2F), gemv_gu, split-K, rows below 1024
-// values, or Q5_K below 4 rows a sub-group: they keep their loops. Measured on a Core Ultra 7 165U only (64 EUs,
-// Xe-LPG), with ARC_GEMV_ROWS=4. The conditions are decode.cl's PAIR64's; the start line comes when such a kernel is
-// made (gemv1_defs)
-bool gemv_pair64_on(const GpuWeight& w) const {
+// values, or Q5_K below 4 rows a sub-group: they keep their loops. The conditions are decode.cl's PAIR64's; the start
+// line comes when such a kernel is made (gemv1_defs)
+int gemv_pair64_min_rows(const GpuWeight& w) const {
+  if (w.type != GGML_Q4_K && w.type != GGML_Q5_K) return 0;
   static const int env = getenv("ARC_GEMV_PAIR64") ? (atoi(getenv("ARC_GEMV_PAIR64")) != 0 ? 1 : 0) : -1;
-  return (env < 0 ? gemm_defaults().gemv_pair64 : env == 1) && (w.type == GGML_Q4_K || w.type == GGML_Q5_K);
+  const int m = env < 0 ? gemm_defaults().gemv_pair64 : env;
+  return m > 0 ? std::max(m, w.type == GGML_Q5_K ? 4 : 1) : 0;
 }
+bool gemv_pair64_on(const GpuWeight& w) const { return gemv_pair64_min_rows(w) > 0; }
 // (the first matrix left out, once a process, where the switch asked for it; a kind's default says nothing)
 static void pair64_left_out(const GpuWeight& w, const char* why) {
   static const bool asked = getenv("ARC_GEMV_PAIR64") != nullptr;
@@ -102,7 +105,8 @@ static void pair64_left_out(const GpuWeight& w, const char* why) {
             ggml_type_name(w.type), why);
 }
 void plan_pair64(const GpuWeight& w, gemm::GemvParams& g) const {
-  if (!gemv_pair64_on(w)) return;
+  const int min_r = gemv_pair64_min_rows(w);
+  if (!min_r) return;
   const auto num = [](const char* n) { return getenv(n) ? atoi(getenv(n)) : 0; };
   static const bool ahead = num("ARC_GEMV_DB") != 0 || num("ARC_GEMV_PF") != 0 || num("ARC_GEMV_DEEP") >= 2;
   static const bool probe = num("ARC_GV_PROBE") != 0;
@@ -111,7 +115,7 @@ void plan_pair64(const GpuWeight& w, gemm::GemvParams& g) const {
                     : g.fused ? "the fused two-pass form"
                     : g.split > 1 ? "split-K"
                     : (g.pf != 0 && ahead) || (probe && !g.head) ? "a read-ahead switch or a probe"
-                    : w.type == GGML_Q5_K && g.srows < 4 ? "below 4 rows a sub-group" : nullptr;
+                    : g.srows < min_r ? "below 4 rows a sub-group" : nullptr;
   if (why) return pair64_left_out(w, why);
   g.pair64 = true, g.pf = 0;
 }

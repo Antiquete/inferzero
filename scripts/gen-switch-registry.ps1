@@ -304,8 +304,9 @@ $overrides["HC_DOWN_AHEAD"] = "opt-in everywhere (bit for bit, one token's and a
 $overrides["HC_DEC"] = "opt-in everywhere (bit for bit, hc_down1 with one stream a work-group, hc_up1 with its " +
   "weights read first; a Pro B70 +2.0-2.7 % generation, #299): the other kinds to measure, then the default " +
   "where it wins"
-$overrides["GEMV_PAIR64"] = "opt-in everywhere (not bit for bit, a lane of gemv takes 64 values of Q4_K / Q5_K; a " +
-  "165U +11-16 % generation, #296): the other kinds to measure, then the default where it wins"
+$overrides["GEMV_PAIR64"] = "Alchemist default from 4 rows/sg (2026-12-25, #125; =0 off, =1 on everywhere; " +
+  "not bit for bit, a lane of gemv takes 64 values of Q4_K / Q5_K; a 165U +11-16 % generation, #296; " +
+  "A770 9B +2.8-3.0 %, Qwen4 fast +1.3 % 2G / +3.4 % 1G, 27B +0.2 %, Gemma 4 E4B +0.3 %)"
 $overrides["MOE_TILE_TWO"] = "opt-in everywhere (KL-checked: a two-pass model's prompt experts, both passes in one " +
   "launch; a Pro B50 +7.4 %, a B580 +4.6 % pp4096, #301): the other kinds to measure, then the default where it wins"
 $overrides["W8_FAST"] = "opt-in everywhere (bit for bit, the W8 decode of Q4_K / Q5_K / Q2_K with its header first, " +
