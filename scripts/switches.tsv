@@ -217,7 +217,7 @@ ARC_HC_CNORM	a model's own path: Flash Next	yes	kind	the default for Qwen4 on Xe
 ARC_HC_CNORM_ILP	a model's own path: Flash Next	yes	kind	the default on the B-series but the B70 since 2026-12-25 (bit for bit, the norm's sums of all streams in one loop): =1 on, =0 off; the B70 to measure
 ARC_HC_CNORM_SLM	a model's own path: Flash Next	yes	docs	opt-in everywhere (bit for bit, with HC_CNORM_VEC; slower on the laptop): the B70 / B60 to measure hc_cnorm, then the default where it wins
 ARC_HC_CNORM_VEC	a model's own path: Flash Next	yes	docs	on on Xe-LPG (the laptop's 125H, Qwen4 4K prompt fast +8.6 %, bit for bit), the B-series since 2026-12-22 (a Pro B60's hc_cnorm -49 %, TTFT -4.3 %, #121) and Alchemist since 2026-12-23 (#125), opt-in on the other kinds
-ARC_HC_DEC	a model's own path: Flash Next	yes	kind	the default (3) on the B-series since 2026-12-25 (bit for bit, hc_down1 with one stream a work-group, hc_up1 with its weights read first): 0..3, 0 the old forms; the other kinds to measure
+ARC_HC_DEC	a model's own path: Flash Next	yes	kind	the default on the B-series (3) and Alchemist (2) since 2026-12-25 (bit for bit, hc_down1 with one stream a work-group, hc_up1 with its weights read first): 0..3, 0 the old forms; the other kinds to measure
 ARC_HC_DOWN_AHEAD	a model's own path: Flash Next	yes	kind	opt-in everywhere (bit for bit, one token's and a verification pass's hc_down1 with its weights read first; the laptop 13 % slower): the B70 / B60 to measure, then the default where it wins
 ARC_HC_DOWN_GRF	a model's own path: Flash Next	yes	kind	catalog + tuner
 ARC_HC_DOWN_WAVE	a model's own path: Flash Next	yes	kind	the default on the B-series above 1,280 threads since 2026-12-13 (bit for bit, single tokens; a B70 +1.1 %), =0 off; =1 elsewhere to try
@@ -468,7 +468,7 @@ ARC_VIT_F32	the encoders (vision, audio, speech)	yes	docs	registry row
 ARC_VIT_Q2	the encoders (vision, audio, speech)	yes	kind	registry row
 ARC_VIT_XMX	the encoders (vision, audio, speech)	yes	kind	B-series on (Qwen images, 2026-12-18), the 140T and Alchemist since 2026-12-22 (the encoder -27 % / -15 %, #127 / #125); others to measure (KindEntry::vit_xmx)
 ARC_VIT_XMX_LANES	the encoders (vision, audio, speech)	yes	kind	stays hidden: test / log / profile
-ARC_W8_FAST	the prompt GEMMs	yes	kind	opt-in everywhere (bit for bit, the W8 decode of Q4_K / Q5_K / Q2_K with its header first, none for experts without tokens; a Pro B70 +2.6-4.5 %, #304): the other kinds to measure, then the default where it wins
+ARC_W8_FAST	the prompt GEMMs	yes	kind	the default (3) on Alchemist and the B-series since 2026-12-25 (bit for bit, the W8 decode of Q4_K / Q5_K / Q2_K with its header first, none for experts without tokens): 0..3; the other kinds to measure
 ARC_W8_MINS	the prompt GEMMs	yes	docs	registry row
 ARC_W8_PARTIAL_GB	the prompt GEMMs	yes	sweep,kind	registry row
 ARC_W8_RESIDENT	the prompt GEMMs	yes	kind	registry row

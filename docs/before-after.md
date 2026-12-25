@@ -99,6 +99,27 @@ That property is what every speed change is held to:
     measured -0.7 % and the B70 +2.3 % (2026-12-24 below).
   - `ARC_ZE_UNORDERED=1` in the same runs on the Windows B580: generation -4.2 / -2.6 %, the prompt -1.5 / -1.0 %. It
     stays off on the B-series.
+
+- **2026-12-25, the faster W8 decode on Alchemist and the B-series, half of the mixers' forms on Alchemist, by default**
+  (`ARC_W8_FAST=3`, `ARC_HC_DEC=2`; `zero/gemm/kind_defaults.h` defaults_for). Before: off. No kernel changed. lact-lab's
+  two A770s, Windows 11, driver 9261, main c4276a48, off / on / on / off, tok/s (#125):
+
+  | switch | case | off | on | gain |
+  |---|---|---|---|---|
+  | `ARC_W8_FAST=3` | Qwen4 fast, 4K prompt, one GPU | 2,738.5 / 2,728.9 | 2,764.4 / 2,768.3 | +1.2 % |
+  | | the same, two GPUs by layers | 2,932.9 / 2,967.9 | 3,015.3 / 3,011.9 | +2.1 % |
+  | | Tiel-Coder, two GPUs by layers | 3,539.3 / 3,491.4 | 3,631.5 / 3,635.7 | +3.4 % |
+  | | Qwen4 balanced | 1,596.9 / 1,594.6 | 1,595.7 / 1,595.0 | level |
+  | | Qwen3.5 9B | 5,626.6 / 5,604.4 | 5,625.8 / 5,604.9 | level |
+  | `ARC_HC_DEC=2` | Qwen4 fast, generation, two GPUs | 59.74 | 60.29 | +0.9 % |
+  | | Qwen4 balanced | 51.17 | 51.27 | +0.2 % |
+  | | Qwen4 fast with MTP | 77.19 | 77.45 | +0.3 % |
+
+  - `ARC_HC_DEC=1`, `hc_down1` with a stream a work-group, spills 160-192 bytes on Alchemist and loses 2.1 %; `=3` loses
+    2.4-2.9 %. So bit 2 alone there.
+  - The B-series for `ARC_W8_FAST=3`: a B70 +2.6-4.4 % (#304), a Windows B580 +1.5 % (#302), our B580 +3.9 % before the
+    one-scale experts (2026-12-24 below).
+  - The logits are the same bit for bit in lact-lab's runs of both.
 - **2026-12-25, a cheaper draft check and cheaper DFlash2 drafts (`ARC_ATTN_DS_ROWS`, `ARC_MOE_ROUTE_ROWS`,
   `ARC_MOE_RL_GU_S` / `_DN_S`, `ARC_DFL_ONE`, `ARC_DFL_TOPK`, `ARC_DFL_P`).** Qwen4 35B on an A770, Linux, balanced mode
   (`ARC_FN_PRECISE=2`), `runz` with DFlash2, 300 tokens, all of it off / on / on / off with the expert cache's saved

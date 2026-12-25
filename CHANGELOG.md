@@ -19,6 +19,9 @@
 - **Qwen4 on the B-series: generation 0.6-3.5 % faster without a drafter, the same text** (WitcherWanderer's
   `ARC_HC_DEC=3`, now the default there), and prompts 0.4-1.2 % faster on a B60, B50 and B580
   (`ARC_HC_CNORM_ILP=1`). Measured by WitcherWanderer (B70), catduckgnaf (B60, B50) and CNBFTSDE (B580, Windows).
+- **Prompts of MoE models 1-4 % faster on Alchemist and the B-series, the same text** (`ARC_W8_FAST=3`,
+  WitcherWanderer's, now the default there): Qwen4 in fast mode and models with Q4_K / Q5_K / Q2_K experts. Qwen4 on
+  Alchemist also generates 0.2-0.9 % faster (`ARC_HC_DEC=2`). Measured by lact-lab (A770, Windows).
 
 ## 2026-12-25: released as 2026.12.25.01
 
