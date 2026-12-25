@@ -65,8 +65,8 @@ int main() {
             "its default is a substitute", -1, q);
   }
   // (the models whose class asks for two passes, Gemma 4 and Qwen3 dense, are "other": no mode lowers them)
-  check(accuracy_of({true, false, false}) == Accuracy::TwoPass && accuracy_of({false, false, true}) == Accuracy::TwoPass,
-        "Gemma 4, Qwen3 dense", "their class", -1, 0);
+  for (const AccuracyModel& m : {AccuracyModel{true, false, false}, AccuracyModel{false, false, true}})
+    check(accuracy_of(m) == Accuracy::TwoPass, "Gemma 4, Qwen3 dense", "their class", -1, 0);
   printf("test_modes: %d cases, %d failed\n%s\n", cases, fails, fails ? "FAILED" : "ALL OK");
   return fails != 0;
 }
