@@ -102,6 +102,7 @@ ARC_GDN_	DeltaNet	yes	sweep	catalog + tuner
 ARC_GDN_AHEAD	DeltaNet	yes	kind	on by default on the B-series for Qwen3.5 / 3.6 / 3.8 and Qwen4, whose KL was checked; not for Flash Next, not KL-checked (a Pro B60, #121, Qwen4 fast: pp4096 +4.3 %, pp16384 +1.6 %); 0 off; opt-in elsewhere (16-lane XMX); not bit for bit
 ARC_GDN_CHUNK	DeltaNet	yes	sweep,kind,test	catalog + tuner
 ARC_GDN_CONV_EPI	DeltaNet	yes	sweep,kind	opt-in everywhere: slower on Xe-LPG (2026-12-05); the B-series to measure (bit for bit)
+ARC_GDN_FAST	DeltaNet	yes	none	decide: named nowhere
 ARC_GDN_FUSE	DeltaNet	yes	test	stays hidden: test / log / profile
 ARC_GDN_FUSE2	DeltaNet	yes	kind,test	catalog + tuner
 ARC_GDN_L1PF	DeltaNet	yes	sweep,kind	catalog + tuner
