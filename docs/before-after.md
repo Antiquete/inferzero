@@ -81,6 +81,146 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, the sum of a token's experts in vectors at 128 registers, opt-in** (`ARC_MOE_COMBINE=1`; `moe.cl`
+  `moe_combine_vec`, `moe_combine_vec1`, `tp.cl` `tp_moe_combine_vec`; catduckgnaf's PR #313). Before: `moe_combine` at
+  256 registers, one value a work-item. After, with =1: 128 registers, so twice the threads, and four values a
+  work-item in chunks of 8 rows and more. The author's cards, Linux, driver 26.44, Qwen4, 4,096 tokens of code, then 128
+  generated, off / on / on / off:
+
+  | card, file | mode | `moe_combine`, ms a prompt | prompt | generation |
+  |---|---|---|---|---|
+  | Pro B60, UD-IQ4_XS | fast | 42.0 -> 33.7 | level within the runs | +1.5 % |
+  | | balanced | 42.7 -> 33.5 | +0.3 % | +0.2 % |
+  | Pro B50, UD-IQ2_XXS | fast | 75.7 -> 68.0 | +0.6 % | +1.0 % |
+  | | balanced | 77.2 -> 67.7 | +0.3 % | +0.6 % |
+
+  - The logits are the same bit for bit on both, in both modes, and on two B50s with the split form.
+  - `--prof` now gives the kernel's bandwidth too: 88-92 % of the measured one with the new form.
+
+- **2026-12-25, Qwen4's faster one-token mixers and its prompt mixer norm in one loop, the default on the B-series**
+  (`ARC_HC_DEC=3`, `ARC_HC_CNORM_ILP=1`; `zero/gemm/kind_defaults.h` defaults_for). Before: off on every kind. After:
+  both on, but the norm not on a B70, where nobody measured it. A B570 gets both unmeasured. No kernel changed.
+  - CNBFTSDE's B580, Windows 11, driver 9261, Qwen4 35B-A3B UD-IQ4_XS, 4,096 tokens of code, then 128 generated, warm
+    means of off / on / on / off, tok/s (#302):
+
+    | switch | mode | prompt off | prompt on | generation off | generation on |
+    |---|---|---|---|---|---|
+    | `ARC_HC_DEC=3` | fast | 3,798.9 | 3,820.8 | 54.54 | 55.74 (+2.2 %) |
+    | `ARC_HC_DEC=3` | balanced | 2,558.0 | 2,561.1 | 53.10 | 54.05 (+1.8 %) |
+    | `ARC_HC_CNORM_ILP=1` | fast | 3,809.7 | 3,842.6 (+0.9 %) | 54.51 | 54.58 |
+    | `ARC_HC_CNORM_ILP=1` | balanced | 2,558.5 | 2,568.7 (+0.4 %) | 53.08 | 52.94 |
+
+  - catduckgnaf, Linux (#302): generation +2.5-3.5 % on a Pro B60 and +0.6-1.8 % on a Pro B50 with `ARC_HC_DEC=3`; the
+    prompt +1.2 % and +0.4 % with `ARC_HC_CNORM_ILP=1`. A Pro B70: generation +2.0-2.7 % (#299). With MTP our B580
+    measured -0.7 % and the B70 +2.3 % (2026-12-24 below).
+  - `ARC_ZE_UNORDERED=1` in the same runs on the Windows B580: generation -4.2 / -2.6 %, the prompt -1.5 / -1.0 %. It
+    stays off on the B-series.
+
+- **2026-12-25, the faster W8 decode on Alchemist and the B-series, half of the mixers' forms on Alchemist, by default**
+  (`ARC_W8_FAST=3`, `ARC_HC_DEC=2`; `zero/gemm/kind_defaults.h` defaults_for). Before: off. No kernel changed. lact-lab's
+  two A770s, Windows 11, driver 9261, main c4276a48, off / on / on / off, tok/s (#125):
+
+  | switch | case | off | on | gain |
+  |---|---|---|---|---|
+  | `ARC_W8_FAST=3` | Qwen4 fast, 4K prompt, one GPU | 2,738.5 / 2,728.9 | 2,764.4 / 2,768.3 | +1.2 % |
+  | | the same, two GPUs by layers | 2,932.9 / 2,967.9 | 3,015.3 / 3,011.9 | +2.1 % |
+  | | Tiel-Coder, two GPUs by layers | 3,539.3 / 3,491.4 | 3,631.5 / 3,635.7 | +3.4 % |
+  | | Qwen4 balanced | 1,596.9 / 1,594.6 | 1,595.7 / 1,595.0 | level |
+  | | Qwen3.5 9B | 5,626.6 / 5,604.4 | 5,625.8 / 5,604.9 | level |
+  | `ARC_HC_DEC=2` | Qwen4 fast, generation, two GPUs | 59.74 | 60.29 | +0.9 % |
+  | | Qwen4 balanced | 51.17 | 51.27 | +0.2 % |
+  | | Qwen4 fast with MTP | 77.19 | 77.45 | +0.3 % |
+
+  - `ARC_HC_DEC=1`, `hc_down1` with a stream a work-group, spills 160-192 bytes on Alchemist and loses 2.1 %; `=3` loses
+    2.4-2.9 %. So bit 2 alone there.
+  - The B-series for `ARC_W8_FAST=3`: a B70 +2.6-4.4 % (#304), a Windows B580 +1.5 % (#302), our B580 +3.9 % before the
+    one-scale experts (2026-12-24 below).
+  - The logits are the same bit for bit in lact-lab's runs of both.
+- **2026-12-25, a cheaper draft check and cheaper DFlash2 drafts (`ARC_ATTN_DS_ROWS`, `ARC_MOE_ROUTE_ROWS`,
+  `ARC_MOE_RL_GU_S` / `_DN_S`, `ARC_DFL_ONE`, `ARC_DFL_TOPK`, `ARC_DFL_P`).** Qwen4 35B on an A770, Linux, balanced mode
+  (`ARC_FN_PRECISE=2`), `runz` with DFlash2, 300 tokens, all of it off / on / on / off with the expert cache's saved
+  list put back before each run; plain is generation without a drafter on the same build:
+
+  | A770, tok/s | Before | After | Plain | Tokens a check |
+  |---|---|---|---|---|
+  | UD-IQ2_XXS, code | 83.5, 83.5 | 103.1, 103.0 | 65.3, 65.1 | 4.23 -> 4.11 |
+  | UD-IQ2_XXS, prose | 50.6, 50.4 | 62.4, 62.4 | 65.1, 65.6 | 1.89 -> 1.83 |
+  | UD-IQ2_XXS, long prompt | 84.9, 85.9 | 109.8, 109.8 | 54.4, 54.4 | 6.00 -> 5.88 |
+  | UD-IQ4_XS, code | 56.4, 55.7 | 63.6, 65.5 | 51.0, 51.3 | 3.90 -> 3.66 |
+  | UD-IQ4_XS, prose | 44.0, 44.1 | 55.9, 54.8 | 60.0, 60.1 | 1.79 -> 1.75 |
+  | UD-IQ4_XS, long prompt | 42.3, 42.7 | 53.1, 52.9 | 50.3, 50.6 | 2.75 -> 2.68 |
+
+  On prose DFlash2 stays slower than plain generation on this card: the change makes the loss smaller, not a gain.
+  The text of all runs of a case is the same, plain included. Merged with main the UD-IQ2_XXS code case repeats: 84.1,
+  84.4 before, 104.5, 104.3 after, plain 64.6, 64.6. The parts, UD-IQ2_XXS, each off / on / on / off:
+
+  | A770, tok/s | Before | After |
+  |---|---|---|
+  | DFlash2's drafts in one int8 pass, code | 93.5, 71.3 (disturbed) | 98.3, 97.8 |
+  | the same, prose | 55.7, 56.7 | 61.2, 61.2 |
+  | the same, long prompt | 107.1, 107.3 | 112.0, 112.1 |
+  | attention and routing in one launch each, MTP, code | 88.4, 88.7 | 92.3, 92.4 |
+  | the same, MTP, prose | 59.4, 59.7 | 62.1, 62.1 |
+  | the same, MTP, long prompt | 80.9, 80.4 | 93.1, 92.9 |
+  | the same, DFlash2, prose | 58.1, 59.3, 59.4, 59.3 | 61.4, 61.3, 61.4, 61.3 |
+
+  The same on a B580 (Linux, off / on / on / off; the UD-IQ2_XXS code and prose rows are the second round, the first
+  had runs at about half speed, cause not found):
+
+  | B580, tok/s | Before | After | Plain | Tokens a check |
+  |---|---|---|---|---|
+  | UD-IQ2_XXS, code | 92.5, 92.9 | 114.6, 114.7 | 84.8, 84.9 | 3.85 -> 3.66 |
+  | UD-IQ2_XXS, prose | 64.7, 63.9 | 81.1, 80.3 | 86.3, 85.2 | 1.90 -> 1.86 |
+  | UD-IQ2_XXS, long prompt | 83.6, 84.9 | 116.5, 107.0 | 76.2, 70.3 | 4.29 -> 4.11 |
+  | UD-IQ4_XS, code, first round | 39.4, 42.3 | 42.4, 44.0 | 45.7, 42.2 | 3.90 -> 3.70 |
+  | UD-IQ4_XS, code, second round | 56.2, 35.3 | 64.2, 37.0 | 52.6, 46.9 | 3.90 -> 3.70 |
+  | UD-IQ4_XS, prose | 47.7, 41.8 | 60.8, 60.9 | 73.4, 73.6 | 1.81 -> 1.80 |
+  | UD-IQ4_XS, long prompt, first round | 50.8, 50.9 | 63.0, 35.0 (slow) | 61.9, 61.8 | 2.73 -> 2.65 |
+  | UD-IQ4_XS, long prompt, second round | 50.7, 47.1 | 56.4, 57.6 | 61.9, 55.5 | 2.73 -> 2.65 |
+
+  UD-IQ4_XS does not fit this card (7,000-14,000 expert cache misses a run), and its runs spread widely: its code case
+  gives no firm number. With it DFlash2 stays below plain generation on prose and level with it or below on the long
+  prompt; on prose it is below plain with UD-IQ2_XXS too.
+
+  The parts there, UD-IQ2_XXS ("slow": a run at about half speed):
+
+  | B580, tok/s | Before | After |
+  |---|---|---|
+  | DFlash2's drafts in one int8 pass, code | 61.1 (slow), 102.5 | 108.2, 108.1 |
+  | the same, prose | 48.1 (slow), 71.9 | 78.3, 76.9 |
+  | the same, long prompt | 28.4 (slow), 101.0 | 108.2, 108.4 |
+  | the experts' row groups for a check (`ARC_MOE_RL_GU_S` / `_DN_S`), code | 106.7, 76.1 (slow) | 110.2, 107.8 |
+  | the same, prose | 75.9, 76.5 | 79.5, 79.6 |
+  | the same, long prompt | 110.8, 111.1 | 115.1, 115.2 |
+  | the draft's stop at 0.5, not 0.3 (`ARC_DFL_P`), code | 110.2, 107.8 | 117.3, 72.8 (slow) |
+  | the same, prose | 79.5, 79.6 | 81.8, 81.8 |
+  | the same, long prompt | 115.1, 115.2 | 118.5, 118.6 |
+  | attention and routing in one launch each, MTP, code | 86.1, 97.6 | 98.5, 100.4 |
+  | the same, MTP, long prompt | 93.2, 93.7 | 99.2, 107.2 |
+  | the same, DFlash2, prose | 66.7, 74.9, 76.0, 74.7 | 77.2, 77.4, 76.8, 63.9 |
+
+  Launches with UD-IQ4_XS, balanced: 736 a token on the A770, 816 on the B580, a 512 chunk 2,061 and 2,081. The server
+  with two chats at once gives the same four answers with the launches shared or apart, on both cards. The B580's spill
+  scan (282 kernel forms with a drafter) names 8 forms that spill: seven prompt or expert-tile forms and DFlash2's
+  attention, none of the kernels this change adds.
+  The logits with the launches shared or apart are the same bytes (code and prose, DFlash2 and MTP); `test_route`
+  compares the one-launch routing's experts, weights, slots and tiles with the three launches'. No more GPU memory.
+  Not measured: the other B-series cards, which get the same defaults, and the iGPUs, which get the shared launches
+  and the one-pass drafts but keep their row groups and the 0.3 stop.
+
+- **2026-12-25, the first-use checks of the expert kernels on XMX make and free no GPU memory (fix/split-first-use,
+  #131).** Meant to change no result and no speed; no speed is claimed. Qwen4 UD-IQ4_XS, 256 tokens of code,
+  `ARC_MOE_RG_XMX=1`, before and after; the logits' hash is the same in every pair:
+  - one GPU: B580 8562af3d1478, A770 09d03d6bf915 (there XMX forced, `ARC_XMX_FORCE=1`), the check passed each time;
+  - simulated splits (`ARC_TP_SIM=1`): 2 shards on the B580 2295ed0b3770 (two runs each), in fast mode 8e345be1345d;
+    4 shards on the A770 0567acd5b826; every shard's check passed (fast mode has none here);
+  - a wrong kernel on purpose (`ARC_MOE_RG_XEMU=2`, A770): refused by both, DP4a's logits kept;
+  - the launch budget of both cards as before.
+  - 4 shards that fit the B580 (UD-IQ2_XXS, `ARC_XCACHE_GB=0.3`, chunks of 512, `--budget 0`, 2.26 GiB a shard): the
+    defaults twice and `ARC_MOE_RG_XMX=0` once, before and after: all finish, logits 0134b89b3149 every time.
+  - With UD-IQ4_XS four shards do not fit its 12 GB, and neither version finishes (before: out of memory; after: the GPU
+    stops making progress). That stall was seen only with shards that did not fit, so this change is not a fix for it.
+  - Not covered: four real cards, where #131 crashed.
 - **2026-12-25, prompt checkpoints with weights decoded just in time, and after the last user message (#239).** The
   server kept no checkpoint past the system prompt when the weights are decoded just in time, and none after the last
   user message on any model. Now a prompt decoded just in time is cut where the engine's own segments end (16,384

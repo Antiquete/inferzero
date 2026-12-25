@@ -7,6 +7,41 @@
   Now the fill ends with a line that says so, what was read before stays, and the experts left are read when a request
   needs them. The kernels' warm-up, which reads experts too, no longer ends the start either (one GPU; a model split
   over several still stops at it).
+- **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
+  every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
+  so at load when another one is asked for (`--mode fast` on a Qwen3.8 27B, for example).
+- **Generation with a drafter is faster on the A770 and the B580, the same text:** Qwen4 35B with DFlash2 on an A770
+  (Linux) 84 to 103 tok/s on code and 85 to 110 after a long prompt with UD-IQ2_XXS, 56 to 64 and 42 to 53 with
+  UD-IQ4_XS; on prose 50 to 62 and 44 to 55, still below generation without a drafter there. On a B580 UD-IQ2_XXS code
+  goes from 93 to 115 tok/s and prose from 64 to 81, still under plain generation there (86). A check of the drafts
+  now shares its attention and its expert routing between the rows it checks (every GPU, MTP too), and DFlash2 finds
+  its candidates on the GPU, in one int8 pass. On Alchemist and the B-series Qwen4's DFlash2 also stops drafting
+  sooner. `ARC_DFL_P=0.3` brings the longer drafts back.
+- **The server applies a GGUF's `suppress_tokens` to sampling.** Some files list tokens to keep out of the output
+  (`tokenizer.ggml.suppress_tokens`), and the list was not read. Gemma 4 12B QAT could write `<audio|>` in the middle of
+  a German word ("Flächenheiz<audio|>" for "Flächenheizungen"), with and without the drafter. The log says at the start
+  how many tokens are banned.
+- **Qwen4 on the B-series: generation 0.6-3.5 % faster without a drafter, the same text** (WitcherWanderer's
+  `ARC_HC_DEC=3`, now the default there), and prompts 0.4-1.2 % faster on a B60, B50 and B580
+  (`ARC_HC_CNORM_ILP=1`). Measured by WitcherWanderer (B70), catduckgnaf (B60, B50) and CNBFTSDE (B580, Windows).
+- **Prompts of MoE models 1-4 % faster on Alchemist and the B-series, the same text** (`ARC_W8_FAST=3`,
+  WitcherWanderer's, now the default there): Qwen4 in fast mode and models with Q4_K / Q5_K / Q2_K experts. Qwen4 on
+  Alchemist also generates 0.2-0.9 % faster (`ARC_HC_DEC=2`). Measured by lact-lab (A770, Windows).
+- **Linux: a stop while kernels compile always ends the program.** During a first start or the first one after an
+  update, the graphics driver's compiler takes over the stop signals (`docker stop`, Ctrl+C). A stop then ended the
+  server with an internal compiler error and error -11, or was lost and the server went on: 5 of 64 tries on a 245K's
+  iGPU. Now a thread of our own receives them: 0 of 64 lost, the usual exit status, no error lines. runz and split
+  models too. Windows is unchanged.
+- **Split MoE models with several expert types: the first prompt's check makes and frees no GPU memory** (#131: on four
+  B60s under Windows, Qwen4 UD-IQ4_XS and GSQ and Flash Next GSQ ended in the driver during their first prompt). The
+  check that the XMX kernel gives the DP4a one's bytes ran on a copy in GPU memory, made and freed while the other GPUs
+  worked; now both run on the layer's own buffer and are compared in RAM. Whether that was the cause is not known: no
+  four-card computer has run this version yet. The sparse attention's check (Qwen4's fast mode) moved from the first prompt to a split's load, and a card too
+  full for its buffers keeps the older kernel instead of ending the program.
+- **runz says when it could not write a file and ends with an error.** With a full disk, `--dump-logits` left an empty
+  or cut file and the run still ended with code 0, so a comparison took it for a result. Now every file runz writes
+  (`--dump-logits`, `--dump-ids`, the perplexity and KL files) is checked when it is closed, and so is its printed
+  output when that goes to a file: a line names the file, and the exit code is 1.
 
 ## 2026-12-25: released as 2026.12.25.01
 
