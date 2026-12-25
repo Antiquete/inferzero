@@ -962,7 +962,8 @@ struct XCache {
     f.done = true;
     if (!f.keys.empty())
       zlog::eprintf("inferzero: RAM tier filled from the SSD while idle: %.2f GB, %zu of the %zu experts the GPU's "
-                    "cache did not hold%s (ARC_XTIER_FILL=0: off)\n", f.bytes / 1e9, f.n, f.keys.size(), why ? why : "");
+                    "cache did not hold%s (ARC_XTIER_FILL=0: off)\n",
+                    f.bytes / 1e9, f.n, f.keys.size(), why ? why : "");
     std::vector<int>().swap(f.keys);
     return false;
   }
