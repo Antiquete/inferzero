@@ -67,12 +67,14 @@ int gemv_pf_kind() const {
   }
   return gemv_pf_kind_;
 }
-// ARC_GV_SGNPOP=1 (2026-11-22, opt-in): the GEMVs' sign table computed, not read (decode.cl -DGV_SGNPOP: the 7-bit
-// index with its parity as bit 7, as ksigns_iq2xs holds it), for the codebook types (IQ2_XXS / IQ2_XS / IQ3_XXS);
-// bit-identical. A B60's IQ3_XXS gate in bench/gemv_bench: 0.122 -> 0.113 ms a matrix at best (issue #57)
-static const std::string& gv_sgn_def() {
-  static const std::string s = getenv("ARC_GV_SGNPOP") && atoi(getenv("ARC_GV_SGNPOP")) != 0 ? " -DGV_SGNPOP" : "";
-  return s;
+// ARC_GV_SGNPOP=1 (2026-11-22; on for Alchemist's dense models under Linux since 2026-12-25): the GEMVs' sign table
+// computed, not read (decode.cl -DGV_SGNPOP: the 7-bit index with its parity as bit 7, as ksigns_iq2xs holds it), for
+// the codebook types (IQ2_XXS / IQ2_XS / IQ3_XXS); bit-identical. A B60's IQ3_XXS gate in bench/gemv_bench: 0.122 ->
+// 0.113 ms a matrix at best (issue #57)
+// Unset: the kind's (GpuDefaults::gv_sgnpop); =0 off
+std::string gv_sgn_def() const {
+  static const int e = getenv("ARC_GV_SGNPOP") ? atoi(getenv("ARC_GV_SGNPOP")) != 0 : -1;
+  return (e >= 0 ? e == 1 : gemm_defaults().gv_sgnpop) ? " -DGV_SGNPOP" : "";
 }
 // ARC_GV_WORDS=1 (2026-12-07, opt-in): plain IQ3_S's decode reads its superblock as 32-bit words, not bytes
 // (decode.cl -DGV_WORDS); bit-identical. GPUs with 16-lane sub-groups only (Xe2 / Xe3: gemv's hot loop 250 -> 224
@@ -214,9 +216,14 @@ int gemv_mt_rows_by_threads(const GpuWeight& w, int ntok, int rows, bool fused) 
 // off again since 2026-11-12 (issue #4, package 18acafc, a Pro B60, best of 2): the 27B gained nothing (23.52 on,
 // 23.57 off; 23.72 / 23.71 on 97d225b), and the 35B lost 30 % (55.85 on, 80.35 off; with ARC_GEMV_PF=1 79.12, so
 // only the plain gemv's 64-item work-groups were slow there). iGPUs: 256 as always. ARC_GEMV_SMALL_WG=1 forces it
+// (kGemvWg, the largest: decode.cl's gemv has local memory for 16 sub-groups, win_all, and returns at once in a larger
+//  group, so a larger number here is a build error, not wrong text. gemv_v alone has no such limit: 512 and 1,024
+//  items, for fewer fills of its codebook table, were 1.3 and 4.7 % slower on an A770, the 27B GSQ IQ3_S, 2026-12-25)
+static constexpr size_t kGemvWg = 256;
+static_assert(kGemvWg / 16 <= 16, "decode.cl: win_all holds 16 sub-groups' windows");
 size_t gemv_wg(size_t subgroups) const {
   static const bool on = getenv("ARC_GEMV_SMALL_WG") && atoi(getenv("ARC_GEMV_SMALL_WG")) != 0;
-  return on && subgroups <= 512 ? 64 : 256;
+  return on && subgroups <= 512 ? 64 : kGemvWg;
 }
 // the 2-8 token GEMV (gemv_mt / gemv_mt_v: MTP and DFlash2 verification, batched slots) with the default register
 // file (128) on discrete cards: a Pro B60's 27B MTP went 43.3 -> 47.1 tok/s (issue #4, 2026-11-02); ARC_GEMV_MT_GRF=256
@@ -315,8 +322,9 @@ int gemv1_rows(const GpuWeight& w, bool& vk) const {
     return kr;
   // (ARC_GEMV_ROWS=n, a test: n rows per sub-group for gemv's single-token GEMVs of up to 65,536 rows, the rules
   //  above and below off for them; bit-identical, a row's sums do not depend on its sub-group)
-  static const int force_rows = getenv("ARC_GEMV_ROWS") ? atoi(getenv("ARC_GEMV_ROWS")) : 0;
+  static const int force_rows = getenv("ARC_GEMV_ROWS") ? atoi(getenv("ARC_GEMV_ROWS")) : -1;
   if (force_rows > 0 && !vk && w.N <= 65536) return force_rows;
+  if (const int kr = gemm_defaults().gemv_rows; kr > 0 && force_rows < 0 && !vk && w.N <= 65536) return kr;
   if (gv_small >= 1 && !vk && w.N <= 65536) return 4;  // (ARC_GV_SMALL above: gemv at 4 rows a sub-group)
   if (k4_rule && !gvrows_env) return 2;  // (the tall Q5_K rule above: 2 rows, as measured; ARC_GVROWS sets it)
   return gemv_rows_by_threads(w, vk ? gemv_v_rows(w) : w.N <= 4096 ? 1 : w.N <= 8192 ? 2 : w.N <= 65536 ? 4 : 2);
@@ -354,7 +362,7 @@ bool gemv_gu(const GpuWeight& g, const GpuWeight& u, int Mp, cl_mem C,
   rd_bytes += raw_bytes(g) + raw_bytes(u);
   cl_kernel k = g.guk;
   set_args(k, 0, g.raw, N, K, tabs_, aq_, asc_, absum_, M, C, c_off, a, u.raw);
-  const size_t sgs = (size_t)N / grows, l1 = vk ? 256 : gemv_wg(sgs);  // (the work-group of one matrix's launch)
+  const size_t sgs = (size_t)N / grows, l1 = vk ? kGemvWg : gemv_wg(sgs);  // (as one matrix's launch)
   size_t g1 = (2 * sgs * 16 + l1 - 1) / l1 * l1;
   launch_bytes(gemv_bytes(raw_bytes(g) + raw_bytes(u), K, 2ull * N, 1, a));  // (both matrices, one input, 2N outputs)
   run("gemm_gate_up", k, 1, &g1, &l1);
@@ -391,7 +399,7 @@ bool gemv_g3(const char* name, const GpuWeight* const w[3], cl_mem const aq[3], 
   set_args(k, 0, w[0]->raw, N, K, tabs_, aq[0], asc[0], absum[0], M, C[0], c_off, a, w[1]->raw, w[2]->raw, aq[1],
            asc[1], absum[1], aq[2], asc[2], absum[2], C[1], C[2]);
   // (one matrix's launch's work-group: gemv_v stages its tables with the first 64 items of a work-group, 256)
-  const size_t sgs = (size_t)N / grows, l1 = g[0].vk ? 256 : gemv_wg(sgs);
+  const size_t sgs = (size_t)N / grows, l1 = g[0].vk ? kGemvWg : gemv_wg(sgs);
   size_t g1 = (3 * sgs * 16 + l1 - 1) / l1 * l1;
   const uint64_t rb = raw_bytes(*w[0]) + raw_bytes(*w[1]) + raw_bytes(*w[2]);
   rd_bytes += rb;
@@ -724,7 +732,7 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
       set_args(k, 0, from(w.raw, (size_t)r0 * row_bytes), n, K, tabs_, aq_, asc_, absum_, M, C, co, a);
       if (g.head && !fz) amax_args(k);  // (the pieces' rows by c_off: one slot over all of them)
       gemv_group_note(from(w.raw, (size_t)r0 * row_bytes), C, 0, co, n, 1);
-      const size_t sgp = (size_t)(n + grows - 1) / grows, lp = vk ? 256 : gemv_wg(sgp);
+      const size_t sgp = (size_t)(n + grows - 1) / grows, lp = vk ? kGemvWg : gemv_wg(sgp);
       size_t gp = (sgp * 16 + lp - 1) / lp * lp;
       launch_bytes(gemv_bytes((uint64_t)row_bytes * n, K, n, 1, a));
       run(name, k, 1, &gp, &lp);
@@ -733,7 +741,8 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
     return;
   }
   // (gemv_v stages its tables with the first 64 items of a work-group: it keeps 256)
-  const size_t sgs = (size_t)(N + grows - 1) / grows * split, l1 = vk || split > 1 ? 256 : gemv_wg(sgs);  // (S sub-groups of a row group in one work-group)
+  const size_t sgs = (size_t)(N + grows - 1) / grows * split;
+  const size_t l1 = split > 1 || vk ? kGemvWg : gemv_wg(sgs);  // (S sub-groups of a row group in one work-group)
   size_t g1 = (sgs * 16 + l1 - 1) / l1 * l1;
   // (the conv in the epilogue needs a work-group's rows to be whole groups of 128 or to divide 128, decode.cl GDN_EPI;
   //  else the plain kernel, and layer_gdn runs the separate gdn_conv)

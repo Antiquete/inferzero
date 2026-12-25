@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Arc A770 and A750 on Linux: dense models are a little faster.** Qwen3.8 27B on an A770 writes 25.3 tokens a second
+  instead of 24.7, and reads a 4K prompt 0.7 % faster, with the same answers.
+
 ## 2026-12-25: released as 2026.12.25.01
 
 - **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps

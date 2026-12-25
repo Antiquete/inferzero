@@ -81,6 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, three defaults for dense models on Alchemist under Linux.** `gemv` at 2 rows a sub-group for one
+  token (as `ARC_GEMV_ROWS=2`), the codebook types' signs computed instead of read (as `ARC_GV_SGNPOP=1`), and the
+  prompt's gate / up GEMMs at 4 x 8 sub-groups (as `ARC_GEMM_XW_SLM_WG_GU=4,8`). An A770 (Linux), Qwen3.8 27B GSQ
+  IQ3_S, one build, there and back; the same logits on a code and a story prompt with each and with all.
+
+  | Setting | tg128, tok/s | Against off |
+  |---|---|---|
+  | off (the runs beside these) | 24.77, 24.63 | |
+  | 2 rows | 24.77, 24.86 | +0.5 % |
+  | signs computed | 25.01, 25.02 | +1.3 % |
+  | both | 25.34, 25.29 | +2.5 % |
+
+  The prompt, the second pp4096 run: 1,922-1,930 tok/s at 4 x 4, 1,937-1,941 at 4 x 8 (+0.7 %). MoE models and Windows
+  keep what they had (not measured). Memory: unchanged. Tried on the same card and model and not taken, tg128 against
+  24.6-24.8 off: `ARC_GV_SGNMASK=1` 22.6, `ARC_GEMV_GRF=256` 23.3, `ARC_GVROWS=1` 23.4-23.5, `=4` 24.08,
+  `ARC_GEMV_ROWS=1` 24.1, `ARC_GEMV_GU=1` 24.44, `ARC_GV_IQ3S=1` 24.54, `ARC_GEMV_WAVE=0` 24.54-24.61. `gemv_v` in
+  work-groups of 512 and 1,024 items instead of 256 (fewer fills of its codebook table): 24.34, 24.30 and 23.48, 23.51
+  against 24.66, 24.62, the same logits.
 - **2026-12-25, prompt checkpoints with weights decoded just in time, and after the last user message (#239).** The
   server kept no checkpoint past the system prompt when the weights are decoded just in time, and none after the last
   user message on any model. Now a prompt decoded just in time is cut where the engine's own segments end (16,384
