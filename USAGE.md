@@ -342,15 +342,12 @@ same folder (or use `zero-pi flash` / `zero-server start -Model flash`). The fir
 to `%USERPROFILE%\.inferzero\zero\` (~9.5 minutes); later loads through the server take ~21–26 s. It writes ~6–7
 tokens/s (the expert cache holds about a fifth of the experts at 131K); prompts: 166 tokens/s at 4K, ~145-163 at
 9-32K, ~123 at 125K, in its fast mode (below). The automatic context is 131,072 in the fast mode and 106,496 in the
-precise one; up to 262,144 with `--ctx`. Since 2026-11-22 it runs in its precise mode by default: KL against the CPU
+precise one; up to 262,144 with `--ctx`. It starts in its Precise mode (since 2026-11-22): KL against the CPU
 reference 0.0033 on 480 tokens of markdown and 0.0073 on 3,584 of prose, under the 0.015 limit, with prompts at about
-60 % of the fast mode's speed (the laptop, 3,584 tokens: 74.8 against 127.7 tokens/s). In precise mode the
-system-prompt cache and saved conversations are off (how precise mode was repaired:
-[docs/flash-precise-repair-2026-11-13.md](docs/flash-precise-repair-2026-11-13.md)). Its fast mode is for text work such as summaries, where it does
-not change what is said (0.0109 on the prose), but it is less exact on code and tables (0.0415 on the markdown):
-`zero-server start -Model flash -Fast` (`zero-pi flash --fast`, the model `flash-fast`, the launcher's "Precise mode"
-switch off; kept on a restart and a model switch like `-Npu`, `-Precise` goes back; the server's own option
-`--fast`, or `ARC_FN_PRECISE=0`). The model file has no MTP
+60 % of the Fast mode's speed (the laptop, 3,584 tokens: 74.8 against 127.7 tokens/s; how it was repaired:
+[docs/flash-precise-repair-2026-11-13.md](docs/flash-precise-repair-2026-11-13.md)). Fast is for text work such as
+summaries, where it does not change what is said (0.0109 on the prose); it is less exact on code and tables (0.0415
+on the markdown). Choosing a mode: below. The model file has no MTP
 block, but its MTP head as a file of its own works: put `mtp-Qwen3.8-Flash-Next-Q4_0.gguf` (2.2 GB, from
 [SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF](https://huggingface.co/SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF),
 the base model's head made for llama.cpp; the launcher's Get models takes the link; its Q8_0 head
@@ -360,19 +357,40 @@ and MTP is on (`runz --mtp`; a head elsewhere with `--mtp-model FILE`, in runz a
 reads images with its projector next to it (bartowski's `mmproj-Qwen3.8-Flash-Next-f16.gguf`); the packaged single
 file in `%USERPROFILE%\.inferzero\zero\models` works too.
 
-**Qwen4 35B-A3B (experimental): three modes.** It runs on Flash Next's path, in its precise mode by default, with an
-int8 KV cache since 2026-12-22 (PR #233's faster precise mode; serverz `--faster-precise` asks for it by name): about
-0.6 GiB less at 64K than f16, more room for the expert cache, KL 0.00908 on the prompt and 0.00651 token by token on
-480 tokens of this guide (the laptop; an A750 0.01107 / 0.00738); on an 8 GB A750 at 64K its generation went from
-25-27 to 34-35 tok/s. It keeps saved conversations and system prompts. `zero-server start -Model qwen4 -PreciseF16`
-(serverz `--precise-f16`, `./zero-launcher.sh --precise-f16` on Linux, `ARC_FN_PRECISE=1`) is the f16 cache of
-before: KL 0.00560 / 0.00293, more memory, no saved conversations. `-Fast` (`--fast`) is the fast mode, as Flash
-Next's: on an Arc 130T a 6,762-token prompt at 386 tok/s against 260-285 in precise mode, KL 0.02377 against 0.01400
-(PR #256).
-Flash Next takes the same three modes. Its default is the f16 cache (`-PreciseF16`); `-FasterPrecise`
-(`--faster-precise`, `ARC_FN_PRECISE=2`) gives it the int8 one, with less memory and saved conversations, but its KL
-with it has not been measured yet. `-Precise` goes back to each model's default. The two switches do nothing on other
-models.
+**Modes: Fast, Balanced, Precise.** Qwen4 35B-A3B (experimental) and Flash Next can run in three ways, speed against
+accuracy (NemoChonk has two, Fast and Precise). Every other model has one.
+
+| Mode | What it is | Good for |
+|---|---|---|
+| **Fast** | one int8 pass; prompts about 1.7x as fast | summaries, chat; less exact on code and tables |
+| **Balanced** | two int8 passes, keys and values in int8 | most work: nearly as exact as Precise, faster, less memory |
+| **Precise** | two int8 passes, keys and values in f16 | the closest to full precision; saves no conversations or system prompts |
+
+Where to choose it:
+- **The launchers** (Windows window, Linux menu) ask once for each such model; nothing is chosen for you, and Start
+  waits for it. Your choice is kept for that model.
+- **The web UI**: the model menu at the top has the modes under the model's name. The next message loads the model in
+  the new mode (5-40 s).
+- **The command line**: `--mode fast`, `--mode balanced` or `--mode precise` with `serverz`, `runz`, `zero-pi` and
+  `./zero-launcher.sh`; `zero-server start -Mode fast` on Windows. `MODE` in Docker. A restart and a model switch keep it.
+- **An API client or Pi's `/model`**: the model's id with `-fast`, `-balanced` or `-precise` after it (`qwen4-35b-a3b-fast`).
+
+Without a choice Qwen4 starts in Balanced and Flash Next in Precise; **Pi starts both in Balanced** (`zero-pi --mode precise`
+for the other). A server that is already running keeps its mode. Before 2026-12-25 the modes were separate switches;
+those are gone, and a program given one says what to write now:
+
+| Before | Now |
+|---|---|
+| `--fast`, `-Fast`, `-NoPrecise`, `--no-opt fn_precise` | `--mode fast` |
+| `--faster-precise`, `-FasterPrecise` | `--mode balanced` |
+| `--precise-f16`, `-PreciseF16` | `--mode precise` |
+| `--precise`, `-Precise` | nothing (the model's default), or one of the two above |
+
+What was measured. Qwen4 in Balanced: KL 0.00908 on the prompt and 0.00651 token by token on 480 tokens of this guide
+(the laptop; an A750 0.01107 / 0.00738), about 0.6 GiB less than Precise at 64K, which on an 8 GB A750 took its
+generation from 25-27 to 34-35 tok/s (PR #233). Precise: 0.00560 / 0.00293. Fast: on an Arc 130T a 6,762-token prompt
+at 386 tok/s against 260-285 in Precise, KL 0.02377 against 0.01400 (PR #256). **Flash Next in Balanced has not been
+checked for accuracy yet.**
 
 Stop the server (`zero-server stop`) before using the laptop for other heavy GPU work (games, video editing), or
 before moving or rebuilding the inferzero folder.
@@ -864,7 +882,7 @@ fixed context). `--chunk 1024` frees 1.1 GiB on the 27B for more context (118,78
 tokens ~4 % slower, from ~34K on no difference).
 
 `ARC_KV_V4R=1` (opt-in, since 2026-12-09) stores the KV cache's values in 4 bits after a rotation, so the cache is 25 %
-smaller and more context fits: the Qwen 3.5 / 3.6 / 3.8 models and Qwen4's fast mode. It costs some accuracy (KL
+smaller and more context fits: the Qwen 3.5 / 3.6 / 3.8 models and Qwen4's Fast mode. It costs some accuracy (KL
 against f32 on the 35B-A3B 0.004 -> 0.009; the same top token 98.3 -> 97.6 %), so it is off by default. Saved
 sessions remember it and refuse to load with the other setting. With it, `ARC_KV_V4R_WIN=N` (opt-in, since
 2026-12-10) also keeps the last N keys' values in 8 bits (N in steps of 64, e.g. 256): generation reads those from

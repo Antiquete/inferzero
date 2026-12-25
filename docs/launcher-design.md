@@ -170,6 +170,16 @@ and free memory, PCIe link. It also serves the launchers of a PC whose driver li
   "slow link" in a tensor split on less than about 12 GB/s. The model table's "Fits" and "Auto context" are for the
   ticked cards: the selected model from its plan, the others by an estimate.
 
+## Choosing the mode (built 2026-12-25)
+
+A model with more than one mode (serverz `--list-models`, `"modes"`: Qwen4, Flash Next, NemoChonk) has a **Mode** row
+above the context: Fast, Balanced, Precise. Nothing is chosen for the user (the user, 2026-12-25): Start reads "Choose
+a mode" until there is a choice, which is kept for that model (`~/.inferzero/mode-choice.tsv` on Windows, the fourth
+word of `launcher-models` on Linux). Starts that have nobody to ask (a service, Docker, `--yes`) take the model's
+default and say so. The rules are in `scripts/modes.ps1`, the row in `scripts/launcher-modes.ps1`. The switches of
+before (`--fast`, `--precise`, `--faster-precise`, `--precise-f16` and zero-server's) are refused with the new name;
+an old preset or a running server's saved options are read in the new words.
+
 ## What changes for the user
 
 1. **One row per model file.** Today the Windows list has up to six rows for one file (MTP + images, MTP, images,

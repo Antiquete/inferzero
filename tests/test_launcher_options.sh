@@ -56,7 +56,8 @@ case "$c" in *"--budget 12"*) r=0;; *) r=1;; esac; ok $r "budget 12 on the comma
 printf '%s\n' "${OPT_ENV[@]}" | grep -qx "ARC_XCPU=0"; ok $? "xcpu off -> ARC_XCPU=0"
 OPTC=([fn_precise]=off [faster_precise]=on)  # (kept by a launcher of before 2026-12-25: --mode now)
 server_cmd /m.gguf 0
-[ ${#OPT_ENV[@]} -eq 0 ] && [[ "${CMD[*]}" != *precise* ]]; ok $? "a saved fn_precise / faster_precise does nothing (${CMD[*]})"
+[ ${#OPT_ENV[@]} -eq 0 ] && [[ "${CMD[*]}" != *precise* ]]
+ok $? "a saved fn_precise / faster_precise does nothing (${CMD[*]})"
 OPTC=([split_layer]=on)
 server_cmd /m.gguf 0
 case "${CMD[*]}" in *"--split layer"*) r=0;; *) r=1;; esac; ok $r "split_layer on -> --split layer (a word in on: its value, not a placeholder)"

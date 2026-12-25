@@ -603,7 +603,8 @@ $splitBox = New-GpuPanel 1
 Add-GpuCell $splitBox $splitPanel 0 0 0; Add-GpuCell $splitBox $splitWhy 0 1
 $gpuLbl = New-Label "Run on"; $splitLbl = New-Label "Split"
 $modePanel = New-Choice "Mode"; $modeWhy = New-Reason; $modeLbl = New-Label "Mode"
-$modeTip = "Speed against accuracy. " + ((@($ModeNames | ForEach-Object { "$(Get-ModeLabel $_): $(Get-ModeText $_)" })) -join " ")
+$modeTip = "Speed against accuracy. " +
+  ((@($ModeNames | ForEach-Object { "$(Get-ModeLabel $_): $(Get-ModeText $_)" })) -join " ")
 $modeBox = New-GpuPanel 1
 Add-GpuCell $modeBox $modePanel 0 0 0; Add-GpuCell $modeBox $modeWhy 0 1
 $row = 0
@@ -1010,7 +1011,9 @@ function Update-Switches {
     foreach ($id in $script:swRows.Keys) {
       $r = $script:swRows[$id]; $o = $r.row; $cb = $r.box
       $why = Get-SwReason $script:catalog $o $st
-      if ($script:optChoice.ContainsKey($id)) { $cb.CheckState = $(if ($script:optChoice[$id] -eq "off") { "Unchecked" } else { "Checked" }) }
+      if ($script:optChoice.ContainsKey($id)) {
+        $cb.CheckState = $(if ($script:optChoice[$id] -eq "off") { "Unchecked" } else { "Checked" })
+      }
       elseif ($r.auto) { $cb.CheckState = "Indeterminate" }
       else { $cb.CheckState = $(if ((Get-OptDefault $o) -eq "on") { "Checked" } else { "Unchecked" }) }
       $cb.Enabled = -not $why
@@ -1155,7 +1158,8 @@ function Fill-Defaults {
     chunk = "auto"; drafts = $(if ($d -and $d.mtp_drafts) { $d.mtp_drafts } else { 2 })
     think = 8192; img_min = $(if ($d) { $d.image_min } else { 0 }); img_max = $(if ($d) { $d.image_max } else { 0 })
     budget = "automatic"; prompt_cache = 8; prompt_cache_dir = ""; prefix_cache = 8; no_prefix = $false; no_swap = $false
-    network = $false; attn_f32 = $false; no_mtp = $false; vision = "on"; slots = 1; gpus = 1; npu = "off"; no_stream = $false
+    network = $false; attn_f32 = $false; no_mtp = $false; vision = "on"; slots = 1; gpus = 1; npu = "off"
+    no_stream = $false
     preserve_think = $false; whisper = "off"; asr = "auto"; whisper_device = "gpu"; whisper_max = 180
     host = ""; expert_ram = -1; expert_cache = 0; driver_reserve = 0.5; asr_slots = 1; mtp_model = ""; mmproj = ""; alias = ""
     log_file = ""; log_v = "info"; no_web = $false; no_term = $false; api_only = $false; gpu_order = ""; tensor_split = ""
@@ -1183,7 +1187,8 @@ function Update-Summary {
   $mm = $m.memory
   $L = New-Object System.Collections.Generic.List[string]
   if (@($m.modes | Where-Object { $_ }).Count) {
-    $L.Add("Mode: " + $(if ($script:modeSel) { Get-ModeLabel $script:modeSel } else { "choose one above, then press Start" }))
+    $L.Add("Mode: " +
+      $(if ($script:modeSel) { Get-ModeLabel $script:modeSel } else { "choose one above, then press Start" }))
   }
   $gp = [math]::Max(1, [int](Get-Field "gpus"))
   $gn = $(if ($script:gpuNames.Count) { $script:gpuNames[0] } else { "Intel GPU" })
@@ -2568,7 +2573,8 @@ if ($SelfTest) {
       }
       # ($env:ARC_SELFTEST_MODEL = an id: that model selected (its row's Drafting and Images); ARC_SELFTEST_DRAFT =
       #  off / mtp / both / dflash / dspark and ARC_SELFTEST_IMAGES = on / off: those set; ARC_SELFTEST_OPTS =
-      #  "copy_draft=on,xcpu=off": those switches set (on / off / auto); ARC_SELFTEST_MODE = fast / balanced / precise. Then each switch's state and reason, the
+      #  "copy_draft=on,xcpu=off": those switches set (on / off / auto); ARC_SELFTEST_MODE = fast /
+      #  balanced / precise. Then each switch's state and reason, the
       #  changes and what Start would pass, printed)
       if ($env:ARC_SELFTEST_MODEL -or $env:ARC_SELFTEST_OPTS -or $env:ARC_SELFTEST_DRAFT -or $env:ARC_SELFTEST_IMAGES -or $env:ARC_SELFTEST_FIELDS) {
         if ($env:ARC_SELFTEST_MODEL) { $r = Find-Row $env:ARC_SELFTEST_MODEL; if ($r) { $grid.ClearSelection(); $r.Selected = $true } }
@@ -2581,7 +2587,7 @@ if ($SelfTest) {
           Put-Field $k $val; $script:over[$k] = Get-Field $k; Show-Mark $k
         }
         if ($env:ARC_SELFTEST_FIELDS) { Update-Fit }
-        if ($env:ARC_SELFTEST_MODE) { Set-GroupChoice "Mode" $env:ARC_SELFTEST_MODE }
+        if ($env:ARC_SELFTEST_MODE) { Set-ModeChoice $env:ARC_SELFTEST_MODE -Session }
         if ($env:ARC_SELFTEST_DRAFT) { Set-GroupChoice "Drafting" $env:ARC_SELFTEST_DRAFT }
         if ($env:ARC_SELFTEST_IMAGES) { $imgChk.Checked = $env:ARC_SELFTEST_IMAGES -eq "on" }
         foreach ($kv in @("$env:ARC_SELFTEST_OPTS" -split ',' | Where-Object { $_ })) {
@@ -2593,8 +2599,8 @@ if ($SelfTest) {
         [Console]::Out.WriteLine("selftest model: " + $modelHead.Text + "; row " + (Sel-Entry).alias + "; drafting " + (Sel-Group).draft + "; images " + $imgChk.Checked + "; " + $draftWhy.Text + $imgWhy.Text)
         [Console]::Out.WriteLine("selftest switches: pc " + ($script:pcKinds -join ",") + "; " + ($sw -join " ") +
           "; attention: " + $attnWhy.Text)
-        [Console]::Out.WriteLine("selftest mode: of $((Get-ModelModes) -join ', ') '$($script:modeSel)'; start button " +
-          "'$($startBtn.Text)' $($startBtn.Enabled)")
+        [Console]::Out.WriteLine("selftest mode: of $((Get-ModelModes) -join ', ') '$($script:modeSel)'; " +
+          "start button '$($startBtn.Text)' $($startBtn.Enabled)")
         [Console]::Out.WriteLine("selftest changed: " + $chgLbl.Text + "  |  fit: " + $fitLbl.Text)
         [Console]::Out.WriteLine("selftest start: " + ((Get-StartArgs) -join " "))
       }

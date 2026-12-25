@@ -152,9 +152,9 @@
     </div>
     <p class="note">Prompts of 4,000 tokens (8,000 on the 125H). Rows marked December were measured on releases of 3 to
       16 December 2026; the others on November releases. Smaller models are several times faster: the Qwen3.5 4B reads
-      7,900 tokens a second on an Arc B580. Qwen4 35B-A3B (experimental, December), in its default precise mode: a 4K
+      7,900 tokens a second on an Arc B580. Qwen4 35B-A3B (experimental, December), in its default mode: a 4K
       prompt at 2,093-2,125 tokens a second and answers at 89.1-89.4 on an Arc Pro B70, 900-904 and 36.7-36.9 on an
-      A770, 334 and 21.7-23.4 on a Core Ultra 7 258V; its fast mode (<code>--fast</code>) reads the prompt at
+      A770, 334 and 21.7-23.4 on a Core Ultra 7 258V; its fast mode (<code>--mode fast</code>) reads the prompt at
       4,419-4,421 on the B70, and with MTP drafting two B70 owners saw code written at 153-184 tokens a second. Release
       2026.12.24.01 made Qwen4's prompts faster on the B580, the B60 and the A770 16 GB: on our test machine, with room
       in the RAM for every expert, a 4K prompt at 2,862-2,864 on a B580 (3,896-3,926 in fast mode) and 1,296-1,301 on an

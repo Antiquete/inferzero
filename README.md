@@ -100,8 +100,8 @@ apart with the same program; the cause is not known.
 
 | Model | pp 8K (wait) | pp 32K (wait) | pp 131K (wait)* | tg | tg with drafting | KL vs f32* |
 |---|---|---|---|---|---|---|
-| Qwen4 35B-A3B UD-IQ4_XS, `--fast` (MoE, experimental) | 426-510 (16-19 s) | 353-452 (72-93 s) | – | 16.9-19.4 | 30.0-30.3 (MTP) | – |
-| Qwen4 35B-A3B UD-IQ4_XS, precise (the default) | 251-252 (33 s) | 172-197 (2.8-3.2 min) | – | 16.8-17.7 | 22.8-23.4 (MTP) | – |
+| Qwen4 35B-A3B UD-IQ4_XS, `--mode fast` (MoE, experimental) | 426-510 (16-19 s) | 353-452 (72-93 s) | – | 16.9-19.4 | 30.0-30.3 (MTP) | – |
+| Qwen4 35B-A3B UD-IQ4_XS, its default mode | 251-252 (33 s) | 172-197 (2.8-3.2 min) | – | 16.8-17.7 | 22.8-23.4 (MTP) | – |
 | Qwen3.6 35B-A3B (MoE, experts on the SSD) | 737-875 (9.4-11 s) | 590-679 (48-56 s) | 324 (6.7 min) | 21.2-22.0 | 36.0-39.7 (DFlash2) | 0.0040 |
 | Qwen3.8 Flash Next (MoE, 52 GB of experts on the SSD) | 205 (40 s)* | 174 (3.1 min)* | 146 (15 min) | 6.3* | 7.6 (DFlash2)* | 0.0117 |
 | Qwen3.8 27B (dense) | 134-137 (60-61 s) | 117-123 (4.4-4.7 min) | 81 (27 min) | 4.9-5.3 | 14.0-14.2 (DFlash2) | 0.0005 |
@@ -110,7 +110,7 @@ apart with the same program; the cause is not known.
 | Gemma 4 E4B | 707 (12 s)* | 494 (66 s)* | 222 (9.8 min) | 19.1* | 41.8 (drafter)* | 0.0027 |
 | Qwen3.5 4B | 772-883 (9.3-11 s) | 619-734 (45-53 s) | 366 (6.0 min) | 18.8-21.0 | 33.2-34.5 (MTP) | 0.0010 |
 
-Flash Next's row is its fast mode. Its default since 2026-11-22 is the precise mode (KL 0.0033), whose prompts ran at
+Flash Next's row is its Fast mode. Its default since 2026-11-22 is Precise (KL 0.0033), whose prompts ran at
 about 60 % of that speed then (74.8 tok/s at 3.5K); later speedups of that mode are not measured on this laptop.
 
 </details>
@@ -150,7 +150,7 @@ A 4,096-token prompt and generation, default settings, measured by each card's o
 <details>
 <summary><b>Qwen4 35B-A3B on Arc cards</b> (December 2026, experimental)</summary>
 
-Precise mode (the default) / fast mode (`--fast`). Generation after a 512-token prompt where the run gives it.
+The default mode (Balanced; before 2026-12-22 Precise) / Fast (`--mode fast`). Generation after a 512-token prompt where the run gives it.
 
 | Card, file | Prompt 4K | Generation | Release |
 |---|---|---|---|
@@ -219,7 +219,7 @@ How each number was measured, and every change with its before and after: **[doc
 | Family | Models | Input | Drafts tokens with |
 |---|---|---|---|
 | Qwen3.5 / 3.6 / 3.8 | 0.8B-27B dense, 35B-A3B MoE, Flash Next (512 experts) | text, images (`mmproj`) | MTP block, DFlash2 |
-| Qwen4 (experimental) | 35B-A3B MoE (unsloth's UD-IQ4_XS), on Flash Next's path: precise mode by default (an int8 KV cache since 2026-12-22; `--precise-f16` the f16 one), `--fast` opt-in | text, images (`mmproj-BF16`) | MTP block, DFlash2 on request |
+| Qwen4 (experimental) | 35B-A3B MoE (unsloth's UD-IQ4_XS), on Flash Next's path; three modes: Fast, Balanced (the default), Precise | text, images (`mmproj-BF16`) | MTP block, DFlash2 on request |
 | DeepSeek-V4.1 | Flash (384 experts: ISTA's GSQ-RCO IQ2_XS, Unsloth's UD-Q8_K_XL), one GPU or several | text | |
 | Gemma 4 | E4B, 12B, 26B-A4B MoE, 31B (Google's QAT Q4_0) | text, images, audio | Gemma 4 assistant drafters |
 | Inkling 2 | Mini (26B looped MoE, 128 experts; every quant type, NVFP4 UD files included) | text, images (`mmproj`, one GPU) | DSpark drafter (both file layouts) |

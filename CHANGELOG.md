@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Choose Fast, Balanced or Precise.** Qwen4 and Qwen3.8 Flash Next can run in three modes, speed against accuracy, and
+  they now have names. Both launchers ask which one you want, once for each model, and keep it; the web UI's model menu
+  has the modes under the model's name; every program takes `--mode fast`, `balanced` or `precise` (`zero-server start
+  -Mode fast`), and an API client adds `-fast`, `-balanced` or `-precise` to the model's id. Pi starts in Balanced.
+  **The old switches are gone:** `--fast`, `--precise`, `--faster-precise`, `--precise-f16`, zero-server's `-Fast`,
+  `-Precise`, `-FasterPrecise`, `-PreciseF16` and the option `fn_precise`; a program given one says what to write
+  instead. Saved presets still work. Without a choice nothing changes: Qwen4 runs in Balanced, Flash Next in Precise.
+  Flash Next's accuracy in Balanced is not measured yet.
+- **zero-server restarts a server when another mode is asked for**, and leaves one alone whose mode was picked in the
+  web UI. Before, `-Model flash-fast` with Flash Next already running in precise did nothing.
 - **Whisper transcribes faster on a B580 and on a desktop iGPU:** a 58-second recording at 27.3x real time instead of 24.2x
   on a B580 (its encoder now on XMX) and at 5.7x instead of 5.4x on a 245K's iGPU; an A770 as before (19.5x). It runs on
   the engine the chat models use, and takes its choices for each GPU. The text is the same on the A770 and the iGPU. On

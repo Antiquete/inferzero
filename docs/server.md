@@ -353,15 +353,14 @@
   with the part taken from the cache as N, then as the GPU finishes layers, at most ~7 a second (a split model: after
   each piece of the prompt).
 - Qwen3.8 Flash Next (inferzero only): pass the first part (`...-IQ3_S-00001-of-00002.gguf`) with `-m`; part 2
-  must sit next to it (or use the packaged single file); context up to 262,144 with `--ctx`. The precise mode is
-  the default since 2026-11-22 (KL under 0.015); `--fast` (or `ARC_FN_PRECISE=0`) is the opt-in fast mode, prompts
-  ~1.7x as fast and less exact on markdown and code (KL up to ~0.05). Qwen4 takes the same modes; its precise
-  mode keeps an int8 KV cache since 2026-12-22 (`--faster-precise`, which Flash Next takes too, its KL not measured
-  yet; four 64-dim scale blocks a row, the last 128 tokens also in f16 for generation with one slot), about 0.6 GiB
-  less at 64K than f16, KL under 0.015, and it keeps saved conversations and system prompts
-  ([options.md](options.md#faster-precise-mode---faster-precise)).
-  `--precise-f16` (`zero-server start -PreciseF16`, `ARC_FN_PRECISE=1`) is the f16 cache, Flash Next's default: a
-  little closer to full precision, more memory, no saved conversations. Flash Next's MTP head comes as a file of its
+  must sit next to it (or use the packaged single file); context up to 262,144 with `--ctx`. It and Qwen4 have three
+  modes, `--mode fast`, `balanced` or `precise` ([USAGE.md](../USAGE.md) says what each is for). Fast: prompts ~1.7x as
+  fast, less exact on markdown and code (KL up to ~0.05). Balanced, Qwen4's default: KL under 0.015, an int8 KV cache
+  (four 64-dim scale blocks a row, the last 128 tokens also in f16 for generation with one slot), about 0.6 GiB less
+  at 64K than f16, saved conversations and system prompts kept; not measured yet on Flash Next. Precise, Flash Next's
+  default: the f16 cache, a little closer to full precision, more memory, no saved conversations. `/v1/models` lists a
+  model's modes with an id for each (`"modes"`) and the one it is in (`"mode"`); a request with such an id loads the
+  model in that mode. Flash Next's MTP head comes as a file of its
   own (`--mtp-model`, above). Its speed and KL: the tables above and "Supported models"; running it:
   [USAGE.md, section 3](../USAGE.md#3-managing-the-server); where its time goes and what was tried: QUEUE F21.13 /
   F21.15.
@@ -416,8 +415,8 @@ comes with every package and has over 16K. The first run fills the expert cache,
 To compare two versions, give both the same copy of the file: it changes with the kernels.
 
 `--mtp` turns on speculative decoding, `--ctx N` sets the context; with `ARC_PROF_LAYERS=8` the profile is split
-into groups of 8 layers. `--precise-f16` runs Qwen4's and Flash Next's precise mode with the f16 KV cache,
-`--faster-precise` with the int8 one, as in the server.
+into groups of 8 layers. `--mode fast`, `balanced` or `precise` chooses Qwen4's and Flash Next's
+mode, as in the server.
 `runz MODEL --text-file docs\architecture.md --kernel-kit` times each kernel's forms on the real model; it refuses on
 discrete cards for now (`ARC_KIT_DISCRETE=1` runs it there, for a check), after it hung B-series cards (#123).
 

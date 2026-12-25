@@ -1494,7 +1494,7 @@ static int run_main(int argc, char** argv) {
             "  --attn-f32           f32 attention (f16 K/V)      --act256    one activation scale per 256 values (not 32)\n"
             "  --mode fast|balanced|precise   speed against accuracy (Qwen4, Flash Next; NemoChonk: fast or precise,\n"
             "                        balanced is its precise). fast: the fastest, less exact on code and tables.\n"
-            "                        balanced: nearly as exact as precise, faster and with less memory; Qwen4's default.\n"
+            "                        balanced: nearly as exact as precise, faster, with less memory; Qwen4's default.\n"
             "                        precise: the closest to full precision; Flash Next's default. Other models have\n"
             "                        one mode (ARC_FN_PRECISE=0, 2, 1)\n"
             "  --npu on|off|force    the NPU computes part of each prompt chunk next to the GPU (27B, Gemma 12B; force: any\n"

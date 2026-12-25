@@ -1365,7 +1365,8 @@ static int server_main(int argc, char** argv) {
       {"--port", "a port, 1..65535"}, {"--ctx", "a number of tokens, or auto"}, {"--chunk", "a number of tokens, 0 = auto"},
       {"--expert-cache-gb", "GiB, e.g. 6"}, {"--expert-cache-pct", "a percentage, e.g. 40"}, {"--expert-ram-gb", "GiB, e.g. 200"}, {"--driver-reserve-gb", "GiB, 0 to 8, e.g. 0.5"},{"--no-stream", ""},
       {"--pack", "a MoE .gguf file (its -00001-of- part when split)"}, {"--alias", "a model id"},
-      {"--webui", "a folder with index.html"}, {"--budget", "GiB"}, {"--fit", "auto, speed, context or weights"},{"--attn-f32", ""}, {"--act256", ""}, {"--mode", "fast, balanced or precise"}, {"--npu", "on, off or force"},
+      {"--webui", "a folder with index.html"}, {"--budget", "GiB"}, {"--fit", "auto, speed, context or weights"},
+      {"--attn-f32", ""}, {"--act256", ""}, {"--mode", "fast, balanced or precise"}, {"--npu", "on, off or force"},
       {"--mtp", ""}, {"--mtp-model", "an MTP head .gguf"},
       {"--dflash", "a DFlash2 drafter folder (with model.safetensors) or .gguf file"},
       {"--dspark", "a DSpark drafter .gguf"}, {"--no-dflash", ""},
@@ -1830,16 +1831,16 @@ static int server_main(int argc, char** argv) {
             "  --attn-f32            f32 attention (tests)\n"
             "  --act256              one activation scale per 256 values in the prompt GEMMs (not 32; faster on XMX\n"
             "                        GPUs perhaps, less accurate: check the KL first)\n"
-            "  --mode fast|balanced|precise   speed against accuracy, for the models with more than one mode: Qwen4 and\n"
-            "                        Qwen3.8 Flash Next (all three) and NemoChonk (fast and precise; balanced is its\n"
+            "  --mode fast|balanced|precise   speed against accuracy, for the models with more than one mode: Qwen4\n"
+            "                        and Flash Next (all three) and NemoChonk (fast and precise; balanced is its\n"
             "                        precise); the others have one. Kept over a model switch. The web UI's model menu\n"
-            "                        changes it for one model; an API client writes -fast, -balanced or -precise after\n"
-            "                        the model's id.\n"
+            "                        changes it for one model; an API client writes -fast, -balanced or -precise\n"
+            "                        after the model's id.\n"
             "                        fast: one int8 pass, about 1.7x the prompt speed, less exact on code and tables\n"
             "                        (Flash Next's KL on markdown 0.0033 -> 0.0415, prose 0.0073 -> 0.0109).\n"
             "                        balanced: two int8 passes, keys and values in int8 with the last 128 tokens' in\n"
-            "                        f16 (one slot): nearly as exact as precise, faster and with less memory (Qwen4 at\n"
-            "                        64K about 0.6 GiB). Qwen4's default; Flash Next's KL with it is not measured yet.\n"
+            "                        f16 (one slot): nearly as exact as precise, faster and with less memory (Qwen4\n"
+            "                        at 64K about 0.6 GiB). Qwen4's default; Flash Next's KL with it is not measured.\n"
             "                        precise: two int8 passes, keys and values in f16: the closest to full precision.\n"
             "                        Flash Next's default; on Qwen4 and Flash Next it saves no conversations.\n"
             "                        With ARC_XCPU (the CPU computing missed experts: the default on discrete 16-lane\n"

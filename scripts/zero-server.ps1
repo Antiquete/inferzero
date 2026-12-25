@@ -185,7 +185,9 @@ if (Test-Path -LiteralPath $optFile) {
 }
 function Find-Opt([string]$id) {
   $o = @($optCatalog | Where-Object { $_.id -eq $id })[0]
-  if ($id -in "fn_precise", "faster_precise") { throw "zero-server: the option $id is now -Mode fast, balanced or precise" }
+  if ($id -in "fn_precise", "faster_precise") {
+    throw "zero-server: the option $id is now -Mode fast, balanced or precise"
+  }
   if (-not $o) { throw "zero-server: no option '$id' (the options: $(($optCatalog | ForEach-Object { $_.id }) -join ', '); zero-server options)" }
   return $o
 }
@@ -195,7 +197,8 @@ function Find-Opt([string]$id) {
 # zero-server's own option names (the launcher's "Save as preset" writes the same). start -Preset <name> takes them;
 # an option given on the command line wins over the preset's.
 $presetDir = Join-Path $stateDir "presets"
-$presetKeys = @("Model", "Ctx", "Chunk", "SessionCacheGb", "Port", "NoMtp", "Vision", "NoStream", "Slots", "Gpus", "Npu", "Mode",
+$presetKeys = @("Model", "Ctx", "Chunk", "SessionCacheGb", "Port", "NoMtp", "Vision", "NoStream", "Slots", "Gpus",
+  "Npu", "Mode",
   "SplitLayer", "TensorSplit", "Opt", "NoOpt", "DefaultOpt",
   "ExpertRamGb",
   "ExpertCacheGb",
@@ -388,7 +391,8 @@ function Get-Running {
 # the mode the running server's model is in ("": it has one form, or the server is of before 2026-12-25)
 function Get-RunningMode {
   if (-not $running) { return "" }
-  try { $l = @((Invoke-RestMethod "$base/v1/models" -TimeoutSec 2).data | Where-Object { $_.loaded -eq $true }) } catch { return "" }
+  try { $l = @((Invoke-RestMethod "$base/v1/models" -TimeoutSec 2).data | Where-Object { $_.loaded -eq $true }) }
+  catch { return "" }
   return $(if ($l.Count) { "$($l[0].mode)" } else { "" })
 }
 
@@ -1421,7 +1425,9 @@ if ($gpuList -or $MainGpu -ge 0) {
 # unless -Npu on is given (a restart dropped it: the 27B lost the NPU when -Whisper was added)
 if (-not $Npu -and $Action -in "start", "restart" -and $st -and (Get-StateFlags $st) -match "--npu on") { $Npu = "on" }
 # -Mode: fast, balanced or precise (serverz --mode), kept the same way; -ModeDefault where neither names one
-if (-not $Mode -and $Action -in "start", "restart" -and $st) { $Mode = Get-FlagsMode (Get-StateFlags $st); $modeKept = $true }
+if (-not $Mode -and $Action -in "start", "restart" -and $st) {
+  $Mode = Get-FlagsMode (Get-StateFlags $st); $modeKept = $true
+}
 $modeAsked = $(if ($modeKept) { "" } else { $Mode })
 if (-not $Mode) { $Mode = $ModeDefault }
 $Mode = $Mode.Trim().ToLower()
@@ -1544,7 +1550,8 @@ if ($TensorSplit) { $extra += @("--tensor-split", $TensorSplit) }
 $extraKey = "$($extra -join ' ')|think $ThinkBudget$(if ($optFx.envs.Count) { '|env ' + (($optFx.envs.Keys | ForEach-Object { "$_=$($optFx.envs[$_])" }) -join ' ') })"
 # (compared with the running server's only when given: zero-pi's plain start keeps a server started with other options)
 $extraGiven = @("MtpDrafts", "DFlash", "DSpark", "DriverReserveGb", "ThinkBudget", "ImageMinTokens", "ImageMaxTokens", "BudgetGb", "AttnF32", "PreserveThinking", "NoPrefixCache",
-  "PrefixCacheGb", "NoSwap", "ListenHost", "SessionDir", "Slots", "Gpus", "NoStream", "Npu", "SplitLayer", "TensorSplit", "GpuOrder", "MainGpu", "Whisper", "WhisperDevice",
+  "PrefixCacheGb", "NoSwap", "ListenHost", "SessionDir", "Slots", "Gpus", "NoStream", "Npu", "SplitLayer",
+  "TensorSplit", "GpuOrder", "MainGpu", "Whisper", "WhisperDevice",
   "Asr", "AsrSlots",
   "WhisperMaxMinutes", "Opt", "NoOpt", "DefaultOpt", "ExpertRamGb", "ExpertCacheGb", "ExpertCachePct", "MtpModel",
   "Mmproj", "Alias", "NoWebTools", "NoTerminal", "NoWebui",

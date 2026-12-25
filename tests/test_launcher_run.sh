@@ -122,7 +122,8 @@ STUB_SERVERZ=exit0 start --port "$(free_port)" --mode quick
 [ "$RC" -eq 2 ] && has "$OUT" "fast, balanced or precise"; check $? "--mode quick refused (code $RC)"
 fresh
 STUB_SERVERZ=exit0 start --port "$(free_port)" --faster-precise
-[ "$RC" -eq 2 ] && has "$OUT" "--faster-precise is now --mode balanced"; check $? "--faster-precise: the new name (code $RC)"
+[ "$RC" -eq 2 ] && has "$OUT" "--faster-precise is now --mode balanced"
+check $? "--faster-precise: the new name (code $RC)"
 fresh
 STUB_SERVERZ=exit0 start --port "$(free_port)" -- --fast
 [ "$RC" -eq 2 ] && has "$OUT" "it is now --mode fast"; check $? "--fast after --: the new name (code $RC)"

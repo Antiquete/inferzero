@@ -24,8 +24,14 @@ $shortcuts = @("27b", "35b", "35b-s", "35b-m", "35b-mtp", "qwen4", "inkling", "g
   "flash", "9b", "4b", "g12", "e4b", "g26", "g31")
 # (a shortcut with a variant suffix: 27b-std, 9b-vision, 35b-mtp-std, g12-mtp, ...; an option variant last: flash-fast,
 #  27b-precise-prompt (scripts/options.tsv's variant column))
-function Test-Shortcut([string]$s) { $s = $s.ToLower(); return ($shortcuts | Where-Object { $s -match "^$([regex]::Escape($_))(-mtp|-vision|-std)?(-df|-nodf)?(-fast|-balanced|-precise|-full|-sparse|-precise-prompt|-fastdraft)?$" }).Count -gt 0 }
-$gpus = 0; $mode = ""; $model = ""; $pick = $false; $thinking = "low"; $noMtp = $false; $ctx = ""; $chunk = 0; $sessGb = $null; $vision = ""; $noStream = $false; $preserve = $false; $slots = 0; $npu = ""; $port = 0
+function Test-Shortcut([string]$s) {
+  $s = $s.ToLower()
+  $tail = "(-mtp|-vision|-std)?(-df|-nodf)?(-fast|-balanced|-precise|-full|-sparse|-precise-prompt|-fastdraft)?$"
+  return @($shortcuts | Where-Object { $s -match "^$([regex]::Escape($_))$tail" }).Count -gt 0
+}
+$gpus = 0; $mode = ""; $model = ""; $pick = $false; $thinking = "low"; $noMtp = $false
+$ctx = ""; $chunk = 0; $sessGb = $null; $vision = ""; $noStream = $false
+$preserve = $false; $slots = 0; $npu = ""; $port = 0
 $whisper = ""; $asr = ""; $whDev = ""; $whMax = 0
 $piArgs = New-Object System.Collections.Generic.List[string]
 # an option's value: there, and not the next option ("--think" at the end gave Pi an empty level); numbers checked
@@ -371,9 +377,13 @@ shortens a long conversation (the details it drops are gone for the model).
   elseif ($a -in "--gpus", "-Gpus") { $gpus = [int](Need-Number $a (Need-Value $args $i $a "1..64") "1..64"); $i++ }  # (one model over N GPUs)
   elseif ($a -in "--mode", "-Mode") {  # (kept by zero-server; without it Pi's own default is balanced)
     $mode = (Need-Value $args $i $a "fast, balanced or precise").ToLower(); $i++
-    if ($mode -notin $ModeNames) { Write-Host "zero-pi: $a takes fast, balanced or precise (got '$mode')" -ForegroundColor Red; exit 1 }
+    if ($mode -notin $ModeNames) {
+      Write-Host "zero-pi: $a takes fast, balanced or precise (got '$mode')" -ForegroundColor Red; exit 1
+    }
   }
-  elseif ($old = Get-OldModeHint $a) { Write-Host "zero-pi: $a is now $($old -replace '-Mode', '--mode')" -ForegroundColor Red; exit 1 }
+  elseif ($old = Get-OldModeHint $a) {
+    Write-Host "zero-pi: $a is now $($old -replace '-Mode', '--mode')" -ForegroundColor Red; exit 1
+  }
   elseif ($a -in "--npu", "-Npu") { $npu = Need-Value $args $i $a "on or off"; $i++ }  # (the NPU next to the GPU; zero-server checks it)
   # speech to text, passed to zero-server (which checks the values and paths): before, these went to Pi
   elseif ($a -in "--whisper", "-Whisper") { $whisper = Need-Value $args $i $a "auto, on, off, or the folder that holds model.bin"; $i++ }

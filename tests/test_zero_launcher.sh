@@ -200,7 +200,8 @@ tui_item_line_v qwen4 mode; TUI_MODE=(); tui_mem_load; mode_ready qwen4
 [ $? = 0 ] && [ "$a ${TUI_MODE[qwen4]}" = "fast balanced" ] && [[ "$TUI_LINE" == *"(Balanced)"* ]]
 ok $? "Space steps the mode, and it is kept ($TUI_LINE)"
 YES=1; mode_pick qwen4 > "$T/o"; a=$MODE; TUI_MODE=(); MODE=""; mode_pick flash >> "$T/o" < /dev/null; b=$MODE; YES=0
-[ "$a" = balanced ] && [ -z "$b" ] && grep -q "the model's default" "$T/o"; ok $? "a start without a terminal never waits"
+[ "$a" = balanced ] && [ -z "$b" ] && grep -q "the model's default" "$T/o"
+ok $? "a start without a terminal never waits"
 STATE_DIR=$old; TUI_DRAFT=(); TUI_IMG=(); TUI_MODE=(); MODE=""; GL_WHY=""
 # 17. --opt with --model: an option the model cannot take is refused with the reason, before options.json is written
 #     (xcpu, MoE models only, on the dense 27B; copy_draft, used here before, applies to every model since #127)

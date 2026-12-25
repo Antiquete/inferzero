@@ -98,14 +98,13 @@ DFlash2, and the text is identical to plain decoding.
 
 - Every model is compared with an independent f32 CPU implementation: KL of the next-token distributions under
   0.015 (speech models under 0.01); perplexity at or below llama.cpp's on the same files (Qwen3.5 4B 6.056 against
-  6.141). Flash Next runs its precise mode by default since 2026-11-22 (KL 0.0033 on 480 tokens of markdown); its
-  fast mode (`--fast`) reads prompts about 1.7x as fast at 0.0415. Qwen4 35B-A3B has three modes: precise by default,
-  with an int8 KV cache since 2026-12-22 (PR #233's faster precise mode, `--faster-precise`): about 0.6 GiB less at
-  64K than f16, KL 0.00908 on the prompt and 0.00651 token by token on the laptop (480 tokens of USAGE.md; at 2,048
-  positions 0.012-0.015, docs/before-after.md 2026-12-23), up to
-  ~35 % faster generation on an 8 GB A750 at 64K; `--precise-f16`, the f16 KV cache of before (0.00560 / 0.00293);
-  and `--fast`, opt-in (0.032; on an Arc 130T 0.02377 against
-  precise 0.01400, PR #256). Flash Next takes the same three; its int8 cache is opt-in, its KL not measured yet.
+  6.141). Qwen4 35B-A3B and Flash Next have three modes to choose from (`--mode`, the launchers, the web UI's model
+  menu; [USAGE.md](../USAGE.md)). Precise, Flash Next's default: KL 0.0033 on 480 tokens of markdown, Qwen4 0.00560 on
+  the prompt and 0.00293 token by token. Balanced, Qwen4's default since 2026-12-22, with an int8 KV cache: about
+  0.6 GiB less at 64K, KL 0.00908 / 0.00651 on the laptop (480 tokens of USAGE.md; at 2,048 positions 0.012-0.015,
+  docs/before-after.md 2026-12-23), up to ~35 % faster generation on an 8 GB A750 at 64K; not measured yet on Flash
+  Next. Fast reads prompts about 1.7x as fast: Flash Next 0.0415 on the markdown, Qwen4 0.032 (on an Arc 130T 0.02377
+  against Precise's 0.01400, PR #256).
 - The same prompt gives the same logits bit for bit, run after run, whatever the expert cache size; every speed
   change is held to that (56 of 56 regression runs bit-identical).
 
@@ -297,7 +296,7 @@ several.
     a 4.5K prompt +8.6 % in fast mode, generation +1.0 to +1.8 % per step);
   - the B580, the B60 and the A770 16 GB in 2026.12.24.01: Qwen4's prompt experts with one scale a column and a token
     (`ARC_MOE_ONE`), read 4,096 tokens a step on the B580 and the A770. A 4K code prompt of UD-IQ4_XS on our test
-    machine, with every expert in RAM: 2,862-2,864 tok/s on the B580 and 3,896-3,926 with `--fast`, 1,296-1,301 on the
+    machine, with every expert in RAM: 2,862-2,864 tok/s on the B580 and 3,896-3,926 with `--mode fast`, 1,296-1,301 on the
     A770. The B60 has the B580's chip and is not measured yet;
   - Alchemist in 2026.12.24.01: MoE models write 7-9 % faster (two launches fewer a layer, an A770), and Qwen4's mixers
     run on XMX (prompts +2.6 to +5.6 %, lact-lab, #284 / #289);
