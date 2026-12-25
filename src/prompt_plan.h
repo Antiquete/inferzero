@@ -59,6 +59,19 @@ inline Piece next_piece(size_t done, size_t upto, size_t chunk, size_t seg, cons
   return p;
 }
 
+// Just-in-time weights (layer by layer, every matrix decoded once per segment of the engine, `seg` tokens): the
+// server's calls end where the engine's own segments of one whole call would, so its segments, decodes and chunks stay
+// the same and a checkpoint fits between two calls. The step from one checkpoint to the next: whole segments, 2,048
+// tokens or more
+inline size_t jit_step(size_t seg) { return (std::max<size_t>(seg, 2048) + seg - 1) / seg * seg; }
+// The end of the next such call from `done` (step 0: all of it). A rest of up to kJitRest tokens stays with the call
+// before it: alone it would run in the engine's passes of 8 rows (forward's `few`, up to 40 tokens), whose results
+// differ in the last bits
+constexpr size_t kJitRest = 64;
+inline size_t jit_to(size_t done, size_t upto, size_t step) {
+  return step == 0 || upto - done <= step + kJitRest ? upto : done + step;
+}
+
 // The checkpoints left when `add` (ascending, past the others) join `have` one after the other, each `one` bytes, under
 // `budget`: past it the one whose neighbours are closest goes, so they thin out evenly; the last one always stays,
 // unless it alone is over the budget. Worked out before the tokens run, so no checkpoint is copied only to be dropped;
