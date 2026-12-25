@@ -100,6 +100,9 @@ That property is what every speed change is held to:
   The server with the fix, a text question, a picture twice and the text again: `--ctx auto` (1,036,288 tokens) and
   `--ctx 131072` both answered all four, the same answers at both sizes. Free at the least, with the encoder loaded
   (1.03 GiB, on the B580): 0.75 GiB on the B580 and 0.70 on the A770 at automatic, 0.85 and 2.50 at 131K.
+  From main (cbeeac8c), `--ctx 262144`: a prompt of 201,314 tokens with a code word at its start, which the answer
+  gave back, then a picture; free at the least 0.84 GiB on the B580 and 1.67 on the A770. With `--slots 2 --ctx 65536`,
+  two chats at once gave the same answers as each alone.
 - **2026-12-25, short prompt chunks of MoE models: `moe_rg`'s DP4a tile kept whole on Alchemist and Xe-LPG iGPUs
   although the driver spills it, bit for bit** (`GpuDefaults::moe_rg_whole`, `zero/gemm/strategies/expert.h`; `ARC_MOE_RG_TH=8`: the
   halves). The rebuild on spill took the tile in two halves, which decodes every weight twice. Warm passes of
