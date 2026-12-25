@@ -1381,6 +1381,7 @@ struct XCache {
     }
     return nullptr;
   }
+  std::atomic<bool> oom_said_{false};  // (demote's line for a copy out of memory, once a load)
   // a record for a demotion of expert key off slot address src, copied on list `cl`: pushed to `out`; false: none
   bool demote(int key, const void* src, ze_command_list_handle_t cl, std::vector<Demo>& out,
               std::map<uint64_t, std::vector<char*>>* chain = nullptr) {
@@ -1403,7 +1404,23 @@ struct XCache {
     if (!d && prompt_now_.load(std::memory_order_relaxed) && tier_scan()) { ++st.comp_scan; return false; }
     if (!d) d = tier_evict(rec);
     if (!d) { ++st.comp_lost; return false; }
-    ZE_CHECK(zeCommandListAppendMemoryCopy(cl, d, src, rec, nullptr, 0, nullptr));
+    ze_result_t r;
+    {
+      const gpufail::DriverCall in;
+      r = zeCommandListAppendMemoryCopy(cl, d, src, rec, nullptr, 0, nullptr);
+    }
+    // (out of host / device memory: the copy only keeps the expert in RAM, so it is dropped, as with no record free,
+    //  and the tier grows no more. Its record is given to nobody: the driver may still run what it had queued of the
+    //  copy)
+    if (r == 0x70000002u || r == 0x70000003u) {
+      st.limit_growth(0);
+      ++st.comp_lost;
+      if (!oom_said_.exchange(true))
+        LOG_WRN("inferzero: out of memory while keeping an expert in RAM: the RAM tier stays at %.1f GiB, the expert "
+                "is read from the SSD when a request needs it\n", st.ram_bytes() / 1073741824.0);
+      return false;
+    }
+    ZE_CHECK(r);
     out.push_back({l, e, d});
     ++st.comp_demoted;
     return true;

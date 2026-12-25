@@ -551,6 +551,13 @@ struct ExpertStore {
       ram_resv_.assign(ram_n_, nullptr);
     }
   }
+  // the tier grows by `more` bytes past the pieces it has, at most (0: by none). Returns its size then
+  uint64_t limit_growth(uint64_t more) {
+    std::lock_guard<std::mutex> g(ram_mu_);
+    const uint64_t have = ram_used_ + ram_left_;
+    if (ram_cap_ > have && more < ram_cap_ - have) ram_cap_ = have + more;
+    return ram_cap_;
+  }
   // The tier's records for layer l's experts es, taken now on the caller's thread for reads a prefetch thread does
   // next (read() with keep = false then fills these and takes no others). Which records enter the tier then depends
   // only on the order of the calls, not on two threads' timing near the cap: ARC_XCPU, whose choice of experts

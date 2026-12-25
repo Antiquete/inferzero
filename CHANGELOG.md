@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The experts kept in RAM stop growing when RAM runs short.** Their size was planned at the start and then filled
+  while requests ran, whatever other programs had taken since: a prompt on a Linux PC went down to 0.65 GiB of free RAM
+  and ended with "out of memory". Now the free RAM is read before each further GiB: below the margin kept for the
+  system (4 GiB, or 2 with `--expert-ram-gb`) they stay at the size they have, with one line, and the rest are read
+  from the SSD. A copy into them that still runs out of memory is dropped instead of ending the program.
 - **A failed SSD read while a MoE model's experts are loaded no longer ends the start.** The load reads experts into the
   GPU's cache and, for a model larger than it, the others into RAM; one read that failed there stopped the whole start.
   Now the fill ends with a line that says so, what was read before stays, and the experts left are read when a request
