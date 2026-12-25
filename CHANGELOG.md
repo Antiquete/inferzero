@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Whisper transcribes faster on a B580 and on a desktop iGPU:** a 58-second recording at 27.3x real time instead of 24.2x
+  on a B580 (its encoder now on XMX) and at 5.7x instead of 5.4x on a 245K's iGPU; an A770 as before (19.5x). It runs on
+  the engine the chat models use, and takes its choices for each GPU. The text is the same on the A770 and the iGPU. On
+  the B580 two spellings of one recording changed ("harbour" to "harbor", "Dr" to "Dr."); the KL against the f32
+  reference stays below 0.001. Whisper on the NPU was not run again.
 - **Word times for Chinese, Japanese, Thai, Lao, Burmese and Khmer speech.** A whole segment came out as one "word";
   now each one or few characters have their own time, and subtitles are cut there without spaces put between them. The
   JSON marks such a word with `"glue": true` (no space before it). Languages with spaces are as before. Checked on
