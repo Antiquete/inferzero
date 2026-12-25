@@ -1416,6 +1416,11 @@ struct XCache {
   double pf_ms_ = 0;
   int pf_layer_ = -1;  // the layer a deep prefetch is filling (-1: none)
   std::string pf_err_;  // a prefetch's error (the read failed): join() drops what it read and throws it
+  bool pf_err_read_ = false;  // (it was a failed read: thrown as one)
+  void pf_failed(const std::exception& e) {
+    pf_err_ = std::string("expert prefetch: ") + e.what();
+    pf_err_read_ = dynamic_cast<const ExpertReadError*>(&e) != nullptr;
+  }
   int pf_wait_[2] = {-1, -1};  // per staging half: the layer whose copies the main list still has to wait for
   void join() {
     if (!pf_.joinable()) return;
@@ -1440,6 +1445,7 @@ struct XCache {
       const std::string e = std::move(pf_err_);
       pf_err_.clear();
       drop_prefetch(X);
+      if (pf_err_read_) throw ExpertReadError(e);
       throw std::runtime_error(e);
     }
   }
@@ -1580,7 +1586,7 @@ struct XCache {
       ZE_CHECK(zeCommandListAppendBarrier(cc, ev, 0, nullptr));  // (signalled once every copy above is done)
       zrt::list_wait(cc);
       } catch (const std::exception& e) {  // (the main list must not wait for the event forever; join() throws)
-        pf_err_ = std::string("expert prefetch: ") + e.what();
+        pf_failed(e);
         try { zrt::list_wait(cc); } catch (const std::exception&) {}  // (a GPU that hangs: its copies may still run)
         zeEventHostSignal(ev);
       }
@@ -1633,7 +1639,7 @@ struct XCache {
           st.read(pf_reqs_, 0, false, false);  // (the tier records reserved by prefetch(), none taken here)
           for (const auto& r : pf_reqs_) stage_src[pf_half_].push_back(r.src);
         } catch (const std::exception& e) {
-          pf_err_ = std::string("expert prefetch: ") + e.what();
+          pf_failed(e);
         }
         pf_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
       });

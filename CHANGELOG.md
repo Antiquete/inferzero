@@ -5,7 +5,8 @@
 - **A failed SSD read while a MoE model's experts are loaded no longer ends the start.** The load reads experts into the
   GPU's cache and, for a model larger than it, the others into RAM; one read that failed there stopped the whole start.
   Now the fill ends with a line that says so, what was read before stays, and the experts left are read when a request
-  needs them.
+  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either (one GPU; a model split
+  over several still stops at it).
 
 ## 2026-12-25: released as 2026.12.25.01
 
