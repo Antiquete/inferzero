@@ -321,7 +321,7 @@ static int run_gpus(const std::string& model, const std::string& alias, ServeOpt
       if (s.gpus == 1) s.split_layer = false;
       for (const gpulist::Gpu* g : cards)  // (ClRt::open_devices: its shards share GPU 0's driver and die)
         if (!s.split_layer && (g->driver != cards[0]->driver || !gemm::same_tp_die(g->id, cards[0]->id)))
-          throw std::runtime_error("a tensor split needs cards of the same model or die");
+          throw std::runtime_error("a tensor split needs cards with the same chip");
       zrt::plan_cards.clear();
       bool measured = true;  // (every card's free memory from Sysman: what PpEngine::auto_shares cuts the layers by)
       for (const gpulist::Gpu* g : cards) {

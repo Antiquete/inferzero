@@ -336,6 +336,7 @@ ARC_MOE_TILE_AHEAD	the experts	yes	kind	the default on the B-series for the per-
 ARC_MOE_TILE_TWO	the experts	yes	kind	opt-in everywhere (KL-checked: a two-pass model's prompt experts, both passes in one launch; a Pro B50 +7.4 %, a B580 +4.6 % pp4096, #301): the other kinds to measure, then the default where it wins
 ARC_MOE_TM	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_TM_SMALL	the experts	yes	kind	catalog + tuner
+ARC_MOE_W8_CACHE_GB	the experts	yes	none	decide: named nowhere
 ARC_MOE_W8_INLINE	the experts	yes	kind	opt-in everywhere (bit for bit, kit C): =1 slower on the laptop and on a B70 at every width (+5 / +7 / +29 %, #122); =2 the slab form, deleted 2026-12-21 (the 140V -13 %, #128): =2 takes =1
 ARC_MOE_W8I_WY	the experts	yes	kind	stays hidden: test / log / profile
 ARC_MOE_WY	the experts	yes	sweep,kind	catalog + tuner

@@ -1100,6 +1100,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     } else if (stream_ && opt.dry && opt.plan) {
       plan_expert_cache();  // (the plan calculator: the same steps on a cache that is only planned, engine_stream.h)
     }
+    moe_w8_cache_init();  // (ARC_MOE_W8_CACHE_GB: decoded W8 expert groups in the room left after the expert cache)
     note_load_memory();
     buffers_placement_check();  // (the model's own large buffers in system memory? #93, engine_stream.h)
     // (--ctx auto: room for an expert cache of 90 % of the experts, as far as what the weights and buffers leave
@@ -1172,6 +1173,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       zlog::eprintf("inferzero: W8 resident for faster prompts: %d layer matrices keep their decoded copy, %.2f GiB of %s "
                     "(a speed choice, not a leak; ARC_W8_PARTIAL_GB=0 frees it); the rest are decoded just in time\n",
                     w8_part_n_, w8_part_bytes_ / 1073741824.0,
+                    zrt::integrated() ? "system RAM (the GPU's share)" : "GPU memory");
+    if (moe_w8_n_ > 0)
+      zlog::eprintf("inferzero: MoE W8 cache for faster prompts (ARC_MOE_W8_CACHE_GB): %d of %d expert groups keep "
+                    "their decoded copy, %.2f GiB of %s (ARC_MOE_W8_CACHE_GB=0 frees it)\n",
+                    moe_w8_n_, moe_w8_tot_, moe_w8_bytes_ / 1073741824.0,
                     zrt::integrated() ? "system RAM (the GPU's share)" : "GPU memory");
     reset();
   }
