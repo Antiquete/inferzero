@@ -178,7 +178,8 @@
     audio encoder (Gemma 4 E4B). Saved transcripts: `/v1/transcripts`; live recording: `/v1/live`. Which model
     answers what: [docs/qwen3-asr.md](qwen3-asr.md#using-it); the endpoints in full:
     [docs/whisper-native.md](whisper-native.md#server-api).
-- Model switching: a request whose `model` is another model of `--list-models` (its id, `org/repo` name or file)
+- Model switching: a request whose `model` is another model of `--list-models` (its id, `org/repo` name or file; with
+  `-fast`, `-balanced` or `-precise` after it, in that mode, or in the form it has when it has no such mode)
   makes the server unload the current model and load that one (context auto, same options); `--no-swap` keeps the
   loaded model. While the new model loads (minutes the first time after an update, when its GPU kernels compile),
   requests that need a model wait, and the state answers at once: `GET /health` 503 with llama-server's `error`

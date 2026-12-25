@@ -2055,7 +2055,7 @@ static int server_main(int argc, char** argv) {
   auto catalog_entry = [&](const std::string& want, ModelInfo& variant) -> const ModelInfo* {
     for (const ModelInfo& m : catalog)
       if (m.supported && (alias_is(m, want) || m.name == want || m.file == want)) return &m;
-    auto variant_entry = [&](const ModelInfo& m) -> const ModelInfo* {
+    auto variant_entry = [&](const ModelInfo& m, const std::string& id) -> const ModelInfo* {
       for (const ModelVariant& v : variants_of(m, opt_cat)) {
         if (m.alias + v.suffix != want && (m.shortcut.empty() || m.shortcut + v.suffix != want)) continue;
         // (the mode the entry loads in anyway: the entry itself, or it would be loaded a second time)
@@ -2069,8 +2069,25 @@ static int server_main(int argc, char** argv) {
     };
     if (started && started->alias == want) return &*started;
     for (const ModelInfo& m : catalog)
-      if (const ModelInfo* e = variant_entry(m)) return e;
-    return started ? variant_entry(*started) : nullptr;
+      if (const ModelInfo* e = variant_entry(m, want)) return e;
+    if (started)
+      if (const ModelInfo* e = variant_entry(*started, want)) return e;
+    // (a mode after the name of a model that has no such mode, "qwen3.5-4b-fast": that model in the form it has, not
+    //  the loaded one; and after an org/repo or a file name. NemoChonk's balanced is its precise, as in serverz --mode)
+    for (const char* mode : {"fast", "balanced", "precise"}) {
+      const std::string suffix = std::string("-") + mode;
+      if (want.size() <= suffix.size() || want.compare(want.size() - suffix.size(), suffix.size(), suffix)) continue;
+      const std::string name = want.substr(0, want.size() - suffix.size());
+      const ModelInfo* b = started && started->alias == name ? &*started : nullptr;
+      for (const ModelInfo& m : catalog)
+        if (!b && m.supported && (alias_is(m, name) || m.name == name || m.file == name || m.shortcut == name)) b = &m;
+      if (!b) continue;
+      if (const ModelInfo* e = variant_entry(*b, b->alias + suffix)) return e;
+      if (suffix == "-balanced")
+        if (const ModelInfo* e = variant_entry(*b, b->alias + "-precise")) return e;
+      return b;
+    }
+    return nullptr;
   };
   // the entry of a loaded or listed alias: the catalog's, or a variant's made before
   auto entry_of = [&](const std::string& alias) -> const ModelInfo* {
@@ -3194,10 +3211,9 @@ static int server_main(int argc, char** argv) {
         Json in;
         Json::try_parse(rq.body, in);
         const std::string want = apic::strip_tag(in["model"].str(in["name"].str()));
-        const ModelInfo* m = nullptr;
-        for (const ModelInfo& c : catalog)
-          if (c.supported && (alias_is(c, want) || c.name == want)) m = &c;
-        if (!m) m = entry_of(want);  // (an option variant made before: QUEUE row 15)
+        ModelInfo variant;  // (qwen4-fast: known by its name before a request loaded it)
+        const ModelInfo* m = catalog_entry(want, variant);
+        if (!m) m = entry_of(want);
         if (!m && want != cur->alias) return rs.send(404, "application/json", "{\"error\":\"model not found\"}");
         const bool loaded = want == cur->alias;
         Json r = Json::object();
