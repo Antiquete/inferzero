@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps
+  points it can go back to, but it had none past the system prompt where the weights are decoded just in time (a model
+  whose decoded copy does not stay on the GPU, such as Muse Glimmer on a 16 GB card), and none after the user's last message on
+  any model, where an agent's tool results are. Now it has them in both cases. Muse Glimmer on an A770, a 34K-token
+  prompt changed at three quarters: 20.6 s instead of 40.2. A first read takes as long as before, the answers are the
+  same, and each point takes ~42 MB of ordinary RAM for Glimmer (`ARC_PROMPT_CKPT_GB`, 1 GiB in all by default).
 - **A Nemotron-H or NemoChonk file with an MTP block loads.** The engine does not run that block for these models: the
   file loads without it, a start with `--mtp` says so, and the server lists the model without MTP.
 - **NemoChonk: a long run of digits no longer holds the server up.** Splitting it took time with the square of its length.
