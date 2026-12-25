@@ -81,6 +81,26 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, the RAM the GPU driver keeps after a run counts for its next buffers** (Linux; `src/platform.h`
+  `ram_available_gpu`, `ram_gpu_takes`). arc-dev: a 245K's iGPU, 45.26 GiB of RAM, kernel 7.3.8, xe; Qwen4 UD-IQ4_XS, a
+  prompt of 2,048 tokens of code and 128 tokens, one process after another, the same expert list before each:
+
+  | run, build | MemAvailable / GPUReclaim before | share | expert cache | prompt | generation |
+  |---|---|---|---|---|---|
+  | 1, before | 21.15 / 22.55 GiB | 15.0 GiB | 9.20 GiB (57 %) | 195.9 tok/s | 13.58 tok/s |
+  | 2, after | 34.40 / 9.05 | 37.5 | 16.25 (100 %) | 201.8 | 15.90 |
+  | 3, after | 21.09 / 22.62 | 38.0 | 16.25 (100 %) | 201.8 | 15.90 |
+  | 4, before | 21.15 / 22.53 | 15.0 | 9.20 (57 %) | 196.1 | 11.39 |
+  | 5, before | 32.53 / 11.14 | 28.0 | 16.25 (100 %) | 201.8 | 15.80 |
+  | 6, after | 21.06 / 22.61 | 37.5 | 16.25 (100 %) | 201.9 | 15.90 |
+
+  - Runs 1 and 4 read 23.32 GB from the SSD, the others 17.45 GB. Run 5 follows a run with a small cache, which left
+    less behind: the old build loses only after a run that used much memory.
+  - The answers are the same in all runs; no device lost, no swap written on the iGPU.
+  - Another GPU's buffers take the kept pages too. An A770 right after an iGPU run (one run of each build): RAM tier 6.1
+    → 16.8 GiB. While it grew, GPUReclaim fell from 22.52 to 8.77 GiB as GPUActive rose to 17.32, free memory stayed at
+    5.8-7.8 GiB and swap in use at 0.93 GiB (a sample every second). Generation 36.1 → 40.8 tok/s; the first prompt 2.9
+    → 5.4 s: a tier for every expert is not filled at load, on a machine with that much free RAM too (QUEUE).
 - **2026-12-25, a layer split's stage reads its GPU's free memory before it allocates** (`init_sysman_cap` in
   `zero/engine_slots.h`). Read at the first use, after the weights and the context were on the GPU, it left them out, and
   the expert cache's size took them off a second time. Linux, xe, a B580 and an A770, `--gpus 2 --split layer`, Qwen4

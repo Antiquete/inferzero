@@ -5,7 +5,9 @@
 - **Linux: the memory that the GPU driver keeps after a run counts as free for its next buffers.** Recent kernels list it
   apart from the available RAM (`GPUReclaim` in `/proc/meminfo`), so a start right after another run could see too
   little: a smaller share, context and expert cache on an integrated GPU, a smaller RAM tier on a graphics card. What the
-  programs' own memory needs counts without it: the kernel does not give it back to them in time. Whether this is the
+  programs' own memory needs counts without it: the kernel does not give it back to them in time. On a 245K with 45 GiB
+  of RAM, Qwen4 right after another run keeps all of its experts instead of 57 % and generates 15.9 tok/s instead of
+  11.4-13.6 (`docs/before-after.md`). Whether this is the
   slow start after a run of #129 and #127 is not confirmed. Kernels without that line, and Windows, count as before.
 - **Word times for Chinese, Japanese, Thai, Lao, Burmese and Khmer speech.** A whole segment came out as one "word";
   now each one or few characters have their own time, and subtitles are cut there without spaces put between them. The
