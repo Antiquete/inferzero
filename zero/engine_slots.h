@@ -160,7 +160,13 @@
       sysman_read_ = true;
       return;
     }
-    if (opt.pp_size > 1) return;
+    // (a layer split's stage: its GPU's free memory read here, before it allocates anything. Read at the first use,
+    //  after the weights and the context were on the GPU, it left them out, and the expert cache's size took them off a
+    //  second time: Qwen4 over a B580 and an A770, ~3 GiB a card at 32K, 7 at 1M. Until 2026-12-25)
+    if (opt.pp_size > 1) {
+      (void)device_mem();
+      return;
+    }
 #ifndef _WIN32
     if (zrt::integrated() || tp_on() || !sysman_vram::enabled() || zrt::plan_as.on) return;  // (a plan: its own memory)
     std::vector<sysman_vram::Sample> xs(1);
@@ -300,7 +306,7 @@
   // the RAM available now, for this load's plans (Linux; a no-op on Windows, where it is not counted)
   static void note_ram_available() {
 #ifndef _WIN32
-    ram_at_load() = plat::ram_available();
+    ram_at_load() = plat::ram_available_gpu();
     share_said() = 0;
 #endif
   }
@@ -466,7 +472,7 @@
     if (r == 0) return;
     const uint64_t N = tp_on() ? (uint64_t)std::max(1, opt.tp_size) : 1;
     const uint64_t cap = xc_ ? xc_->st.ram_cap() : 0, used = xc_ ? xc_->st.ram_bytes() : 0;
-    const uint64_t tier_left = (cap > used ? cap - used : 0) * N, avail = plat::ram_available();
+    const uint64_t tier_left = plat::ram_gpu_takes((cap > used ? cap - used : 0) * N), avail = plat::ram_available();
     const uint64_t keep = (2ull << 30) + tier_left;
     ckpt_cap_ = std::min(r, avail > keep ? (avail - keep) / N : 0);
     if (!tp_on() || opt.tp_rank == 0) {

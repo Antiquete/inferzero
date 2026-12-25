@@ -81,6 +81,109 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, Whisper on the shared engine** (`zero/whisper_engine.h`, an `Engine` without a language model). Its
+  products go through `linear`, its encoder's attention through `vit_attention`. arc-dev (Linux), whisper from
+  `models/whisper`, a 58.1 s recording, beam 5 with word times, in the order old, new, new, old on a quiet box:
+
+  | GPU | before | after | encoder products / attention, before → after |
+  |---|---|---|---|
+  | B580 | 24.2 / 24.2x real time | 27.3 / 27.3x | 223 / 105 → 105 / 44 ms |
+  | A770 | 19.5 / 19.4x | 19.5 / 19.5x | not compared |
+  | 245K iGPU | 5.4 / 5.4x | 5.7 / 5.7x | 1,453 / 799 ms, the same |
+
+  - The iGPU's gain is in the decoder's one-token products (`dec_gemv` 4,036 → 3,588 ms).
+  - The B580 with `ARC_VIT_ATTN_XMX=0` (the attention on `vit_attn_rows`): 26.3x, and the old transcript to the byte.
+  - Transcripts: the A770's and the iGPU's JSON equal to before. The B580's differs in two spellings ("harbour" /
+    "harbor", "Dr" / "Dr."), in scores and in one segment's border, by 0.02 s.
+  - KL against the f32 reference (`ref_whisper`), mean / largest, no top token different; 64 rows of the second window:
+
+    | GPU | first window, before | after | second window, before | after |
+    |---|---|---|---|---|
+    | B580 | 0.000056 / 0.00166 | 0.000105 / 0.00142 | 0.000510 / 0.02024 | 0.000473 / 0.01962 |
+    | A770 | 0.000097 / 0.00261 | the same | 0.000535 / 0.02196 | the same |
+
+  - GPU memory 3.94 → 3.93 GiB. Not run: Whisper on the NPU; the iGPU's KL (its transcript did not change).
+  - The chat models' logits are the same bits before and after the engine's start-up checks moved to `init_xmx()`: the
+    27B and the 4B on the B580, the A770 and the iGPU, Qwen4 on the B580 and the A770.
+- **2026-12-25, the RAM the GPU driver keeps after a run counts for its next buffers** (Linux; `src/platform.h`
+  `ram_available_gpu`, `ram_gpu_takes`). arc-dev: a 245K's iGPU, 45.26 GiB of RAM, kernel 7.3.8, xe; Qwen4 UD-IQ4_XS, a
+  prompt of 2,048 tokens of code and 128 tokens, one process after another, the same expert list before each:
+
+  | run, build | MemAvailable / GPUReclaim before | share | expert cache | prompt | generation |
+  |---|---|---|---|---|---|
+  | 1, before | 21.15 / 22.55 GiB | 15.0 GiB | 9.20 GiB (57 %) | 195.9 tok/s | 13.58 tok/s |
+  | 2, after | 34.40 / 9.05 | 37.5 | 16.25 (100 %) | 201.8 | 15.90 |
+  | 3, after | 21.09 / 22.62 | 38.0 | 16.25 (100 %) | 201.8 | 15.90 |
+  | 4, before | 21.15 / 22.53 | 15.0 | 9.20 (57 %) | 196.1 | 11.39 |
+  | 5, before | 32.53 / 11.14 | 28.0 | 16.25 (100 %) | 201.8 | 15.80 |
+  | 6, after | 21.06 / 22.61 | 37.5 | 16.25 (100 %) | 201.9 | 15.90 |
+
+  - Runs 1 and 4 read 23.32 GB from the SSD, the others 17.45 GB. Run 5 follows a run with a small cache, which left
+    less behind: the old build loses only after a run that used much memory.
+  - The answers are the same in all runs; no device lost, no swap written on the iGPU.
+  - Another GPU's buffers take the kept pages too. An A770 right after an iGPU run (one run of each build): RAM tier 6.1
+    → 16.8 GiB. While it grew, GPUReclaim fell from 22.52 to 8.77 GiB as GPUActive rose to 17.32, free memory stayed at
+    5.8-7.8 GiB and swap in use at 0.93 GiB (a sample every second). Generation 36.1 → 40.8 tok/s; the first prompt 2.9
+    → 5.4 s: a tier for every expert is not filled at load, on a machine with that much free RAM too (QUEUE).
+- **2026-12-25, a layer split's stage reads its GPU's free memory before it allocates** (`init_sysman_cap` in
+  `zero/engine_slots.h`). Read at the first use, after the weights and the context were on the GPU, it left them out, and
+  the expert cache's size took them off a second time. Linux, xe, a B580 and an A770, `--gpus 2 --split layer`, Qwen4
+  UD-IQ4_XS, a 2,048-token code prompt and 200 tokens, against 4866c294 in the order old, new, new, old (both runs of
+  each; the experts kept on the A770 / the B580):
+
+  | Context | Prompt tok/s, old | new | Generation tok/s, old | new | Experts on the GPUs, old | new |
+  |---|---|---|---|---|---|---|
+  | 32K | 1,114, 1,114 | 1,436, 1,405 | 50.1, 50.1 | 54.4, 54.0 | 94 / 69 % | 100 / 100 % |
+  | 131K | 1,028, 848 | 1,416, 1,421 | 52.1, 44.6 | 54.3, 54.2 | 82 / 52 % | 100 / 100 % |
+  | 262K | 687, 697 | 1,420, 1,423 | 43.3, 36.3 | 53.6, 53.5 | 64 / 28 % | 100 / 93 % |
+  | 1,032K | 333, 335 | 738, 719 | 9.1, 9.1 | 33.3, 41.6 | 4 / 6 % | 59 / 23 % |
+
+  The same greedy tokens in every run and at every context. The 27B, which has no expert cache, runs as before (prompt
+  1,333-1,372, generation 24.7 at 32K and 131K). The GPUs hold what the cache gained: 12.0 / 8.0 GiB to 12.5 / 10.1 at
+  32K, 9.8 / 9.8 to 14.9 / 11.0 at 1,032K. Not measured on Windows.
+  The server with the fix, a text question, a picture twice and the text again: `--ctx auto` (1,036,288 tokens) and
+  `--ctx 131072` both answered all four, the same answers at both sizes. Free at the least, with the encoder loaded
+  (1.03 GiB, on the B580): 0.75 GiB on the B580 and 0.70 on the A770 at automatic, 0.85 and 2.50 at 131K.
+  From main (cbeeac8c), `--ctx 262144`: a prompt of 201,314 tokens with a code word at its start, which the answer
+  gave back, then a picture; free at the least 0.84 GiB on the B580 and 1.67 on the A770. With `--slots 2 --ctx 65536`,
+  two chats at once gave the same answers as each alone.
+- **2026-12-25, short prompt chunks of MoE models: `moe_rg`'s DP4a tile kept whole on Alchemist and Xe-LPG iGPUs
+  although the driver spills it, bit for bit** (`GpuDefaults::moe_rg_whole`, `zero/gemm/strategies/expert.h`; `ARC_MOE_RG_TH=8`: the
+  halves). The rebuild on spill took the tile in two halves, which decodes every weight twice. Warm passes of
+  `--bench-pp`, tok/s, in turns; the box's cards, Linux, xe, driver 26.44:
+
+  | Card, model, mode | Chunk | Halves | Whole |
+  |---|---|---|---|
+  | A770, Qwen3.6 35B UD-IQ4_XS, fast | 512 | 1,347, 1,450 | 1,502, 1,576 |
+  | the same | 1,024 | 1,752, 1,753 | 1,944, 1,944 |
+  | the same | 2,048 | 1,884, 1,885 | 1,884, 1,885 |
+  | A770, Qwen3.6 35B, default | 512 | 971-1,034 | 1,049-1,091 |
+  | the same | 1,024 | 1,417-1,456 | 1,554-1,588 |
+  | A770, Qwen4 UD-IQ4_XS, default | 512 | 514-545 | 594-625 |
+  | the same | 1,024 | 703-715 | 859-872 |
+  | A770, Qwen4 UD-IQ4_XS, fast | 512 | 566-593 | 612-636 |
+  | the same | 1,024 | 882-899 | 995-1,012 |
+  | A770, Nemotron-H Q4_1 | 2,048 | 539-541 | 700-702 |
+  | 245K iGPU, Qwen3.6 35B | 512 / 1,024 | 296 / 326 | 329 / 370 |
+  | 245K iGPU, Qwen4, default | 512 / 1,024 | 113 / 119 | 138 / 149 |
+  | 245K iGPU, Qwen4, fast | 512 / 1,024 | 212 / 225 | 255 / 277 |
+
+  The A770's readings rose about 5 % over a series whatever the form (see the first row's pairs), so each gain is read
+  within its pair. The cause is the expert cache's saved list (the model's `.lru` file): each run starts with the experts
+  the last run on that model used, so a series of one prompt reads fewer and fewer from RAM. Six hours of other runs
+  later the same build gave Qwen4 463-479 at 512 with twice the experts read (9,659-10,365 against 4,983-5,753 in five
+  passes); a profile of Qwen3.6, slower too by then, had every kernel's time unchanged. Chunks of 4,096: no change. The new default builds the whole tile on both GPUs and gives the
+  halves' logits, 480 tokens and 8 generated, for Qwen3.6 35B and Qwen4. The spill stays (640 bytes a thread on the
+  A770, 224 on the iGPU). The XMX form 8 lanes wide (`ARC_MOE_RG_XMX=1`, forced on) is slower on the A770: Qwen3.6 35B
+  1,357 against 1,594 at 512, 1,647 against 1,987 at 1,024. The products themselves say the same: gate and up on XMX
+  106 ms against 74 at 512, 190 against 127 at 1,024 (the DP4a tiles left in that run were halves, a small part of it).
+  Qwen4 UD-IQ4_XS in the default mode, in that later state, whole tile against XMX: 463-479 / 444-446 at 512,
+  713-729 / 663-665 at 1,024. An earlier reading the other way: zchef2k's A770 (#151,
+  driver 26.05, Qwen4 Q4_K_M, chunk 4,096, a6630b07) had the halves 2.6 % faster.
+- **2026-12-25, a split's dry load no longer copies its weights** (`Engine::tp_slice` returns the part's size alone when
+  `opt.dry`). Planning copied each matrix's part for GPU 0, four times over for `--ctx auto`. The plan of Qwen3.8 27B
+  GSQ-RCO IQ3_S over two simulated B60s (`serverz --plan-gpus "1,2"`, the laptop, nothing loaded): 33 s -> 1.0 s, the
+  same plan text. A load that is not dry takes the code it took.
 - **2026-12-24, Q4_1 and Q5_1 weights exact in the two-pass modes** (`-DPMIN` in `zero/kernels/decode.cl` and
   `decode_moe.cl`, QTYPE 7 in `gemm.cl`; `Engine::w8_mins_on`, `ARC_W8_MINS=0` off). A block of 32 is w = d q + m;
   it was requantized to int8 with one scale. Now q, d and m are kept and m times the block's activation sum is added.
