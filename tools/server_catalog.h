@@ -22,7 +22,9 @@ struct ModelInfo {
   bool audio = false;  // the image projector also holds a Gemma 4 audio encoder (loaded with it: vision variants only)
   bool flashnext = false, qsa = false;  // (Qwen3.8 Flash Next; a trained QSA attention indexer: the catalog's applies words)
   std::string projector;  // the file behind the vision variant, for comparison with --mmproj
+  bool qwen4 = false;  // (Qwen4-35B-A3B: its own default mode is balanced, Flash Next's precise)
   std::string vopt, vval;  // (an option variant, with_variant: the catalog option and its value; empty: none)
+  std::string vbase;       // (and the alias of the entry it was made from)
   // inferzero, a file with a DFlash2 drafter: 0 both drafters, picked per step (the file's id); 1 the MTP block
   // only (-nodf); 2 DFlash2 only, the MTP block not loaded (-df)
   int draft = 0;
@@ -480,7 +482,7 @@ static std::vector<ModelInfo> scan_models() {
       gsq = g.get_str("inferzero.expert_format", "") == "gsq2-v1";
       m.ctx_train = g.get_int(m.arch + ".context_length", 0);
       nextn = g.get_int(m.arch + ".nextn_predict_layers", 0);
-      qwen4 = qwen4_file(g);
+      qwen4 = m.qwen4 = qwen4_file(g);
       m.moe = g.get_int(m.arch + ".expert_count", 0) > 0;
       m.flashnext = m.arch == "qwen4exp";
       m.qsa = g.get_int(m.arch + ".attention.indexer.head_count", 0) > 0;  // (a trained attention indexer: the QSA 27B, Flash Next)
@@ -902,7 +904,7 @@ static std::string ctx_cache_file() {
   return plat::path_narrow(app_dir()) + ARC_DATA "ctx-auto.txt";
 }
 // (Flash Next's precise mode, whose f16 K/V rows take about twice the bytes of int8 ones: its default since 2026-11-22
-//  (ARC_FN_PRECISE=0 / --fast: the fast mode); in the context key, so a size
+//  (ARC_FN_PRECISE=0 / --mode fast); in the context key, so a size
 //  worked out in one mode is not reused in the other. Audit 2026-11-14. Only Flash Next files: the mode is theirs, and
 //  the other models' keys stay as they were now that it is on by default)
 static bool precise_model(const std::string& model, int opt_precise = -1) {  // (opt_precise: EngineOptions::fn_precise)
@@ -1615,6 +1617,21 @@ static std::map<std::string, bool> model_words(const ModelInfo& m) {
           {"flashnext", m.flashnext}, {"mtp", m.mtp && !glim}, {"dflash", m.mtp && glim},
           {"h8", !m.moe && m.arch == "qwen35"}, {"by_layers", m.supported && m.arch != "deepseek41"}};
 }
+// The modes a model really has, by Engine::mode_name's names (docs/design-three-modes.md): Qwen4 and Flash Next all
+// three; NemoChonk one int8 pass (fast) or two (precise: its K/V cache is int8 in both); the others one form, so none
+static std::vector<int> model_modes(const ModelInfo& m) {
+  if (!m.supported) return {};
+  if (m.flashnext) return {0, 2, 1};
+  if (m.arch == "nemochonk") return {0, 1};
+  return {};
+}
+// the mode an entry loads in: `opt` (EngineOptions::fn_precise), else the server's --mode, else the model's own
+// (Engine::fn_mode's rule)
+static int model_mode(const ModelInfo& m, int opt = -1) {
+  const int v = opt >= 0 ? opt : Engine::fn_mode_env();
+  const int r = v >= 0 && v != Engine::kFnPreciseOwn ? v : m.qwen4 || Engine::fn_qwen4_env() ? 2 : 1;
+  return m.flashnext ? r : r == 0 ? 0 : 1;
+}
 static std::vector<ModelVariant> variants_of(const ModelInfo& m, const srvstart::OptionCatalog& cat) {
   std::vector<ModelVariant> out;
   if (!m.supported || !m.vopt.empty() || !cat.has("id") || !cat.has("applies") || !cat.has("variant")) return out;
@@ -1653,6 +1670,9 @@ static std::vector<ModelVariant> variants_of(const ModelInfo& m, const srvstart:
       out.push_back(v);
     }
   }
+  // (-fast, -balanced, -precise: the web UI's and Pi's way to a mode, by the model's name)
+  for (const int k : model_modes(m))
+    out.push_back({std::string("-") + Engine::mode_name(k), "fn_precise", std::to_string(k)});
   return out;
 }
 // A variant's option into the engine's options (EngineOptions' fields for them, zero/engine.h): false for an option
@@ -1662,7 +1682,7 @@ static bool apply_variant(EngineOptions& eo, const std::string& option, const st
   if (option == "qsa") eo.qsa = v != 0 ? 1 : 0;
   else if (option == "mtp_vocab") eo.mtp_vocab = std::max(0, v);
   else if (option == "h8_q2") eo.h8_q2 = v != 0 ? 1 : 0;
-  else if (option == "fn_precise")  // (-fast:0, the fast mode; 1 f16 KV, 2 int8 KV, else the model's own)
+  else if (option == "fn_precise")  // (the mode: 0 fast, 1 precise, 2 balanced, else the model's own)
     eo.fn_precise = value == "0" || value == "off" ? 0 : value == "1" ? 1 : value == "2" ? 2 : Engine::kFnPreciseOwn;
   else return false;
   return true;
@@ -1673,7 +1693,7 @@ static ModelInfo with_variant(const ModelInfo& m, const ModelVariant& v) {
   x.alias = m.alias + v.suffix;
   if (!m.shortcut.empty()) x.shortcut = m.shortcut + v.suffix;
   x.name = m.name + v.suffix;
-  x.vopt = v.option, x.vval = v.value;
+  x.vopt = v.option, x.vval = v.value, x.vbase = m.alias;
   x.tags = (m.tags.empty() ? std::string() : m.tags + ", ") + v.option + "=" + v.value;
   return x;
 }
@@ -1761,6 +1781,11 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
       vs.push(x);
     }
     j.set("variants", vs);
+    // (the modes to choose from, and the one a start without --mode takes: the launchers' Mode)
+    Json md = Json::array();
+    for (const int k : model_modes(m)) md.push(std::string(Engine::mode_name(k)));
+    j.set("modes", md);
+    if (md.size()) j.set("mode", std::string(Engine::mode_name(model_mode(m))));
     if (m.supported) {  // the values the server picks for this variant when not given (the launcher fills them in)
       Json d = Json::object();
       bool moe = m.arch == "qwen35moe" || m.arch == "qwen4exp";
