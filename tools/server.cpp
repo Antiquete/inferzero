@@ -1292,7 +1292,7 @@ int main(int argc, char** argv) {
 static int server_main(int argc, char** argv) {
 #ifndef _WIN32
   plat::ignore_sigpipe();  // (first: a log pipe whose reader is gone must give a write error, not end the server)
-  stopsig::start();  // (before any thread: a stop ends the server at once, while kernels compile and as PID 1 too, #102)
+  stopsig::start();  // (before any thread: a stop ends it at once, while kernels compile and as PID 1 too: #102)
 #endif
   crashlog::install();
   crashlog::extra = [] { zrt::print_last_launch(); };  // (a crash inside a launch: which kernel, with what)
