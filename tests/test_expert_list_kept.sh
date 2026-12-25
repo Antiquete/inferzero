@@ -27,7 +27,7 @@ check() {
 run --bench-pp 512 --n 8 "$@"; check --bench-pp
 run --tokens "$IDS" --n 4 --dump-logits "$LOG/l.bin" "$@"; check --dump-logits
 run --tokens "$(seq -s, 5000 5255)" --n 4 "$@"
-if [ "$(sums)" != "$before" ]; then echo "ok: a plain prompt writes it"; else echo "FAIL: a plain prompt did not"; ok=0; fi
+if [ "$(sums)" != "$before" ]; then echo "ok: a plain prompt writes it"; else echo "FAIL: a plain one did not"; ok=0; fi
 for i in "${!LISTS[@]}"; do cp -p "$LOG/$i.keep" "${LISTS[$i]}"; done
 rm -rf "$LOG"
 [ $ok = 1 ] && echo "test_expert_list_kept: passed" || { echo "test_expert_list_kept: FAILED"; exit 1; }
