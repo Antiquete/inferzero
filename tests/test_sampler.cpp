@@ -643,6 +643,20 @@ int main() {
              "(%d draws, %d without the sort, %d differ)", n, wide, bad);
     expect(bad == 0 && wide > n / 3, what);
   }
+  {  // a model's own ban (the GGUF's suppress_tokens, first in the list) holds against a request's bias for that token
+    std::vector<float> l(300, 0.0f);
+    l[3] = 9.0f, l[7] = 8.0f;
+    bool never = true;
+    for (float temp : {0.0f, 1.0f}) {
+      SamplingParams p;
+      p.temperature = temp;
+      p.seed = 11;
+      p.logit_bias = {{3, -100.0f}, {3, 100.0f}};
+      Sampler s(p);
+      for (int i = 0; i < 500; ++i) never = never && s.sample(l, {}) != 3;
+    }
+    expect(never, "logit_bias: a ban holds against a later +100 for the same token");
+  }
   {  // NaN logits: never drawn while another token is left; a row of nothing else is an error, not a crash
     int bad = 0;
     for (int top_k : {-1, 1, 40, 0}) {

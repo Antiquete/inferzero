@@ -99,7 +99,9 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   x.q2f = q2on && hp.moe_std && ((T <= 8 && T < rg_min0) || !moe_rg_layer_ok(L) || !rg_fits);
   x.q2g = q2on && !x.q2f;
   const bool q2f = x.q2f, q2g = x.q2g;
-  const int tm = T == 1 && !q2g ? 1 : q2f ? (T <= 4 ? 4 : 8) : hp.moe_std ? (T <= 8 ? tm_dec : tm_std) : 16, n = T * NU;
+  // (the two-pass form's slots, 2-8 rows: ARC_MOE_TM_SMALL=1, 2, 4 or 8, else the kind's; the same terms at any size)
+  const int tm_q2f = T > 8 ? 8 : tm_small >= 1 && tm_small <= 8 ? tm_small : T <= 4 ? 4 : gd.moe_tm_rows;
+  const int tm = T == 1 && !q2g ? 1 : q2f ? tm_q2f : hp.moe_std ? (T <= 8 ? tm_dec : tm_std) : 16, n = T * NU;
   x.tm = tm, x.n = n;
   // the tile count is only known on the GPU: launch for the most tiles possible (extra work-groups exit). A tile holds
   // at least one slot, so never more than the slots: 4 rows of 8 experts 32, not 40 (2026-12-12)
@@ -140,7 +142,11 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                       : hc1 && q2_ && gd.moe_hc_rl_gu_2p              ? gd.moe_hc_rl_gu_2p
                                                                       : gd.moe_rl_gu;
   const int rl_dn_d = hc1 && gd.moe_hc_rl_dn ? gd.moe_hc_rl_dn : gd.moe_rl_dn;
-  x.gu_rl = tm == 1 ? (rl_gu_e ? rl_gu_e : rl_gu_d) : 1;
+  // (2-8 rows: ARC_MOE_RL_GU_S / ARC_MOE_RL_DN_S = 1..8, else the kind's: the same row groups in turn)
+  static const int rl_gu_s = getenv("ARC_MOE_RL_GU_S") ? std::clamp(atoi(getenv("ARC_MOE_RL_GU_S")), 1, 8) : 0,
+                   rl_dn_s = getenv("ARC_MOE_RL_DN_S") ? std::clamp(atoi(getenv("ARC_MOE_RL_DN_S")), 1, 8) : 0;
+  const bool rows_s = T >= 2 && T <= 8 && tm > 1 && tm <= 8;
+  x.gu_rl = tm == 1 ? (rl_gu_e ? rl_gu_e : rl_gu_d) : rows_s ? (rl_gu_s ? rl_gu_s : gd.moe_rl_gu_rows) : 1;
   // (one token, ARC_MOE_T1_AHEAD=0 / 1, else the kind's GpuDefaults::moe_t1_ahead; bit-identical: gate / up's
   //  superblock loop built for the row's K and unrolled, -DMOE_NSB, its steps' loads ahead of the first terms; and
   //  Q4_K / Q5_K experts, gate / up and down, on the vector decoders, -DMOE_VBK: no window staged in local memory
@@ -156,7 +162,9 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   x.t1_ahead_dn =
       tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : (gd.moe_t1_ahead && !t1a_nv) || (gd.moe_t1_ahead_q4k && q4k_dn));
   // (not NVFP4's down rows: Inkling's form (-DFV) spilled 32 bytes a thread on Meteor Lake with R 4, ocloc 26.40)
-  x.dn_rl = tm == 1 && L.ex_type[2] != GGML_NVFP4 ? (rl_dn_e ? rl_dn_e : rl_dn_d) : 1;
+  x.dn_rl = tm == 1 && L.ex_type[2] != GGML_NVFP4 ? (rl_dn_e ? rl_dn_e : rl_dn_d)
+            : rows_s && L.ex_type[2] != GGML_NVFP4      ? (rl_dn_s ? rl_dn_s : gd.moe_rl_dn_rows)
+                                                        : 1;
   // (a launch over part of the token's experts, ExpertParams::gu_rows_part: the kind's plain forms. Andr010's B580
   //  (#123), Qwen4 GSQ IQ3_S precise through the expert cache, .05's moe_hc_* in those launches too: moe_down 335 ms
   //  with the split, 277 with ARC_XSPLIT=0, tg256 37.1 / 57.2 tok/s; the split's launches of 1-7 experts ran a
@@ -1056,7 +1064,7 @@ void moe_rg(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
 int moe_one_cols() const {
   static const int v = getenv("ARC_MOE_ONE") ? std::max(0, atoi(getenv("ARC_MOE_ONE"))) : -1;
   const gemm::GpuDefaults& d = gemm_defaults();
-  return v >= 0 ? v : hp.qwen4 && (q2_ ? d.precise_one : d.moe_one_fast) ? 1 : 0;
+  return v >= 0 ? v : mode_form().one_scale && (q2_ ? d.precise_one : d.moe_one_fast) ? 1 : 0;
 }
 // (ARC_MOE_ONE_RES: the matrices with the weights' residual plane, whose products join the residual pass's sums: 1 the
 //  gate and up, 2 the down, 3 all, 0 none. Unset: all in two passes (Qwen4's precise modes), none in one pass (the fast
@@ -1581,47 +1589,63 @@ bool moe_gemm_w8i_ok(int gqt, bool nv16g, bool ink_up, int K, bool reg = false) 
   const size_t local = (size_t)(K / 256) * 16 * (64 + hdr) * 4 + 8192;  // (+ the largest codebook staged)
   return local <= 48 * 1024;
 }
+// Two forms of a launch on the same contents of C, for a form's first-use check: was() runs, C is put back as it was,
+// now() runs, and the two outputs are compared in RAM. C ends with was()'s output either way. 1: the same bytes; 0:
+// not; -1: no RAM for it (2 x n), only was() ran. No GPU memory made or freed, and the reads and writes in pieces the
+// staging buffer holds already, so it never grows here: a split model's GPUs share one driver context and come to
+// their checks at different moments, one freeing a copy while another launched or built (four B60s, Windows,
+// ze_intel_gpu64.dll 0xC0000005 in the first prompt of files with several expert types, #131; the cause is not
+// proven)
+template <class Was, class Now>
+int twice_in_place(cl_mem C, size_t n, const Was& was, const Now& now) {
+  std::vector<uint8_t> c0, a, b;
+  const size_t piece = std::max(zrt::D().stage_n, (size_t)4 << 20);
+  try {
+    c0.resize(n), a.resize(n), b.resize(std::min(n, piece));
+  } catch (const std::bad_alloc&) {
+    was();
+    return -1;
+  }
+  const auto pieces = [&](auto&& f) {
+    for (size_t at = 0; at < n; at += piece) f(at, std::min(piece, n - at));
+  };
+  const auto read = [&](size_t at, size_t m, uint8_t* to) {
+    CL_CHECK(clEnqueueReadBuffer(cl_.queue, C, CL_TRUE, at, m, to, 0, nullptr, nullptr));
+  };
+  const auto write = [&](size_t at, size_t m, const uint8_t* from) {
+    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, C, CL_TRUE, at, m, from, 0, nullptr, nullptr));
+  };
+  pieces([&](size_t at, size_t m) { read(at, m, c0.data() + at); });
+  was();
+  pieces([&](size_t at, size_t m) { read(at, m, a.data() + at); });
+  pieces([&](size_t at, size_t m) { write(at, m, c0.data() + at); });
+  now();
+  bool same = true;
+  pieces([&](size_t at, size_t m) {
+    if (!same) return;
+    read(at, m, b.data());
+    same = memcmp(b.data(), a.data() + at, m) == 0;
+  });
+  if (!same) pieces([&](size_t at, size_t m) { write(at, m, a.data() + at); });
+  return same ? 1 : 0;
+}
 // The slab route's check (ARC_MOE_PLAN slab): a form's first launch (its layout, matrix and sub-groups: key) runs as
-// decode_w8 + the tile into C, as always, and as the decoding tile into a copy of C taken before either ran; the two
-// buffers compared whole. state: 1 the same bits (the decoding tile from then on), -1 not (decode_w8 + the tile kept;
-// no room for the copy counts as -1 too). launch(decoding, buffer) runs one of them into the buffer
+// decode_w8 + the tile, as always, and as the decoding tile, on the same C (twice_in_place), compared whole. state: 1
+// the same bits (the decoding tile from then on), -1 not (decode_w8 + the tile kept; no RAM for the check counts as
+// -1 too). launch(decoding, buffer) runs one of them into the buffer
 std::map<uint32_t, int> slab_state_;  // (per form: 0 not checked yet, 1 passed, -1 differed)
 template <class Launch>
 void slab_first_use(uint32_t key, int& state, cl_mem C, size_t cbytes, const Launch& launch) {
   zrt::LaunchReal real_;  // (run for real under runz --spill-dry: zero/clrt.h)
   const int layout = (int)(key >> 8), mat = (int)(key >> 6) & 3, wy = (int)(key & 63);
   const char* what = mat == 2 ? "down" : mat == 1 ? "up" : "gate";
-  cl_mem sc = nullptr;
-  {  // (outside the memory plan: a failed allocation keeps the old path, as moe_rg's check does)
-    struct Throws {
-      bool was = zrt::oom_throws;
-      Throws() { zrt::oom_throws = true; }
-      ~Throws() { zrt::oom_throws = was; }
-    } t;
-    try {
-      sc = clCreateBuffer(cl_.ctx, CL_MEM_READ_WRITE, cbytes, nullptr, nullptr);
-    } catch (const std::exception&) {
-      sc = nullptr;
-    }
-  }
-  if (!sc) {
-    state = -1;
-    LOG_WRN("inferzero: the slab route's %s (layout %d): no room for its check's copy (%.0f MiB): decode_w8 + the "
-            "tile kept\n", what, layout, cbytes / 1048576.0);
-    launch(false, C);
+  const int r = twice_in_place(C, cbytes, [&] { launch(false, C); }, [&] { launch(true, C); });
+  state = r == 1 ? 1 : -1;
+  if (r < 0) {
+    LOG_WRN("inferzero: the slab route's %s (layout %d): no RAM for its check (2 x %.0f MiB): decode_w8 + the tile "
+            "kept\n", what, layout, cbytes / 1048576.0);
     return;
   }
-  struct Release {
-    cl_mem m;
-    ~Release() { clReleaseMemObject(m); }
-  } release{sc};
-  CL_CHECK(clEnqueueCopyBuffer(cl_.queue, C, sc, 0, 0, cbytes, 0, nullptr, nullptr));
-  launch(false, C);
-  launch(true, sc);
-  std::vector<uint8_t> a(cbytes), b(cbytes);
-  CL_CHECK(clEnqueueReadBuffer(cl_.queue, C, CL_TRUE, 0, cbytes, a.data(), 0, nullptr, nullptr));
-  CL_CHECK(clEnqueueReadBuffer(cl_.queue, sc, CL_TRUE, 0, cbytes, b.data(), 0, nullptr, nullptr));
-  state = a == b ? 1 : -1;
   if (state == 1)
     LOG_INF("inferzero: the slab route's %s (layout %d, %d sub-groups): the same bits as decode_w8 + the tile\n", what,
             layout, wy);

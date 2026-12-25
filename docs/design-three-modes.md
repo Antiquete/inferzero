@@ -50,7 +50,7 @@ B580 and an A770, prose and code: mode 0 KL 0.021-0.028 and 94.8-95.5 %; mode 1 
 | Model | 2, the default | 0, fast | 1, precise (98 %) |
 |---|---|---|---|
 | Qwen4 | as today: int8 cache, the fastest inside the limits; today's mode 1 (f16 cache) is a slower candidate | as today | new: a stricter form, 98 % on both texts; first which part costs it |
-| Flash Next | mode 1 until the int8 cache's KL is measured on the real model | as today | as today |
+| Flash Next | mode 1 until the int8 cache's KL is measured on code too (prose passes, section 4) | as today | as today |
 | Nanbeige | H8 wide with q and K rotated; the parts on H8 chosen by speed per card (being measured) | the same, all of it on H8 | H8 on gate and up only or no H8, q and K rotated; f16 cache if prose still misses 98 % |
 | Qwen3.6 35B | measure: experts with one scale a column and a token, with or without the 4-bit residual | the same without the residual | today's form if it reads 98 %, else two passes |
 | Qwen3.8 27B, Qwen3.5 9B / 4B | today's form (H8) until a faster one passes | new: 4-bit weights on one scale | today's form (KL 0.0005-0.0014 at 480 positions) |
@@ -109,6 +109,23 @@ Qwen4 UD-IQ4_XS at 2,048 positions; the speeds are 4K code prompts of 2026-12-24
 | fast | 0.0215, 94.8 % | 0.0278, 95.2 % | A770 | - | 0 |
 | fast, q and K rotated | 0.0228, 93.6 % | - | A770 | - | none: less exact, no faster there |
 
+Flash Next GSQ-RCO IQ3_S, the real model on an A770 (lact-lab, #308, 2026.12.25.01): prose only, the 256 positions
+3,328-3,583 against the f32 reference, KL and the same top token without near-ties, over the prompt and token by token.
+The prompt speeds are 3,584 tokens on two A770s split by layers, tok/s, one pass a form (its second and third reading):
+
+| Form | Prompt | Token by token | Prompt speed | Mode |
+|---|---|---|---|---|
+| f16 cache (`ARC_FN_PRECISE=1`, the default) | 0.0030, 100 % | 0.0029, 100 % | 93.0-93.2 | 1 |
+| ... with `ARC_FN_QWEN4=1` | 0.0028, 99.1 % | 0.0030, 99.6 % | 97.1-98.1 | 1's candidate |
+| int8 cache (`ARC_FN_PRECISE=2`) | 0.0049, 98.7 % | 0.0047, 99.1 % | 98.0-98.2 | 2, the default once code passes too |
+| ... with `ARC_FN_QWEN4=1` | 0.0055, 98.7 % | 0.0059, 97.8 % | 101.5-101.8 | 2's candidate |
+| fast (`ARC_FN_PRECISE=0`) | 0.0089, 97.0 % | 0.0074, 97.8 % | 109.9-110.1 | 0 |
+| ... with `ARC_FN_QWEN4=1` | 0.0133, 96.5 % | 0.0104, 97.0 % | 112.4-113.3 | off: about 2 % faster for half again the KL |
+| ... with `ARC_FN_QWEN4=1 ARC_H8_DENSE=0` | 0.0089, 97.0 % | 0.0074, 97.8 % | 110.1-110.9 | 0's candidate |
+
+So `ARC_H8_DENSE` stays off for Flash Next: with it the worst position of the prompt reads 0.287 instead of 0.062, and
+without it every number is the plain fast mode's again.
+
 Nemotron-H 30B IQ4_XS, 480 tokens of code: one int8 pass, attention in float: 0.0405, 92.2 %; mode 0's candidate.
 
 ## 5. How it is built
@@ -118,7 +135,7 @@ Nemotron-H 30B IQ4_XS, 480 tokens of code: one int8 pass, attention in float: 0.
   `plan_attention`) read the table. No model checks in the route functions.
 - **The names stay**: `--fast`, `--precise-f16`, `ARC_FN_PRECISE=0 / 1 / 2`, the launchers' and the web UI's choice.
   Their texts lose "Qwen4 / Flash Next". No fourth mode.
-- **Unset is mode 2 on every model**, Flash Next excepted until its int8 cache is measured on the real model. A model
+- **Unset is mode 2 on every model**, Flash Next excepted until its int8 cache is measured on code too. A model
   whose form of today is the only one has it under both 1 and 2.
 - **A mode that a model does not have yet** runs its nearest form and says so in one line at load.
 - **The accuracy class stays the floor of modes 1 and 2** (`accuracy_of()`): the table chooses above it. Mode 0 may go
