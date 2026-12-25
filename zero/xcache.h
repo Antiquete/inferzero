@@ -921,7 +921,8 @@ struct XCache {
       const size_t got = std::min(b0, miss.size());
       zlog::eprintf("inferzero: RAM tier filled from the SSD: %.2f GB in %.1f s, %zu of the %zu experts the GPU's "
                     "cache does not hold%s (ARC_XTIER_FILL=0: off)\n",
-                    done / 1e9, s, got, miss.size(), b0 < miss.size() ? "; stopped to leave the system's RAM free" : "");
+                    done / 1e9, s, got, miss.size(),
+                    b0 < miss.size() ? "; stopped to leave the system's RAM free" : "");
     }
   }
   // ARC_XTIER_FILL (2026-12-18, #133; on since 2026-12-24, =0 turns it off; a tier that holds every expert:
