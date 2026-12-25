@@ -6,7 +6,8 @@
   B60s under Windows, Qwen4 UD-IQ4_XS and GSQ and Flash Next GSQ ended in the driver during their first prompt). The
   check that the XMX kernel gives the DP4a one's bytes ran on a copy in GPU memory, made and freed while the other GPUs
   worked; now both run on the layer's own buffer and are compared in RAM. The cause is not proven, and no owner has run
-  the fix yet. The sparse attention's check (Qwen4's fast mode) moved from the first prompt to a split's load.
+  the fix yet. The sparse attention's check (Qwen4's fast mode) moved from the first prompt to a split's load, and a card too
+  full for its buffers keeps the older kernel instead of ending the program.
 - **Word times for Chinese, Japanese, Thai, Lao, Burmese and Khmer speech.** A whole segment came out as one "word";
   now each one or few characters have their own time, and subtitles are cut there without spaces put between them. The
   JSON marks such a word with `"glue": true` (no space before it). Languages with spaces are as before. Checked on
