@@ -2027,6 +2027,7 @@ static int server_main(int argc, char** argv) {
   //  entry of its own, so its modes can be picked too. Before 2026-12-25 "<name>-fast" was an unknown name there and
   //  answered by the loaded mode)
   std::optional<ModelInfo> started;
+  bool started_outside = false;  // (its file is in none of the catalog's folders)
   if (swap && cur) {
     bool named = false;
     for (const ModelInfo& m : catalog) named = named || alias_is(m, cur->alias);
@@ -2034,7 +2035,7 @@ static int server_main(int argc, char** argv) {
       if (!named && !started && m.supported && same_file(m.path, cur->path)) started = m;
     if (!named && !started)
       for (const ModelInfo& m : scan_models(cur->path))
-        if (!started && m.supported) started = m;
+        if (!started && m.supported) started = m, started_outside = true;
     if (started) {
       started->alias = started->name = started->base = cur->alias;
       started->shortcut.clear(), started->old_alias.clear(), started->tags.clear();
@@ -2098,14 +2099,17 @@ static int server_main(int argc, char** argv) {
     if (started && started->alias == alias) return &*started;
     return nullptr;
   };
-  // (the model lists: the loaded variant first, as the catalog's loaded entry is listed, then the catalog)
-  auto listed_models = [&]() {
+  // (the model lists: the loaded variant, or the one being loaded (target), first, as the catalog's loaded entry is
+  //  listed, then the catalog. The start's own entry too when a request can still load it only by that name)
+  auto listed_models = [&](const std::string& target) {
+    const std::string now = cur ? cur->alias : target;
     std::vector<ModelInfo> v;
     if (cur)
       for (const ModelInfo& m : variant_infos)
         if (m.alias == cur->alias) v.push_back(m);
     if (cur && started && (cur->alias == started->alias || (!v.empty() && v[0].vbase == started->alias)))
       v.push_back(*started);
+    if (started_outside && !first) v.push_back(*started);
     v.insert(v.end(), catalog.begin(), catalog.end());
     return v;
   };
@@ -2206,7 +2210,7 @@ static int server_main(int argc, char** argv) {
     if (!swap || !cur) return false;
     for (const ModelInfo& m : catalog)
       if (m.alias == cur->alias || same_file(m.path, cur->path)) return true;
-    return false;
+    return started && same_file(started->path, cur->path);
   };
   auto memory_state = [&] {  // (GET /v1/server/memory; swap_mu held, shared or alone)
     Json r = Json::object(), c = Json::object();
@@ -2254,7 +2258,7 @@ static int server_main(int argc, char** argv) {
     bool listed = !cur;
     // (unloaded in Settings: that model's file first, not last-model.txt's)
     if (!cur && !unloaded_path.empty()) last = std::filesystem::path(unloaded_path).lexically_normal().string();
-    const std::vector<ModelInfo> lm = listed_models();  // (a loaded option variant first: QUEUE row 15)
+    const std::vector<ModelInfo> lm = listed_models(target);  // (a loaded option variant first: QUEUE row 15)
     for (const ModelInfo& m : lm) {
       if (!m.supported) continue;
       const bool loaded = !listed && m.alias == cur->alias;
@@ -3250,7 +3254,7 @@ static int server_main(int argc, char** argv) {
         return rs.send(200, "application/json", r.dump());
       }
       Json ms = Json::array();
-      const std::vector<ModelInfo> lm = listed_models();  // (a loaded option variant too: QUEUE row 15)
+      const std::vector<ModelInfo> lm = listed_models("");  // (a loaded option variant too: QUEUE row 15)
       for (const ModelInfo& m : lm)
         if (m.supported && (rq.path == "/api/tags" || m.alias == cur->alias)) ms.push(entry(&m, m.alias, m.vision, m.mtp));
       if ((rq.path == "/api/ps" || rq.path == "/api/tags") && !ms.size())  // (--no-swap: no catalog, the loaded model)
