@@ -734,7 +734,7 @@
     if (!p || !nb || !f_.maps(p, nb)) return;
     const uint64_t N = tp_on() ? (uint64_t)std::max(1, opt.tp_size) : 1;
     const uint64_t cap = xc_ ? xc_->st.ram_cap() : 0, used = xc_ ? xc_->st.ram_bytes() : 0;
-    const uint64_t tier_left = (cap > used ? cap - used : 0) * N, ckpt = ckpt_cap_ * N;
+    const uint64_t tier_left = plat::ram_gpu_takes((cap > used ? cap - used : 0) * N), ckpt = ckpt_cap_ * N;
     const uint64_t avail = plat::ram_available(), plan = tier_left + ckpt, need = nb + (4ull << 30);
     if (ple_warm_env() < 0 && (avail < plan || avail - plan < need)) {
       constexpr double G = 1073741824.0;

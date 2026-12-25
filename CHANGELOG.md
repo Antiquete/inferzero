@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Linux: the memory that the GPU driver keeps after a run counts as free again** (#129, #127). Recent kernels list it
+- **Linux: the memory that the GPU driver keeps after a run counts as free for its next buffers** (#129, #127). Recent kernels list it
   apart from the available RAM (`GPUReclaim` in `/proc/meminfo`), so a start right after another run saw too little:
   an integrated GPU got a smaller share, context and expert cache, and a graphics card a smaller RAM tier. Clearing the
   caches by hand is no longer needed there. Kernels without that line, and Windows, count as before.

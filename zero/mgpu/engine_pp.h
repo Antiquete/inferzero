@@ -196,7 +196,7 @@ class PpEngine {
   static RamBudget ram_budget(int n, const EngineOptions& o, const std::vector<double>& host_gb, bool iso) {
     RamBudget r;
     const double GiB = 1073741824.0;
-    const uint64_t keep = 16ull << 30, avail = plat::ram_available();
+    const uint64_t keep = 16ull << 30, avail = plat::ram_available_gpu();
     const uint64_t avail_half = avail > keep ? (avail - keep) / 2 : 0;
     // (Windows: what it lets the GPUs map of RAM (the non-local budget), measured once here for all the stages,
     //  not by each against the whole: together they could pass it; the audit of 2026-11-23. And divided by the

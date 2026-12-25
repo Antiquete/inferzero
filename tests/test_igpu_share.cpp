@@ -61,23 +61,25 @@ int main() {
     CHECK(igpu::cache_room(0, gib(22.28), gib(17.08), eng, bes) == 0);
     CHECK(igpu::cache_room(ram, 0, gib(17.08), eng, bes) == 0);
   }
-  // /proc/meminfo as a 7.3.8 kernel writes it (a 45-GiB machine, part of the text): the pages the GPU drivers keep are
-  // free too, and MemAvailable leaves them out (#129)
+  // /proc/meminfo as a 7.3.8 kernel writes it (a 45-GiB machine, part of the text): the pages the GPU drivers keep,
+  // free for their buffers only, are apart from MemAvailable, which leaves them out (#129)
   {
     const char* text =
         "MemTotal:       47457336 kB\nMemFree:        19799020 kB\nMemAvailable:   38491104 kB\n"
         "Buffers:            7076 kB\nCached:         19131928 kB\nGPUActive:       4837296 kB\n"
         "GPUReclaim:      1399988 kB\nHugePages_Total:       0\nDirectMap4k:    47104552 kB\n";
     const plat::MemInfo m = plat::parse_meminfo(text);
-    CHECK(m.listed && m.gpu_kept == 1399988ull * 1024 && m.avail == (38491104ull + 1399988ull) * 1024);
+    CHECK(m.listed && m.gpu_kept == 1399988ull * 1024 && m.avail == 38491104ull * 1024);
     // an older kernel: no such line, MemAvailable alone
     const plat::MemInfo o =
         plat::parse_meminfo("MemTotal:       32296960 kB\nMemFree:  1048576 kB\nMemAvailable: 16882074 kB\n");
     CHECK(!o.listed && o.gpu_kept == 0 && o.avail == 16882074ull * 1024);
     // the line there with nothing kept; the last line without a line end; no MemAvailable: unknown, not the kept part
     CHECK(plat::parse_meminfo("MemAvailable: 100 kB\nGPUReclaim: 0 kB").listed);
-    CHECK(plat::parse_meminfo("MemAvailable: 100 kB\nGPUReclaim: 28 kB").avail == 128 * 1024);
-    CHECK(plat::parse_meminfo("GPUReclaim: 28 kB\n").avail == 0 && plat::parse_meminfo("").avail == 0);
+    CHECK(plat::parse_meminfo("MemAvailable: 100 kB\nGPUReclaim: 28 kB").gpu_kept == 28 * 1024);
+    const plat::MemInfo u = plat::parse_meminfo("GPUReclaim: 28 kB\n");
+    CHECK(u.avail == 0 && u.gpu_kept == 0 && plat::parse_meminfo("").avail == 0);
+    CHECK(plat::ram_gpu_takes(0) == 0 && plat::ram_gpu_takes(1ull << 60) <= 1ull << 60);
     // a run after a run: 5 GiB of buffers made since the load from kept pages. Counted, the room is as on a cleared
     // machine; left out of both figures, the buffers would be taken off a second time as still to come
     const uint64_t eng = gib(5.0), bes = gib(0.4);
