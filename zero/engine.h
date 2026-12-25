@@ -834,6 +834,26 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   //  own GPU; not by an engine beside the chat model (opt.side). ARC_BATCH set by hand still wins (batch_max))
   void batch_for_model() {
     if (opt.side) return;
+    batch_for_model1();
+    order_for_model();
+  }
+  // Alchemist's unordered immediate list (zrt::unordered) is for plain tokens, whose launch groups run side by side. A
+  // check of drafted rows has few groups and pays a barrier in front of every launch: with a drafter the list is in
+  // order (2026-12-25, an A770, Linux xe, Qwen4 UD-IQ2_XXS precise with DFlash2, A B B A: a check 35.0 -> 34.3 ms, code
+  // 102.5 -> 104.5 tok/s, prose 62.3 -> 64.1; plain tokens 64.6 -> 63.8, so they keep the groups). Bit for bit.
+  // Set on every load, both ways, as the batching; recorded lists (ARC_BATCH) as before. ARC_ZE_UNORDERED wins
+  void order_for_model() {
+    zrt::Dev& d = zrt::D();
+    if (zrt::unordered_env() >= 0 || !gemm::ze_unordered_default(gemm_kind())) return;
+    const bool drafts = opt.mtp || !opt.dflash.empty() || !opt.dspark.empty();
+    const int want = drafts && zrt::batch_max(d) <= 0 ? 0 : 1;
+    if (d.unord == want) return;
+    d.unord = want;
+    zrt::sync_cl_order(d);
+    LOG_INF("inferzero: kernel lists %s (ARC_ZE_UNORDERED=%d to change it)\n",
+            want ? "unordered, launch groups side by side" : "in order: a drafter is loaded", want ? 0 : 1);
+  }
+  void batch_for_model1() {
     zrt::Dev& d = zrt::D();
     if (d.batch_gpu < 0) d.batch_gpu = d.batch_def;
     // (the default that comes from the driver, said once a GPU, so an owner's log shows why its kernels go in lists)
