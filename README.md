@@ -85,7 +85,7 @@ builds everything, downloads the models you pick and connects the [Pi](https://p
 
 ## Results at a glance
 
-One setup per block: open the one you want. Speeds are in tokens a second. Every setup and the older runs:
+One setup per block: open the one you want. Speeds are in tokens a second. Every card and model, the newest runs:
 **[the results page](https://rizagp.github.io/inferzero/results.html)**.
 
 <details open>
