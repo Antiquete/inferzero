@@ -185,7 +185,7 @@ if (Test-Path -LiteralPath $optFile) {
 }
 function Find-Opt([string]$id) {
   $o = @($optCatalog | Where-Object { $_.id -eq $id })[0]
-  if ($id -in "fn_precise", "faster_precise") {
+  if ($id -in $OldModeOpts) {
     throw "zero-server: the option $id is now -Mode fast, balanced or precise"
   }
   if (-not $o) { throw "zero-server: no option '$id' (the options: $(($optCatalog | ForEach-Object { $_.id }) -join ', '); zero-server options)" }
@@ -215,13 +215,20 @@ if ($Preset -and $Action -in "start", "restart") {
   if (-not (Test-Path -LiteralPath $pp)) { throw "-Preset: no preset '$Preset' ($pp); zero-server presets lists them" }
   try { $po = Get-Content -Encoding UTF8 -LiteralPath $pp -Raw | ConvertFrom-Json } catch { throw "preset '$Preset' ($pp) is not valid JSON: $($_.Exception.Message)" }
   # (a preset saved before 2026-12-25 names its mode by the switches of then)
-  if (-not $Mode) { $Mode = Get-PresetMode $po }
+  if (-not $Mode) {
+    $Mode = Get-PresetMode $po
+    if ($Mode -eq "default") { $Mode = ""; $modeOwn = $true }  # (the model's own, not the running server's)
+  }
   foreach ($p in $po.PSObject.Properties) {
     if ($p.Name -in "Precise", "NoPrecise", "Fast", "FasterPrecise", "PreciseF16") { continue }
     $k = @($presetKeys | Where-Object { $_ -eq $p.Name })[0]  # (the script's spelling: -eq ignores case)
     if (-not $k) { throw "preset '$Preset': unknown option '$($p.Name)' ($pp)" }
     if ($PSBoundParameters.ContainsKey($k)) { continue }  # (the command line wins)
     $v = $p.Value
+    if ($k -in "Opt", "NoOpt", "DefaultOpt") {  # (the mode's options of before: Get-PresetMode took them)
+      $v = @(Remove-OldModeOpts $v)
+      if (-not $v.Count) { continue }
+    }
     if ((Get-Variable $k).Value -is [switch]) { $v = [switch][bool]$v }
     Set-Variable -Name $k -Value $v  # (the parameter's type converts it: "4096" for -Chunk becomes 4096)
     $PSBoundParameters[$k] = $v      # (counts as given: a running server with other options is restarted)
@@ -246,6 +253,10 @@ foreach ($s in @($NoOpt | ForEach-Object { "$_" -split ',' } | Where-Object { $_
   $optChanged = $true
 }
 foreach ($s in @($DefaultOpt | ForEach-Object { "$_" -split ',' } | Where-Object { $_ })) {
+  # (a mode's option saved before 2026-12-25: forgotten, though -Opt no longer takes it)
+  if ($s.Trim() -in $OldModeOpts -and $optChoice.Contains($s.Trim())) {
+    $optChoice.Remove($s.Trim()); $optChanged = $true; continue
+  }
   $o = Find-Opt $s.Trim()
   if ($optChoice.Contains($o.id)) { $optChoice.Remove($o.id) }
   $optChanged = $true
@@ -388,13 +399,15 @@ function Get-Running {
   if ($l.Count) { return $l[0].id } else { return "none" }  # (-Model none, or a failed switch: no chat model)
 }
 
-# the mode the running server's model is in ("": it has one form, or the server is of before 2026-12-25)
-function Get-RunningMode {
-  if (-not $running) { return "" }
+# the loaded model's entry in the running server's list; $null: none
+function Get-RunningEntry {
+  if (-not $running) { return $null }
   try { $l = @((Invoke-RestMethod "$base/v1/models" -TimeoutSec 2).data | Where-Object { $_.loaded -eq $true }) }
-  catch { return "" }
-  return $(if ($l.Count) { "$($l[0].mode)" } else { "" })
+  catch { return $null }
+  return $(if ($l.Count) { $l[0] } else { $null })
 }
+# the mode that model is in ("": it has one form, or the server is of before 2026-12-25)
+function Get-RunningMode { return "$((Get-RunningEntry).mode)" }
 
 # Model files compared by full path: serverz.exe lists Hugging Face cache paths with mixed separators
 # (C:\Users\me/.cache/huggingface/hub\models--...), a resolved path has only backslashes.
@@ -470,6 +483,14 @@ function Sync-PiModels {
   if ((Test-Path $cfgPath) -and (Get-Item $cfgPath).LastWriteTime -ne $before) { Say "Pi's model list updated: $($ids.Count) models" }
 }
 
+# a model's option variant by its id or shortcut (flash-fast, 27b-precise-prompt): its entry and the variant, or $null
+function Find-Variant([string]$id) {
+  foreach ($e in @($models | Where-Object { $_.supported })) {
+    $v = @($e.variants | Where-Object { $_ -and ($_.alias -eq $id -or ($_.short -and $_.short -eq $id)) })
+    if ($v.Count) { return @{ entry = $e; variant = $v[0] } }
+  }
+  return $null
+}
 function Pick-Model($models, $runningPath, $runningAlias) {
   $ok = @($models | Where-Object { $_.supported })
   Write-Host ""
@@ -1300,6 +1321,14 @@ if ($Model -eq "none" -or (-not $Model -and $Action -eq "restart" -and $running 
 } elseif (-not $Model -and $Action -eq "restart" -and $running) {
   # (restart without -Model: the running model again, with the options given; no menu)
   $m = $models | Where-Object { $_.alias -eq $running } | Select-Object -First 1
+  # (one of its modes or options, chosen in the web UI or by a request: that one again. The state file names the model
+  #  the server was started with, which may be another)
+  $re = Get-RunningEntry
+  if (-not $m -and ($fv = Find-Variant $running)) {
+    $m = $fv.entry
+    if ($fv.variant.option -ne "fn_precise") { $optChoice[$fv.variant.option] = "$($fv.variant.value)" }
+  }
+  if ($re -and $re.variant_of -and -not $Mode -and -not $modeOwn) { $Mode = "$($re.mode)" }
   if (-not $m -and $st) { $m = $models | Where-Object { Same-Path $_.path $st.path } | Select-Object -First 1 }
   if (-not $m) { throw "the running model $running is not in the model list: zero-server restart -Model <id>" }
 } elseif (-not $Model) {
@@ -1332,15 +1361,11 @@ if ($Model -eq "none" -or (-not $Model -and $Action -eq "restart" -and $running 
   #  variant's option for this start (not kept in options.json, as -Opt would be). The repair list C11, 2026-11-22:
   #  the variants are nested in their entries, so -Model found none)
   if (-not $m) {
-    foreach ($e in @($models | Where-Object { $_.supported })) {
-      $v = @($e.variants | Where-Object { $_ -and ($_.alias -eq $Model.ToLower() -or ($_.short -and $_.short -eq $Model.ToLower())) })
-      if ($v.Count) {
-        $m = $e
-        if ($v[0].option -eq "fn_precise") {  # (a mode by the model's name, qwen4-fast; -Mode wins)
-          if (-not $Mode) { $Mode = "$($v[0].suffix)".TrimStart("-") }
-        } else { $optChoice[$v[0].option] = "$($v[0].value)" }
-        break
-      }
+    if ($fv = Find-Variant $Model.ToLower()) {
+      $m = $fv.entry
+      if ($fv.variant.option -eq "fn_precise") {  # (a mode by the model's name, qwen4-fast; -Mode wins)
+        if (-not $Mode) { $Mode = "$($fv.variant.suffix)".TrimStart("-") }
+      } else { $optChoice[$fv.variant.option] = "$($fv.variant.value)" }
     }
   }
   if (-not $m) {
@@ -1431,10 +1456,19 @@ if ($gpuList -or $MainGpu -ge 0) {
 # unless -Npu on is given (a restart dropped it: the 27B lost the NPU when -Whisper was added)
 if (-not $Npu -and $Action -in "start", "restart" -and $st -and (Get-StateFlags $st) -match "--npu on") { $Npu = "on" }
 # -Mode: fast, balanced or precise (serverz --mode), kept the same way; -ModeDefault where neither names one
-if (-not $Mode -and $Action -in "start", "restart" -and $st) {
+if (-not $Mode -and -not $modeOwn -and $Action -in "start", "restart" -and $st) {
   $Mode = Get-FlagsMode (Get-StateFlags $st); $modeKept = $true
 }
-$modeAsked = $(if ($modeKept) { "" } else { $Mode })
+# ($modeOwn: a preset of before 2026-12-25 with -Precise, the model's own mode)
+$modeAsked = $(if ($modeKept) { "" } elseif ($modeOwn -and -not $Mode) { "$($m.mode)" } else { $Mode })
+# (an option of before 2026-12-25 still in options.json: the mode it chose, where nothing else names one)
+if (-not $Mode -and -not $modeOwn -and ($om = Get-OptMode $optChoice) -in $ModeNames) {
+  $Mode = $om
+  if (-not $Json -and -not $PlanGpus) {
+    $ok = @($OldModeOpts | Where-Object { $optChoice.Contains($_) }) -join ","
+    Say "Mode $Mode, from $ok in $optFile (-Mode chooses another; -DefaultOpt $ok forgets it)"
+  }
+}
 if (-not $Mode) { $Mode = $ModeDefault }
 $Mode = $Mode.Trim().ToLower()
 if ($Mode -and $Mode -notin $ModeNames) { throw "-Mode: expected fast, balanced or precise (got '$Mode')" }
@@ -1455,7 +1489,8 @@ $ctxArg = if ($Ctx) { $Ctx } elseif ($Slots -gt 1 -or $Gpus -gt 1) { "auto" } el
 # (-Vision off counts as well as the entry's own setting: a file outside the list has an entry of its own with no
 #  vision value and no variants, so the variant search above found nothing and --no-mmproj was never passed; a
 #  projector next to the file still loaded. A B580 user on Reddit, 2026.12.19.05, 2026-12-20)
-$novision = $(if ($Vision -eq "off" -or $m.vision -eq $false) { "1" } else { "0" })
+# (-Mmproj: a projector the list does not know of; the entry then has no images, and --no-mmproj undid it)
+$novision = $(if ($Vision -eq "off" -or ($m.vision -eq $false -and -not $Mmproj)) { "1" } else { "0" })
 # the other options, as server arguments (also kept in the state file: a change restarts the server)
 $extra = @()
 if ($MtpDrafts -gt 0) { $extra += @("--mtp-drafts", $MtpDrafts) }
@@ -1565,10 +1600,13 @@ $extraGiven = @("MtpDrafts", "DFlash", "DSpark", "DriverReserveGb", "ThinkBudget
 # the running server is kept unless an option given now differs from what it runs with (empty / 0 = not given)
 # (the mode is the running model's own, whichever way it was chosen, also in the web UI: serverz says it for the models
 #  that have modes, so another model is not restarted for one)
-$runMode = Get-RunningMode
+# (its modes too from the server: a file outside the model folders is not in the list)
+$re = Get-RunningEntry
+$runMode = "$($re.mode)"
 $same = ($running -eq $m.alias -or ($runMode -and $running -eq "$($m.alias)-$runMode")) -and
-  (-not $modeAsked -or -not @($m.modes | Where-Object { $_ }).Count -or $runMode -eq $modeAsked -or
-    ($modeAsked -eq "balanced" -and @($m.modes) -notcontains "balanced" -and $runMode -eq "precise")) -and
+  (-not $modeAsked -or -not $runMode -or $runMode -eq $modeAsked -or
+    ($modeAsked -eq "balanced" -and @($re.modes | ForEach-Object { $_.mode }) -notcontains "balanced" -and
+      $runMode -eq "precise")) -and
   (-not $Ctx -or ($st -and "$($st.ctx)" -eq $ctxArg)) -and
   ($Chunk -eq 0 -or ($st -and "$($st.chunk)" -eq "$Chunk")) -and (-not $PSBoundParameters.ContainsKey("SessionCacheGb") -or ($st -and "$($st.sess)" -eq "$SessionCacheGb")) -and
   (-not $extraGiven -or ($st -and "$(if ($st.extra) { $st.extra } else { '|think 8192' })" -eq $extraKey)) -and
