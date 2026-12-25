@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
+  every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
+  so at load when another one is asked for (`--fast` on a Qwen3.8 27B, for example).
 - **Whisper transcribes faster on a B580 and on a desktop iGPU:** a 58-second recording at 27.3x real time instead of 24.2x
   on a B580 (its encoder now on XMX) and at 5.7x instead of 5.4x on a 245K's iGPU; an A770 as before (19.5x). It runs on
   the engine the chat models use, and takes its choices for each GPU. The text is the same on the A770 and the iGPU. On

@@ -18,6 +18,7 @@
 #include "../src/sysman_vram.h"  // (cross-process free VRAM ceiling on Linux discrete cards)
 #include "cpu/cpu_experts.h"  // (CPU dot products for expert rows in their GGUF blocks, ARC_XCPU: zero/cpu/engine_xcpu.h)
 #include "gemm/expert_types.h"
+#include "gemm/modes.h"  // (the three modes: a model and a mode -> the form that runs)
 #include "gemm/accuracy.h"  // (the int8 passes a model needs, and the routes refused below them)
 #include "gemm/catalog.h"  // (the shared GEMM layer's types and per-GPU-kind catalogs, zero/gemm/: Phase 1)
 #include "hc_rows.h"  // (the HC mixer rows' form on the GPU: engine_load.h hc_mixer_weight)
@@ -915,10 +916,14 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (hp.streams() && ((fn_precise() && !kv8_hc()) || fn_kv16())) opt.attn_int8 = false;
     if (hp.one_mixer) {
       opt.attn_int8 = true;  // (its float attention is a form of its own: --attn-f32 asks for nothing more)
-      if ((opt.fn_precise >= 0 ? opt.fn_precise : fn_mode_env()) == 0 && !opt.dry && first_for_device("one-mixer-fast"))
+      if (mode_asked() == 0 && !opt.dry && first_for_device("one-mixer-fast"))
         LOG_WRN("inferzero: this model runs in precise mode only (the fast mode is too coarse for it): "
                 "--fast ignored\n");
     }
+    if (mode_kind() == gemm::ModeKind::Other && mode_asked() >= 0 && mode_asked() != mode_form().runs && !opt.dry &&
+        first_for_device("one-form"))
+      LOG_WRN("inferzero: this model has one form for all modes so far: ARC_FN_PRECISE=%d runs its default\n",
+              mode_asked());
     if (getenv("ARC_KV8_PRECISE") && !opt.dry) {
       static std::atomic<bool> said{false};
       if (!said.exchange(true))
@@ -2257,7 +2262,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   gemm::AccuracyModel accuracy_model() const { return {hp.gemma, hp.gemma && hp.n_ple > 0, hp.qwen3}; }
   void q2_init() {
     q2_ = hp.gemma;  // (Gemma 4's only mode since 2026-10-22: KL < 0.01 against f32, the one-pass mode removed)
-    if (two_pass_model() && fn_precise()) q2_ = true;  // (Flash Next's precise mode: two passes, the experts too)
+    if (fn_precise()) q2_ = true;  // (Flash Next's precise mode: two passes, the experts too)
     // (Qwen3 dense: float attention as well, the int8 one is far off: f32 reference, 72-token prompt, q / K / V rounded
     //  to int8 per row KL 0.159, per 32 values 0.123; f16 K / V 0.0066 with the int8 matmul inputs)
     frows_ = (q2_ && hp.gemma) || float_attn_model();
@@ -2275,7 +2280,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     acc_need_ = test ? gemm::Accuracy::OnePass : gemm::accuracy_of(accuracy_model());
     if (test && !opt.dry && first_for_device("accuracy"))
       LOG_WRN("inferzero: %s, a test switch: one int8 pass, too coarse for this model (KL)\n", test);
-    q2mm_ = two || (two_pass_model() && (fn_precise() || (getenv("ARC_FN_Q2") && atoi(getenv("ARC_FN_Q2")) > 0)));
+    q2mm_ = two || fn_precise() || (two_pass_model() && getenv("ARC_FN_Q2") && atoi(getenv("ARC_FN_Q2")) > 0);
     g4_att8_ = q2_ && hp.gemma && hp.n_ple > 0 && !(getenv("ARC_G4_ATT8") && atoi(getenv("ARC_G4_ATT8")) == 0);
     if (!q2mm_) return;
     const size_t M = max_chunk;
