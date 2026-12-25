@@ -918,12 +918,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       opt.attn_int8 = true;  // (its float attention is a form of its own: --attn-f32 asks for nothing more)
       if (mode_asked() == 0 && !opt.dry && first_for_device("one-mixer-fast"))
         LOG_WRN("inferzero: this model runs in precise mode only (the fast mode is too coarse for it): "
-                "--fast ignored\n");
+                "--mode fast ignored\n");
     }
     if (mode_kind() == gemm::ModeKind::Other && mode_asked() >= 0 && mode_asked() != mode_form().runs && !opt.dry &&
         first_for_device("one-form"))
-      LOG_WRN("inferzero: this model has one form for all modes so far: %s runs its default\n",
-              mode_asked() == 0 ? "--fast (ARC_FN_PRECISE=0)" : "--precise-f16 (ARC_FN_PRECISE=1)");
+      LOG_WRN("inferzero: this model has one form for all modes so far: --mode %s runs its default\n",
+              mode_name(mode_asked()));
     if (getenv("ARC_KV8_PRECISE") && !opt.dry) {
       static std::atomic<bool> said{false};
       if (!said.exchange(true))

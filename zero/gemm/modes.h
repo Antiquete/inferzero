@@ -1,5 +1,5 @@
-// The three modes of every model (docs/design-three-modes.md): 0 fast, 1 precise, 2 the default; ARC_FN_PRECISE,
-// serverz --fast / --precise-f16. One table, a model's kind and a mode -> the form that runs: the K/V cache, the int8
+// The three modes of every model (docs/design-three-modes.md): 0 fast, 1 precise, 2 balanced (the default);
+// --mode, ARC_FN_PRECISE. One table, a model's kind and a mode -> the form that runs: the K/V cache, the int8
 // passes and the experts' weights. The engine and its plans read the form, not the model. A mode that a model has no
 // form of its own for names the one it runs instead (ModeForm::runs), and the load says so.
 // The accuracy classes (accuracy.h) stay the floor under modes 1 and 2: a form asks for more passes than a model's
