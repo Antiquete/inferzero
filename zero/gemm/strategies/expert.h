@@ -859,10 +859,12 @@ std::string moe_per_tile_line() const {
 //  QTYPE 8 (moe_gemm_qtype). ocloc 26.40, gemm.cl -DMOE_TILES -DQTYPE=8 at 256 registers, with and without situ: 0
 //  scratch messages on mtl and bmg-g21; arl-h 4 and dg2-g10 50 without situ (other GPUs: Sunday). Inkling only, so
 //  the other models' decode + GEMM choices are as before)
+// (not Q4_1 / Q5_1 decoded with their mins, ARC_W8_MINS=1: each block's header is then f16 d and m, which these tiles
+//  would read as one f32 scale; the per-tile kernels take them)
 bool ink_gemm_part_ok(const Layer& L, int i) const {
+  if (per32_min_type(L.ex_type[i]) && w8_mins_on()) return false;
   return moe_gemm_part_ok(L, i) || (is_w8_type(L.ex_type[i]) && w8_variant(L.ex_type[i]) == 4);
 }
-  if (per32_min_type(L.ex_type[i]) && w8_mins_on()) return false;
 static int moe_gemm_qtype(uint32_t t) { return w8_variant(t) == 4 ? (int)GGML_Q8_0 : 100 + w8_variant(t); }
 // (on by default on Alchemist since 2026-12-02, engine_xe2.h ink_alch; =0 off there)
 static int ink_moe_gemm_env() {  // (-1 unset, 0 off, 1 on)
@@ -1254,8 +1256,7 @@ void moe_w8_cache_init() {
       picked.push_back(c);
     }
   static constexpr size_t kSlabMax = (size_t)1 << 30;  // 1 GiB slabs, matching XCache pools
-  const bool was_throws = zrt::oom_throws;
-  zrt::oom_throws = true;
+  const zrt::OomThrows oom;
   for (size_t k = 0; k < picked.size();) {
     size_t slab_bytes = 0, j = k;
     while (j < picked.size()) {
@@ -1290,7 +1291,6 @@ void moe_w8_cache_init() {
     }
     k = j;
   }
-  zrt::oom_throws = was_throws;
   if (moe_w8_n_ == 0 && env_s && moe_w8_tot_ == 0)
     zlog::eprintf("inferzero: ARC_MOE_W8_CACHE_GB: nothing to keep (chunks of %d tokens decode no expert group into a "
                   "buffer, or its decoded form has a residual)\n", max_chunk);
@@ -1300,7 +1300,7 @@ void moe_w8_cache_init() {
 
 MoeW8Slot* moe_w8_slot(int il, int i, int gi) {
   if (moe_w8_n_ == 0 || il < 0 || il >= (int)layers_.size() || gi < 0 || gi >= moe_w8_ng_) return nullptr;
-  if (xc_ && !xc_->all_in()) {
+  if (xc_ && !xc_->all_in_ok && !xc_->all_in()) {  // (all_in_ok: found so at this token's first MoE layer, still so)
     for (MoeW8Slot& s : moe_w8_slots_) s.valid = false;
     return nullptr;
   }
