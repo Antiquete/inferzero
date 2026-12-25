@@ -1073,8 +1073,7 @@ inline void api(const HttpRequest& rq, HttpResponse& rs, const std::string& proj
       std::vector<std::string> errs(cls.size());
       std::vector<std::thread> th;
       th.reserve(cls.size());
-      for (size_t i = 0; i < cls.size(); ++i)
-      {
+      for (size_t i = 0; i < cls.size(); ++i) {
         auto one = [&, i] {
           try { cls[i]->ensure_started(); } catch (const std::exception& e) { errs[i] = e.what(); }
         };
