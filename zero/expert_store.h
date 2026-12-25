@@ -71,7 +71,14 @@ inline void need_free_space(const std::string& path, uint64_t bytes, const char*
   if (sp.available < need) {
     char msg[160];
     snprintf(msg, sizeof msg, " needs %.1f GB on its drive, %.1f GB are free: ", need / 1e9, sp.available / 1e9);
-    throw std::runtime_error(std::string(what) + " " + path + msg + "free some space, or put the models on another drive");
+    // (an older file of that name stays until the new one is whole: its bytes are the room, if the user gives them up)
+    const uint64_t old = std::filesystem::exists(path, e) ? std::filesystem::file_size(path, e) : 0;
+    char alt[160] = "";
+    if (!e && old > 0)
+      snprintf(alt, sizeof alt, "; or delete the file of that name now there (%.1f GB), which the new one replaces",
+               old / 1e9);
+    throw std::runtime_error(std::string(what) + " " + path + msg +
+                             "free some space, or put the models on another drive" + alt);
   }
 }
 // (self audit 2026-11-20 A8: guards counted, not told apart by the handler they replaced, so two builds on two threads
