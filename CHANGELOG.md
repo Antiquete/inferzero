@@ -12,6 +12,10 @@
   now shares its attention and its expert routing between the rows it checks (every GPU, MTP too), and DFlash2 finds
   its candidates on the GPU, in one int8 pass. On Alchemist and the B-series Qwen4's DFlash2 also stops drafting
   sooner. `ARC_DFL_P=0.3` brings the longer drafts back.
+- **The server applies a GGUF's `suppress_tokens` to sampling.** Some files list tokens to keep out of the output
+  (`tokenizer.ggml.suppress_tokens`), and the list was not read. Gemma 4 12B QAT could write `<audio|>` in the middle of
+  a German word ("Flächenheiz<audio|>" for "Flächenheizungen"), with and without the drafter. The log says at the start
+  how many tokens are banned.
 
 ## 2026-12-25: released as 2026.12.25.01
 
