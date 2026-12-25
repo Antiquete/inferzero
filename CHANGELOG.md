@@ -113,6 +113,12 @@
   was matched to the first part alone. When a later part, where the experts are, was replaced or finished downloading
   after the first start, the old expert file stayed in use and the text could be garbage. It is written again now, with
   a line that names the part.
+- **For testers: `pp_kit narrow` times new forms of the expert tile (catduckgnaf).** On cards with 16-lane XMX
+  (B-series, Lunar Lake, Panther Lake) it runs the tile with 4- and 2-bit weights and with one scale for a whole
+  column and token, against today's tile on the same values. On a B50 the one-scale form ran the tile about twice as
+  fast. Nothing in the engine uses these forms yet: their accuracy on long prompts is not measured.
+  `bench/dpas_narrow` (built from the sources) checks the narrow products themselves, and `ref_forward` takes
+  `REF_EXPW` to measure what such weights cost in accuracy.
 
 ## 2026-12-24: released as 2026.12.24.01
 
