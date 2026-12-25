@@ -825,10 +825,10 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     for (auto& [m, p] : orig_ptrs_) m->ptr = p;  // (slots: each buffer object frees its own memory)
     for (auto& kv : kcache_) clReleaseKernel(kv.second);
     for (cl_kernel k : {k_tp_add_, k_tp_pack_, k_tp_moe_mask_, k_tp_moe_scatter_, k_tp_moe_tiles1_, k_tp_moe_combine_,
-                        k_tp_half_, k_tp_rs_sum_, k_tp_rs_add_, k_tp_rs_add_r_})
+                        k_tp_moe_combine_vec_, k_tp_half_, k_tp_rs_sum_, k_tp_rs_add_, k_tp_rs_add_r_})
       if (k) clReleaseKernel(k);
     k_tp_add_ = k_tp_pack_ = k_tp_moe_mask_ = k_tp_moe_scatter_ = k_tp_moe_tiles1_ = k_tp_moe_combine_ = nullptr;
-    k_tp_half_ = k_tp_rs_sum_ = k_tp_rs_add_ = k_tp_rs_add_r_ = nullptr;
+    k_tp_moe_combine_vec_ = k_tp_half_ = k_tp_rs_sum_ = k_tp_rs_add_ = k_tp_rs_add_r_ = nullptr;
     for (cl_program p : progs_) clReleaseProgram(p);
     for (auto it = mems_.rbegin(); it != mems_.rend(); ++it)  // sub-buffers (created later) before their parents
       if (*it) clReleaseMemObject(*it);
@@ -2131,6 +2131,25 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       zlog::eprintf("inferzero: fast W8 decode (ARC_W8_FAST=%d):%s%s\n", mode,
                     (mode & 1) ? " coalesced header-first SLM (Q4_K/Q5_K/Q2_K)" : "",
                     (mode & 2) ? " skip empty MoE experts (-DW8_TSTART)" : "");
+    });
+  }
+  // ARC_MOE_COMBINE=0..6, else GpuDefaults::moe_combine: barrier-free 128-GRF vectorized moe_combine (bit for bit).
+  int moe_combine_mode() const {
+    static const char* s = getenv("ARC_MOE_COMBINE");
+    static const int e = [] {
+      if (!s) return -1;
+      const int v = atoi(s);
+      if (v >= 0 && v <= 6) return v;
+      zlog::eprintf("inferzero: ARC_MOE_COMBINE=%s not supported (0..6): the default\n", s);
+      return -1;
+    }();
+    return e >= 0 ? e : gemm_defaults().moe_combine;
+  }
+  void moe_combine_log(int mode) const {
+    if (mode <= 0) return;
+    static std::once_flag once;
+    std::call_once(once, [&] {
+      zlog::eprintf("inferzero: vectorized moe_combine (ARC_MOE_COMBINE=%d, 128 GRF)\n", mode);
     });
   }
   void decode_w8(const GpuWeight& w, cl_mem dq, cl_mem dh) { decode_w8(w.raw, w.type, w.N, w.K, dq, dh, w.iq3t, w.w8_mins); }

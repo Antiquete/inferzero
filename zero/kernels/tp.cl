@@ -110,6 +110,27 @@ __kernel void tp_moe_combine(__global float* out, __global const float* sh, __gl
   out[(size_t)t * N + c] = shared ? v + sgate[t] * sh[(size_t)t * N + c] : v;
 }
 
+// Vectorized 16-lane tp_moe_combine (ARC_MOE_COMBINE, bit for bit with tp_moe_combine): N % 128 == 0, nu <= 16.
+__attribute__((intel_reqd_sub_group_size(16)))
+__kernel void tp_moe_combine_vec8(__global float* out, __global const float* sh, __global const float* sgate,
+                                  __global const float* y, __global const int* inv, int N, int nu, int shared) {
+  const int c0 = ((int)get_group_id(0) * (int)get_local_size(0) + (int)get_sub_group_id() * 16) * 8;
+  const int t = get_global_id(1);
+  if (c0 >= N) return;
+  const int l = get_sub_group_local_id();
+  const int row_l = l < nu ? inv[t * nu + l] : -1;
+  const float sg = shared ? sub_group_broadcast(l == 0 ? sgate[t] : 0.0f, 0) : 0.0f;
+  float8 v = (float8)(0.0f);
+  for (int k = 0; k < nu; ++k) {
+    const int r = intel_sub_group_shuffle(row_l, k);
+    if (r >= 0) v += as_float8(intel_sub_group_block_read8((__global const uint*)(y + (size_t)r * N + c0)));
+  }
+  const size_t base = (size_t)t * N + c0;
+  const float8 res =
+      shared ? v + sg * as_float8(intel_sub_group_block_read8((__global const uint*)(sh + base))) : v;
+  intel_sub_group_block_write8((__global uint*)(out + base), as_uint8(res));
+}
+
 // rows of `ld` values (a GEMM's output padded to its tiles of 16) packed to rows of n
 __kernel void tp_pack(__global const float* src, int ld, __global float* dst, int n, int rows) {
   const int c = get_global_id(0), r = get_global_id(1);

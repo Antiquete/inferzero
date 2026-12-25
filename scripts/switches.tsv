@@ -296,6 +296,7 @@ ARC_MODEL_DIRS	the server and its files	no	userdoc	stays: a user option
 ARC_MOE_ASCT	the experts	yes	docs	catalog + tuner
 ARC_MOE_BIG_CHUNK	the experts	yes	user,best	stays: a user option
 ARC_MOE_CG	the experts	yes	sweep,kind	catalog + tuner
+ARC_MOE_COMBINE	the experts	yes	kind	opt-in everywhere (bit for bit, barrier-free 128-GRF vectorized moe_combine with sub-group broadcast of inv / sgate): the other kinds to measure, then the default where it wins
 ARC_MOE_DN_QIN	the experts	yes	kind	alias of ARC_MOE_PLAN's qin= (a one-line note); retire after a release
 ARC_MOE_DPASW	the experts	yes	sweep,kind	catalog + tuner
 ARC_MOE_G	the experts	yes	docs	catalog + tuner
