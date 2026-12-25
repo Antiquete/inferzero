@@ -1300,7 +1300,7 @@ void moe_w8_cache_init() {
 
 MoeW8Slot* moe_w8_slot(int il, int i, int gi) {
   if (moe_w8_n_ == 0 || il < 0 || il >= (int)layers_.size() || gi < 0 || gi >= moe_w8_ng_) return nullptr;
-  if (xc_ && !xc_->all_in_ok && !xc_->all_in()) {  // (all_in_ok: found so at this token's first MoE layer, still so)
+  if (xc_ && !xc_->all_in()) {
     for (MoeW8Slot& s : moe_w8_slots_) s.valid = false;
     return nullptr;
   }
