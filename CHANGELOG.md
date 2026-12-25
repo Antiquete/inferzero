@@ -13,6 +13,9 @@
   needs them. The kernels' warm-up, which reads experts too, no longer ends the start either. On a model split over
   several GPUs the warm-up goes on with zeros in place of what could not be read, so the GPUs stay in step, and a GPU
   that had such a read empties its expert cache afterwards.
+- **A GGUF whose tensors overlap is refused with the reason**, instead of answering nonsense. llama.cpp's
+  `llama-gguf-split --merge` cuts Unsloth's MXFP8 tables short, which garbled a merged DeepSeek-V4.1-Flash-1214 (found by
+  manoreken2, #131). Load the first of the original parts: no merging is needed.
 - **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
   every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
   so at load when another one is asked for (`--mode fast` on a Qwen3.8 27B, for example).
