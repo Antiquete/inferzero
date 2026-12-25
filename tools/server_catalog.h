@@ -1158,11 +1158,17 @@ static AutoCtx auto_ctx(const std::string& model, EngineOptions eo, bool budget_
 #else
   bool dyn_vram = (eo.pp_size > 1 && ClRt::use_sysman()) || (eo.tp_size > 1 && eo.tp_rank > 0);
   if (!dyn_vram && !device_integrated() && sysman_vram::enabled() && !zrt::plan_as.on) {
-    uint64_t free_bytes = 0, total_bytes = 0;
-    const bool queried = ze_sysman_mem(zrt::D().dev, free_bytes, total_bytes);
-    const uint64_t self_bytes = zrt::D().device_bytes.load();
-    const uint64_t cap = queried && (free_bytes != 0 || self_bytes != 0) ? free_bytes + self_bytes : UINT64_MAX;
-    dyn_vram = cap < zrt::D().global_mem && zrt::D().global_mem - cap > sysman_vram::kCtxCacheMargin;
+    auto short_of_mem = [](const zrt::Dev& d) {  // (other programs hold part of its memory now)
+      uint64_t free_bytes = 0, total_bytes = 0;
+      const bool queried = ze_sysman_mem(d.dev, free_bytes, total_bytes);
+      const uint64_t self_bytes = d.device_bytes.load();
+      const uint64_t cap = queried && (free_bytes != 0 || self_bytes != 0) ? free_bytes + self_bytes : UINT64_MAX;
+      return cap < d.global_mem && d.global_mem - cap > sysman_vram::kCtxCacheMargin;
+    };
+    dyn_vram = short_of_mem(zrt::D());
+    // (a tensor split: every card's, its context is the tightest one's)
+    for (size_t g = 0; g < zrt::devs.size() && (int)g < eo.tp_size; ++g)
+      dyn_vram = dyn_vram || short_of_mem(*zrt::devs[g]);
   }
 #endif
   // (a tensor split shard past 0, probed on its own GPU (#200): not remembered, ctx-auto.txt keys GPU 0's memory)
