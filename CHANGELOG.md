@@ -7,6 +7,19 @@
   read it all again; and with `--no-webui` `zero-server stop` and `restart` could not save it either, without a word.
   Now every stop saves it first, within 8 seconds (4 when Windows closes the console), and says so when it could not. A
   second Ctrl+C ends the server at once. A chat whose answer is still being written is lost, as before.
+- **The experts kept in RAM stop growing when RAM runs short.** Their size was planned at the start and then filled
+  while requests ran, whatever other programs had taken since: a prompt on a Linux PC went down to 0.65 GiB of free RAM
+  and ended with "out of memory". Now the free RAM is read before each further GiB: below the margin kept for the
+  system (4 GiB, or 2 with `--expert-ram-gb`) they stay at the size they have, with one line, and the rest are read
+  from the SSD. A copy into them that still runs out of memory is dropped instead of ending the program.
+- **A failed SSD read while a MoE model's experts are loaded no longer ends the start.** The load reads experts into the
+  GPU's cache and, for a model larger than it, the others into RAM; one read that failed there stopped the whole start.
+  Now the fill ends with a line that says so, what was read before stays, and the experts left are read when a request
+  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either (one GPU; a model split
+  over several still stops at it).
+- **A GGUF whose tensors overlap is refused with the reason**, instead of answering nonsense. llama.cpp's
+  `llama-gguf-split --merge` cuts Unsloth's MXFP8 tables short, which garbled a merged DeepSeek-V4.1-Flash-1214 (found by
+  manoreken2, #131). Load the first of the original parts: no merging is needed.
 - **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
   every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
   so at load when another one is asked for (`--mode fast` on a Qwen3.8 27B, for example).
