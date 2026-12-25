@@ -12,8 +12,9 @@
 - **A failed SSD read while a MoE model's experts are loaded no longer ends the start.** The load reads experts into the
   GPU's cache and, for a model larger than it, the others into RAM; one read that failed there stopped the whole start.
   Now the fill ends with a line that says so, what was read before stays, and the experts left are read when a request
-  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either (one GPU; a model split
-  over several still stops at it).
+  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either. On a model split over
+  several GPUs the warm-up goes on with zeros in place of what could not be read, so the GPUs stay in step, and a GPU
+  that had such a read empties its expert cache afterwards.
 - **A GGUF whose tensors overlap is refused with the reason**, instead of answering nonsense. llama.cpp's
   `llama-gguf-split --merge` cuts Unsloth's MXFP8 tables short, which garbled a merged DeepSeek-V4.1-Flash-1214 (found by
   manoreken2, #131). Load the first of the original parts: no merging is needed.
