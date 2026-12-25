@@ -919,7 +919,7 @@ struct XCache {
   struct IdleFill {
     std::vector<int> keys;  // (by layer, then expert: the file's order)
     size_t at = 0, n = 0;
-    double bytes = 0;
+    double bytes = 0, longest = 0;  // (longest: ms of one step, the most a request waits for it)
     bool listed = false, done = false;
   } idle_fill;
   bool tier_idle_step() {
@@ -947,6 +947,7 @@ struct XCache {
     } else if (!part.empty()) {
       zrt::Dev* const was = std::exchange(zrt::cur, dev_);  // (the tier's guard reads this GPU's budget)
       size_t got = 0;
+      const auto t0 = std::chrono::steady_clock::now();
       try {
         got = st.tier_add(part);
       } catch (const std::exception& ex) {
@@ -954,6 +955,8 @@ struct XCache {
         why = "; stopped at a failed read";
       }
       zrt::cur = was;
+      f.longest = std::max(
+          f.longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       for (size_t i = 0; i < got; ++i) f.bytes += (double)st.layers[part[i].first].rec;
       f.n += got;
       if (!why && got < part.size()) why = "; stopped because no more pinned memory could be allocated";
@@ -962,8 +965,8 @@ struct XCache {
     f.done = true;
     if (!f.keys.empty())
       zlog::eprintf("inferzero: RAM tier filled from the SSD while idle: %.2f GB, %zu of the %zu experts the GPU's "
-                    "cache did not hold%s (ARC_XTIER_FILL=0: off)\n",
-                    f.bytes / 1e9, f.n, f.keys.size(), why ? why : "");
+                    "cache did not hold, the longest step %.0f ms%s (ARC_XTIER_FILL=0: off)\n",
+                    f.bytes / 1e9, f.n, f.keys.size(), f.longest, why ? why : "");
     std::vector<int>().swap(f.keys);
     return false;
   }
