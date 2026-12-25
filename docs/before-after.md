@@ -89,8 +89,11 @@ That property is what every speed change is held to:
     4 shards on the A770 0567acd5b826; every shard's check passed (fast mode has none here);
   - a wrong kernel on purpose (`ARC_MOE_RG_XEMU=2`, A770): refused by both, DP4a's logits kept;
   - the launch budget of both cards as before.
-  - Not covered: 4 shards on the B580 do not fit its 12 GB, and neither version finishes there (before: out of memory;
-    after: the GPU stops making progress). Four real cards, where #131 crashed, have not run it.
+  - 4 shards that fit the B580 (UD-IQ2_XXS, `ARC_XCACHE_GB=0.3`, chunks of 512, `--budget 0`, 2.26 GiB a shard): the
+    defaults twice and `ARC_MOE_RG_XMX=0` once, before and after: all finish, logits 0134b89b3149 every time.
+  - With UD-IQ4_XS four shards do not fit its 12 GB, and neither version finishes (before: out of memory; after: the GPU
+    stops making progress). That stall was seen only with shards that did not fit, so this change is not a fix for it.
+  - Not covered: four real cards, where #131 crashed.
 - **2026-12-25, prompt checkpoints with weights decoded just in time, and after the last user message (#239).** The
   server kept no checkpoint past the system prompt when the weights are decoded just in time, and none after the last
   user message on any model. Now a prompt decoded just in time is cut where the engine's own segments end (16,384
