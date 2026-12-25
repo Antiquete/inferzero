@@ -104,7 +104,7 @@ That property is what every speed change is held to:
 
   - GPU memory 3.94 → 3.93 GiB. Not run: Whisper on the NPU; the iGPU's KL (its transcript did not change).
   - The chat models' logits are the same bits before and after the engine's start-up checks moved to `init_xmx()`: the
-    27B and the 4B on the B580, the A770 and the iGPU, Qwen4 on the A770.
+    27B and the 4B on the B580, the A770 and the iGPU, Qwen4 on the B580 and the A770.
 - **2026-12-25, the RAM the GPU driver keeps after a run counts for its next buffers** (Linux; `src/platform.h`
   `ram_available_gpu`, `ram_gpu_takes`). arc-dev: a 245K's iGPU, 45.26 GiB of RAM, kernel 7.3.8, xe; Qwen4 UD-IQ4_XS, a
   prompt of 2,048 tokens of code and 128 tokens, one process after another, the same expert list before each:
