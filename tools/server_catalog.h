@@ -28,6 +28,9 @@ struct ModelInfo {
   // inferzero, a file with a DFlash2 drafter: 0 both drafters, picked per step (the file's id); 1 the MTP block
   // only (-nodf); 2 DFlash2 only, the MTP block not loaded (-df)
   int draft = 0;
+  // (the model the server was started with (-m FILE) under a name the catalog does not give it: loaded again with the
+  //  options of the start, only its mode changes)
+  bool as_started = false;
   std::string base, tags;
   std::string note;  // (why it cannot load, when the file says: a package or GSQ conversion from before 2026-11-10)
   // (the id this variant had until release 2026.11.22.24, for a file whose id ends in "-mtp": still accepted as a
@@ -333,9 +336,10 @@ static bool qwen4_file(const GgufFile& g) {
   return a == "qwen4exp" && g.get_int(a + ".embedding_length", 0) == 2048 &&
          g.get_int(a + ".block_count", 0) - g.get_int(a + ".nextn_predict_layers", 0) == 40;
 }
-static std::vector<ModelInfo> scan_models() {
+// only: that one file, wherever it is, in place of the folders' files
+static std::vector<ModelInfo> scan_models(const std::string& only = "") {
   namespace fs = std::filesystem;
-  const std::string hub = hf_hub_dir();
+  const std::string hub = only.empty() ? hf_hub_dir() : std::string();
   // (prio: 0 the Hugging Face cache and inferzero's own folders, 1+ the extra model folders in their order, so a model
   //  kept in both places loads from the first)
   struct Cand { std::string name, file; fs::path path; fs::file_time_type t; int prio = 0; };
@@ -375,7 +379,10 @@ static std::vector<ModelInfo> scan_models() {
     }
   };
   if (!hub.empty()) scan_hub(hub, 0);
-  {
+  if (!only.empty()) {
+    const fs::path p(only);
+    cands.push_back({"local/" + p.stem().string(), p.filename().string(), p, fs::last_write_time(p, ec)});
+  } else {
     int prio = 1;
     for (const auto& d : extra_model_dirs()) {
       const int r = folder_reachable(fs::path(d));
@@ -384,10 +391,10 @@ static std::vector<ModelInfo> scan_models() {
       ++prio;
     }
   }
-  for (const auto& e : dir_list(fs::path(app_dir()) / "models"))
+  for (const auto& e : only.empty() ? dir_list(fs::path(app_dir()) / "models") : decltype(dir_list(fs::path())){})
     if (is_model(e.path())) cands.push_back({"inferzero/" + e.path().stem().string(), e.path().filename().string(), e.path(), e.last_write_time(ec)});
   // inferzero packages (zero/gguf_pack.h): %USERPROFILE%\.inferzero\zero\models\<name>\<name>.gguf
-  for (const auto& d : dir_list(zpack::packages_dir())) {
+  for (const auto& d : only.empty() ? dir_list(zpack::packages_dir()) : decltype(dir_list(fs::path())){}) {
     const fs::path g = d.path() / (d.path().filename().string() + ".gguf");
     if (d.is_directory(ec) && fs::exists(g, ec))
       cands.push_back({"inferzero/" + d.path().filename().string(), g.filename().string(), g, fs::last_write_time(g, ec)});

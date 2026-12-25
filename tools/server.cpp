@@ -72,6 +72,7 @@ static const char* glimmer_note();  // (Muse Glimmer's)
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <random>
 #include <sstream>
@@ -2018,6 +2019,28 @@ static int server_main(int argc, char** argv) {
   ServeOpts cur_so = so;  // (the loaded model's options: a change of --slots loads it again with them)
   std::vector<ModelInfo> catalog = swap ? scan_models() : std::vector<ModelInfo>();
   std::string catalog_fp = swap ? models_fingerprint() : std::string();  // (the files the catalog was scanned from)
+  // (-m FILE served under a name the catalog does not have: the file's stem, or a file outside the model folders. An
+  //  entry of its own, so its modes can be picked too. Before 2026-12-25 "<name>-fast" was an unknown name there and
+  //  answered by the loaded mode)
+  std::optional<ModelInfo> started;
+  if (swap && cur) {
+    bool named = false;
+    for (const ModelInfo& m : catalog) named = named || alias_is(m, cur->alias);
+    for (const ModelInfo& m : catalog)
+      if (!named && !started && m.supported && same_file(m.path, cur->path)) started = m;
+    if (!named && !started)
+      for (const ModelInfo& m : scan_models(cur->path))
+        if (!started && m.supported) started = m;
+    if (started) {
+      started->alias = started->name = started->base = cur->alias;
+      started->shortcut.clear(), started->old_alias.clear(), started->tags.clear();
+      started->vision = cur->srv->has_vision(), started->audio = cur->srv->has_audio();
+      started->mtp = so.eo.mtp;
+      started->projector = cur->projector;
+      started->draft = !so.dflash_auto ? 1 : !so.eo.mtp_block ? 2 : 0;
+      started->as_started = true;
+    }
+  }
   // (QUEUE row 15 step 2, 2026-11-22: a catalog entry's option variants, loaded by their alias, the entry's with the
   //  variant's suffix (qwen3.8-27b-mtp-fastdraft, from --list-models' variants): find_model makes the entry
   //  (with_variant, kept here, never moved) and a load applies its option (apply_variant). The option catalog is read
@@ -2028,7 +2051,7 @@ static int server_main(int argc, char** argv) {
   auto catalog_entry = [&](const std::string& want, ModelInfo& variant) -> const ModelInfo* {
     for (const ModelInfo& m : catalog)
       if (m.supported && (alias_is(m, want) || m.name == want || m.file == want)) return &m;
-    for (const ModelInfo& m : catalog)
+    auto variant_entry = [&](const ModelInfo& m) -> const ModelInfo* {
       for (const ModelVariant& v : variants_of(m, opt_cat)) {
         if (m.alias + v.suffix != want && (m.shortcut.empty() || m.shortcut + v.suffix != want)) continue;
         // (the mode the entry loads in anyway: the entry itself, or it would be loaded a second time)
@@ -2038,7 +2061,12 @@ static int server_main(int argc, char** argv) {
         variant = with_variant(m, v);
         return &variant;
       }
-    return nullptr;
+      return nullptr;
+    };
+    if (started && started->alias == want) return &*started;
+    for (const ModelInfo& m : catalog)
+      if (const ModelInfo* e = variant_entry(m)) return e;
+    return started ? variant_entry(*started) : nullptr;
   };
   // the entry of a loaded or listed alias: the catalog's, or a variant's made before
   auto entry_of = [&](const std::string& alias) -> const ModelInfo* {
@@ -2046,6 +2074,7 @@ static int server_main(int argc, char** argv) {
       if (alias_is(m, alias)) return &m;
     for (const ModelInfo& m : variant_infos)
       if (alias_is(m, alias)) return &m;
+    if (started && started->alias == alias) return &*started;
     return nullptr;
   };
   // (the model lists: the loaded variant first, as the catalog's loaded entry is listed, then the catalog)
@@ -2054,6 +2083,8 @@ static int server_main(int argc, char** argv) {
     if (cur)
       for (const ModelInfo& m : variant_infos)
         if (m.alias == cur->alias) v.push_back(m);
+    if (cur && started && (cur->alias == started->alias || (!v.empty() && v[0].vbase == started->alias)))
+      v.push_back(*started);
     v.insert(v.end(), catalog.begin(), catalog.end());
     return v;
   };
