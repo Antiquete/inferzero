@@ -56,6 +56,13 @@
     if (!tp_part_) tp_part_ = buf((size_t)max_chunk * hp.n_embd * 4);
     if (!tp_h_) tp_h_ = buf((size_t)max_chunk * hp.n_embd * 2);
   }
+  // The first-use checks that make and free GPU buffers, done at a split's load, not in its first prompt: the GPUs
+  // share one driver context, and one freeing while another launches or builds is what #131's crash points to
+  // (twice_in_place, zero/gemm/strategies/expert.h). Only the sparse attention's, where attention() would ask for it
+  void first_checks() {
+    for (const Layer& L : layers_)
+      if (L.qr > 0 && kv8_sb(hp.head_dim) == 1) attnfxq_kernel(L.qr);
+  }
   // (the MTP layer or Gemma 4's drafter is loaded here: on a split, GPU 0 only)
   bool mtp_placed() const { return mtp_block_ || gemma_mtp_; }
   int n_logits() const { return lm_head_.N; }  // this engine's logits per row (its vocabulary rows when split)

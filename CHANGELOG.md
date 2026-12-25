@@ -27,6 +27,12 @@
   server with an internal compiler error and error -11, or was lost and the server went on: 5 of 64 tries on a 245K's
   iGPU. Now a thread of our own receives them: 0 of 64 lost, the usual exit status, no error lines. runz and split
   models too. Windows is unchanged.
+- **Split MoE models with several expert types: the first prompt's check makes and frees no GPU memory** (#131: on four
+  B60s under Windows, Qwen4 UD-IQ4_XS and GSQ and Flash Next GSQ ended in the driver during their first prompt). The
+  check that the XMX kernel gives the DP4a one's bytes ran on a copy in GPU memory, made and freed while the other GPUs
+  worked; now both run on the layer's own buffer and are compared in RAM. Whether that was the cause is not known: no
+  four-card computer has run this version yet. The sparse attention's check (Qwen4's fast mode) moved from the first prompt to a split's load, and a card too
+  full for its buffers keeps the older kernel instead of ending the program.
 
 ## 2026-12-25: released as 2026.12.25.01
 

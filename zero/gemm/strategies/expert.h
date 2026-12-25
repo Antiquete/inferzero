@@ -1589,47 +1589,63 @@ bool moe_gemm_w8i_ok(int gqt, bool nv16g, bool ink_up, int K, bool reg = false) 
   const size_t local = (size_t)(K / 256) * 16 * (64 + hdr) * 4 + 8192;  // (+ the largest codebook staged)
   return local <= 48 * 1024;
 }
+// Two forms of a launch on the same contents of C, for a form's first-use check: was() runs, C is put back as it was,
+// now() runs, and the two outputs are compared in RAM. C ends with was()'s output either way. 1: the same bytes; 0:
+// not; -1: no RAM for it (2 x n), only was() ran. No GPU memory made or freed, and the reads and writes in pieces the
+// staging buffer holds already, so it never grows here: a split model's GPUs share one driver context and come to
+// their checks at different moments, one freeing a copy while another launched or built (four B60s, Windows,
+// ze_intel_gpu64.dll 0xC0000005 in the first prompt of files with several expert types, #131; the cause is not
+// proven)
+template <class Was, class Now>
+int twice_in_place(cl_mem C, size_t n, const Was& was, const Now& now) {
+  std::vector<uint8_t> c0, a, b;
+  const size_t piece = std::max(zrt::D().stage_n, (size_t)4 << 20);
+  try {
+    c0.resize(n), a.resize(n), b.resize(std::min(n, piece));
+  } catch (const std::bad_alloc&) {
+    was();
+    return -1;
+  }
+  const auto pieces = [&](auto&& f) {
+    for (size_t at = 0; at < n; at += piece) f(at, std::min(piece, n - at));
+  };
+  const auto read = [&](size_t at, size_t m, uint8_t* to) {
+    CL_CHECK(clEnqueueReadBuffer(cl_.queue, C, CL_TRUE, at, m, to, 0, nullptr, nullptr));
+  };
+  const auto write = [&](size_t at, size_t m, const uint8_t* from) {
+    CL_CHECK(clEnqueueWriteBuffer(cl_.queue, C, CL_TRUE, at, m, from, 0, nullptr, nullptr));
+  };
+  pieces([&](size_t at, size_t m) { read(at, m, c0.data() + at); });
+  was();
+  pieces([&](size_t at, size_t m) { read(at, m, a.data() + at); });
+  pieces([&](size_t at, size_t m) { write(at, m, c0.data() + at); });
+  now();
+  bool same = true;
+  pieces([&](size_t at, size_t m) {
+    if (!same) return;
+    read(at, m, b.data());
+    same = memcmp(b.data(), a.data() + at, m) == 0;
+  });
+  if (!same) pieces([&](size_t at, size_t m) { write(at, m, a.data() + at); });
+  return same ? 1 : 0;
+}
 // The slab route's check (ARC_MOE_PLAN slab): a form's first launch (its layout, matrix and sub-groups: key) runs as
-// decode_w8 + the tile into C, as always, and as the decoding tile into a copy of C taken before either ran; the two
-// buffers compared whole. state: 1 the same bits (the decoding tile from then on), -1 not (decode_w8 + the tile kept;
-// no room for the copy counts as -1 too). launch(decoding, buffer) runs one of them into the buffer
+// decode_w8 + the tile, as always, and as the decoding tile, on the same C (twice_in_place), compared whole. state: 1
+// the same bits (the decoding tile from then on), -1 not (decode_w8 + the tile kept; no RAM for the check counts as
+// -1 too). launch(decoding, buffer) runs one of them into the buffer
 std::map<uint32_t, int> slab_state_;  // (per form: 0 not checked yet, 1 passed, -1 differed)
 template <class Launch>
 void slab_first_use(uint32_t key, int& state, cl_mem C, size_t cbytes, const Launch& launch) {
   zrt::LaunchReal real_;  // (run for real under runz --spill-dry: zero/clrt.h)
   const int layout = (int)(key >> 8), mat = (int)(key >> 6) & 3, wy = (int)(key & 63);
   const char* what = mat == 2 ? "down" : mat == 1 ? "up" : "gate";
-  cl_mem sc = nullptr;
-  {  // (outside the memory plan: a failed allocation keeps the old path, as moe_rg's check does)
-    struct Throws {
-      bool was = zrt::oom_throws;
-      Throws() { zrt::oom_throws = true; }
-      ~Throws() { zrt::oom_throws = was; }
-    } t;
-    try {
-      sc = clCreateBuffer(cl_.ctx, CL_MEM_READ_WRITE, cbytes, nullptr, nullptr);
-    } catch (const std::exception&) {
-      sc = nullptr;
-    }
-  }
-  if (!sc) {
-    state = -1;
-    LOG_WRN("inferzero: the slab route's %s (layout %d): no room for its check's copy (%.0f MiB): decode_w8 + the "
-            "tile kept\n", what, layout, cbytes / 1048576.0);
-    launch(false, C);
+  const int r = twice_in_place(C, cbytes, [&] { launch(false, C); }, [&] { launch(true, C); });
+  state = r == 1 ? 1 : -1;
+  if (r < 0) {
+    LOG_WRN("inferzero: the slab route's %s (layout %d): no RAM for its check (2 x %.0f MiB): decode_w8 + the tile "
+            "kept\n", what, layout, cbytes / 1048576.0);
     return;
   }
-  struct Release {
-    cl_mem m;
-    ~Release() { clReleaseMemObject(m); }
-  } release{sc};
-  CL_CHECK(clEnqueueCopyBuffer(cl_.queue, C, sc, 0, 0, cbytes, 0, nullptr, nullptr));
-  launch(false, C);
-  launch(true, sc);
-  std::vector<uint8_t> a(cbytes), b(cbytes);
-  CL_CHECK(clEnqueueReadBuffer(cl_.queue, C, CL_TRUE, 0, cbytes, a.data(), 0, nullptr, nullptr));
-  CL_CHECK(clEnqueueReadBuffer(cl_.queue, sc, CL_TRUE, 0, cbytes, b.data(), 0, nullptr, nullptr));
-  state = a == b ? 1 : -1;
   if (state == 1)
     LOG_INF("inferzero: the slab route's %s (layout %d, %d sub-groups): the same bits as decode_w8 + the tile\n", what,
             layout, wy);

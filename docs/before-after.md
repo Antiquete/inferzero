@@ -192,6 +192,19 @@ That property is what every speed change is held to:
   Not measured: the other B-series cards, which get the same defaults, and the iGPUs, which get the shared launches
   and the one-pass drafts but keep their row groups and the 0.3 stop.
 
+- **2026-12-25, the first-use checks of the expert kernels on XMX make and free no GPU memory (fix/split-first-use,
+  #131).** Meant to change no result and no speed; no speed is claimed. Qwen4 UD-IQ4_XS, 256 tokens of code,
+  `ARC_MOE_RG_XMX=1`, before and after; the logits' hash is the same in every pair:
+  - one GPU: B580 8562af3d1478, A770 09d03d6bf915 (there XMX forced, `ARC_XMX_FORCE=1`), the check passed each time;
+  - simulated splits (`ARC_TP_SIM=1`): 2 shards on the B580 2295ed0b3770 (two runs each), in fast mode 8e345be1345d;
+    4 shards on the A770 0567acd5b826; every shard's check passed (fast mode has none here);
+  - a wrong kernel on purpose (`ARC_MOE_RG_XEMU=2`, A770): refused by both, DP4a's logits kept;
+  - the launch budget of both cards as before.
+  - 4 shards that fit the B580 (UD-IQ2_XXS, `ARC_XCACHE_GB=0.3`, chunks of 512, `--budget 0`, 2.26 GiB a shard): the
+    defaults twice and `ARC_MOE_RG_XMX=0` once, before and after: all finish, logits 0134b89b3149 every time.
+  - With UD-IQ4_XS four shards do not fit its 12 GB, and neither version finishes (before: out of memory; after: the GPU
+    stops making progress). That stall was seen only with shards that did not fit, so this change is not a fix for it.
+  - Not covered: four real cards, where #131 crashed.
 - **2026-12-25, prompt checkpoints with weights decoded just in time, and after the last user message (#239).** The
   server kept no checkpoint past the system prompt when the weights are decoded just in time, and none after the last
   user message on any model. Now a prompt decoded just in time is cut where the engine's own segments end (16,384
