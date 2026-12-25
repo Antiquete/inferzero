@@ -115,7 +115,8 @@ That property is what every speed change is held to:
   | KL code / prose, 2,048 positions | 0.0278 / 0.0215 | 0.0262 / 0.0212 | 0.0445 / 0.0366 |
   | same top token, without near-ties | 95.2 / 94.8 % | 94.6 / 94.5 % | 93.0 / 92.3 % |
 
-@SPEED307@
+  - Speed, both ways in turns (0 / 1 / 1 / 0), a 4,096-token code prompt, warm passes: 1,697-1,700 → 1,771-1,772 tok/s
+    (+4.3 %).
   - The PR's form with both projections in one pass was left out: `hc_upmix`, an A770's default since 2026-12-23, takes
     the up projection's two passes in one launch, so one pass of its own was slower as well as less exact.
   - Balanced and precise: main's logits bit for bit, as with `ARC_HC_W8_ONE=0` in fast mode.
@@ -136,7 +137,8 @@ That property is what every speed change is held to:
   | fast, pp4096 / pp8192 | 4,925 / 4,867 tok/s | 5,129 / 5,085 (+4.1 / +4.5 %) |
   | precise 2, pp4096 | 2,551 | 2,613 (+2.4 %) |
 
-@SPEED306@
+  The box's B580, Linux, the same model and order, a 4,096-token prompt: fast 3,947-3,951 → 4,025-4,029 tok/s (+2.0 %),
+  balanced 2,891-2,896 → 2,945-2,951 (+1.9 %), bit for bit. Still opt-in.
 - **2026-12-25, `ARC_MOE_W8_CACHE_GB` (opt-in): decoded experts kept in free GPU memory** (WitcherWanderer, #305). The
   same B70, Qwen4, 0 / auto / auto / 0, bit for bit: UD-IQ4_XS fast pp4096 4,527 → 4,637 tok/s (+2.5 %, 123 of 480
   groups, 8.9 GiB), pp8192 +3.1 %; UD-Q4_K_XL fast +1.2 % (4.8 GiB). Taken before `ARC_W8_FAST` and the one-scale
