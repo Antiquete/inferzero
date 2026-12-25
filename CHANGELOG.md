@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **runz says when it could not write a file and ends with an error.** With a full disk, `--dump-logits` left an empty
+  or cut file and the run still ended with code 0, so a comparison took it for a result. Now every file runz writes
+  (`--dump-logits`, `--dump-ids`, the perplexity and KL files) is checked when it is closed, and so is its printed
+  output when that goes to a file: a line names the file, and the exit code is 1.
+
 ## 2026-12-25: released as 2026.12.25.01
 
 - **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps
