@@ -756,7 +756,8 @@ struct XCache {
     try {  // (an allocation that throws: the file closed and dropped first)
       for (auto& P : pools) {
         std::vector<int> keys;
-        for (int s = P.head; s >= 0; s = P.next[s]) keys.push_back(P.key[s]);
+        for (int s = P.head; s >= 0; s = P.next[s])
+          if (P.key[s] >= 0) keys.push_back(P.key[s]);  // (an empty slot, after a failed read: not in the file)
         const int n = (int)keys.size();
         ok = ok && fwrite(&n, 4, 1, f) == 1 && fwrite(keys.data(), 4, keys.size(), f) == keys.size();
       }
@@ -792,6 +793,19 @@ struct XCache {
         if (pool_of[l] == (int)p && !have[(size_t)l * NE + e]) keep.push_back(l * NE + e), have[(size_t)l * NE + e] = 1;
     return keep;
   }
+  // The fill at load after a failed read: pool P's slots whose record was not read, order[from..] (slot = index in
+  // keep, as warm() numbers them), are empty again: no table entry, no key, at the list's end, where a miss takes
+  // them first
+  void warm_undo(Pool& P, const std::vector<int>& keep, const std::vector<int>& order, size_t from) {
+    for (size_t j = from; j < order.size(); ++j) {
+      const int s = order[j];
+      if (s >= P.n || P.key[s] != keep[s]) continue;  // (given back by shrink())
+      where[keep[s]] = -1;
+      P.key[s] = -1;
+      unlink(P, s);
+      push_back(P, s);
+    }
+  }
   void warm() {
     const zrt::WhyDefault why_("expert cache: warm");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
     const auto t0 = std::chrono::steady_clock::now();
@@ -813,7 +827,20 @@ struct XCache {
     for (const Pool& P : pools) fill += (double)P.n * P.rec;
     const char* what = "filling the expert cache from the SSD";
     loadp::step(what, 0, fill);
-    for (size_t p = 0; p < pools.size(); ++p) {
+    // (a failed read ends the fill, not the load: the experts read before it stay, the others are read, or their
+    //  error reported, when a request needs them. The reads alone: a failed copy is the GPU's, an error as before)
+    bool failed = false;
+    const auto read = [&](std::vector<ExpertStore::Req>& reqs, bool keep) {
+      try {
+        st.read(reqs, 0, false, keep);
+      } catch (const std::exception& ex) {
+        failed = true;
+        LOG_WRN("inferzero: filling the expert cache: %s; the experts left are read when a request needs them\n",
+                ex.what());
+      }
+      return !failed;
+    };
+    for (size_t p = 0; p < pools.size() && !failed; ++p) {
       Pool& P = pools[p];
       const std::vector<int> keep = warm_keys(p, P.n, want, pool_of, NL, NE, lo_, hi_);
       // slots in LRU order (keep[0] = most recent), records read in file order
@@ -852,7 +879,11 @@ struct XCache {
         if (comp() && fill_env == 1 && b0 == 0)
           zlog::eprintf("inferzero: ARC_XRAM_FILL=1 ignored unless ARC_XTIER_COMP=0: the RAM tier holds only the experts "
                         "the GPU's cache drops\n");
-        st.read(reqs, 0, false, fill_tier);
+        if (!read(reqs, fill_tier)) {
+          zrt::sync();  // (the earlier batches' copies)
+          warm_undo(P, keep, order, b0);
+          break;
+        }
         for (size_t j = b0; j < std::min(order.size(), b0 + S); ++j) {
           // (2026-12-02, issue #118: catduckgnaf's 3 x Pro B50, Flash Next --gpus 3, GPU 2 out of memory at this copy at
           //  14.01 of 15.13 GiB, the cache sized to leave the 0.5 GiB driver margin: memory the engine does not count.
@@ -884,21 +915,21 @@ struct XCache {
     }
     // (ARC_XHOST=1: the experts no slot took, read into the RAM tier too, so all_in() finds every expert in a slot or
     //  the tier and a token needs no routing reads)
-    if (xhost() && st.ram_capacity() > 0) {
+    if (xhost() && st.ram_capacity() > 0 && !failed) {
       std::vector<ExpertStore::Req> miss;
       for (int l = 0; l < NL; ++l)
         if (pool_of[l] >= 0)
           for (int e = lo_; e < hi_; ++e)
             if (where[(size_t)l * NE + e] < 0 && !st.ram_src(l, e)) miss.push_back({l, e, nullptr});
-      for (size_t b0 = 0; b0 < miss.size(); b0 += S) {
+      for (size_t b0 = 0; b0 < miss.size() && !failed; b0 += S) {
         std::vector<ExpertStore::Req> part(miss.begin() + b0, miss.begin() + std::min(miss.size(), b0 + S));
         for (size_t j = 0; j < part.size(); ++j) part[j].dst = stage[0] + j * stage_rec;
-        st.read(part, 0, false, true);
+        read(part, true);
       }
     }
     loadp::step(what, fill, fill);
     warm_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    if (tier_fill_on() && comp() && st.ram_capacity() > 0) warm_tier(want);
+    if (tier_fill_on() && comp() && st.ram_capacity() > 0 && !failed) warm_tier(want);
   }
   // ARC_XTIER_FILL (2026-12-18, #133; on since 2026-12-24, =0 turns it off): complement mode's tier filled at load
   // with the experts no slot took. Without it the tier starts empty and gets only what the cache drops, so the first
