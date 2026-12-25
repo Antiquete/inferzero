@@ -286,7 +286,7 @@
       // (the decision itself: zero/xram_plan.h may_take, tested on the host, tests/test_xram_plan.cpp)
       xc_->st.ram_alloc = [zc = xc_->zc, Ng, rank, pp_iso, pinned,
                            said = std::make_shared<std::atomic<bool>>(false),
-                           floor = tier_grow_floor()](size_t n) -> char* {
+                           floor0 = tier_grow_floor(), rsv = ckpt_reserve(), held = ckpt_ram_](size_t n) -> char* {
         // (the check and the allocation one step for the whole process: a split's GPUs fill their tiers on threads of
         //  their own, and N pieces passing the same check together are N GiB, the guard's whole margin on 4 GPUs; the
         //  Researcher's review of c85d0d9; one mutex for the process, xram::take_mutex; a 1 GiB host allocation now and
@@ -295,6 +295,8 @@
         // (and the machine's RAM free now, xram::ram_may_take, on both systems: the size was planned at load)
         uint64_t avail = 0;
         bool low = false;
+        // (the checkpoints stored since the load are out of the free RAM already: only the rest of theirs is kept)
+        const uint64_t floor = xram::floor_left(floor0, rsv, held->load(), Ng);
         auto alloc = [&](uint64_t m) -> void* {
           const auto fits = [&] { return xram::ram_may_take(avail = plat::ram_available_gpu(), floor, m); };
           if (!fits()) {

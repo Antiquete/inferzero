@@ -609,7 +609,11 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
     const std::vector<int> hi = L->tok->encode("Hi", false);
     if (hi.empty()) LOG_WRN("warm-up skipped: the tokenizer gives no token for \"Hi\"\n");
     // (a failed SSD read of an expert ends the warm-up, not the load: the server answers the requests whose experts it
-    //  can read. One GPU: a split's other GPUs stop with the failed pass, and the load goes on on one GPU as before)
+    //  can read. A split's GPUs would stop in the middle of a pass and the split be lost: there a failed read gives
+    //  zeros until the warm-up is over, and a GPU that had one starts with an empty cache, Engine::warm_reads)
+    const bool split = L->tp || L->pp;
+    std::string why;
+    if (split) eng.warm_reads(true, why);
     try {
     if (!hi.empty() && (warmed = eng.warm_up_once(hi[0], so.warm_prompt, split_key)))
       zlog::eprintf("kernels warmed up for this model in %.1f s (once after an update)%s\n",
@@ -628,10 +632,14 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
       eng.reset();
     }
     } catch (const ExpertReadError& e) {
-      if (L->tp || L->pp) throw;
+      if (split) throw;
       LOG_WRN("the kernels' warm-up stopped: %s; the first request takes longer\n", e.what());
       eng.warm_up_undo();
     }
+    if (split)
+      if (const size_t n = eng.warm_reads(false, why))
+        LOG_WRN("%zu expert reads failed in the kernels' warm-up: %s; the expert caches of those GPUs start empty\n", n,
+                why.c_str());
   }
   // (ARC_GEMM_PLAN=1: the routes the warm-up took, since a stopped server runs no destructor; zero/gemm_plan.h. A split
   //  model: shard 0's / the last stage's)

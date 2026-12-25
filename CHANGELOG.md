@@ -6,6 +6,8 @@
   experts in the GPU's cache were loaded at the start, and the first prompts read the others. The server now reads them
   in the background after the start, in small steps while no request runs (`ARC_XTIER_FILL=0` turns it off). Graphics
   cards only.
+- **NemoChonk: a saved chat is used again when the client sends back only the answer, without its reasoning.** Saving
+  dropped the one point the next turn could resume from, so after a reload the whole prompt was processed again (#283).
 - **The experts kept in RAM stop growing when RAM runs short.** Their size was planned at the start and then filled
   while requests ran, whatever other programs had taken since: a prompt on a Linux PC went down to 0.65 GiB of free RAM
   and ended with "out of memory". Now the free RAM is read before each further GiB: below the margin kept for the
@@ -14,8 +16,12 @@
 - **A failed SSD read while a MoE model's experts are loaded no longer ends the start.** The load reads experts into the
   GPU's cache and, for a model larger than it, the others into RAM; one read that failed there stopped the whole start.
   Now the fill ends with a line that says so, what was read before stays, and the experts left are read when a request
-  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either (one GPU; a model split
-  over several still stops at it).
+  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either. On a model split over
+  several GPUs the warm-up goes on with zeros in place of what could not be read, so the GPUs stay in step, and a GPU
+  that had such a read empties its expert cache afterwards.
+- **A GGUF whose tensors overlap is refused with the reason**, instead of answering nonsense. llama.cpp's
+  `llama-gguf-split --merge` cuts Unsloth's MXFP8 tables short, which garbled a merged DeepSeek-V4.1-Flash-1214 (found by
+  manoreken2, #131). Load the first of the original parts: no merging is needed.
 - **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
   every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
   so at load when another one is asked for (`--mode fast` on a Qwen3.8 27B, for example).
@@ -51,6 +57,11 @@
   or cut file and the run still ended with code 0, so a comparison took it for a result. Now every file runz writes
   (`--dump-logits`, `--dump-ids`, the perplexity and KL files) is checked when it is closed, and so is its printed
   output when that goes to a file: a line names the file, and the exit code is 1.
+- **Arc A770 and A750 on Linux: dense models are a little faster.** Qwen3.8 27B on an A770 writes 25.3 tokens a second
+  instead of 24.7, and reads a 4K prompt about 0.6 % faster, with the same answers.
+- **Arc A770 and A750: generation up to 3 % faster with Q4_K and Q5_K weights** (`ARC_GEMV_PAIR64`, lact-lab's #315, now
+  the default there). Qwen3.5 9B on an A770 under Windows writes 57.7 tokens a second instead of 56.0; Qwen4 in fast
+  mode gains 1.3-3.4 %, on Linux too. The last digits of the results change, the accuracy does not. `=0` turns it off.
 
 ## 2026-12-25: released as 2026.12.25.01
 

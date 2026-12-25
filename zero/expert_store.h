@@ -871,16 +871,24 @@ struct ExpertStore {
     if (reqs.empty()) return;
     size_t next = 0, done = 0;
     int busy = 0;
+    size_t of[2 * kQD] = {};  // (slot -> the request it reads)
     auto issue = [&](int s) {
-      const Req& r = reqs[next++];
-      const LayerInfo& L = layers[r.layer];
-      const uint64_t o = L.off + (uint64_t)r.expert * L.rec;
       Slot& sl = slots[s];
-      if (!af_.start(sl.id, r.dst, (uint32_t)L.rec, o))
-        throw ExpertReadError("expert read failed (" + std::to_string(af_.error(sl.id)) + ")");
-      sl.busy = true;
-      ++busy;
-      bytes_read += L.rec;
+      while (next < reqs.size()) {
+        const Req& r = reqs[of[s] = next++];
+        const LayerInfo& L = layers[r.layer];
+        const uint64_t o = L.off + (uint64_t)r.expert * L.rec;
+        if (af_.start(sl.id, r.dst, (uint32_t)L.rec, o)) {
+          sl.busy = true;
+          ++busy;
+          bytes_read += L.rec;
+          return;
+        }
+        const std::string why = "expert read failed (" + std::to_string(af_.error(sl.id)) + ")";
+        if (!zero_failed) throw ExpertReadError(why);
+        zero_record(r, why);  // (the slot takes the next request)
+        ++done;
+      }
     };
     try {
       for (int s = 0; s < kQD && next < reqs.size(); ++s) issue(s);
@@ -890,7 +898,10 @@ struct ExpertStore {
         const int w = af_.wait_any(ids, n);
         if (w < 0) throw ExpertReadError("expert read: wait failed (" + std::to_string(af_.error()) + ")");
         const int s = map[w];
-        if (!af_.finish(slots[s].id)) throw ExpertReadError("expert read failed");
+        if (!af_.finish(slots[s].id)) {
+          if (!zero_failed) throw ExpertReadError("expert read failed");
+          zero_record(reqs[of[s]], "expert read failed");
+        }
         slots[s].busy = false;
         --busy;
         ++done;
@@ -909,8 +920,36 @@ struct ExpertStore {
     }
     reads += reqs.size();
   }
+  void zero_record(const Req& r, const std::string& why) {
+    memset(r.dst, 0, layers[r.layer].rec);
+    std::lock_guard<std::mutex> g(zero_mu_);
+    if (zeroed_.empty()) zero_why_ = why;
+    zeroed_.push_back((size_t)r.layer * n_expert + r.expert);
+  }
+  std::mutex zero_mu_;           // (the caller's reads and the prefetch thread's)
+  std::vector<size_t> zeroed_;   // (keys of the records zeroed instead of read)
+  std::string zero_why_;
 
  public:
+  // A split model's warm-up (Engine::warm_reads): a failed read leaves a record of zeros and does not throw, so every
+  // GPU runs the whole pass and the split stays in step. Zeros, not the bytes that were there: those can give NaN,
+  // and the router then picks experts out of range. The texts of such a pass mean nothing: its caller drops them, and
+  // XCache::forget() what the cache and the tier hold. Set and cleared with no read running
+  std::atomic<bool> zero_failed{false};
+  // the records zeroed since the last call: how many, and the first one's error. The ones the tier published (not
+  // complement mode: a tier record there is read from the SSD) leave it, their memory unused, as after a failed read
+  size_t take_zeroed(std::string& why) {
+    std::vector<size_t> keys;
+    {
+      std::lock_guard<std::mutex> g(zero_mu_);
+      keys.swap(zeroed_);
+      why.swap(zero_why_);
+      zero_why_.clear();
+    }
+    if (ram_rec_ && !comp_)
+      for (size_t k : keys) ram_rec_[k].store(nullptr, std::memory_order_release);
+    return keys.size();
+  }
   std::atomic<uint64_t> reads{0}, bytes_read{0};
 
  private:

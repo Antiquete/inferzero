@@ -81,9 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
-- **2026-12-25, a RAM tier that holds every expert, filled at the load instead of by the first prompt
-  (`ARC_XTIER_FILL`; fix/full-tier-fill).** Qwen4 UD-IQ4_XS, fast mode, 8,192 tokens of code, 245K with 45 GiB of RAM,
-  Linux, chunks of 4,096 / 2,048; two runs each, in the order without, with, with, without; all three GPUs held:
+- **2026-12-26, a RAM tier that holds every expert, filled by the server while no request runs** (`ARC_XTIER_FILL`, on;
+  `=0` turns it off). Before, only the experts in the GPU's cache were in it after the load, and the first prompts read
+  the others from the SSD. Now the server reads them after "ready", about 32 MiB at a time, 0.5 s after the last
+  request at the earliest. Qwen4 UD-IQ4_XS, fast mode, Linux, a tier of 16.8 GiB; the first request (9,481 tokens of
+  prompt, 64 of answer), two runs each (before / filled / filled / before); every answer the same:
+
+  | The first request | Before | Filled while idle |
+  |---|---|---|
+  | B580, sent 12 s after "ready" (4.6 GB filled) | 7.5 s (22.7 s in the other run, cause not known) | 6.3, 6.5 s |
+  | B580, sent at once (nothing filled yet) | 7.9, 7.1 s | 7.0, 6.8 s |
+  | A770, sent 12 s after "ready" (1.4 GB filled) | 14.2, 10.3 s | 10.2, 11.8 s: no gain to be seen |
+  | A770, sent at once | 9.9, 12.6 s | 14.0, 10.3 s |
+
+  So about a second on the B580, against one run before. "Ready" comes no later. A request waits for the step
+  that runs: 17 ms at most where no new pinned RAM
+  was needed, 84-94 ms where it was taken, a GiB at a time (278 and 378 ms once each). Short
+  requests 0.55-0.95 s apart on the B580 while the fill runs: 314-379 ms, without it 314-323 ms.
+  The fill was first tried inside the load (2026-12-25, 8,192 tokens of code, chunks of 4,096 / 2,048):
 
   | | Ready after | First prompt | Later prompts, tok/s | Generation, tok/s |
   |---|---|---|---|---|
@@ -97,6 +112,37 @@ That property is what every speed change is held to:
   both cards), the least free RAM too (about 25.6 GiB: the first prompt filled the tier anyway), nothing was swapped out.
   With the expert file in the page cache instead (`ARC_XBUF=1`, a 2 GB tier): ready after 2.7-5.6 s, the first prompt
   2.14-2.15 / 2.57 s on the B580, but later prompts 1-9 % and generation 13-19 % slower than with the full tier.
+- **2026-12-26, Q4_K / Q5_K one-token GEMVs of 64 values a lane, by default on Alchemist from 4 rows a sub-group**
+  (`ARC_GEMV_PAIR64`, lact-lab's PR #315; the kernel is iluebbe's, #296). Below 4 rows a sub-group it lost (Gemma 4
+  E4B -1.0 %), so those matrices keep their loop. Not bit for bit: the same integer sums, the float sums grouped
+  otherwise.
+
+  | Generation, tok/s | Before | After | |
+  |---|---|---|---|
+  | lact-lab's A770, Windows (128 tokens, off / on / on / off): 9B UD-Q4_K_XL, code | 55.98, 55.99 | 57.65, 57.67 | +3.0 % |
+  | the same, a story | 56.14, 56.14 | 57.75, 57.72 | +2.8 % |
+  | Qwen4 UD-IQ4_XS fast, one GPU | 44.09, 44.09 | 46.49, 44.69 | +3.4 % |
+  | Qwen4 fast on two A770s, code / story | 60.83 / 61.07 | 61.61 / 61.86 | +1.3 % |
+  | 27B GSQ IQ3_S; Gemma 4 E4B | 25.28; 51.96 | 25.34; 52.10 | +0.2; +0.3 % |
+  | 9B with `--mtp` | 94.05, 94.11 | 93.93, 93.71 | -0.3 % |
+  | our A770, Linux: Qwen4 UD-IQ4_XS fast, 256 tokens after 2,048 of code | 54.37, 53.83 | 55.52, 55.57 | +2.7 % |
+
+  KL through the token path, 480 positions, before -> after: our Qwen4 fast, code 0.0339 -> 0.0326 (same top token,
+  near-ties left out, 94.5 -> 92.9 %), prose 0.0160 -> 0.0176 (95.9 -> 95.3 %); lact-lab's, code 0.0350 -> 0.0347
+  (94.0 -> 94.2 %), prose 0.0157 -> 0.0195 (96.1 -> 95.3 %), the 9B 0.0010 -> 0.0010 and 0.0009 -> 0.0009. Qwen4's
+  default mode does not use it: the same logits.
+  Dense models under Linux do not take it: their 2 rows a sub-group (the row of 2026-12-25 below) are faster. Our A770,
+  128 tokens, two runs each, tok/s:
+
+  | | 4 rows | 4 rows, 64 values | 2 rows (the default) | 2 rows, 64 values (`ARC_GEMV_PAIR64=1`) |
+  |---|---|---|---|---|
+  | 9B UD-Q4_K_XL | 55.56, 55.56 | 56.83, 56.89 | 57.46, 57.54 | 57.82, 57.86 |
+  | 27B GSQ IQ3_S | 24.60, 24.60 | 24.69, 24.66 | 24.90, 24.84 | 24.99, 24.97 |
+  | 4B UD-Q4_K_XL | | | 93.72, 93.92 | 92.20, 92.12 |
+  | Muse Glimmer UD-IQ4_XS | | | 20.39, 20.35 | 20.09, 20.10 |
+
+  Qwen4 fast at 2 rows with computed signs: 54.41, 54.65 tok/s (+0.8 %), less than the 64 values. Prompts and memory:
+  unchanged.
 - **2026-12-25, the sum of a token's experts in vectors at 128 registers, opt-in** (`ARC_MOE_COMBINE=1`; `moe.cl`
   `moe_combine_vec`, `moe_combine_vec1`, `tp.cl` `tp_moe_combine_vec`; catduckgnaf's PR #313). Before: `moe_combine` at
   256 registers, one value a work-item. After, with =1: 128 registers, so twice the threads, and four values a
@@ -237,6 +283,27 @@ That property is what every speed change is held to:
   - With UD-IQ4_XS four shards do not fit its 12 GB, and neither version finishes (before: out of memory; after: the GPU
     stops making progress). That stall was seen only with shards that did not fit, so this change is not a fix for it.
   - Not covered: four real cards, where #131 crashed.
+- **2026-12-25, three defaults for dense models on Alchemist under Linux.** `gemv` at 2 rows a sub-group for one
+  token (as `ARC_GEMV_ROWS=2`), the codebook types' signs computed instead of read (as `ARC_GV_SGNPOP=1`), and the
+  prompt's gate / up GEMMs at 4 x 8 sub-groups (as `ARC_GEMM_XW_SLM_WG_GU=4,8`). An A770 (Linux), Qwen3.8 27B GSQ
+  IQ3_S, one build, there and back; the same logits on a code and a story prompt with each and with all.
+
+  | Setting | tg128, tok/s | Against off |
+  |---|---|---|
+  | off (the runs beside these) | 24.77, 24.63 | |
+  | 2 rows | 24.77, 24.86 | +0.5 % |
+  | signs computed | 25.01, 25.02 | +1.3 % |
+  | both | 25.34, 25.29 | +2.5 % |
+
+  As defaults, with nothing set, against all three off (off, on, on, off), after a 4,096-token prompt: tg128 24.33,
+  24.94, 24.92, 24.24 (+2.7 %), the prompt (second run) 1,921, 1,932, 1,930, 1,919 (+0.6 %). The 4 x 8 alone, in
+  another set: 1,922-1,930 tok/s at 4 x 4, 1,937-1,941 at 4 x 8. With `--mtp`, a code prompt, 300 tokens: 54.02,
+  55.02, 55.06, 54.02 tok/s (+1.9 %), the same text. MoE models and Windows
+  keep what they had (not measured). Memory: unchanged. Tried on the same card and model and not taken, tg128 against
+  24.6-24.8 off: `ARC_GV_SGNMASK=1` 22.6, `ARC_GEMV_GRF=256` 23.3, `ARC_GVROWS=1` 23.4-23.5, `=4` 24.08,
+  `ARC_GEMV_ROWS=1` 24.1, `ARC_GEMV_GU=1` 24.44, `ARC_GV_IQ3S=1` 24.54, `ARC_GEMV_WAVE=0` 24.54-24.61. `gemv_v` in
+  work-groups of 512 and 1,024 items instead of 256 (fewer fills of its codebook table): 24.34, 24.30 and 23.48, 23.51
+  against 24.66, 24.62, the same logits.
 - **2026-12-25, prompt checkpoints with weights decoded just in time, and after the last user message (#239).** The
   server kept no checkpoint past the system prompt when the weights are decoded just in time, and none after the last
   user message on any model. Now a prompt decoded just in time is cut where the engine's own segments end (16,384
