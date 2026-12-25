@@ -6,7 +6,9 @@ The user, 2026-12-02: "regular users will have problems setting inferzero if its
 in the launcher". Both launchers now have two levels:
 
 - **The main path asks only for the model.** The rest is picked: Fit auto, the chunk, the GPU order and split, the
-  decoded weights kept, the drafting and images, the best measured settings for this PC.
+  decoded weights kept, the drafting and images, the best measured settings for this PC. (Since 2026-12-25 the context,
+  the prompt chunk and, with two GPUs or more, the GPUs are on the main path too, each with its default: "Choosing the
+  GPUs from a list" below.)
 - **A plain summary** of what Start will do, under the model:
   - Windows: the GPU, the context, the memory, "Uses X GiB of RAM to make prompts faster (change in Advanced)" and
     what was picked;

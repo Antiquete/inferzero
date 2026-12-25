@@ -15,6 +15,7 @@
                                    #  (docs/plan-for.md; --ram GB the RAM, --plan-ram GB what the cards may map,
                                    #  default half the RAM,
                                    #  --trace FILE an expert trace replayed through each size's cache)
+.\bin\serverz.exe --list-gpus      # this computer's GPUs: names, free memory, PCIe link (--json; on main, 2026-12-25)
 ```
 
 - **`--fit auto|speed|context|weights`** (with `--ctx auto`): what comes first when the GPU's memory is short.
@@ -330,8 +331,8 @@
   read (another kind of file, a missing `config.json`) logs one line and the model runs without it; `--ctx auto`
   drops a drafter that leaves no room for the smallest context, with one warning.
   With `--mtp` and no `--dflash`, the server looks for a drafter itself: first a `dflash-*.gguf` next to the model
-  whose `dflash.*` keys fit it (its width, the layers it reads; one named after the model first, then the Q8_0
-  file), then a DFlash2 repository in the Hugging Face cache. `--no-dflash` turns that off.
+  or in a `dflash` folder beside it whose `dflash.*` keys fit it (its width, the layers it reads; one named after the
+  model first, then the Q8_0 file), then a DFlash2 repository in the Hugging Face cache. `--no-dflash` turns that off.
   A model with a DFlash2 drafter is also listed with one drafter only: `<id>-nodf` drafts with the MTP block only,
   `<id>-df` with DFlash2 only (the MTP block is not loaded); `--draft auto|mtp|dflash` (server, `runz`) does the
   same, default `auto` = both. Which variant for which text: [USAGE.md, section 3](../USAGE.md#3-managing-the-server);
@@ -342,8 +343,8 @@
   ([USAGE.md](../USAGE.md)).
 - Images (`image_url` content parts, data URLs) and audio (`input_audio`, `/v1/audio/transcriptions`) when the
   model's `mmproj-*.gguf` is next to it (or given with `--mmproj`): images on Gemma 4 12B / E4B / 26B, Qwen3.5 4B /
-  9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4, Flash Next and Inkling 2 Mini (one GPU), audio on Gemma 4 12B / E4B; the
-  encoders run on the GPU.
+  9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4, Flash Next, Muse Glimmer and Inkling 2 Mini (one GPU), audio on Gemma 4 12B /
+  E4B; the encoders run on the GPU.
 - Constrained tool calls (Gemma 4 and Qwen): while the model writes a tool call, only tokens that keep the call
   valid for the tool's JSON schema are allowed (required arguments such as `path` cannot be left out, only known
   keys); the content stays the model's choice. `ARC_TOOL_CONSTRAINT=0` turns it off; `ARC_LOG_TOOLCALLS=file.jsonl`
@@ -434,9 +435,10 @@ What to run on a discrete Arc card (B580 / B570 / Pro B50 / B60 / B65 / B70, A77
 Center GPU Max): [docs/xe2-tuning.md](xe2-tuning.md).
 
 `--gpus N` (runz and serverz) splits the model over N GPUs (Qwen3.5 / 3.6 / 3.8 dense, the 35B-A3B, Flash Next,
-Qwen4, DeepSeek-V4.1 and Inkling 2), and each reads 1/N of the weights per token:
+Qwen4, DeepSeek-V4.1, Inkling 2 and Muse Glimmer), and each reads 1/N of the weights per token:
 - the heads and FFN columns are divided, and the MoE models' experts too;
-- `--slots` gives batched decoding over the split.
+- `--slots` gives batched decoding over the split;
+- `--split layer` gives each GPU whole layers instead: every model but DeepSeek-V4.1, Gemma 4 only this way.
 
 Not yet on a split model: the prompt and session caches on disk. MTP drafting works on both splits (by tensors since
 2026-12-10, by layers since 2026-12-16), DFlash2 too (2026-12-21, docs/multi-gpu.md), and images (2026-12-15). A
