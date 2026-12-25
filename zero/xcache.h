@@ -941,7 +941,7 @@ struct XCache {
           for (const auto& r : reqs) done += (double)st.layers[r.layer].rec;
           loadp::step(what, std::min(done, all), all);
         },
-        [&](uint64_t piece) { return piece == 0 || plat::ram_available() >= tier_floor + piece; }, got);
+        [&](uint64_t piece) { return piece == 0 || plat::ram_available_gpu() >= tier_floor + piece; }, got);
     for (size_t i = got.size(); i-- > 0;) tier_publish(got[i].first / NE, got[i].first % NE, got[i].second);
     loadp::step(what, all, all);
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
