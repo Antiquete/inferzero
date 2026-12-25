@@ -81,6 +81,30 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, Whisper on the shared engine** (`zero/whisper_engine.h`, an `Engine` without a language model). Its
+  products go through `linear`, its encoder's attention through `vit_attention`. arc-dev (Linux), whisper from
+  `models/whisper`, a 58.1 s recording, beam 5 with word times, in the order old, new, new, old on a quiet box:
+
+  | GPU | before | after | encoder products / attention, before → after |
+  |---|---|---|---|
+  | B580 | 24.2 / 24.2x real time | 27.3 / 27.3x | 223 / 105 → 105 / 44 ms |
+  | A770 | 19.5 / 19.4x | 19.5 / 19.5x | not compared |
+  | 245K iGPU | 5.4 / 5.4x | 5.7 / 5.7x | 1,453 / 799 ms, the same |
+
+  - The iGPU's gain is in the decoder's one-token products (`dec_gemv` 4,036 → 3,588 ms).
+  - The B580 with `ARC_VIT_ATTN_XMX=0` (the attention on `vit_attn_rows`): 26.3x, and the old transcript to the byte.
+  - Transcripts: the A770's and the iGPU's JSON equal to before. The B580's differs in two spellings ("harbour" /
+    "harbor", "Dr" / "Dr."), in scores and in one segment's border, by 0.02 s.
+  - KL against the f32 reference (`ref_whisper`), mean / largest, no top token different; 64 rows of the second window:
+
+    | GPU | first window, before | after | second window, before | after |
+    |---|---|---|---|---|
+    | B580 | 0.000056 / 0.00166 | 0.000105 / 0.00142 | 0.000510 / 0.02024 | 0.000473 / 0.01962 |
+    | A770 | 0.000097 / 0.00261 | the same | 0.000535 / 0.02196 | the same |
+
+  - GPU memory 3.94 → 3.93 GiB. Not run: Whisper on the NPU; the iGPU's KL (its transcript did not change).
+  - The chat models' logits are the same bits before and after the engine's start-up checks moved to `init_xmx()`: the
+    27B and the 4B on the B580, the A770 and the iGPU, Qwen4 on the A770.
 - **2026-12-25, a layer split's stage reads its GPU's free memory before it allocates** (`init_sysman_cap` in
   `zero/engine_slots.h`). Read at the first use, after the weights and the context were on the GPU, it left them out, and
   the expert cache's size took them off a second time. Linux, xe, a B580 and an A770, `--gpus 2 --split layer`, Qwen4
@@ -100,6 +124,9 @@ That property is what every speed change is held to:
   The server with the fix, a text question, a picture twice and the text again: `--ctx auto` (1,036,288 tokens) and
   `--ctx 131072` both answered all four, the same answers at both sizes. Free at the least, with the encoder loaded
   (1.03 GiB, on the B580): 0.75 GiB on the B580 and 0.70 on the A770 at automatic, 0.85 and 2.50 at 131K.
+  From main (cbeeac8c), `--ctx 262144`: a prompt of 201,314 tokens with a code word at its start, which the answer
+  gave back, then a picture; free at the least 0.84 GiB on the B580 and 1.67 on the A770. With `--slots 2 --ctx 65536`,
+  two chats at once gave the same answers as each alone.
 - **2026-12-25, short prompt chunks of MoE models: `moe_rg`'s DP4a tile kept whole on Alchemist and Xe-LPG iGPUs
   although the driver spills it, bit for bit** (`GpuDefaults::moe_rg_whole`, `zero/gemm/strategies/expert.h`; `ARC_MOE_RG_TH=8`: the
   halves). The rebuild on spill took the tile in two halves, which decodes every weight twice. Warm passes of
