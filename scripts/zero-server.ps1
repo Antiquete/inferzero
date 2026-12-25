@@ -416,24 +416,46 @@ function Same-Path($a, $b) {
   try { return [IO.Path]::GetFullPath($a) -eq [IO.Path]::GetFullPath($b) } catch { return $a -eq $b }
 }
 
+# Stops one serverz process. The chat it holds goes to the session cache first (when it has one), so that continuing it
+# after the restart loads it instead of processing it again: the server is told through an event of its own
+# (src/stop_signal.h), which works with --no-webui too, and ends with code 10 when a chat was not saved. A server from
+# before 2026-12-26 has no such event and is asked over HTTP, then ended.
+function Stop-One($p) {
+  $lost = "note: the open chat could not be saved: it is processed again when you continue it"
+  $ev = $null
+  try { $ev = [Threading.EventWaitHandle]::OpenExisting("Local\inferzero-stop-$($p.Id)") } catch {}
+  if ($ev) {
+    try { $null = $p.Handle } catch {}  # (opened before the process ends: its exit code is read from it)
+    $null = $ev.Set()
+    $ev.Dispose()
+    if ($p.WaitForExit(12000)) {
+      if ($p.ExitCode -eq 10) { Say $lost }
+      return
+    }
+    Say $lost
+  } else {
+    try { $null = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/sessions/save" -TimeoutSec 60 }
+    catch { Say $lost }
+  }
+  Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+}
+
 function Stop-Arc {
   $stopped = $false
-  # the conversation the server holds goes to the session cache first (when it has one), so that continuing it after
-  # the restart loads it instead of processing it again
-  try { $null = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/sessions/save" -TimeoutSec 60 } catch {}
   if (Test-Path $stateFile) {
     $st = Get-Content -Encoding UTF8 $stateFile -Raw | ConvertFrom-Json
     # (only the server of this port: -Port 8091 left the 8090 one, which the state file describes, running)
     if (-not $st.port -or "$($st.port)" -eq "$Port") {
       $p = Get-Process -Id $st.pid -ErrorAction SilentlyContinue
-      if ($p -and $p.ProcessName -eq "serverz") { Stop-Process -Id $p.Id -Force; $stopped = $true }
+      if ($p -and $p.ProcessName -eq "serverz") { Stop-One $p; $stopped = $true }
       Remove-Item $stateFile -Force
     }
   }
   # a server started by hand on the same port
   Get-CimInstance Win32_Process -Filter "Name = 'serverz.exe'" |
     Where-Object { $_.ExecutablePath -like "$root\bin\serverz.exe" -and $_.CommandLine -match "--port\s+$Port\b" } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $stopped = $true }
+    ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } |
+    ForEach-Object { Stop-One $_; $stopped = $true }
   # A new server that allocates its GPU memory while Windows is still releasing the old one's can run at half speed
   # for its whole life (measured: Qwen3.6 35B on inferzero 26.4 -> 11.9 tok/s when started at once, normal with
   # 5 s in between): the process ends first, then a short pause.
