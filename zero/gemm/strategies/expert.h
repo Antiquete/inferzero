@@ -99,7 +99,9 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   x.q2f = q2on && hp.moe_std && ((T <= 8 && T < rg_min0) || !moe_rg_layer_ok(L) || !rg_fits);
   x.q2g = q2on && !x.q2f;
   const bool q2f = x.q2f, q2g = x.q2g;
-  const int tm = T == 1 && !q2g ? 1 : q2f ? (T <= 4 ? 4 : 8) : hp.moe_std ? (T <= 8 ? tm_dec : tm_std) : 16, n = T * NU;
+  // (the two-pass form's slots, 2-8 rows: ARC_MOE_TM_SMALL=1, 2, 4 or 8, else the kind's; the same terms at any size)
+  const int tm_q2f = T > 8 ? 8 : tm_small >= 1 && tm_small <= 8 ? tm_small : T <= 4 ? 4 : gd.moe_tm_rows;
+  const int tm = T == 1 && !q2g ? 1 : q2f ? tm_q2f : hp.moe_std ? (T <= 8 ? tm_dec : tm_std) : 16, n = T * NU;
   x.tm = tm, x.n = n;
   // the tile count is only known on the GPU: launch for the most tiles possible (extra work-groups exit). A tile holds
   // at least one slot, so never more than the slots: 4 rows of 8 experts 32, not 40 (2026-12-12)
@@ -140,7 +142,11 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                       : hc1 && q2_ && gd.moe_hc_rl_gu_2p              ? gd.moe_hc_rl_gu_2p
                                                                       : gd.moe_rl_gu;
   const int rl_dn_d = hc1 && gd.moe_hc_rl_dn ? gd.moe_hc_rl_dn : gd.moe_rl_dn;
-  x.gu_rl = tm == 1 ? (rl_gu_e ? rl_gu_e : rl_gu_d) : 1;
+  // (2-8 rows: ARC_MOE_RL_GU_S / ARC_MOE_RL_DN_S = 1..8, else the kind's: the same row groups in turn)
+  static const int rl_gu_s = getenv("ARC_MOE_RL_GU_S") ? std::clamp(atoi(getenv("ARC_MOE_RL_GU_S")), 1, 8) : 0,
+                   rl_dn_s = getenv("ARC_MOE_RL_DN_S") ? std::clamp(atoi(getenv("ARC_MOE_RL_DN_S")), 1, 8) : 0;
+  const bool rows_s = T >= 2 && T <= 8 && tm > 1 && tm <= 8;
+  x.gu_rl = tm == 1 ? (rl_gu_e ? rl_gu_e : rl_gu_d) : rows_s ? (rl_gu_s ? rl_gu_s : gd.moe_rl_gu_rows) : 1;
   // (one token, ARC_MOE_T1_AHEAD=0 / 1, else the kind's GpuDefaults::moe_t1_ahead; bit-identical: gate / up's
   //  superblock loop built for the row's K and unrolled, -DMOE_NSB, its steps' loads ahead of the first terms; and
   //  Q4_K / Q5_K experts, gate / up and down, on the vector decoders, -DMOE_VBK: no window staged in local memory
@@ -156,7 +162,9 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   x.t1_ahead_dn =
       tm == 1 && (t1a_e >= 0 ? t1a_e != 0 : (gd.moe_t1_ahead && !t1a_nv) || (gd.moe_t1_ahead_q4k && q4k_dn));
   // (not NVFP4's down rows: Inkling's form (-DFV) spilled 32 bytes a thread on Meteor Lake with R 4, ocloc 26.40)
-  x.dn_rl = tm == 1 && L.ex_type[2] != GGML_NVFP4 ? (rl_dn_e ? rl_dn_e : rl_dn_d) : 1;
+  x.dn_rl = tm == 1 && L.ex_type[2] != GGML_NVFP4 ? (rl_dn_e ? rl_dn_e : rl_dn_d)
+            : rows_s && L.ex_type[2] != GGML_NVFP4      ? (rl_dn_s ? rl_dn_s : gd.moe_rl_dn_rows)
+                                                        : 1;
   // (a launch over part of the token's experts, ExpertParams::gu_rows_part: the kind's plain forms. Andr010's B580
   //  (#123), Qwen4 GSQ IQ3_S precise through the expert cache, .05's moe_hc_* in those launches too: moe_down 335 ms
   //  with the split, 277 with ARC_XSPLIT=0, tg256 37.1 / 57.2 tok/s; the split's launches of 1-7 experts ran a
