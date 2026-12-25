@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **A Nemotron-H or NemoChonk file with an MTP block loads.** The engine does not run that block for these models: the
+  file loads without it, a start with `--mtp` says so, and the server lists the model without MTP.
+- **NemoChonk: a long run of digits no longer holds the server up.** Splitting it took time with the square of its length.
+- **When there is no room to write an expert file again,** the message says which part of the model is newer and that
+  deleting the old file makes the room.
+- **A chat is answered by the model and mode it asked for, also when several clients ask for different ones.** While
+  one request loaded its model, another that waited could load a different one before the first was answered, and that
+  one answered both. Two programs that ask for two modes in turn now each get their own.
+- **`qwen3.5-4b-fast` is Qwen3.5 4B, whatever is loaded:** a mode after the name of a model that has no modes was an
+  unknown name, and the loaded model answered.
+- **`--mmproj`, `--mtp-model` and `--dflash` files given at the start stay when the mode changes,** and after a switch
+  to another model and back. `zero-server -Mmproj` works for a model that has no projector beside it.
+- **`zero-server restart` starts what is running now,** the model and mode chosen in the web UI, not those the server
+  was started with. `-Mode` also counts for a model file outside the model folders.
+- **Presets and saved options of before the named modes choose their mode again:** a preset with the option
+  `faster_precise` or `fn_precise` stopped with an error, one with `-Precise` left a running server in Fast, and the
+  same options saved in `options.json` were dropped without a word.
+- **Smaller fixes to the modes:** Pi's list has every mode of a server started with `--mode precise`; the web UI no
+  longer writes a mode twice; `GET /v1/models` marks a mode that is loading and keeps a model file from outside the
+  folders in the list, which can be unloaded too; `/api/show` knows `<model>-fast` before its first load.
+- **runz ends after a split model's GPU stops answering.** It printed the error and then stayed in the GPU driver's
+  clean-up, holding the GPU until it was killed. serverz was not affected.
 - **Choose Fast, Balanced or Precise.** Qwen4 and Qwen3.8 Flash Next can run in three modes, speed against accuracy, and
   they now have names. Both launchers ask which one you want, once for each model, and keep it; the web UI's model menu
   has the modes under the model's name; every program takes `--mode fast`, `balanced` or `precise` (`zero-server start

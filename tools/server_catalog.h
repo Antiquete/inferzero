@@ -566,6 +566,8 @@ static std::vector<ModelInfo> scan_models(const std::string& only = "") {
     m.audio = audio;
     // (Qwen3.8 Flash Next: its MTP head in an mtp-*.gguf next to it, QUEUE F34; the engine checks the file)
     // (DeepSeek-V4.1: its drafter is not supported yet; models without an MTP block can still use a DFlash2 drafter)
+    // (Nemotron-H and NemoChonk: a block in the file is not run, Engine::has_nextn)
+    if (m.arch == "nemotron_h_moe" || m.arch == "nemochonk") nextn = 0;
     const bool has_mtp_blk = ((m.arch == "gemma4" || m.arch == "qwen4exp") && drafter) ||
                              (nextn > 0 && m.arch != "deepseek41");
     m.dflash_only = !has_mtp_blk && m.arch != "gemma4" && m.arch != "deepseek41" &&
@@ -910,15 +912,17 @@ static bool device_integrated() {
 static std::string ctx_cache_file() {
   return plat::path_narrow(app_dir()) + ARC_DATA "ctx-auto.txt";
 }
-// (Flash Next's precise mode, whose f16 K/V rows take about twice the bytes of int8 ones: its default since 2026-11-22
+// (Flash Next's and NemoChonk's precise mode, whose f16 K/V rows take about twice the bytes of int8 ones: Flash
+//  Next's default since 2026-11-22
 //  (ARC_FN_PRECISE=0 / --mode fast); in the context key, so a size
-//  worked out in one mode is not reused in the other. Audit 2026-11-14. Only Flash Next files: the mode is theirs, and
+//  worked out in one mode is not reused in the other. Audit 2026-11-14. Only these files: the mode is theirs, and
 //  the other models' keys stay as they were now that it is on by default)
 static bool precise_model(const std::string& model, int opt_precise = -1) {  // (opt_precise: EngineOptions::fn_precise)
   static const bool env = Engine::fn_mode_env() != 0;
   try {
     const GgufFile g(model);
-    if (g.get_str("general.architecture", "") != "qwen4exp") return false;
+    const std::string arch = g.get_str("general.architecture", "");
+    if (arch != "qwen4exp" && arch != "nemochonk") return false;
   } catch (const std::exception&) {
     return false;
   }
@@ -1698,7 +1702,7 @@ static std::map<std::string, bool> model_words(const ModelInfo& m) {
           {"h8", !m.moe && m.arch == "qwen35"}, {"by_layers", m.supported && m.arch != "deepseek41"}};
 }
 // The modes a model really has, by Engine::mode_name's names (docs/design-three-modes.md): Qwen4 and Flash Next all
-// three; NemoChonk one int8 pass (fast) or two (precise: its K/V cache is int8 in both); the others one form, so none
+// three; NemoChonk one int8 pass (fast) or two with its K/V cache in f16 (precise); the others one form, so none
 static std::vector<int> model_modes(const ModelInfo& m) {
   if (!m.supported) return {};
   if (m.flashnext) return {0, 2, 1};
