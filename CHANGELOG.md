@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A model split by layers over several GPUs no longer counts its own memory twice.** Each part's expert cache was too
+  small, the more so the longer the context. Qwen4 over a B580 and an A770 (Linux): the prompt at 32K 1,114 to about
+  1,420 tok/s, generation 50 to 54; at 262K about 690 to 1,420 and 40 to 54; at 1M 334 to about 730 and 9 to 33-42. The
+  same answers. Models without an expert cache run as before. Not measured on Windows.
 - **Short prompts of MoE models faster on the A770 and on a 245K's iGPU:** 7-22 % at 512 and 1,024 tokens on the
   A770, 11-25 % on the iGPU (Qwen3.6 and Qwen4 35B, Linux), the same results bit for bit. Chunks of 4,096 tokens as
   before. Other Alchemist cards and Meteor Lake iGPUs get the same form, not measured there.
