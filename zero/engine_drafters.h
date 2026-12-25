@@ -1037,7 +1037,9 @@
   // largest logit and sum of exponentials over the whole vocabulary
   std::vector<int> dfl_select(int tok, int nh, const std::vector<std::vector<std::pair<float, int>>>& cand,
                               const float* mx, const double* z) {
-    static const double min_p = getenv("ARC_DFL_P") ? atof(getenv("ARC_DFL_P")) : 0.3;  // (code 11.4 -> 11.6, prose up)
+    static const double env_p = getenv("ARC_DFL_P") ? atof(getenv("ARC_DFL_P")) : -1;
+    // (0.3: code 11.4 -> 11.6, prose up; Qwen4's by GPU kind)
+    const double min_p = env_p >= 0 ? env_p : hp.qwen4 ? gemm_defaults().dfl_min_p : 0.3;
     std::vector<int> out;
     int prev = tok;
     const int rk = dfl_rank_;
