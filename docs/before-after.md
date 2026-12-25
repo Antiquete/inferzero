@@ -95,7 +95,8 @@ That property is what every speed change is held to:
 
   As defaults, with nothing set, against all three off (off, on, on, off), after a 4,096-token prompt: tg128 24.33,
   24.94, 24.92, 24.24 (+2.7 %), the prompt (second run) 1,921, 1,932, 1,930, 1,919 (+0.6 %). The 4 x 8 alone, in
-  another set: 1,922-1,930 tok/s at 4 x 4, 1,937-1,941 at 4 x 8. MoE models and Windows
+  another set: 1,922-1,930 tok/s at 4 x 4, 1,937-1,941 at 4 x 8. With `--mtp`, a code prompt, 300 tokens: 54.02,
+  55.02, 55.06, 54.02 tok/s (+1.9 %), the same text. MoE models and Windows
   keep what they had (not measured). Memory: unchanged. Tried on the same card and model and not taken, tg128 against
   24.6-24.8 off: `ARC_GV_SGNMASK=1` 22.6, `ARC_GEMV_GRF=256` 23.3, `ARC_GVROWS=1` 23.4-23.5, `=4` 24.08,
   `ARC_GEMV_ROWS=1` 24.1, `ARC_GEMV_GU=1` 24.44, `ARC_GV_IQ3S=1` 24.54, `ARC_GEMV_WAVE=0` 24.54-24.61. `gemv_v` in
