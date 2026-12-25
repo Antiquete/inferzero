@@ -1265,6 +1265,13 @@ struct ExpertStore {
       throw std::runtime_error("cannot rename " + tmp + " (" + std::to_string(plat::last_error()) + ")");
     out.done = true;
     plat::remove_file(rs.c_str());
+    // (a part dated after now, by a clock that was wrong: the file takes its date, or every start would write it again)
+    for (std::string p = newer_part(f, path); !p.empty();) {
+      std::error_code ec;
+      std::filesystem::last_write_time(path, std::filesystem::last_write_time(p, ec), ec);
+      const std::string q = newer_part(f, path);
+      p = q == p ? std::string() : q;
+    }
     build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     built = true;
   }

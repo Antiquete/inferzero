@@ -186,7 +186,8 @@ int main(int argc, char** argv) {
     for (int step = 0; step < 4; ++step) {
       if (step % 2 == 0) {
         write_model(b, GGML_Q8_0, 64, true, 7 + step);
-        // (the file systems' clocks tick coarsely: the new part's time set past the expert file's by hand)
+        // (the file systems' clocks tick coarsely: the new part's time set past the expert file's by hand; a time after
+        //  now, which the new expert file takes over, so step 3 does not write it again)
         if (step) fs::last_write_time(b, fs::file_time_type::clock::now() + std::chrono::seconds(2));
       }
       GgufFile f(a);
@@ -194,8 +195,6 @@ int main(int argc, char** argv) {
       st.open_or_build(f, a, pre, kExperts);
       CHECK(st.built == (step % 2 == 0));
       check_records(what, f, st, pre, 0);
-      // (the part as old as a download done before the load)
-      if (step == 2) fs::last_write_time(b, fs::last_write_time(st.path));
     }
   }
   if (!fails) printf("ALL OK (%d models)\n", (int)(sizeof cases / sizeof cases[0]));
