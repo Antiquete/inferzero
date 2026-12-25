@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-25: released as 2026.12.25.01
 
 - **A change in the middle of a long chat no longer reads everything again** (Andr010-lang, #239). The server keeps
   points it can go back to, but it had none past the system prompt where the weights are decoded just in time (a model

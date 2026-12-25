@@ -15,7 +15,7 @@
                                    #  (docs/plan-for.md; --ram GB the RAM, --plan-ram GB what the cards may map,
                                    #  default half the RAM,
                                    #  --trace FILE an expert trace replayed through each size's cache)
-.\bin\serverz.exe --list-gpus      # this computer's GPUs: names, free memory, PCIe link (--json; on main, 2026-12-25)
+.\bin\serverz.exe --list-gpus      # this computer's GPUs: names, free memory, PCIe link (--json)
 ```
 
 - **`--fit auto|speed|context|weights`** (with `--ctx auto`): what comes first when the GPU's memory is short.

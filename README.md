@@ -163,6 +163,7 @@ The default mode (Balanced; before 2026-12-22 Precise) / Fast (`--mode fast`). G
 | Arc Pro B60, Linux, GSQ-RCO Q2_K_XL | 1,042 / 2,964-2,978 | 66.0 / 81.7-81.8 | 2026.12.18.05 |
 | Arc B580 12 GB, Windows, GSQ-RCO IQ3_S | 1,386 / 2,722 | – / 74.4 | 2026.12.18.06 |
 | Arc Pro B50 16 GB, Linux, UD-IQ4_XS | 742 / 1,322-1,324 | 40.9-43.0 / 43.3-43.6 | 2026.12.15.01 |
+| Arc Pro B50 16 GB, Linux, UD-IQ2_XXS | 1,549-1,559 / 2,317-2,328 | 50.1-50.3 / 61.5-61.6 | 2026.12.25.01's defaults, before the release |
 | Arc A770 16 GB, Windows, UD-IQ4_XS | 900-904 / – | 36.7-36.9 / – | 2026.12.11.02 |
 | Arc B390 (Core Ultra X7 358H), Windows, UD-IQ3_XXS | 462-470 / – | 21.4 / – | 2026.12.05.02 |
 | Arc B390, Windows, UD-IQ4_XS | 616 / 1,043 | – | 2026.12.16.01; precise with .02's defaults |
@@ -224,7 +225,7 @@ How each number was measured, and every change with its before and after: **[doc
 | Gemma 4 | E4B, 12B, 26B-A4B MoE, 31B (Google's QAT Q4_0) | text, images, audio | Gemma 4 assistant drafters |
 | Inkling 2 | Mini (26B looped MoE, 128 experts; every quant type, NVFP4 UD files included) | text, images (`mmproj`, one GPU) | DSpark drafter (both file layouts) |
 | Muse Glimmer | 1.5 30B, a dense 28B | text, images (`mmproj`, one GPU or several) | DFlash2 (its `.gguf` drafter) |
-| Nemotron-H (on main, not in a release yet) | Nemotron-Labs Cascade 3 30B-A3B: Mamba-2 and MoE layers, 128 experts | text | DFlash2 |
+| Nemotron-H | Nemotron-Labs Cascade 3 30B-A3B: Mamba-2 and MoE layers, 128 experts | text | DFlash2 |
 | OCR | Xiaomi-OCR-0 | images, PDFs | |
 | Speech to text | Qwen3-ASR, Whisper large-v3 | audio, video | |
 
@@ -254,8 +255,8 @@ One model can be split over several GPUs (`runz` / `serverz --gpus N`):
 - by tensors (the default): each GPU holds a share of every layer;
 - by layers (`--split layer`): each GPU holds a range of layers, for slow links or cards of different kinds.
 
-The launchers take the cards by number (`--main-gpu 1 --gpus 0,2`). On main, not in a release yet, both also list them
-by name to choose from, with their free memory, PCIe speed and whether the model fits.
+Both launchers list the cards by name to choose from, with their free memory, PCIe speed and whether the model fits, or
+take them by number (`--main-gpu 1 --gpus 0,2`).
 
 A GPU that hangs makes the request fail and `/health` answer 503 with `"status": "error"`; the server itself stays
 up, and new chat requests get a 503 at once, before anything streams (2026.12.20.02, #242). Qwen, Inkling 2 and Muse
