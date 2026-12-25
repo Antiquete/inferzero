@@ -2058,7 +2058,7 @@ static int server_main(int argc, char** argv) {
       if (m.supported && (alias_is(m, want) || m.name == want || m.file == want)) return &m;
     auto variant_entry = [&](const ModelInfo& m, const std::string& id) -> const ModelInfo* {
       for (const ModelVariant& v : variants_of(m, opt_cat)) {
-        if (m.alias + v.suffix != want && (m.shortcut.empty() || m.shortcut + v.suffix != want)) continue;
+        if (m.alias + v.suffix != id && (m.shortcut.empty() || m.shortcut + v.suffix != id)) continue;
         // (the mode the entry loads in anyway: the entry itself, or it would be loaded a second time)
         if (v.option == "fn_precise" && std::to_string(model_mode(m)) == v.value) return &m;
         EngineOptions probe;
@@ -2104,13 +2104,12 @@ static int server_main(int argc, char** argv) {
   auto listed_models = [&](const std::string& target) {
     const std::string now = cur ? cur->alias : target;
     std::vector<ModelInfo> v;
-    if (cur)
-      for (const ModelInfo& m : variant_infos)
-        if (m.alias == cur->alias) v.push_back(m);
-    if (cur && started && (cur->alias == started->alias || (!v.empty() && v[0].vbase == started->alias)))
-      v.push_back(*started);
-    if (started_outside && !first) v.push_back(*started);
+    for (const ModelInfo& m : variant_infos)
+      if (m.alias == now) v.push_back(m);
+    const bool first = started && (now == started->alias || (!v.empty() && v[0].vbase == started->alias));
+    if (first) v.push_back(*started);
     v.insert(v.end(), catalog.begin(), catalog.end());
+    if (started_outside && !first) v.push_back(*started);
     return v;
   };
   std::shared_mutex swap_mu;  // requests share it; switching models takes it exclusively
@@ -2134,9 +2133,6 @@ static int server_main(int argc, char** argv) {
     // (the data folder's models were "arcinferzero/<name>" before the rename to inferzero, 2026-11-10)
     return want0.rfind("arcinferzero/", 0) == 0 ? want0.substr(3) : want0;
   };
-  auto former_entry = [&](const std::string& want) -> const ModelInfo* {
-    // (a name a model had while loaded, which the catalog lists under another: -m <file> names it by the file's stem,
-    //  "Qwen3.5-4B-UD-Q4_K_XL", the catalog by its own alias. After an unload, or a switch away, a request naming the
   // the options a switch loads `m` with. The files given at the start (--mmproj, --mtp-model, --dflash) belong to its
   // model: they stay for that entry and its modes, which the catalog may list without images or a drafter; its other
   // variants (-std, -vision, ...) take what their names say, and other models find their own
@@ -2150,6 +2146,9 @@ static int server_main(int argc, char** argv) {
     if (!own && (!m.mtp || !same)) s.eo.dflash.clear();  // (only with MTP)
     return s;
   };
+  auto former_entry = [&](const std::string& want) -> const ModelInfo* {
+    // (a name a model had while loaded, which the catalog lists under another: -m <file> names it by the file's stem,
+    //  "Qwen3.5-4B-UD-Q4_K_XL", the catalog by its own alias. After an unload, or a switch away, a request naming the
     //  old name got "no chat model is loaded" though Settings had offered the unload as one a request undoes
     //  (can_unload matches the file). That file's catalog entry, its first variant)
     if (auto it = former_alias.find(want); it != former_alias.end())
@@ -2364,6 +2363,9 @@ static int server_main(int argc, char** argv) {
     clk::time_point t0{};
     int health_st = 200;
     std::string health, models, props, memory;  // (the replies: as before the switch, or while `loading`)
+    // whose turn to switch it is. A request that loaded a model keeps it (SwapHold::keep) until it has swap_mu shared:
+    // else a waiting one could load another model or mode in between, and that would answer this request
+    std::mutex turn;
   } sw;
   // the replies as they are now (sw.mu held, and swap_mu, shared or alone)
   std::function<void()> sw_snap = [&] {
@@ -2392,7 +2394,9 @@ static int server_main(int argc, char** argv) {
   struct SwapHold {
     SwapStatus& s;
     const std::function<void()>& snap;
+    std::unique_lock<std::mutex> turn;
     std::unique_lock<std::shared_mutex> lk;
+    std::unique_lock<std::mutex>* keep = nullptr;  // (where the turn goes at the end; null: to the next one)
     SwapHold(SwapStatus& s_, std::shared_mutex& m, const std::function<void()>& snap_)
         : s(s_), snap(snap_), lk(m, std::defer_lock) {
       {
@@ -2403,6 +2407,7 @@ static int server_main(int argc, char** argv) {
         }
         ++s.turns;
       }
+      turn = std::unique_lock<std::mutex>(s.turn);
       lk.lock();
       std::lock_guard<std::mutex> g(s.mu);
       snap();  // (a running request may have ended in a GPU's failure since)
@@ -2426,6 +2431,7 @@ static int server_main(int argc, char** argv) {
         snap();  // (the state after this one: for GETs while another waits, or one that comes before the count below)
       }
       lk.unlock();  // (before the count: at 0 nobody has the lock alone)
+      if (keep) *keep = std::move(turn);
       std::lock_guard<std::mutex> g(s.mu);
       --s.turns;
     }
@@ -3373,16 +3379,24 @@ static int server_main(int argc, char** argv) {
       if (!state_lock(lk, rq, rs)) return;
       return rs.send(200, "application/json", models_json("").dump());
     }
+    // (held from the look at the loaded model to the end of the answer: no switch in between)
+    std::shared_lock<std::shared_mutex> lk(swap_mu, std::defer_lock);
+    std::unique_lock<std::mutex> turn;  // (after a load: until `lk` has the model it loaded)
     if (swap && rq.method == "POST" && rq.path == "/v1/chat/completions") {
       Json body;
       const std::string want = Json::try_parse(rq.body, body) ? body["model"].str() : "";
-      bool other = false;
-      {
-        std::shared_lock<std::shared_mutex> lk(swap_mu);
-        other = !want.empty() && (!cur || want != cur->alias) && !known_unknown(want);
-      }
-      if (other) {
+      auto loaded = [&] {  // (the loaded model by its id or another of its names; swap_mu held)
+        if (!cur) return false;
+        if (want == cur->alias) return true;
+        ModelInfo variant;
+        const ModelInfo* e = catalog_entry(model_name(want), variant);
+        return e && e->alias == cur->alias;
+      };
+      lk.lock();
+      if (!want.empty() && !known_unknown(want) && !loaded()) {
+        lk.unlock();
         SwapHold hold(sw, swap_mu, sw_snap);
+        hold.keep = &turn;
         const ModelInfo* m = !cur || want != cur->alias ? find_model(want) : nullptr;
         if (!m && (!cur || want != cur->alias)) {
           std::lock_guard<std::mutex> g(unknown_mu);
@@ -3437,8 +3451,8 @@ static int server_main(int argc, char** argv) {
     // (--gpus: a split model that a GPU failure broke, a GPU that hung or failed: /health says so (503), requests get
     //  the error. Not loaded again here: a GPU that hung keeps its memory and usually its fault until the driver
     //  resets it, so the way back is a restart of the server)
-    std::shared_lock<std::shared_mutex> lk(swap_mu, std::defer_lock);
-    if (!state_lock(lk, rq, rs)) return;
+    if (!lk.owns_lock() && !state_lock(lk, rq, rs)) return;
+    if (turn.owns_lock()) turn.unlock();
     if (split_broken() && rq.path == "/health") return rs.send(503, "application/json", kHung);
     // (and a chat request gets the same 503 before its stream starts, in OpenAI's error shape; the other API formats
     //  come here as chat requests and their adapters translate it. Before 2026-12-20 a streamed request got 200 and
