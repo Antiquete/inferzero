@@ -451,6 +451,37 @@ int main() {
     while (st.comp_new(B)) ++freed;
     CHECK(freed == 8);
   }
+  // 12. zero_failed (a split model's warm-up): a read that fails gives zeros and no error, take_zeroed() says how many
+  //     and takes the tier's zeroed records out of it, complement mode's stay for its caller (XCache::forget). No file
+  //     is open here, so every read fails; without the flag the first one throws, as before
+  for (int mode = 0; mode < 3; ++mode) {  // (no tier, a tier, complement mode)
+    const uint64_t R = 2 * KB4;
+    ExpertStore st;
+    st.n_expert = 40;
+    st.layers.resize(1);
+    st.layers[0].rec = R;
+    std::vector<char> tier(48 * R, 5), dst(40 * R, 7);
+    st.ram_alloc = [&](size_t) { return tier.data(); };
+    st.ram_free = [](char*) {};
+    if (mode) st.set_ram(48 * R), st.set_complement(mode == 2);
+    std::vector<ExpertStore::Req> rq;
+    for (int e = 0; e < 40; ++e) rq.push_back({0, e, dst.data() + e * R});  // (more than the reads in flight)
+    bool threw = false;
+    try { st.read(rq); } catch (const ExpertReadError&) { threw = true; }
+    std::string why;
+    CHECK(threw && st.take_zeroed(why) == 0 && why.empty() && !st.ram_src(0, 0));
+    tier.assign(tier.size(), 5), dst.assign(dst.size(), 7);
+    st.zero_failed = true;
+    st.read(rq);
+    bool zeros = true;
+    for (const auto& r : rq)
+      for (uint64_t i = 0; i < R; ++i) zeros = zeros && ((const char*)r.src)[i] == 0;
+    CHECK(zeros);
+    st.zero_failed = false;
+    CHECK(st.take_zeroed(why) == 40 && !why.empty());
+    CHECK(st.take_zeroed(why) == 0 && why.empty());
+    for (int e = 0; e < 40; ++e) CHECK(!st.ram_src(0, e));
+  }
   printf("%d cases, %d failed\n", cases, fails);
   if (fails == 0) printf("ALL OK\n");
   return fails ? 1 : 0;
