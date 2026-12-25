@@ -124,13 +124,17 @@ That property is what every speed change is held to:
   | 245K iGPU, Qwen4, default | 512 / 1,024 | 113 / 119 | 138 / 149 |
   | 245K iGPU, Qwen4, fast | 512 / 1,024 | 212 / 225 | 255 / 277 |
 
-  The A770's readings rose about 5 % over a series whatever the form (a drift: see the first row's pairs), so each gain
-  is read within its pair. Chunks of 4,096: no change. The new default builds the whole tile on both GPUs and gives the
+  The A770's readings rose about 5 % over a series whatever the form (see the first row's pairs), so each gain is read
+  within its pair. The cause is the expert cache's saved list (the model's `.lru` file): each run starts with the experts
+  the last run on that model used, so a series of one prompt reads fewer and fewer from RAM. Six hours of other runs
+  later the same build gave Qwen4 463-479 at 512 with twice the experts read (9,659-10,365 against 4,983-5,753 in five
+  passes); a profile of Qwen3.6, slower too by then, had every kernel's time unchanged. Chunks of 4,096: no change. The new default builds the whole tile on both GPUs and gives the
   halves' logits, 480 tokens and 8 generated, for Qwen3.6 35B and Qwen4. The spill stays (640 bytes a thread on the
   A770, 224 on the iGPU). The XMX form 8 lanes wide (`ARC_MOE_RG_XMX=1`, forced on) is slower on the A770: Qwen3.6 35B
   1,357 against 1,594 at 512, 1,647 against 1,987 at 1,024. The products themselves say the same: gate and up on XMX
   106 ms against 74 at 512, 190 against 127 at 1,024 (the DP4a tiles left in that run were halves, a small part of it).
-  Qwen4's XMX speed is not measured yet. An earlier reading the other way: zchef2k's A770 (#151,
+  Qwen4 UD-IQ4_XS in the default mode, in that later state, whole tile against XMX: 463-479 / 444-446 at 512,
+  713-729 / 663-665 at 1,024. An earlier reading the other way: zchef2k's A770 (#151,
   driver 26.05, Qwen4 Q4_K_M, chunk 4,096, a6630b07) had the halves 2.6 % faster.
 - **2026-12-25, a split's dry load no longer copies its weights** (`Engine::tp_slice` returns the part's size alone when
   `opt.dry`). Planning copied each matrix's part for GPU 0, four times over for `--ctx auto`. The plan of Qwen3.8 27B
