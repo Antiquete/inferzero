@@ -289,9 +289,10 @@ its failsafes: [docs/multi-gpu.md](docs/multi-gpu.md).
 ## Support the project
 
 **Support this project so the code can run on real hardware, to make development faster and more accurate.**
-inferzero is built by one person on one laptop; today the speed work on discrete cards (B60, B70, A770) and the
-iGPUs with XMX (B390, 140V, 140T) is measured only by the users who own them, so every change waits for someone's
-run. Sponsorship buys test hardware, so each change can be measured and checked before it reaches you.
+inferzero is built by one person on one laptop, with a borrowed test machine since December 2026 (a B580 and an
+A770, lent by a user). The Pro cards (B50, B60, B70) and the iGPUs with XMX (B390, 140V, 140T) are still measured
+only by the users who own them, so a change for those waits for someone's run. Sponsorship buys test hardware, so
+each change can be measured and checked before it reaches you.
 
 > ### 🎯 Goal 1: a discrete Arc test bench ($350 a month)
 >
