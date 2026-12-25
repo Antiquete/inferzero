@@ -2133,23 +2133,22 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
                     (mode & 2) ? " skip empty MoE experts (-DW8_TSTART)" : "");
     });
   }
-  // ARC_MOE_COMBINE=0..6, else GpuDefaults::moe_combine: barrier-free 128-GRF vectorized moe_combine (bit for bit).
-  int moe_combine_mode() const {
+  // ARC_MOE_COMBINE=1 / 0, else GpuDefaults::moe_combine: barrier-free 128-GRF vectorized moe_combine (bit for bit).
+  bool moe_combine_vec() const {
     static const char* s = getenv("ARC_MOE_COMBINE");
     static const int e = [] {
       if (!s) return -1;
       const int v = atoi(s);
-      if (v >= 0 && v <= 6) return v;
-      zlog::eprintf("inferzero: ARC_MOE_COMBINE=%s not supported (0..6): the default\n", s);
+      if (v == 0 || v == 1) return v;
+      zlog::eprintf("inferzero: ARC_MOE_COMBINE=%s not supported (0..1): the default\n", s);
       return -1;
     }();
-    return e >= 0 ? e : gemm_defaults().moe_combine;
+    return e >= 0 ? e == 1 : gemm_defaults().moe_combine;
   }
-  void moe_combine_log(int mode) const {
-    if (mode <= 0) return;
+  void moe_combine_log() const {
     static std::once_flag once;
     std::call_once(once, [&] {
-      zlog::eprintf("inferzero: vectorized moe_combine (ARC_MOE_COMBINE=%d, 128 GRF)\n", mode);
+      zlog::eprintf("inferzero: vectorized moe_combine (ARC_MOE_COMBINE=1, 128 GRF, vload4)\n");
     });
   }
   void decode_w8(const GpuWeight& w, cl_mem dq, cl_mem dh) { decode_w8(w.raw, w.type, w.N, w.K, dq, dh, w.iq3t, w.w8_mins); }

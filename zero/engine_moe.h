@@ -594,43 +594,14 @@
       const cl_mem dst = own ? own : g4 ? gmoe_ : hp.hc || hp.ds41 ? hco_ : x_, sh_b = own ? own : msh_;
       const uint64_t rw_rows = (uint64_t)NU + 1 + ((z & 1) ? 0 : 1) + ((z & 2) ? 0 : 1);
       launch_bytes((uint64_t)T * ((uint64_t)Ex * rw_rows + NU + 1) * 4);
-      const int mc = moe_combine_mode();
-      if (mc > 0 && NU <= 16 && Ex % 16 == 0) {
-        moe_combine_log(mc);
+      if (moe_combine_vec() && Ex % 4 == 0) {
+        moe_combine_log();
         const std::string cdefs = "-DMOE_COMBINE_ONLY -DNU=" + std::to_string(NU);
-        const char* kname = "moe_combine_vec1";
-        size_t div = 1, lx = Ex >= 64 ? 64 : (size_t)Ex;
-        if (T >= 8) {
-          if (mc == 1 && Ex % 64 == 0) {
-            kname = "moe_combine_vec4";
-            div = 4;
-            lx = (size_t)(Ex / 4) >= 256 ? 256 : (size_t)(Ex / 4);
-          } else if (mc == 2 && Ex % 128 == 0) {
-            kname = "moe_combine_vec8";
-            div = 8;
-            lx = (size_t)(Ex / 8) >= 256 ? 256 : (size_t)(Ex / 8);
-          } else if (mc == 3 && Ex % 128 == 0) {
-            kname = "moe_combine_vec8_2x4";
-            div = 8;
-            lx = (size_t)(Ex / 8) >= 256 ? 256 : (size_t)(Ex / 8);
-          } else if (mc == 4 && Ex % 128 == 0) {
-            kname = "moe_combine_vec8";
-            div = 8;
-            lx = (size_t)(Ex / 8) >= 64 ? 64 : (size_t)(Ex / 8);
-          } else if (mc == 5 && Ex % 128 == 0) {
-            kname = "moe_combine_vec8_pipe";
-            div = 8;
-            lx = (size_t)(Ex / 8) >= 128 ? 128 : (size_t)(Ex / 8);
-          } else if (mc == 6 && Ex % 64 == 0 && (!cl_.sg8 || NU <= 8)) {
-            kname = "moe_combine_f4_s32";
-            div = 4;
-            lx = (size_t)(Ex / 4) >= 256 ? 256 : (size_t)(Ex / 4);
-          }
-        }
-        cl_kernel k = kernel("moe", cdefs, kname);
+        const bool vec = T >= 8;
+        cl_kernel k = kernel("moe", cdefs, vec ? "moe_combine_vec" : "moe_combine_vec1");
         set_args(k, 0, dst, sh_b, sgate_, my_, minv_, Ex, z);
-        const size_t nx = (size_t)Ex / div;
-        while (lx > 16 && nx % lx != 0) lx /= 2;
+        const size_t nx = vec ? (size_t)(Ex / 4) : (size_t)Ex;
+        const size_t lx = vec ? 256 : 64;
         size_t gws[2] = {((nx + lx - 1) / lx) * lx, (size_t)T}, lws[2] = {lx, 1};
         run("moe_combine", k, 2, gws, lws);
       } else {

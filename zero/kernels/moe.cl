@@ -9,143 +9,65 @@
 // Activations: int8 rows (K per row) with per-32 scales sc[(k / 32) * M + row] (rmsnorm_quant's act32 layout).
 
 #ifdef MOE_COMBINE_ONLY
-#define SG 16
-#define BCAST(x, i) intel_sub_group_shuffle((x), (i))
-
-// Barrier-free 128-GRF vectorized moe_combine kernels (ARC_MOE_COMBINE, bit for bit with scalar moe_combine):
-// one coalesced read of inv[t * NU + 0..NU-1] and sgate[t] per sub-group, broadcast in registers, block reads/writes.
-__attribute__((intel_reqd_sub_group_size(SG)))
+// Barrier-free 128-GRF vectorized moe_combine kernels (ARC_MOE_COMBINE=1, bit for bit with scalar moe_combine):
+// one coalesced read of inv[t * NU + 0..NU-1] and sgate[t] per sub-group, broadcast in registers, vload4 / vstore4.
 __kernel void moe_combine_vec1(__global float* x, __global const float* sh, __global const float* sgate,
                                __global const float* y, __global const int* inv, int N, int z) {
-  const int c0 = ((int)get_group_id(0) * (int)get_local_size(0) + (int)get_sub_group_id() * SG);
-  const int t = get_global_id(1);
-  if (c0 >= N) return;
-  const int l = get_sub_group_local_id();
-  const int row_l = l < NU ? inv[t * NU + l] : 0;
+  const int c = (int)get_global_id(0), t = get_global_id(1);
+  const int l = (int)get_sub_group_local_id();
   const float sg = sub_group_broadcast(l == 0 ? sgate[t] : 0.0f, 0);
+  const bool active = c < N;
   float v = 0.0f;
-#pragma unroll
-  for (int k = 0; k < NU; ++k) {
-    const int r = BCAST(row_l, k);
-    v += as_float(intel_sub_group_block_read((__global const uint*)(y + (size_t)r * N + c0)));
-  }
-  const size_t base = (size_t)t * N + c0;
-  const float x0 = (z & 1) ? 0.0f : as_float(intel_sub_group_block_read((__global const uint*)(x + base)));
-  const float s0 = (z & 2) ? 0.0f : as_float(intel_sub_group_block_read((__global const uint*)(sh + base)));
-  intel_sub_group_block_write((__global uint*)(x + base), as_uint(x0 + (v + sg * s0)));
-}
-
-__attribute__((intel_reqd_sub_group_size(SG)))
-__kernel void moe_combine_vec4(__global float* x, __global const float* sh, __global const float* sgate,
-                               __global const float* y, __global const int* inv, int N, int z) {
-  const int c0 = ((int)get_group_id(0) * (int)get_local_size(0) + (int)get_sub_group_id() * SG) * 4;
-  const int t = get_global_id(1);
-  if (c0 >= N) return;
-  const int l = get_sub_group_local_id();
+#if NU <= 8
   const int row_l = l < NU ? inv[t * NU + l] : 0;
-  const float sg = sub_group_broadcast(l == 0 ? sgate[t] : 0.0f, 0);
-  float4 v = (float4)(0.0f);
-#pragma unroll
-  for (int k = 0; k < NU; ++k) {
-    const int r = BCAST(row_l, k);
-    v += as_float4(intel_sub_group_block_read4((__global const uint*)(y + (size_t)r * N + c0)));
-  }
-  const size_t base = (size_t)t * N + c0;
-  const float4 x0 = (z & 1) ? (float4)(0.0f) : as_float4(intel_sub_group_block_read4((__global const uint*)(x + base)));
-  const float4 s0 =
-      (z & 2) ? (float4)(0.0f) : as_float4(intel_sub_group_block_read4((__global const uint*)(sh + base)));
-  intel_sub_group_block_write4((__global uint*)(x + base), as_uint4(x0 + (v + sg * s0)));
-}
-
-__attribute__((intel_reqd_sub_group_size(SG)))
-__kernel void moe_combine_vec8(__global float* x, __global const float* sh, __global const float* sgate,
-                               __global const float* y, __global const int* inv, int N, int z) {
-  const int c0 = ((int)get_group_id(0) * (int)get_local_size(0) + (int)get_sub_group_id() * SG) * 8;
-  const int t = get_global_id(1);
-  if (c0 >= N) return;
-  const int l = get_sub_group_local_id();
-  const int row_l = l < NU ? inv[t * NU + l] : 0;
-  const float sg = sub_group_broadcast(l == 0 ? sgate[t] : 0.0f, 0);
-  float8 v = (float8)(0.0f);
-#pragma unroll
-  for (int k = 0; k < NU; ++k) {
-    const int r = BCAST(row_l, k);
-    v += as_float8(intel_sub_group_block_read8((__global const uint*)(y + (size_t)r * N + c0)));
-  }
-  const size_t base = (size_t)t * N + c0;
-  const float8 x0 = (z & 1) ? (float8)(0.0f) : as_float8(intel_sub_group_block_read8((__global const uint*)(x + base)));
-  const float8 s0 =
-      (z & 2) ? (float8)(0.0f) : as_float8(intel_sub_group_block_read8((__global const uint*)(sh + base)));
-  intel_sub_group_block_write8((__global uint*)(x + base), as_uint8(x0 + (v + sg * s0)));
-}
-
-__attribute__((intel_reqd_sub_group_size(SG)))
-__kernel void moe_combine_vec8_2x4(__global float* x, __global const float* sh, __global const float* sgate,
-                                   __global const float* y, __global const int* inv, int N, int z) {
-  const int c0 = ((int)get_group_id(0) * (int)get_local_size(0) + (int)get_sub_group_id() * SG) * 8;
-  const int t = get_global_id(1);
-  if (c0 >= N) return;
-  const int l = get_sub_group_local_id();
-  const int row_l = l < NU ? inv[t * NU + l] : 0;
-  const float sg = sub_group_broadcast(l == 0 ? sgate[t] : 0.0f, 0);
-  for (int s = 0; s < 128; s += 64) {
-    const int cs = c0 + s;
-    float4 v = (float4)(0.0f);
-#pragma unroll
-    for (int k = 0; k < NU; ++k) {
-      const int r = BCAST(row_l, k);
-      v += as_float4(intel_sub_group_block_read4((__global const uint*)(y + (size_t)r * N + cs)));
-    }
-    const size_t base = (size_t)t * N + cs;
-    const float4 x0 =
-        (z & 1) ? (float4)(0.0f) : as_float4(intel_sub_group_block_read4((__global const uint*)(x + base)));
-    const float4 s0 =
-        (z & 2) ? (float4)(0.0f) : as_float4(intel_sub_group_block_read4((__global const uint*)(sh + base)));
-    intel_sub_group_block_write4((__global uint*)(x + base), as_uint4(x0 + (v + sg * s0)));
-  }
-}
-
-__attribute__((intel_reqd_sub_group_size(SG)))
-__kernel void moe_combine_vec8_pipe(__global float* x, __global const float* sh, __global const float* sgate,
-                                    __global const float* y, __global const int* inv, int N, int z) {
-  const int c0 = ((int)get_group_id(0) * (int)get_local_size(0) + (int)get_sub_group_id() * SG) * 8;
-  const int t = get_global_id(1);
-  if (c0 >= N) return;
-  const int l = get_sub_group_local_id();
-  const int row_l = l < NU ? inv[t * NU + l] : 0;
-  const float sg = sub_group_broadcast(l == 0 ? sgate[t] : 0.0f, 0);
-  const size_t base = (size_t)t * N + c0;
-  const float8 s0 =
-      (z & 2) ? (float8)(0.0f) : as_float8(intel_sub_group_block_read8((__global const uint*)(sh + base)));
-  const float8 x0 = (z & 1) ? (float8)(0.0f) : as_float8(intel_sub_group_block_read8((__global const uint*)(x + base)));
-  float8 v = (float8)(0.0f);
-#pragma unroll
-  for (int k = 0; k + 1 < NU; k += 2) {
-    const int r0 = BCAST(row_l, k), r1 = BCAST(row_l, k + 1);
-    const float8 y0 = as_float8(intel_sub_group_block_read8((__global const uint*)(y + (size_t)r0 * N + c0)));
-    const float8 y1 = as_float8(intel_sub_group_block_read8((__global const uint*)(y + (size_t)r1 * N + c0)));
-    v = (v + y0) + y1;
-  }
-  if (NU & 1) {
-    const int r = BCAST(row_l, NU - 1);
-    v += as_float8(intel_sub_group_block_read8((__global const uint*)(y + (size_t)r * N + c0)));
-  }
-  intel_sub_group_block_write8((__global uint*)(x + base), as_uint8(x0 + (v + sg * s0)));
-}
-
-__kernel void moe_combine_f4_s32(__global float* x, __global const float* sh, __global const float* sgate,
-                                 __global const float* y, __global const int* inv, int N, int z) {
-  const int c4 = (int)get_global_id(0) * 4, t = get_global_id(1);
-  if (c4 >= N) return;
-  const int l = get_sub_group_local_id();
-  const int row_l = l < NU ? inv[t * NU + l] : 0;
-  const float sg = sub_group_broadcast(l == 0 ? sgate[t] : 0.0f, 0);
-  float4 v = (float4)(0.0f);
 #pragma unroll
   for (int k = 0; k < NU; ++k) {
     const int r = sub_group_broadcast(row_l, k);
-    v += vload4(0, y + (size_t)r * N + c4);
+    if (active) v += y[(size_t)r * N + c];
   }
+#else
+  const int sg_sz = (int)get_sub_group_size();
+  for (int k0 = 0; k0 < NU; k0 += sg_sz) {
+    const int row_l = (k0 + l < NU) ? inv[t * NU + k0 + l] : 0;
+    const int lim = min(sg_sz, NU - k0);
+    for (int j = 0; j < lim; ++j) {
+      const int r = sub_group_broadcast(row_l, j);
+      if (active) v += y[(size_t)r * N + c];
+    }
+  }
+#endif
+  if (!active) return;
+  const size_t i = (size_t)t * N + c;
+  const float x0 = (z & 1) ? 0.0f : x[i], s0 = (z & 2) ? 0.0f : sh[i];
+  x[i] = x0 + (v + sg * s0);
+}
+
+__kernel void moe_combine_vec(__global float* x, __global const float* sh, __global const float* sgate,
+                              __global const float* y, __global const int* inv, int N, int z) {
+  const int c4 = (int)get_global_id(0) * 4, t = get_global_id(1);
+  const int l = (int)get_sub_group_local_id();
+  const float sg = sub_group_broadcast(l == 0 ? sgate[t] : 0.0f, 0);
+  const bool active = c4 < N;
+  float4 v = (float4)(0.0f);
+#if NU <= 8
+  const int row_l = l < NU ? inv[t * NU + l] : 0;
+#pragma unroll
+  for (int k = 0; k < NU; ++k) {
+    const int r = sub_group_broadcast(row_l, k);
+    if (active) v += vload4(0, y + (size_t)r * N + c4);
+  }
+#else
+  const int sg_sz = (int)get_sub_group_size();
+  for (int k0 = 0; k0 < NU; k0 += sg_sz) {
+    const int row_l = (k0 + l < NU) ? inv[t * NU + k0 + l] : 0;
+    const int lim = min(sg_sz, NU - k0);
+    for (int j = 0; j < lim; ++j) {
+      const int r = sub_group_broadcast(row_l, j);
+      if (active) v += vload4(0, y + (size_t)r * N + c4);
+    }
+  }
+#endif
+  if (!active) return;
   const size_t base = (size_t)t * N + c4;
   const float4 x0 = (z & 1) ? (float4)(0.0f) : vload4(0, x + base);
   const float4 s0 = (z & 2) ? (float4)(0.0f) : vload4(0, sh + base);
