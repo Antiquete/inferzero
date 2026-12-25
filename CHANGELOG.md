@@ -6,6 +6,19 @@
   Qwen model's weights are decoded just in time (the 27B on a 12 GB card), the points the server can go back to were
   8,192 to 16,384 tokens apart, so a shorter prompt had none: another last question in a 5,100-token chat read 5,072
   tokens again. Now there is one every 2,048 tokens (every chunk where chunks are larger), taken while the prompt runs.
+- **The experts kept in RAM stop growing when RAM runs short.** Their size was planned at the start and then filled
+  while requests ran, whatever other programs had taken since: a prompt on a Linux PC went down to 0.65 GiB of free RAM
+  and ended with "out of memory". Now the free RAM is read before each further GiB: below the margin kept for the
+  system (4 GiB, or 2 with `--expert-ram-gb`) they stay at the size they have, with one line, and the rest are read
+  from the SSD. A copy into them that still runs out of memory is dropped instead of ending the program.
+- **A failed SSD read while a MoE model's experts are loaded no longer ends the start.** The load reads experts into the
+  GPU's cache and, for a model larger than it, the others into RAM; one read that failed there stopped the whole start.
+  Now the fill ends with a line that says so, what was read before stays, and the experts left are read when a request
+  needs them. The kernels' warm-up, which reads experts too, no longer ends the start either (one GPU; a model split
+  over several still stops at it).
+- **A GGUF whose tensors overlap is refused with the reason**, instead of answering nonsense. llama.cpp's
+  `llama-gguf-split --merge` cuts Unsloth's MXFP8 tables short, which garbled a merged DeepSeek-V4.1-Flash-1214 (found by
+  manoreken2, #131). Load the first of the original parts: no merging is needed.
 - **The three modes (`ARC_FN_PRECISE`) come from one table** (`zero/gemm/modes.h`), the first step towards having them on
   every model (`docs/design-three-modes.md`). No model runs differently yet. A model that has one form for all modes says
   so at load when another one is asked for (`--mode fast` on a Qwen3.8 27B, for example).
@@ -41,6 +54,11 @@
   or cut file and the run still ended with code 0, so a comparison took it for a result. Now every file runz writes
   (`--dump-logits`, `--dump-ids`, the perplexity and KL files) is checked when it is closed, and so is its printed
   output when that goes to a file: a line names the file, and the exit code is 1.
+- **Arc A770 and A750 on Linux: dense models are a little faster.** Qwen3.8 27B on an A770 writes 25.3 tokens a second
+  instead of 24.7, and reads a 4K prompt about 0.6 % faster, with the same answers.
+- **Arc A770 and A750: generation up to 3 % faster with Q4_K and Q5_K weights** (`ARC_GEMV_PAIR64`, lact-lab's #315, now
+  the default there). Qwen3.5 9B on an A770 under Windows writes 57.7 tokens a second instead of 56.0; Qwen4 in fast
+  mode gains 1.3-3.4 %, on Linux too. The last digits of the results change, the accuracy does not. `=0` turns it off.
 
 ## 2026-12-25: released as 2026.12.25.01
 

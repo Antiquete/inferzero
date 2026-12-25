@@ -231,6 +231,8 @@ inline void copy_mapped(const GgufFile& f, void* dst, const uint8_t* src, size_t
                            "then start again" + kept);
 }
 
+// An expert record the SSD did not give: the GPU is well, and a later read may work (the load goes on after one)
+struct ExpertReadError : std::runtime_error { using std::runtime_error::runtime_error; };
 struct ExpertStore {
   struct LayerInfo {
     uint32_t type[3] = {};  // gate, up, down GGUF types
@@ -567,6 +569,13 @@ struct ExpertStore {
       ram_resv_.assign(ram_n_, nullptr);
     }
   }
+  // the tier grows by `more` bytes past the pieces it has, at most (0: by none). Returns its size then
+  uint64_t limit_growth(uint64_t more) {
+    std::lock_guard<std::mutex> g(ram_mu_);
+    const uint64_t have = ram_used_ + ram_left_;
+    if (ram_cap_ > have && more < ram_cap_ - have) ram_cap_ = have + more;
+    return ram_cap_;
+  }
   // The tier's records for layer l's experts es, taken now on the caller's thread for reads a prefetch thread does
   // next (read() with keep = false then fills these and takes no others). Which records enter the tier then depends
   // only on the order of the calls, not on two threads' timing near the cap: ARC_XCPU, whose choice of experts
@@ -843,7 +852,7 @@ struct ExpertStore {
       const uint64_t o = L.off + (uint64_t)r.expert * L.rec;
       Slot& sl = slots[s];
       if (!af_.start(sl.id, r.dst, (uint32_t)L.rec, o))
-        throw std::runtime_error("expert read failed (" + std::to_string(af_.error(sl.id)) + ")");
+        throw ExpertReadError("expert read failed (" + std::to_string(af_.error(sl.id)) + ")");
       sl.busy = true;
       ++busy;
       bytes_read += L.rec;
@@ -854,9 +863,9 @@ struct ExpertStore {
         int ids[kQD], map[kQD], n = 0;
         for (int s = 0; s < kQD; ++s) if (slots[s].busy) ids[n] = slots[s].id, map[n++] = s;
         const int w = af_.wait_any(ids, n);
-        if (w < 0) throw std::runtime_error("expert read: wait failed (" + std::to_string(af_.error()) + ")");
+        if (w < 0) throw ExpertReadError("expert read: wait failed (" + std::to_string(af_.error()) + ")");
         const int s = map[w];
-        if (!af_.finish(slots[s].id)) throw std::runtime_error("expert read failed");
+        if (!af_.finish(slots[s].id)) throw ExpertReadError("expert read failed");
         slots[s].busy = false;
         --busy;
         ++done;

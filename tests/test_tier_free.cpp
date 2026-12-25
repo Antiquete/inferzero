@@ -390,6 +390,23 @@ int main() {
     CHECK(run(20 * B, 1, -1) == 3);
     CHECK(run(20 * B, 0, -1) == 0);
     CHECK(run(20 * B, 99, 1) == 3);
+    {  // (limit_growth: the pieces there are used to their end, and no new one is asked for past the limit)
+      ExpertStore st;
+      st.n_expert = 8;
+      st.layers.resize(1);
+      st.layers[0].rec = 256ull << 20;
+      int pieces = 0;
+      st.ram_alloc = [&](size_t n) { return fake((uint64_t)pieces++ * n * 2); };
+      st.ram_free = [](char*) {};
+      st.set_ram(8ull << 30);
+      st.set_complement(true);
+      CHECK(st.comp_new(256ull << 20) && pieces == 1);
+      CHECK(st.limit_growth(16ull << 30) == 8ull << 30);  // (never above the size it had)
+      CHECK(st.limit_growth(1ull << 30) == 2ull << 30);
+      for (int i = 0; i < 7; ++i) CHECK(st.comp_new(256ull << 20));
+      CHECK(!st.comp_new(256ull << 20) && pieces == 2);
+      CHECK(st.limit_growth(0) == 2ull << 30);
+    }
   }
   // 11. zero-copy hold in complement mode (ARC_XHOST=2): records kept published in the RAM tier while read directly
   //     by the GPU never overlap with subsequent comp_new/give_back operations, and free cleanly when unhooked later

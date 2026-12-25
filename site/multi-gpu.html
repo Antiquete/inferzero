@@ -16,7 +16,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.png">
-<link rel="stylesheet" href="style.css?v=2026122101">
+<link rel="stylesheet" href="style.css?v=2026122601">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
@@ -116,7 +116,7 @@
     <p><b>Long prompts.</b> Two Pro B70s split by tensors read a 1,047,915-token text with Qwen4 in fast mode in 737.9 s
       and found all 10 facts hidden in it (<code>tests/needle.ps1</code>, release 2026.12.20.01, Chief-Parrott, <a
       href="https://github.com/rizagp/inferzero/issues/122#issuecomment-7881892441">#122</a>); see <a
-      href="results.html#s-latest">results</a>.</p>
+      href="results.html#s-multi">results</a>.</p>
     <p><b>Two ways to split.</b> By tensors (the default) cuts every layer over the cards and adds their results after each layer: the fast form for one request on matching cards with good links. By layers (<code>--split layer</code>, the launchers' "Multi-GPU by layers") gives each card whole layers and hands one row from card to card per token: generation runs at about one card's speed, but it needs far less traffic, so it suits slow links, cards of different kinds (a B60 and an A770 can share a model), and models too big for one card. Without <code>--tensor-split</code> it divides the layers by each GPU's free memory. Qwen4 and Flash Next run on it too since 2026-12-09.</p>
   </div>
 </section>

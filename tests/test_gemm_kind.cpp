@@ -274,6 +274,14 @@ int main() {
     def("hc_upmix_x8 on Alchemist with DPAS only (2026-12-23)",
         d(K::XeHPG, 4096).hc_upmix_x8 && !gemm::defaults_for(K::XeHPG, false, 4096, false).hc_upmix_x8 && !other_ux8);
   }
+  {
+    bool other_p64 = false;
+    for (int k = 0; k < (int)K::Count; ++k)
+      if ((K)k != K::XeHPG) other_p64 = other_p64 || d((K)k, 4096).gemv_pair64 != 0;
+    def("gemv_pair64 at 4+ rows a sub-group on Alchemist only (2026-12-25)",
+        d(K::XeHPG, 4096).gemv_pair64 == 4 && gemm::defaults_for(K::XeHPG, false, 4096, false).gemv_pair64 == 4 &&
+            !other_p64);
+  }
   def("same_tp_die accepts identical PCI device IDs",
       gemm::same_tp_die(0xE212, 0xE212) && gemm::same_tp_die(0x56A0, 0x56A0) && gemm::same_tp_die(0, 0));
   def("same_tp_die accepts mixed BMG-G21 cards (B60/B50/B580/B570)",
