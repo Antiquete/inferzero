@@ -37,6 +37,8 @@
   or cut file and the run still ended with code 0, so a comparison took it for a result. Now every file runz writes
   (`--dump-logits`, `--dump-ids`, the perplexity and KL files) is checked when it is closed, and so is its printed
   output when that goes to a file: a line names the file, and the exit code is 1.
+- **Arc A770 and A750 on Linux: dense models are a little faster.** Qwen3.8 27B on an A770 writes 25.3 tokens a second
+  instead of 24.7, and reads a 4K prompt about 0.6 % faster, with the same answers.
 
 ## 2026-12-25: released as 2026.12.25.01
 
