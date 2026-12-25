@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A benchmark no longer changes which experts the next start loads.** A MoE model that does not fit the GPU starts
+  with the experts used last (its `.lru` file). runz's measuring and checking modes (`--bench-pp`, `--kl-ref`,
+  `--dump-logits`, `--perplexity` and the others) now read that list and leave it as it was, so repeated benchmarks
+  start alike and the first prompt of your next chat keeps its experts. Plain prompts, chats and the server save it as
+  before.
 - **A model split by layers over several GPUs no longer counts its own memory twice.** Each part's expert cache was too
   small, the more so the longer the context. Qwen4 over a B580 and an A770 (Linux): the prompt at 32K 1,114 to about
   1,420 tok/s, generation 50 to 54; at 262K about 690 to 1,420 and 40 to 54; at 1M 334 to about 730 and 9 to 33-42. The
