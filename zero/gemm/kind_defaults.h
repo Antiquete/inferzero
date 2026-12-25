@@ -505,6 +505,9 @@ struct GpuDefaults {
   // free GPU memory after the model, context and expert cache are allocated (prioritizing requantized types like
   // Q4_K/Q5_K/Q2_K, then others). Lazy-filled on first use; bit for bit with just-in-time decode_w8.
   bool moe_w8_cache = false;
+  // ARC_MOE_COMBINE=1 / 0 (opt-in, off by default on every kind): barrier-free 128-GRF vectorized moe_combine
+  // (vload4 / vstore4 with sub-group broadcast of inv / sgate; bit for bit with scalar moe_combine).
+  bool moe_combine = false;
 
   // the per-tile expert kernels' (moe_gateup_q / moe_down_q) smaller forms at 256 registers where they spill at 128:
   // the 140T and Alchemist (32-byte registers; their owners' driver 26.40 spills these forms, an A770's logs #125). Not
