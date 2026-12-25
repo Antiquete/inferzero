@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The first prompt no longer waits for the SSD where the RAM holds every expert of a MoE model.** With that much RAM
+  only the experts in the GPU's cache were loaded at the start, and the first prompt read the others. They are now read
+  at the start too (`ARC_XTIER_FILL=0` turns it off). Graphics cards only.
 - **Linux: the memory that the GPU driver keeps after a run counts as free for its next buffers.** Recent kernels list it
   apart from the available RAM (`GPUReclaim` in `/proc/meminfo`), so a start right after another run could see too
   little: a smaller share, context and expert cache on an integrated GPU, a smaller RAM tier on a graphics card. What the

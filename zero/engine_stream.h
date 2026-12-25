@@ -327,7 +327,7 @@
       // (ARC_XTIER_COMP, issue #133: the tier holds what the GPU's cache does not, ExpertStore::complement. The default
       //  wherever there is a tier (discrete cards; iGPUs have none) since 2026-12-04: three owners' runs read 60-97 %
       //  less from the SSD (CHANGELOG); =0 the old tier. Only where the tier alone cannot hold this GPU's share of the
-      //  experts: where it can, the cache's fill at load puts every expert in it already, xcache.h warm)
+      //  experts: where it can, the fill at load puts every expert in it, xcache.h warm and fill_full_tier)
       const uint64_t share = xtier_share(*xc_);
       xc_->st.set_complement(xtier_complement(*xc_, ram));
       if (XCache::xhost_env() && xc_->st.complement())
@@ -347,7 +347,7 @@
   // that is lowered to it: RAM the tier would never use stays the system's; one below it grows towards it
   // (xram::grow). A size the user set is kept.
   // Where the tier is short of it, one line says by how much: those experts are read from the SSD. A tier that holds
-  // every expert (not complement mode: the cache's fill at load puts them all in) is left as it is
+  // every expert (not complement mode: the fill at load puts them all in) is left as it is
   bool tier_auto_ = false;  // (the tier's size is the engine's own, not --expert-ram-gb / ARC_XRAM_GB)
  public:
   // (a layer split's stage loop, zero/mgpu/engine_pp.h: whether this engine streams experts, and the RAM tier it kept)
