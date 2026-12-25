@@ -5460,7 +5460,7 @@ function trRender() {
     x.title = "Double-click to edit";
     if (g.words && g.words.length) {
       g.words.forEach((w, k) => {
-        if (k) x.append(" ");
+        if (k && !w.glue) x.append(" ");  // (glue: no space before it, Chinese, Japanese, Thai ...)
         const s = document.createElement("span");
         s.className = "w" + ((w.p ?? 1) < 0.5 ? " low" : "");
         s.textContent = String(w.word).trim();
@@ -5531,7 +5531,9 @@ $("trvideo").addEventListener("play", () => { if (!trFrame) trFrame = requestAni
 // a segment's new text: words kept (with their times) where the old words line up with the new ones, the others
 // timed between their neighbours
 function trSetText(g, text) {
-  const old = g.words || [], toks = text.split(/\s+/).filter(Boolean);
+  const old = g.words || [];
+  if (old.some((w) => w.glue)) return trSetGlued(g, old, text);
+  const toks = text.split(/\s+/).filter(Boolean);
   const key = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const n = old.length, m = toks.length;
   const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
@@ -5555,6 +5557,35 @@ function trSetText(g, text) {
   }
   g.text = text;
   g.words = words;
+}
+// (a text without spaces between its words: the old words kept from the front and from the back as far as they still
+// stand there, the text between them as new words)
+function trSetGlued(g, old, text) {
+  const t = text.trim(), ws = (i) => /\s/.test(t[i] || "");
+  let a = 0, pos = 0, b = old.length, end = t.length;
+  const front = [], back = [];
+  for (; a < old.length; ++a) {
+    let p = pos;
+    while (ws(p)) ++p;
+    if (!t.startsWith(old[a].word, p)) break;
+    front.push({ ...old[a], glue: p === pos });
+    pos = p + old[a].word.length;
+  }
+  for (; b > a; --b) {
+    let e = end;
+    while (e > pos && ws(e - 1)) --e;
+    const p = e - old[b - 1].word.length;
+    if (p < pos || !t.startsWith(old[b - 1].word, p)) break;
+    back.unshift({ ...old[b - 1], glue: p > 0 && !ws(p - 1) });
+    end = p;
+  }
+  const mid = t.slice(pos, end), toks = mid.split(/\s+/).filter(Boolean);
+  const t0 = a ? old[a - 1].end : g.start, t1 = b < old.length ? old[b].start : g.end;
+  const step = Math.max(0, t1 - t0) / Math.max(1, toks.length);
+  g.text = text;
+  g.words = [...front, ...toks.map((word, k) => ({ start: +(t0 + k * step).toFixed(3), end: +(t0 + (k + 1) * step).toFixed(3),
+    word, p: 1, glue: !k && pos > 0 && !/^\s/.test(mid) })), ...back];
+  for (const w of g.words) if (!w.glue) delete w.glue;
 }
 function trEdit(g, x) {
   if (x.contentEditable === "true") return;

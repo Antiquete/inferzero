@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Word times for Chinese, Japanese, Thai, Lao, Burmese and Khmer speech.** A whole segment came out as one "word";
+  now each one or few characters have their own time, and subtitles are cut there without spaces put between them. The
+  JSON marks such a word with `"glue": true` (no space before it). Languages with spaces are as before. Checked on
+  text; not yet on a recording.
+- **Small repairs:** logits that are not a number no longer reach a sort, which could end the program (a request whose
+  logits are all so gets an error); a thread that Windows or Linux refuses no longer ends the server when it asks the
+  MCP servers for their tools or takes a page's picture; a MoE model that fails to load keeps its saved expert list.
 - **A benchmark no longer changes which experts the next start loads.** A MoE model that does not fit the GPU starts
   with the experts used last (its `.lru` file). runz's measuring and checking modes (`--bench-pp`, `--kl-ref`,
   `--dump-logits`, `--perplexity` and the others) now read that list and leave it as it was, so repeated benchmarks

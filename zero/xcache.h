@@ -739,13 +739,16 @@ struct XCache {
   // then (state_path); a new process loads the same experts before its first request (warm). Without a saved state the
   // slots are filled with the first experts of every layer of the pool.
   std::string state_path;
+  // (set by the first ensure(): a cache no pass has used holds the saved list's experts or fewer, so saving it could
+  //  only lose some; a load that fails after the cache was made did, with a cache smaller than the one before)
+  bool used_ = false;
   bool state_fixed = false;  // (read at the start, never written: runz's measuring modes, so that runs start alike)
   std::chrono::steady_clock::time_point saved_at = std::chrono::steady_clock::now();
   uint64_t warm_bytes = 0;
   double warm_ms = 0;
   int fill_copies_ = 0;  // (ARC_XFILL_OOM_TEST's count)
   void save_state() {
-    if (state_path.empty() || state_fixed) return;
+    if (state_path.empty() || state_fixed || !used_) return;
     FILE* f = fopen((state_path + ".tmp").c_str(), "wb");
     if (!f) return;
     const int hdr[3] = {NL, NE, (int)pools.size()};
@@ -1766,6 +1769,7 @@ struct XCache {
   void ensure(int l, const int* ids, size_t n, bool prompt, bool dummy_rest) {
     const zrt::WhyDefault why_("expert cache: ensure");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
     trace_ensure(l, ids, n, prompt);
+    used_ = true;
     ens_l_ = l;  // (complement mode: tier_evict leaves this layer's records alone)
     xh_release();  // (prior layer's routing read / zrt::sync() already drained any kernel reading old xh_held_ ptrs)
     prompt_now_.store(prompt, std::memory_order_relaxed);
