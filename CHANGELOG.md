@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **runz ends after a split model's GPU stops answering.** It printed the error and then stayed in the GPU driver's
+  clean-up, holding the GPU until it was killed. serverz was not affected.
 - **Choose Fast, Balanced or Precise.** Qwen4 and Qwen3.8 Flash Next can run in three modes, speed against accuracy, and
   they now have names. Both launchers ask which one you want, once for each model, and keep it; the web UI's model menu
   has the modes under the model's name; every program takes `--mode fast`, `balanced` or `precise` (`zero-server start
