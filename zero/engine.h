@@ -1546,7 +1546,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     hc_chunks.end();
     pos = pos0 + n;
     if (!pp_last()) {  // (a layer split's earlier stage: every chunk's rows to the next stage, no head)
-      for (int c = 0; c < nch; ++c) pp_save(pp_base_ + c * max_chunk, chunk_T(c), x_views_[c]);
+      for (int c = 0; c < nch; ++c) {
+        pp_save(pp_base_ + c * max_chunk, chunk_T(c), x_views_[c]);
+        ck.after_mtp(c);  // (as snapshot_host: the row where this stage has a drafter)
+      }
+      ck.finish(tokens, pos0);  // (this stage's part of the checkpoints)
       x_ = x_views_[nch - 1];
       cur_T_ = chunk_T(nch - 1);
       x_rows_ = cur_T_;
