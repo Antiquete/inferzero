@@ -16,6 +16,9 @@
   (`tokenizer.ggml.suppress_tokens`), and the list was not read. Gemma 4 12B QAT could write `<audio|>` in the middle of
   a German word ("Flächenheiz<audio|>" for "Flächenheizungen"), with and without the drafter. The log says at the start
   how many tokens are banned.
+- **Qwen4 on the B-series: generation 0.6-3.5 % faster without a drafter, the same text** (WitcherWanderer's
+  `ARC_HC_DEC=3`, now the default there), and prompts 0.4-1.2 % faster on a B60, B50 and B580
+  (`ARC_HC_CNORM_ILP=1`). Measured by WitcherWanderer (B70), catduckgnaf (B60, B50) and CNBFTSDE (B580, Windows).
 
 ## 2026-12-25: released as 2026.12.25.01
 

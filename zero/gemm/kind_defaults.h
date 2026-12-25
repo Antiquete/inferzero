@@ -423,9 +423,8 @@ struct GpuDefaults {
   // laptop's 125H: slower, hc_cnorm 402.7 -> 637.5 ms, the prompt 487.8 against the old form's 493.2 tok/s)
   bool hc_cnorm_slm = false;
   // ... and its first loop's sums, every stream's values read in one loop before the HC reductions instead of a
-  // stream's reads after the last stream's reduction (-DHN_HC, ARC_HC_CNORM_ILP; bit for bit): off until a card
-  // measures it (the laptop's 125H, already at ~95 % of its bandwidth there: hc_cnorm 422 -> 429-440 ms; for the
-  // B-series, where hc_cnorm reached 41 %)
+  // stream's reads after the last stream's reduction (-DHN_HC, ARC_HC_CNORM_ILP; bit for bit; set in defaults_for). Off
+  // where it is not measured, and on the laptop's 125H (at ~95 % of its bandwidth there: hc_cnorm 422 -> 429-440 ms)
   bool hc_cnorm_ilp = false;
   int gdn_ahead = 0;       // (KindEntry::gdn_ahead)
   bool vit_xmx = false, vit_attn_xmx = false;  // (KindEntry's)
@@ -604,7 +603,7 @@ struct GpuDefaults {
   bool gemv_mt_q2f = false;
 
   // single-token and verification HC mixers' fast forms (ARC_HC_DEC=0..3: bit 1 stream-per-WG hc_down1 (-DHC_KS4),
-  // bit 2 fast hc_up1 (-DHC_UP_OPT); bit for bit; 0 everywhere until measured on each kind)
+  // bit 2 fast hc_up1 (-DHC_UP_OPT); bit for bit; set in defaults_for)
   int hc_dec = 0;
 
   // the one-token gemv of Q4_K / Q5_K with 64 values a lane (-DGEMV_PAIR64, ARC_GEMV_PAIR64); no kind yet
@@ -819,6 +818,11 @@ inline GpuDefaults defaults_for(Kind k, bool dpas, int threads, bool moe) {
   //  127.7 -> 70.5 / 114.3 -> 67.0 ms, precise 101.7 -> 70.1 / 97.2 -> 67.8 ms. The B-series; Lunar Lake and
   //  Panther Lake opt-in until an owner measures it)
   d.hc_upmix_2d = k == Kind::Xe2HPG && dpas;
+  // (Qwen4's one-token mixers in their faster forms on the B-series since 2026-12-25, generation: a B70 +2.0-2.7 %
+  //  (#299), a B60 +2.5-3.5 % and a B50 +0.6-1.8 % (#302), a B580 +1.8-2.2 % on Windows (#302) and Linux. An A770 loses
+  //  1.5-2.6 %. The prompt's mixer norm in one loop: a B60 +1.2 %, a B580 +0.4-0.9 %, a B50 +0.4 % (#302); a B70 (2,048
+  //  threads) is not measured)
+  if (k == Kind::Xe2HPG && dpas) d.hc_dec = 3, d.hc_cnorm_ilp = threads <= 1280;
   // (2026-12-19, bit for bit: hc_down's two passes in one launch. A B70's 4K prompt ran hc_down as 160 launches of
   //  0.22 ms, 35 % of its bandwidth and 23 % of XMX (#122). Off on every other kind until measured; the 140T measured
   //  it slower: hc_down 10.0 -> 6.0 GB/s, +32 % time on its DP4a (pengsolaris, #127, 2026-12-19).

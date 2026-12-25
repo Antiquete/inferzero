@@ -81,6 +81,24 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-25, Qwen4's faster one-token mixers and its prompt mixer norm in one loop, the default on the B-series**
+  (`ARC_HC_DEC=3`, `ARC_HC_CNORM_ILP=1`; `zero/gemm/kind_defaults.h` defaults_for). Before: off on every kind. After:
+  both on, but the norm not on a B70, where nobody measured it. A B570 gets both unmeasured. No kernel changed.
+  - CNBFTSDE's B580, Windows 11, driver 9261, Qwen4 35B-A3B UD-IQ4_XS, 4,096 tokens of code, then 128 generated, warm
+    means of off / on / on / off, tok/s (#302):
+
+    | switch | mode | prompt off | prompt on | generation off | generation on |
+    |---|---|---|---|---|---|
+    | `ARC_HC_DEC=3` | fast | 3,798.9 | 3,820.8 | 54.54 | 55.74 (+2.2 %) |
+    | `ARC_HC_DEC=3` | balanced | 2,558.0 | 2,561.1 | 53.10 | 54.05 (+1.8 %) |
+    | `ARC_HC_CNORM_ILP=1` | fast | 3,809.7 | 3,842.6 (+0.9 %) | 54.51 | 54.58 |
+    | `ARC_HC_CNORM_ILP=1` | balanced | 2,558.5 | 2,568.7 (+0.4 %) | 53.08 | 52.94 |
+
+  - catduckgnaf, Linux (#302): generation +2.5-3.5 % on a Pro B60 and +0.6-1.8 % on a Pro B50 with `ARC_HC_DEC=3`; the
+    prompt +1.2 % and +0.4 % with `ARC_HC_CNORM_ILP=1`. A Pro B70: generation +2.0-2.7 % (#299). With MTP our B580
+    measured -0.7 % and the B70 +2.3 % (2026-12-24 below).
+  - `ARC_ZE_UNORDERED=1` in the same runs on the Windows B580: generation -4.2 / -2.6 %, the prompt -1.5 / -1.0 %. It
+    stays off on the B-series.
 - **2026-12-25, a cheaper draft check and cheaper DFlash2 drafts (`ARC_ATTN_DS_ROWS`, `ARC_MOE_ROUTE_ROWS`,
   `ARC_MOE_RL_GU_S` / `_DN_S`, `ARC_DFL_ONE`, `ARC_DFL_TOPK`, `ARC_DFL_P`).** Qwen4 35B on an A770, Linux, balanced mode
   (`ARC_FN_PRECISE=2`), `runz` with DFlash2, 300 tokens, all of it off / on / on / off with the expert cache's saved
