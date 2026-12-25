@@ -62,7 +62,8 @@ inline void drop_stale_tmp(const std::string& tmp, const plat::BuildLock& lock) 
 // Refuses to start writing `bytes` next to `path` when its drive has less free (plus 256 MB of room): a full disk
 // stopped a build after tens of minutes, with the numbers nowhere (S3). A drive whose free space cannot be read: no
 // check.
-inline void need_free_space(const std::string& path, uint64_t bytes, const char* what) {
+// (newer: the part of a split GGUF that made the file now at `path` out of date, "" for none)
+inline void need_free_space(const std::string& path, uint64_t bytes, const char* what, const std::string& newer = "") {
   std::error_code e;
   const auto dir = std::filesystem::path(path).parent_path();
   const auto sp = std::filesystem::space(dir.empty() ? std::filesystem::path(".") : dir, e);
@@ -73,10 +74,13 @@ inline void need_free_space(const std::string& path, uint64_t bytes, const char*
     snprintf(msg, sizeof msg, " needs %.1f GB on its drive, %.1f GB are free: ", need / 1e9, sp.available / 1e9);
     // (an older file of that name stays until the new one is whole: its bytes are the room, if the user gives them up)
     const uint64_t old = std::filesystem::exists(path, e) ? std::filesystem::file_size(path, e) : 0;
-    char alt[160] = "";
-    if (!e && old > 0)
-      snprintf(alt, sizeof alt, "; or delete the file of that name now there (%.1f GB), which the new one replaces",
-               old / 1e9);
+    std::string alt;
+    if (!e && old > 0) {
+      char gb[32];
+      snprintf(gb, sizeof gb, "%.1f GB", old / 1e9);
+      alt = std::string("; or delete the old file of that name (") + gb + "), which the new one replaces";
+      if (!newer.empty()) alt += ": " + newer + " is newer than it";
+    }
     throw std::runtime_error(std::string(what) + " " + path + msg +
                              "free some space, or put the models on another drive" + alt);
   }
@@ -1033,7 +1037,7 @@ struct ExpertStore {
       plat::remove_file(rs.c_str());
       drop_stale_tmp(tmp, lock);  // (S7)
     }
-    need_free_space(path, file_bytes - pos, "the expert file");  // (S3: before anything is written)
+    need_free_space(path, file_bytes - pos, "the expert file", newer_part(f, path));  // (S3: before anything is written)
     BuildWatch watch("the expert file", f.path, tmp);            // (S1: a drive that stops answering)
     // unbuffered writes (4 KB multiples from page-aligned buffers): 15 GB through the Windows file cache filled the
     // RAM (3.9 GB left, paging) on the 32 GB laptop
