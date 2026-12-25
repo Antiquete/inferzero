@@ -44,7 +44,7 @@ Flash Next (`flash`, 141 GB of disk) is downloaded only when named, and the DFla
 | `zero-pi qwen4` | Qwen4 35B-A3B (experimental): newer than the 35B, about as fast on a laptop, reads images |
 | `zero-pi inkling` | Inkling 2 Mini: a mixture of experts, ~13 tokens/s (the launchers' download is text only; with its `mmproj` next to it, it reads images) |
 | `zero-pi glimmer` | Muse Glimmer 1.5 30B: a dense 28B, new (checked on the laptop, not yet on every card); drafts with its DFlash2 drafter, reads images |
-| `zero-pi nemotron` | Nemotron-Labs Cascade 3 30B-A3B: NVIDIA's mixture of experts for code and tools, new; text only |
+| `zero-pi nemotron` | Nemotron-Labs Cascade 3 30B-A3B: NVIDIA's mixture of experts for code and tools; text only (on main, not in a release yet) |
 | `zero-pi g12` | Gemma 4 12B: reads images (attach an image in Pi or the web UI) |
 | `zero-pi e4b` | Gemma 4 E4B: small and fast (~32 tokens/s with its drafter); hears audio: the voice model for Talk in the web UI |
 | `zero-pi g26` | Gemma 4 26B-A4B (Google QAT Q4_0): mixture of experts (~4B active), ~25 tokens/s with its drafter, reads images; 90K context with images, 118K with `--vision off` |
@@ -98,9 +98,10 @@ server processes (times on the 27B; how the caches work: [docs/server.md, "Run t
 
 ## 3. Managing the server
 
-**Choosing the GPUs (two or more).** The window and the Linux menu list them by name, with the free memory, the PCIe
-speed and where the model would be with this context and chunk: all on the GPU, some GB in RAM (slower), part on the
-SSD (much slower), or why it cannot run.
+**Choosing the GPUs (two or more).** (On main since 2026-12-25; release 2026.12.24.01 takes the cards by number, the
+last point.) The window and the Linux menu list them by name, with the free memory, the PCIe speed and where the model
+would be with this context and chunk: all on the GPU, some GB in RAM (slower), part on the SSD (much slower), or why it
+cannot run.
 - Tick one card, or several to share the model. The first one ticked is the **main** card until you mark another; the
   others follow in the order you ticked them.
 - **Tensor split**: every card works on every token; for cards of the same model on fast links. **Layer split**: each
@@ -259,8 +260,9 @@ Never on the iGPU, whose GPU memory is that RAM. A model split over several GPUs
 9.25 tok/s with it, 3.55 without (issue #4).
 
 inferzero notes:
-- The SSD cache is only for MoE models (35B, Qwen3.8 Flash Next and Gemma 4 26B; the experts of the 35B's MTP
-  layer are in the same file). Dense models (27B, 9B, 4B, Gemma 12B / E4B) keep every weight on the GPU.
+- The SSD cache is only for MoE models (35B, Qwen4, Flash Next, Inkling 2 Mini, Gemma 4 26B, Nemotron; the experts of
+  the 35B's MTP layer are in the same file). Dense models (27B, 9B, 4B, Muse Glimmer, Gemma 12B / 31B / E4B) keep every
+  weight on the GPU, or part of them in RAM where the GPU has no room.
 - Expert files are never deleted automatically: the next start uses them right away (35B about 10 s, including
   filling the GPU cache from the last list). They are rewritten only when the GGUF changes; files of an old version
   have to be deleted by hand from `%USERPROFILE%\.inferzero\zero\`.
@@ -282,8 +284,9 @@ once from the main model's hidden state, then the main model checks them in a si
 ([docs/install.md, section 6](docs/install.md#6-download-models)), then pass its folder (the snapshot folder containing `config.json` and `model.safetensors`)
 with `--dflash DIR`. The model's MTP block is still used: at each step the server picks DFlash2 while many of its
 drafts are accepted, otherwise MTP; greedy answers are identical to running without a drafter. A drafter that comes
-as one `.gguf` in llama.cpp's DFlash2 form is given as the file (`--dflash FILE`). A drafter that cannot be read
-leaves the model running without it, with a line in the log.
+as one `.gguf` in llama.cpp's DFlash2 form is given as the file (`--dflash FILE`). The server finds one by itself next
+to the model or in a `dflash` folder beside it (Muse Glimmer's, which the launchers download). A drafter that cannot be
+read leaves the model running without it, with a line in the log.
 
 A model with a DFlash2 drafter is also listed (Pi's `/model`, `zero-pi --pick`) with one drafter only:
 `<id>-nodf` drafts with the MTP block only, `<id>-df` with DFlash2 only (the MTP block is not loaded, which leaves a
@@ -384,13 +387,14 @@ issue #37). With several cards it runs one model over them:
 .\bin\serverz.exe -m <model.gguf> --gpus 4 --slots 4
 ```
 
-- It supports Qwen dense models, the 35B-A3B, Qwen4, Flash Next, DeepSeek-V4.1-Flash and Inkling 2 (both splits,
-  with its DSpark drafter; images on one GPU only).
-- A model that cannot be split loads on one GPU.
-- Images work on a split Qwen3.5 / 3.6 / 3.8, Qwen4 or Flash Next: the encoder loads on GPU 0 alone, and the automatic
-  context keeps its room there. `--mmproj -` leaves it out.
-- DFlash2 and the disk caches are off on a split model for now; MTP works on both splits
-  (`--mtp`; by layers it helps dense models, while Qwen4 and Flash Next lose speed).
+- Both splits: Qwen dense models, the 35B-A3B, Qwen4, Flash Next, Muse Glimmer and Inkling 2 (with its DSpark
+  drafter; its images on one GPU only). By layers only (`--split layer`): Gemma 4, every size, since 2026.12.24.01. By
+  tensors only: DeepSeek-V4.1-Flash.
+- A model that cannot be split the way asked loads on one GPU.
+- Images work on a split Qwen3.5 / 3.6 / 3.8, Qwen4, Flash Next, Muse Glimmer or Gemma 4: the encoder loads on GPU 0
+  alone, and the automatic context keeps its room there. `--mmproj -` leaves it out.
+- MTP and DFlash2 drafting work on both splits (`--mtp`, `--dflash`; by layers MTP helps dense models, while Qwen4 and
+  Flash Next lose speed). The caches on disk are off on a split model for now.
 - If a GPU hangs, `/health` answers 503 with `"status": "error"` until a restart, and so do new chat requests, at
   once and before anything streams (#242). 503 with `"loading"` or `"compiling"` is a model switch: wait, no restart.
 
@@ -409,8 +413,8 @@ While the server is running:
   - **The model** in the chat header: click its name to pick another model or variant; the server loads it with the
     next message (5-40 s). Under the name: the context used, and whether thinking and web search are on.
   - **Attachments** with the paperclip, drag-and-drop or paste: text files, images (Gemma 4 12B / E4B / 26B, Qwen3.5
-    4B / 9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4, Flash Next, Inkling 2 Mini), audio. Each file goes into the chat's folder; messages refer to it, and the model also gets its name,
-    type, size and upload time.
+    4B / 9B, Qwen3.8 27B, Qwen3.6 35B, Qwen4, Flash Next, Inkling 2 Mini, Muse Glimmer), audio. Each file goes into the
+    chat's folder; messages refer to it, and the model also gets its name, type, size and upload time.
   - **@ in the message** lists the files uploaded before (filtered as you type): Enter or a click attaches one again,
     without uploading it again (a file from another chat is copied into this chat's folder: a command run in one
     chat does not change the other's).
@@ -707,7 +711,6 @@ print(r.choices[0].message.content)
 
 ### Using it from other machines
 
-(`--no-webui` and the 403 texts below are in `main` and come with the release after 2026.11.27.03.)
 
 inferzero is a local app: by default `serverz` answers only this computer (127.0.0.1). To use it from other machines,
 pick one of these setups. inferzero itself has no API key and no HTTPS. Where those are needed, a reverse proxy in
