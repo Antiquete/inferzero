@@ -29,7 +29,9 @@ B580 and an A770, prose and code: mode 0 KL 0.021-0.028 and 94.8-95.5 %; mode 1 
 0.012-0.015 and 96.1-97.0 %.
 
 - **Mode 2's "about 97 %"**: Qwen4's own lowest, 96 %, is the least a model may read on one of the texts.
-- **Qwen4 misses mode 1's 98 % on code** (97.1 and 97.0 %). It stays as it is, and is the first to look at there.
+- **Qwen4's mode 1 of today misses 98 % on code** (97.1 and 97.0 %, and that was before its experts and dense products
+  took the faster forms of 2026-12-24). The user, 2026-12-25: that form counts for mode 2, and mode 1 gets a stricter
+  one. Until it exists, mode 1 stays as it is and says nothing it does not hold.
 - **Both limits hold.** The top token says whether the first choice stayed; the KL also sees the others move, which
   sampling draws from.
 - **A form that is not faster is not taken**, however much accuracy is left.
@@ -43,7 +45,7 @@ B580 and an A770, prose and code: mode 0 KL 0.021-0.028 and 94.8-95.5 %; mode 1 
 
 | Model | 2, the default | 0, fast | 1, precise (98 %) |
 |---|---|---|---|
-| Qwen4 | as today | as today | as today |
+| Qwen4 | as today: int8 cache, the fastest inside the limits; today's mode 1 (f16 cache) is a slower candidate | as today | new: a stricter form, 98 % on both texts; first which part costs it |
 | Flash Next | mode 1 until the int8 cache's KL is measured on the real model | as today | as today |
 | Nanbeige | H8 wide with q and K rotated; the parts on H8 chosen by speed per card (being measured) | the same, all of it on H8 | H8 on gate and up only or no H8, q and K rotated; f16 cache if prose still misses 98 % |
 | Qwen3.6 35B | measure: experts with one scale a column and a token, with or without the 4-bit residual | the same without the residual | today's form if it reads 98 %, else two passes |
@@ -85,6 +87,17 @@ positions (the top token without near-ties; "sim": the CPU reference with that r
 | ... with the weights in two planes | 0.0070, 97.5 % (sim) | - | - | 1's candidate, if built |
 | ... with exact activations | 0.0085, 96.9 % (sim) | - | - | none: less gained than by the weights |
 | No H8, q and K rotated | - | 0.0066, 98.3 % | A770 | 1's candidate (its prompts about a third as fast there) |
+
+Qwen4 UD-IQ4_XS at 2,048 positions; the speeds are 4K code prompts of 2026-12-24, tok/s:
+
+| Form | Prose | Code | Where | Prompt | Mode |
+|---|---|---|---|---|---|
+| int8 cache, four scales a row (the default) | 0.0113, 97.0 % | 0.0154, 96.7 % | A770 | 1,296-1,301 | 2 |
+| int8 cache, one scale, q and K rotated (`ARC_KV_QK8R`, a branch) | 0.0116, 96.7 % | 0.0151, 97.5 % | A770 | being measured | 2's candidate |
+| f16 cache (`ARC_FN_PRECISE=1`), accuracy of 2026-12-23 | 0.0066, 98.4 % | 0.0111, 97.0 % | A770 | 1,123-1,126 | 2's candidate; 1 until a stricter one |
+| f16 cache, the same | 0.0069, 98.1 % | 0.0119, 97.1 % | B580 | 2,714-2,723 (the default 2,862-2,864) | the same |
+| fast | 0.0215, 94.8 % | 0.0278, 95.2 % | A770 | - | 0 |
+| fast, q and K rotated | 0.0228, 93.6 % | - | A770 | - | none: less exact, no faster there |
 
 Nemotron-H 30B IQ4_XS, 480 tokens of code: one int8 pass, attention in float: 0.0405, 92.2 %; mode 0's candidate.
 
