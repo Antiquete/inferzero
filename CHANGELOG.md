@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **NemoChonk: a saved chat is used again when the client sends back only the answer, without its reasoning.** Saving
+  dropped the one point the next turn could resume from, so after a reload the whole prompt was processed again (#283).
 - **The experts kept in RAM stop growing when RAM runs short.** Their size was planned at the start and then filled
   while requests ran, whatever other programs had taken since: a prompt on a Linux PC went down to 0.65 GiB of free RAM
   and ended with "out of memory". Now the free RAM is read before each further GiB: below the margin kept for the
