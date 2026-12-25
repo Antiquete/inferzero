@@ -841,8 +841,39 @@ inline RamPlan& ram_planned() {
   static RamPlan v;
   return v;
 }
-// The physical memory free now, in bytes (GlobalMemoryStatusEx's ullAvailPhys; Linux: /proc/meminfo's MemAvailable,
-// which counts the file cache that can be dropped, as Windows' standby list is counted). 0 when unknown.
+// The RAM free in a /proc/meminfo text, in bytes: MemAvailable, which counts the file cache that can be dropped (as
+// Windows' standby list is counted), and GPUReclaim where the kernel lists it: the pages the GPU drivers keep from
+// buffers already freed. The kernel gives them back when RAM is short and the drivers use them for new buffers, but
+// MemAvailable leaves them out (#129, #127: right after a run, 16.1 of 30.8 GiB "available" with nothing running).
+// 0 without MemAvailable. gpu_kept: GPUReclaim's part; listed: whether the kernel has the line
+struct MemInfo {
+  uint64_t avail = 0, gpu_kept = 0;
+  bool listed = false;
+};
+inline MemInfo parse_meminfo(const char* text) {
+  MemInfo m;
+  for (const char* p = text; p && *p;) {
+    unsigned long long kb = 0;
+    if (sscanf(p, "MemAvailable: %llu kB", &kb) == 1) m.avail = (uint64_t)kb * 1024;
+    else if (sscanf(p, "GPUReclaim: %llu kB", &kb) == 1) m.gpu_kept = (uint64_t)kb * 1024, m.listed = true;
+    p = strchr(p, '\n');
+    if (p) ++p;
+  }
+  if (m.avail) m.avail += m.gpu_kept;
+  return m;
+}
+#ifndef _WIN32
+inline MemInfo read_meminfo() {
+  FILE* f = fopen("/proc/meminfo", "r");
+  if (!f) return {};
+  char text[8192];
+  const size_t n = fread(text, 1, sizeof text - 1, f);
+  fclose(f);
+  text[n] = 0;
+  return parse_meminfo(text);
+}
+#endif
+// The physical memory free now, in bytes (GlobalMemoryStatusEx's ullAvailPhys; Linux: read_meminfo). 0 when unknown.
 inline uint64_t ram_available() {
   if (ram_planned().total) return ram_planned().avail;
 #ifdef _WIN32
@@ -850,14 +881,7 @@ inline uint64_t ram_available() {
   GlobalMemoryStatusEx(&ms);
   return ms.ullAvailPhys;
 #else
-  FILE* f = fopen("/proc/meminfo", "r");
-  if (!f) return 0;
-  char line[256];
-  unsigned long long kb = 0;
-  while (fgets(line, sizeof line, f))
-    if (sscanf(line, "MemAvailable: %llu kB", &kb) == 1) break;
-  fclose(f);
-  return (uint64_t)kb * 1024;
+  return read_meminfo().avail;
 #endif
 }
 // The physical memory in all, in bytes (ullTotalPhys; Linux: sysconf's pages)

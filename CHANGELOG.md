@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Linux: the memory that the GPU driver keeps after a run counts as free again** (#129, #127). Recent kernels list it
+  apart from the available RAM (`GPUReclaim` in `/proc/meminfo`), so a start right after another run saw too little:
+  an integrated GPU got a smaller share, context and expert cache, and a graphics card a smaller RAM tier. Clearing the
+  caches by hand is no longer needed there. Kernels without that line, and Windows, count as before.
 - **A benchmark no longer changes which experts the next start loads.** A MoE model that does not fit the GPU starts
   with the experts used last (its `.lru` file). runz's measuring and checking modes (`--bench-pp`, `--kl-ref`,
   `--dump-logits`, `--perplexity` and the others) now read that list and leave it as it was, so repeated benchmarks

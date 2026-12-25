@@ -475,13 +475,17 @@
     if (!say) return room;
     const uint64_t least = x.min_bytes();
     if (room < least) {
+      // (a kernel that lists the pages the GPU driver keeps has them counted already, plat::ram_available: clearing
+      //  them would give nothing more)
+      const char* kept = plat::read_meminfo().listed
+                             ? ""
+                             : "run echo 2 | sudo tee /proc/sys/vm/drop_caches if a run before kept its memory, or ";
       char s[600];
       snprintf(s, sizeof s,
                "not enough RAM for the expert cache on this integrated GPU: %.2f GiB of RAM available now (%.2f at load), "
                "%.2f GiB kept for the system, the model's buffers %.2f GiB; the cache needs at least %.2f GiB. Close other "
-               "programs, or run echo 2 | sudo tee /proc/sys/vm/drop_caches if a run before kept its memory, or lower "
-               "--ctx (ARC_IGPU_RAM_CHECK=0 skips this check)",
-               now / GiB, at_load / GiB, igpu::avail_floor(ram) / GiB, gpu_bytes / GiB, least / GiB);
+               "programs, or %slower --ctx (ARC_IGPU_RAM_CHECK=0 skips this check)",
+               now / GiB, at_load / GiB, igpu::avail_floor(ram) / GiB, gpu_bytes / GiB, least / GiB, kept);
       throw std::runtime_error(s);
     }
     zlog::eprintf("inferzero: expert cache %.2f -> %.2f GiB: %.2f GiB of RAM available now (%.2f at load), less %.2f GiB "
