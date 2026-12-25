@@ -608,6 +608,9 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
     //  test model whose vocabulary encoded it to nothing, and [0] read past the end)
     const std::vector<int> hi = L->tok->encode("Hi", false);
     if (hi.empty()) LOG_WRN("warm-up skipped: the tokenizer gives no token for \"Hi\"\n");
+    // (a failed SSD read of an expert ends the warm-up, not the load: the server answers the requests whose experts it
+    //  can read. One GPU: a split's other GPUs stop with the failed pass, and the load goes on on one GPU as before)
+    try {
     if (!hi.empty() && (warmed = eng.warm_up_once(hi[0], so.warm_prompt, split_key)))
       zlog::eprintf("kernels warmed up for this model in %.1f s (once after an update)%s\n",
               std::chrono::duration<double>(std::chrono::steady_clock::now() - tw).count(),
@@ -623,6 +626,11 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
         eng.verify_done(0);
       }
       eng.reset();
+    }
+    } catch (const ExpertReadError& e) {
+      if (L->tp || L->pp) throw;
+      LOG_WRN("the kernels' warm-up stopped: %s; the first request takes longer\n", e.what());
+      eng.warm_up_undo();
     }
   }
   // (ARC_GEMM_PLAN=1: the routes the warm-up took, since a stopped server runs no destructor; zero/gemm_plan.h. A split
