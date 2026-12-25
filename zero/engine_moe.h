@@ -597,7 +597,6 @@
     } else if (ink && ink_defer_combine_) {
       // (Inkling, one token, I2 step 1: ink_layer sums my_ with its FFN conv and residual in one launch, ink_moe_out)
     } else {
-      cl_kernel k = kernel("moe", defs, "moe_combine");
       // (Flash Next, DeepSeek-V4.1: the block output alone, combined into the streams after)
       // (the output read as zero by the kernel itself (z), not zeroed by a launch before it: a launch less a MoE layer,
       //  bit for bit (2026-12-03; a zero_k each layer before, design-step-waits.md step 1). Gemma 4 waits for its
@@ -608,10 +607,25 @@
       // (Inkling: the experts' sum alone into ink_mo_; it is also the shared expert's input, read as 0 (z bit 2) times
       //  the zero gate, so no stale buffer enters the sum)
       const cl_mem own = ink ? ink_mo_ : hp.one_mixer ? x_ : lat ? lat_ : nullptr;  // (the experts' sum alone)
-      set_args(k, 0, own ? own : g4 ? gmoe_ : hp.hc || hp.ds41 ? hco_ : x_, own ? own : msh_, sgate_, my_, minv_, Ex,
-               z);
-      size_t gws[2] = {((size_t)Ex + 255) / 256 * 256, (size_t)T}, lws[2] = {256, 1};  // (moe_combine checks c < N)
-      run("moe_combine", k, 2, gws, lws);
+      const cl_mem dst = own ? own : g4 ? gmoe_ : hp.hc || hp.ds41 ? hco_ : x_, sh_b = own ? own : msh_;
+      const uint64_t rw_rows = (uint64_t)NU + 1 + ((z & 1) ? 0 : 1) + ((z & 2) ? 0 : 1);
+      launch_bytes((uint64_t)T * ((uint64_t)Ex * rw_rows + NU + 1) * 4);
+      if (moe_combine_vec() && Ex % 4 == 0) {
+        moe_combine_log();
+        const std::string cdefs = "-DMOE_COMBINE_ONLY -DNU=" + std::to_string(NU);
+        const bool vec = T >= 8;
+        cl_kernel k = kernel("moe", cdefs, vec ? "moe_combine_vec" : "moe_combine_vec1");
+        set_args(k, 0, dst, sh_b, sgate_, my_, minv_, Ex, z);
+        const size_t nx = vec ? (size_t)(Ex / 4) : (size_t)Ex;
+        const size_t lx = vec ? 256 : 64;
+        size_t gws[2] = {((nx + lx - 1) / lx) * lx, (size_t)T}, lws[2] = {lx, 1};
+        run("moe_combine", k, 2, gws, lws);
+      } else {
+        cl_kernel k = kernel("moe", defs, "moe_combine");
+        set_args(k, 0, dst, sh_b, sgate_, my_, minv_, Ex, z);
+        size_t gws[2] = {((size_t)Ex + 255) / 256 * 256, (size_t)T}, lws[2] = {256, 1};  // (moe_combine checks c < N)
+        run("moe_combine", k, 2, gws, lws);
+      }
     }
     if (!xmiss.empty()) {  // (the CPU's experts into the cache in the background, for the next tokens)
       const auto tf = std::chrono::steady_clock::now();
