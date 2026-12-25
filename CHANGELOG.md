@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- **Linux: the memory that the GPU driver keeps after a run counts as free for its next buffers** (#129, #127). Recent kernels list it
-  apart from the available RAM (`GPUReclaim` in `/proc/meminfo`), so a start right after another run saw too little:
-  an integrated GPU got a smaller share, context and expert cache, and a graphics card a smaller RAM tier. Clearing the
-  caches by hand is no longer needed there. Kernels without that line, and Windows, count as before.
+- **Linux: the memory that the GPU driver keeps after a run counts as free for its next buffers** (#129, #127). Recent
+  kernels list it apart from the available RAM (`GPUReclaim` in `/proc/meminfo`), so a start right after another run saw
+  too little: an integrated GPU got a smaller share, context and expert cache, and a graphics card a smaller RAM tier.
+  Clearing the caches by hand is no longer needed there. What the programs' own memory needs counts without it: the
+  kernel does not give it back to them in time. Kernels without that line, and Windows, count as before.
 - **Word times for Chinese, Japanese, Thai, Lao, Burmese and Khmer speech.** A whole segment came out as one "word";
   now each one or few characters have their own time, and subtitles are cut there without spaces put between them. The
   JSON marks such a word with `"glue": true` (no space before it). Languages with spaces are as before. Checked on
