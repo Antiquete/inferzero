@@ -120,6 +120,7 @@ class GgufFile {
   std::vector<GgufTensor> tensors;
   std::unordered_map<std::string, size_t> tensor_index;
 
+  GgufFile() = default;  // (no file: an engine without a language model, zero/engine.h Bare)
   explicit GgufFile(const std::string& path_) : path(path_) {
     if (!fm_.open(path.c_str())) throw std::runtime_error("cannot open " + path);
     try {  // (a file that fails to parse: no handle or mapping left open; the destructor does not run here)

@@ -465,9 +465,7 @@ ARC_W8_RESIDENT	the prompt GEMMs	yes	kind	registry row
 ARC_W8SB_UNROLL	the prompt GEMMs	yes	kind	the default on the 16-lane kinds since 2026-12-08 (bit for bit; removes decode_w8_sb's private-memory spill there), =0 off; =1 elsewhere to try (the 32-byte-register kinds spill with it in requantized Q4_K)
 ARC_WAIT_STATS	the failsafe	no	kind,userdoc	stays: a documented diagnostic
 ARC_WDDM_BUDGET	memory and the memory plan	no	kind	registry row
-ARC_WH_ARSG	the encoders (vision, audio, speech)	yes	docs	catalog + tuner
-ARC_WH_FT	the encoders (vision, audio, speech)	yes	docs	catalog + tuner
-ARC_WH_GEMV	the encoders (vision, audio, speech)	yes	docs	retire
+ARC_WH_FT	the encoders (vision, audio, speech)	no	docs	registry row
 ARC_WH_Q2	the encoders (vision, audio, speech)	yes	docs	registry row
 ARC_WH_RB	the encoders (vision, audio, speech)	yes	docs	catalog + tuner
 ARC_WIDE_ROWS	the prompt GEMMs	yes	sweep,kind	catalog + tuner
