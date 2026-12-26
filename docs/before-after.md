@@ -81,6 +81,22 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-26, how much of a MoE model's KL is its router's near-ties (measured, no change to the engine)**
+  (`tools/ref_forward` `REF_ROUTES_IN`: the f32 reference takes the experts the engine chose, from
+  `ARC_DUMP_ROUTES`; it prints how many choices differ from its own and how far each lies below its cut;
+  `REF_ROUTES_OUT` writes its own choices). Qwen4 UD-IQ2_XXS, 480 tokens of code, an A770. Given its own choices
+  back, the reference gives its plain logits bit for bit. KL, and the same top token without near-ties:
+
+  | Run | Plain KL | Same experts | Other choices of 19,200 | Median / largest distance |
+  |---|---|---|---|---|
+  | precise (f16 K / V) | 0.00438, 98.9 % | 0.00000, 100 % | 36 (0.19 %) | 0.00013 / 0.00051 |
+  | balanced (int8 K / V) | 0.01047, 96.4 % | 0.00007, 100 % | 732 (3.81 %) | 0.00228 / 0.12488 |
+  | fast | 0.01605, 93.3 % | 0.00139, 99.6 % | 2,699 (14.06 %) | 0.00757 / 0.22552 |
+  | fast, V in 4 bits (`ARC_KV_V4R=1`) | 0.02868, 92.7 % | 0.00352, 98.5 % | 4,260 (22.19 %) | 0.01363 / 0.79573 |
+
+  A larger error elsewhere stays visible with the same experts. That KL does not replace the plain one, which is what
+  a user gets: 36 choices that miss by 0.0005 at most make the precise mode's whole 0.00438. Give the two together,
+  with the line of distances.
 - **2026-12-26, prompt checkpoints inside a just-in-time prompt call** (DeltaNet models whose weights are decoded as
   the layers run; reported by the Optimizer's 27B runs). Between two of the engine's segments of 8,192-16,384 tokens the
   server had no point to go back to, so a changed last message in a shorter chat read all of it again. Now each
