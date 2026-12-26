@@ -544,6 +544,66 @@ static std::vector<int> routes_in(int il, int T, int NU) {
   exit(1);
 }
 
+// Token t's experts id[0, NU), this pass's own best first, replaced by the given ones; none given: kept. A forced
+// choice would hide a router that is wrong, so the gaps are counted and printed at the end: how far this pass's logit
+// of the worst expert taken lies below the last one it would have taken itself. Near-ties show as small gaps only.
+// REF_ROUTES_OUT=file: the experts taken, written as ARC_DUMP_ROUTES does (given back through REF_ROUTES_IN, this
+// pass's own choices give its own logits bit for bit)
+struct RouteLog {
+  size_t n = 0;              // tokens x layers with a given choice
+  std::vector<double> gaps;  // of those with another choice than this pass's own
+  double mx = 0;
+  int il = -1, t = -1;
+  std::map<int, std::vector<int>> taken;  // (REF_ROUTES_OUT) by layer
+  ~RouteLog() {
+    if (const char* p = getenv("REF_ROUTES_OUT"); p && !taken.empty()) {
+      FILE* f = fopen(p, "wb");
+      if (!f) zlog::eprintf("REF_ROUTES_OUT: cannot write %s\n", p);
+      for (const auto& [l, ids] : taken) {
+        const int h[2] = {l, (int)(ids.size() / nu)};
+        if (f) fwrite(h, 4, 2, f), fwrite(ids.data(), 4, ids.size(), f);
+      }
+      if (f) fclose(f);
+    }
+    if (!n) return;
+    std::sort(gaps.begin(), gaps.end());
+    const auto over = [&](double g) { return (size_t)(gaps.end() - std::upper_bound(gaps.begin(), gaps.end(), g)); };
+    zlog::eprintf("\nREF_ROUTES_IN: %zu of %zu choices (%.2f %%) differ from this pass's own; logit gap median %.5f, ",
+                  gaps.size(), n, 100.0 * gaps.size() / n, gaps.empty() ? 0.0 : gaps[gaps.size() / 2]);
+    zlog::eprintf("max %.5f (layer %d, token %d); above 0.01: %zu, 0.1: %zu, 1: %zu\n", mx, il, t, over(0.01),
+                  over(0.1), over(1));
+  }
+  int nu = 1;
+};
+static void take_routes(const std::vector<int>& given, int il, int t, int NU, const float* l, std::vector<int>& id) {
+  static RouteLog G;
+  static const bool out = getenv("REF_ROUTES_OUT") != nullptr;
+  if (given.empty() && !out) return;
+  const float cut = l[id[NU - 1]];
+  double gap = 0;
+  bool other = false;
+  if (!given.empty()) {
+    for (int k = 0; k < NU; ++k) {
+      const int e = given[(size_t)t * NU + k];
+      if (std::find(id.begin(), id.begin() + NU, e) != id.begin() + NU) continue;
+      other = true, gap = std::max(gap, (double)cut - l[e]);
+    }
+    for (int k = 0; k < NU; ++k) id[k] = given[(size_t)t * NU + k];
+  }
+#pragma omp critical(ref_routes)
+  {
+    if (!given.empty()) ++G.n;
+    if (other) G.gaps.push_back(gap);
+    if (other && gap > G.mx) G.mx = gap, G.il = il, G.t = t;
+    if (out) {
+      auto& v = G.taken[il];
+      if (v.size() < (size_t)(t + 1) * NU) v.resize((size_t)(t + 1) * NU);
+      std::copy(id.begin(), id.begin() + NU, v.begin() + (size_t)t * NU);
+      G.nu = NU;
+    }
+  }
+}
+
 static void gemma4_layers(const std::vector<int>& toks, std::vector<float>& x) {
   const int T = (int)toks.size(), nl = hp("block_count"), E = hp("embedding_length"), nh = hp("attention.head_count");
   const int hd_full = hp("attention.key_length"), hd_swa = hp("attention.key_length_swa", hd_full);
@@ -731,7 +791,7 @@ static void gemma4_layers(const std::vector<int>& toks, std::vector<float>& x) {
         std::vector<int> idx(NE);
         for (int e = 0; e < NE; ++e) idx[e] = e;
         std::partial_sort(idx.begin(), idx.begin() + NU, idx.end(), [&](int a, int b) { return l[a] > l[b] || (l[a] == l[b] && a < b); });
-        for (int k = 0; k < NU && !given.empty(); ++k) idx[k] = given[(size_t)t * NU + k];
+        take_routes(given, il, t, NU, l, idx);
         double z = 0;
         for (int k = 0; k < NU; ++k) z += std::exp((double)l[idx[k]] - l[idx[0]]);
         for (int k = 0; k < NU; ++k) by_e[idx[k]].push_back({t, (float)(std::exp((double)l[idx[k]] - l[idx[0]]) / z * es[idx[k]])});
@@ -1214,7 +1274,7 @@ static void qwen4exp_layers(const std::vector<int>& toks, std::vector<float>& x)
           zlog::eprintf("\n");
         }
       }
-      for (int k = 0; k < NU && !given.empty(); ++k) id[k] = given[(size_t)t * NU + k];
+      take_routes(given, il, t, NU, l, id);
       double z = 0;
       for (int k = 0; k < NU; ++k) z += std::exp((double)l[id[k]] - l[id[0]]);
       std::vector<float> ge(Fe), ue(Fe), de(E);
@@ -1991,7 +2051,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < NE; ++i) id[i] = i;
         const float* l = &rl[(size_t)t * NE];
         std::stable_sort(id.begin(), id.end(), [&](int a, int b) { return l[a] > l[b]; });
-        for (int k = 0; k < NU && !given.empty(); ++k) id[k] = given[(size_t)t * NU + k];
+        take_routes(given, il, t, NU, l, id);
         double z = 0;
         for (int k = 0; k < NU; ++k) z += std::exp((double)l[id[k]] - l[id[0]]);
         std::vector<float> ge(Fe), ue(Fe), de(E);
