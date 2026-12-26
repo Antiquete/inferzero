@@ -109,6 +109,30 @@ That property is what every speed change is held to:
   of it the CPU's copy, half the transfer over PCIe); read a layer later, still +2.3 %.
   RAM: 150 MiB a checkpoint on the 27B, 50 on the 9B, inside the limit there was (`ARC_PROMPT_CKPT_GB`, 1 GiB); no GPU
   memory.
+- **2026-12-26, no change: release 2026.12.25.01 on our test machine**, the numbers of the website's tables. Linux, a Core
+  Ultra 5 245K with 45 GB of RAM, one card, defaults; a prompt of 4,096 tokens of code (`--text-file`), then 128
+  generated; two processes a model, tok/s. The prompts are the second and third of each process, generation that of the
+  second process (of both where equal: the first one after an update builds kernels). One reading left out: 436 tok/s,
+  the second prompt of Glimmer's first process on the A770.
+
+  | Model, file | B580: prompt | generation | A770: prompt | generation |
+  |---|---|---|---|---|
+  | Qwen4 35B-A3B UD-IQ4_XS, balanced | 2,881-2,900 | 57.6-58.4 | 1,322-1,334 | 42.9 |
+  | ... fast | 3,908-4,016 | 72.7 | 1,814-1,816 | 53.8 |
+  | Qwen4 35B-A3B UD-IQ2_XXS, balanced | 3,022-3,023 | 70.1-70.6 | 2,034-2,035 | 52.9-53.1 |
+  | Qwen3.6 35B-A3B UD-IQ4_XS | 4,328-4,355 | 78.1-78.2 | 2,597-2,603 | 64.5-64.6 |
+  | Qwen3.8 27B GSQ-RCO IQ3_S (B580: 0.68 GiB of it in RAM) | 2,142-2,145 | 18.8 | 1,909-1,923 | 24.3 |
+  | Inkling 2 Mini UD-IQ4_XS | 1,361-1,362 | 40.3-40.4 | 1,282-1,289 | 37.2 |
+  | Nemotron Cascade 3 30B-A3B i1-IQ4_XS | 1,362 | 51.3 | 807-808 | 33.8 |
+  | Muse Glimmer 1.5 30B GSQ-RCO IQ3_S | 1,311-1,313 | 27.2-27.4 | 1,084-1,094 | 23.9 |
+  | Gemma 4 26B-A4B UD-IQ3_S | 942 | 50.1 | 746-749 | 43.4 |
+  | Gemma 4 12B QAT Q4_0 | 831-832 | 39.0 | 596 | 32.4 |
+  | Gemma 4 E4B Q4_0 | 4,251-4,256 | 73.1-73.2 | 2,972-2,981 | 51.8-52.2 |
+  | Qwen3.5 9B UD-Q4_K_XL | 7,024-7,037 | 58.0 | 5,423-5,442 | 55.5-55.6 |
+  | Qwen3.5 4B UD-Q4_K_XL | 10,925-10,968 | 101.5 | 8,140-8,204 | 89.4-89.6 |
+
+  The B580's UD-IQ2_XXS leaves out one prompt read while its expert cache was still filling (1,844).
+
 - **2026-12-26, Q4_K / Q5_K one-token GEMVs of 64 values a lane, by default on Alchemist from 4 rows a sub-group**
   (`ARC_GEMV_PAIR64`, lact-lab's PR #315; the kernel is iluebbe's, #296). Below 4 rows a sub-group it lost (Gemma 4
   E4B -1.0 %), so those matrices keep their loop. Not bit for bit: the same integer sums, the float sums grouped
