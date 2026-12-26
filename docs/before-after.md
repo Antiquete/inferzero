@@ -86,23 +86,27 @@ That property is what every speed change is held to:
   server had no point to go back to, so a changed last message in a shorter chat read all of it again. Now each
   recurrent layer's state is copied to RAM while the segment runs, at the last multiple of 2,048 tokens (of a chunk
   where chunks are larger) before its end, and from 8,192 tokens on at the one nearest its middle too. A layer's copies
-  are read while the GPU runs the next layer. Each is, byte for byte, the checkpoint a prompt cut there would have left (27B, 27B + MTP, 9B, 4B), and
-  every answer after one equals the answer to the same prompt read from the start.
+  are read while the GPU runs the next layer. Each is, byte for byte, the checkpoint a prompt cut there would have left
+  (27B, 27B + MTP, 9B, 4B), and every answer after one equals the answer to the same prompt read from the start.
 
-  | A chat, then the same one with another last question: time of the second request (24 tokens), Linux | Before | After |
+  | A chat, then the same one with another last question: the second request (24 tokens), Linux | Before | After |
   |---|---|---|
-  | 27B GSQ IQ3_S, B580, 2 slots, 4,904 tokens (old / new / new / old) | 6.01, 5.85 s (11 tokens kept) | 4.34, 3.97 s (4,107 kept) |
-  | 9B UD-Q4_K_XL, A770, `--budget 2`, 12,283 tokens | 2.91 s | 1.50 s (8,203 kept) |
-  | the same over 2 simulated GPUs, by layers / by tensors | 2.98 / 7.62 s | 1.50 / 3.23 s |
-  | 9B, 18,114 tokens: a point between two segments was there before | 1.13 s | 1.12 s |
+  | 27B GSQ IQ3_S, B580, 2 slots, 4,904 tokens | 6.01, 5.85 s (11 tokens kept) | 3.96 s (4,107 kept) |
+  | 9B UD-Q4_K_XL, A770, `--budget 2`, 12,283 tokens | 2.90, 2.90 s | 1.47 s (8,203 kept) |
+  | the same over 2 simulated GPUs, by layers / by tensors | 2.98 / 7.62 s | 1.50 / 3.24 s |
 
-  | What taking them costs: one prompt call of up to 8,192 tokens, `runz --ckpt-check` | Off | On |
+  | What taking them costs: one prompt call of 6,000 tokens (`runz --ckpt-check`, off / on / on / off twice) | Off | On |
   |---|---|---|
-  | 27B, B580, 5 checkpoints | 2,797-2,800 ms | 2,914-2,918 ms (+4 %) |
-  | 27B + MTP, B580, 5 | 2,907-2,913 ms | 3,033-3,034 ms (+4 %) |
-  | 9B, A770, 1 | 1,102-1,104 ms | 1,112-1,113 ms (+1 %) |
-  | 4B, A770, 1 | 750 ms | 760-763 ms (+2 %) |
+  | 27B, B580 | 2,805-2,809 ms | 2,815-2,820 ms (+0.4 %) |
+  | 27B + MTP, B580 | 2,915-2,920 ms | 2,929-2,938 ms (+0.5 %) |
+  | 9B, A770 | 1,158-1,163 ms | 1,170-1,175 ms (+1.0 %) |
+  | 4B, A770 | 771-774 ms | 783-784 ms (+1.4 %) |
+  | 27B + MTP, B580, a call of 2,600 tokens | 1,378-1,381 ms | 1,392-1,395 ms (+1.0 %) |
+  | the same, 3,500 tokens | 1,722-1,726 ms | 1,738-1,740 ms (+0.9 %) |
+  | the same, 9,000 tokens (two checkpoints) | 4,215-4,222 ms | 4,244-4,251 ms (+0.7 %) |
 
+  A first form took one every 2,048 tokens and waited for each layer's copies: +4.7 % on the 27B with five of them (half
+  of it the CPU's copy, half the transfer over PCIe); read a layer later, still +2.3 %.
   RAM: 150 MiB a checkpoint on the 27B, 50 on the 9B, inside the limit there was (`ARC_PROMPT_CKPT_GB`, 1 GiB); no GPU
   memory.
 - **2026-12-26, Q4_K / Q5_K one-token GEMVs of 64 values a lane, by default on Alchemist from 4 rows a sub-group**
