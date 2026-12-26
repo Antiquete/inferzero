@@ -6,6 +6,11 @@
   experts in the GPU's cache were loaded at the start, and the first prompts read the others. The server now reads them
   in the background after the start, in small steps while no request runs (`ARC_XTIER_FILL=0` turns it off). Graphics
   cards only.
+- **Stopping the server keeps the open chat.** With a session cache on (the launchers' default), Ctrl+C, `docker stop`,
+  a closed console window and the Linux launcher ended the server without saving the chat it held, so the next start
+  read it all again; and with `--no-webui` `zero-server stop` and `restart` could not save it either, without a word.
+  Now every stop saves it first, within 8 seconds (4 when Windows closes the console), and says so when it could not. A
+  second Ctrl+C ends the server at once. A chat whose answer is still being written is lost, as before.
 - **NemoChonk: a saved chat is used again when the client sends back only the answer, without its reasoning.** Saving
   dropped the one point the next turn could resume from, so after a reload the whole prompt was processed again (#283).
 - **The experts kept in RAM stop growing when RAM runs short.** Their size was planned at the start and then filled
