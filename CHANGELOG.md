@@ -5,7 +5,7 @@
 - **A change in a chat of a few thousand tokens no longer reads it all again on a card the model barely fits.** Where a
   Qwen model's weights are decoded just in time (the 27B on a 12 GB card), the points the server can go back to were
   8,192 to 16,384 tokens apart, so a shorter prompt had none: another last question in a 5,100-token chat read 5,072
-  tokens again. Now there is one every 2,048 tokens (every chunk where chunks are larger), taken while the prompt runs.
+  tokens again. Now one is taken near the prompt's end while it runs, and one in the middle from 8,192 tokens on.
 - **NemoChonk: a saved chat is used again when the client sends back only the answer, without its reasoning.** Saving
   dropped the one point the next turn could resume from, so after a reload the whole prompt was processed again (#283).
 - **The experts kept in RAM stop growing when RAM runs short.** Their size was planned at the start and then filled

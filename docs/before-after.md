@@ -84,8 +84,9 @@ That property is what every speed change is held to:
 - **2026-12-26, prompt checkpoints inside a just-in-time prompt call** (DeltaNet models whose weights are decoded as
   the layers run; reported by the Optimizer's 27B runs). Between two of the engine's segments of 8,192-16,384 tokens the
   server had no point to go back to, so a changed last message in a shorter chat read all of it again. Now each
-  recurrent layer's state is copied to RAM at every 2,048th token (every chunk where chunks are larger) while the
-  segment runs. Each is, byte for byte, the checkpoint a prompt cut there would have left (27B, 27B + MTP, 9B, 4B), and
+  recurrent layer's state is copied to RAM while the segment runs, at the last multiple of 2,048 tokens (of a chunk
+  where chunks are larger) before its end, and from 8,192 tokens on at the one nearest its middle too. A layer's copies
+  are read while the GPU runs the next layer. Each is, byte for byte, the checkpoint a prompt cut there would have left (27B, 27B + MTP, 9B, 4B), and
   every answer after one equals the answer to the same prompt read from the start.
 
   | A chat, then the same one with another last question: time of the second request (24 tokens), Linux | Before | After |
