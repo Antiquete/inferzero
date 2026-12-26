@@ -562,6 +562,24 @@ class PpEngine {
   std::function<bool()> cancel_saved_;  // (the last stage's cancel, off during a mirrored call)
 };
 
+// (one GPU's cache a call, so a step stays ~32 MiB on a split too; a GPU that has none of its own, or a split model
+//  that broke, has nothing to fill)
+inline bool Engine::tier_idle_step() {
+  auto one = [](Engine& e) { return e.xc_ && e.xc_->tier_idle_step(); };
+  if (tp_front_) {
+    if (tp_front_->broken()) return false;
+    for (int r = 0; r < tp_front_->gpus(); ++r)
+      if (one(tp_front_->shard(r))) return true;
+    return false;
+  }
+  if (pp_front_) {
+    if (pp_front_->broken()) return false;
+    for (int r = 0; r < pp_front_->stages(); ++r)
+      if (one(pp_front_->stage(r))) return true;
+    return false;
+  }
+  return one(*this);
+}
 inline size_t Engine::warm_reads(bool zeros, std::string& why) {
   size_t n = 0;
   auto one = [&](Engine& e) {
@@ -632,6 +650,17 @@ inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f,
     e.dfl_hand_in();
   }  // (the last segment: the last stage's, its rows from the one before)
   cancel_back.done = true;
+}
+inline bool Engine::ckpt_everywhere(int i) const {
+  if (i < 0 || i >= (int)ckpts_.size()) return false;
+  const auto same = [&](const Engine& e) { return i < (int)e.ckpts_.size() && e.ckpts_[i].pos == ckpts_[i].pos; };
+  bool ok = true;
+  if (tp_front_)
+    for (int r = 1; r < tp_front_->gpus(); ++r) ok = ok && same(tp_front_->shard(r));
+  if (pp_front_)
+    for (int r = 0; r < pp_front_->stages(); ++r) ok = ok && same(pp_front_->stage(r));
+  if (!ok) LOG_WRN("prompt checkpoint at token %d: not on every GPU, not used\n", ckpts_[i].pos);
+  return ok;
 }
 inline void pp_mirror_finish(Engine& last, bool threw) {
   PpEngine& p = *last.pp_front_;

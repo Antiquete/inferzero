@@ -81,6 +81,34 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-26, prompt checkpoints inside a just-in-time prompt call** (DeltaNet models whose weights are decoded as
+  the layers run; reported by the Optimizer's 27B runs). Between two of the engine's segments of 8,192-16,384 tokens the
+  server had no point to go back to, so a changed last message in a shorter chat read all of it again. Now each
+  recurrent layer's state is copied to RAM while the segment runs, at the last multiple of 2,048 tokens (of a chunk
+  where chunks are larger) before its end, and from 8,192 tokens on at the one nearest its middle too. A layer's copies
+  are read while the GPU runs the next layer. Each is, byte for byte, the checkpoint a prompt cut there would have left
+  (27B, 27B + MTP, 9B, 4B), and every answer after one equals the answer to the same prompt read from the start.
+
+  | A chat, then the same one with another last question: the second request (24 tokens), Linux | Before | After |
+  |---|---|---|
+  | 27B GSQ IQ3_S, B580, 2 slots, 4,904 tokens | 6.01, 5.85 s (11 tokens kept) | 3.96 s (4,107 kept) |
+  | 9B UD-Q4_K_XL, A770, `--budget 2`, 12,283 tokens | 2.90, 2.90 s | 1.47 s (8,203 kept) |
+  | the same over 2 simulated GPUs, by layers / by tensors | 2.98 / 7.62 s | 1.50 / 3.24 s |
+
+  | What taking them costs: one prompt call of 6,000 tokens (`runz --ckpt-check`, off / on / on / off twice) | Off | On |
+  |---|---|---|
+  | 27B, B580 | 2,805-2,809 ms | 2,815-2,820 ms (+0.4 %) |
+  | 27B + MTP, B580 | 2,915-2,920 ms | 2,929-2,938 ms (+0.5 %) |
+  | 9B, A770 | 1,158-1,163 ms | 1,170-1,175 ms (+1.0 %) |
+  | 4B, A770 | 771-774 ms | 783-784 ms (+1.4 %) |
+  | 27B + MTP, B580, a call of 2,600 tokens | 1,378-1,381 ms | 1,392-1,395 ms (+1.0 %) |
+  | the same, 3,500 tokens | 1,722-1,726 ms | 1,738-1,740 ms (+0.9 %) |
+  | the same, 9,000 tokens (two checkpoints) | 4,215-4,222 ms | 4,244-4,251 ms (+0.7 %) |
+
+  A first form took one every 2,048 tokens and waited for each layer's copies: +4.7 % on the 27B with five of them (half
+  of it the CPU's copy, half the transfer over PCIe); read a layer later, still +2.3 %.
+  RAM: 150 MiB a checkpoint on the 27B, 50 on the 9B, inside the limit there was (`ARC_PROMPT_CKPT_GB`, 1 GiB); no GPU
+  memory.
 - **2026-12-26, no change: release 2026.12.25.01 on our test machine**, the numbers of the website's tables. Linux, a Core
   Ultra 5 245K with 45 GB of RAM, one card, defaults; a prompt of 4,096 tokens of code (`--text-file`), then 128
   generated; two processes a model, tok/s. The prompts are the second and third of each process, generation that of the
@@ -105,6 +133,37 @@ That property is what every speed change is held to:
 
   The B580's UD-IQ2_XXS leaves out one prompt read while its expert cache was still filling (1,844).
 
+- **2026-12-26, a RAM tier that holds every expert, filled by the server while no request runs** (`ARC_XTIER_FILL`, on;
+  `=0` turns it off). Before, only the experts in the GPU's cache were in it after the load, and the first prompts read
+  the others from the SSD. Now the server reads them after "ready", about 32 MiB at a time, 0.5 s after the last
+  request at the earliest. Qwen4 UD-IQ4_XS, fast mode, Linux, a tier of 16.8 GiB; the first request (9,481 tokens of
+  prompt, 64 of answer), two runs each (before / filled / filled / before); every answer the same:
+
+  | The first request | Before | Filled while idle |
+  |---|---|---|
+  | B580, sent 12 s after "ready" (4.6 GB filled) | 7.5 s (22.7 s in the other run, cause not known) | 6.3, 6.5 s |
+  | B580, sent at once (nothing filled yet) | 7.9, 7.1 s | 7.0, 6.8 s |
+  | A770, sent 12 s after "ready" (1.4 GB filled) | 14.2, 10.3 s | 10.2, 11.8 s: no gain to be seen |
+  | A770, sent at once | 9.9, 12.6 s | 14.0, 10.3 s |
+
+  So about a second on the B580, against one run before. "Ready" comes no later. A request waits for the step
+  that runs: 17 ms at most where no new pinned RAM
+  was needed, 84-94 ms where it was taken, a GiB at a time (278 and 378 ms once each). Short
+  requests 0.55-0.95 s apart on the B580 while the fill runs: 314-379 ms, without it 314-323 ms.
+  The fill was first tried inside the load (2026-12-25, 8,192 tokens of code, chunks of 4,096 / 2,048):
+
+  | | Ready after | First prompt | Later prompts, tok/s | Generation, tok/s |
+  |---|---|---|---|---|
+  | B580, before | 5.6 / 6.4-6.5 s | 3.39-3.47 / 3.58-3.78 s | 4,001-4,003 / 3,271-3,273 | 64.7-64.8 / 66.2-66.3 |
+  | B580, filled | 11.2-11.3 / 11.0-11.1 s | 2.09 / 2.53 s | 4,004-4,008 / 3,270-3,277 | 64.6-64.8 / 66.2 |
+  | A770, before | 11.2 / 11.7-11.9 s | 4.21-4.26 / 4.71-4.76 s | 2,099-2,112 / 1,856-1,858 | 50.7-51.1 / 52.2-52.5 |
+  | A770, filled | 14.2-14.5 / 14.5-14.9 s | 4.02 / 4.52-4.53 s | 2,109-2,111 / 1,856-1,858 | 50.7-51.1 / 52.0-52.7 |
+
+  The fill reads 9.3-10.0 GB (B580) or 5.0-5.7 GB (A770) in 2.8-5.6 s, more than the first prompt gains by it: it pays
+  only for somebody whose first prompt comes later than that. The logits are the same with and without (11,240 tokens,
+  both cards), the least free RAM too (about 25.6 GiB: the first prompt filled the tier anyway), nothing was swapped out.
+  With the expert file in the page cache instead (`ARC_XBUF=1`, a 2 GB tier): ready after 2.7-5.6 s, the first prompt
+  2.14-2.15 / 2.57 s on the B580, but later prompts 1-9 % and generation 13-19 % slower than with the full tier.
 - **2026-12-26, Q4_K / Q5_K one-token GEMVs of 64 values a lane, by default on Alchemist from 4 rows a sub-group**
   (`ARC_GEMV_PAIR64`, lact-lab's PR #315; the kernel is iluebbe's, #296). Below 4 rows a sub-group it lost (Gemma 4
   E4B -1.0 %), so those matrices keep their loop. Not bit for bit: the same integer sums, the float sums grouped
